@@ -5,7 +5,6 @@ from typing import Optional, List
 
 from litestar import Router, get, post, put, Request
 from litestar.exceptions import HTTPException
-from litestar.params import Parameter
 from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +12,6 @@ from app.database import async_session
 from app.models import (
     AfterSaleOrder,
     OrderStatus,
-    AfterSaleType,
     UserRole,
     AuditTrail,
     User,
@@ -218,71 +216,70 @@ async def list_orders(
                 )
             )
 
-            if user.role == UserRole.HEAD_OF_OPERATIONS:
-                query = query.where(
-                    AfterSaleOrder.created_by == user.name,
-                    AfterSaleOrder.status.in_([
-                        OrderStatus.DRAFT,
-                        OrderStatus.RETURNED,
-                        OrderStatus.PENDING_CORRECTION,
-                    ])
-                )
-            elif user.role == UserRole.AFTER_SALE_REGISTRAR:
-                query = query.where(AfterSaleOrder.status == OrderStatus.PENDING_CORRECTION)
-            elif user.role == UserRole.AFTER_SALE_SUPERVISOR:
-                query = query.where(
-                    AfterSaleOrder.status == OrderStatus.PENDING_PROCESS,
-                    AfterSaleOrder.fulfillment_verified.is_(True),
-                    AfterSaleOrder.city_manager_confirmed.is_(True),
-                )
-            elif user.role == UserRole.PLATFORM_REVIEWER:
-                query = query.where(
-                    AfterSaleOrder.status.in_([OrderStatus.PENDING_REVIEW, OrderStatus.ARCHIVED])
-                )
-            elif user.role == UserRole.FULFILLMENT_SPECIALIST:
-                query = query.where(
-                    AfterSaleOrder.status == OrderStatus.PENDING_PROCESS,
-                    AfterSaleOrder.fulfillment_verified.is_(False),
-                    AfterSaleOrder.city_manager_confirmed.is_(False),
-                )
-            elif user.role == UserRole.CITY_MANAGER:
-                query = query.where(
-                    AfterSaleOrder.status == OrderStatus.PENDING_PROCESS,
-                    AfterSaleOrder.fulfillment_verified.is_(True),
-                    AfterSaleOrder.city_manager_confirmed.is_(False),
-                )
-
-            count_query = select(func.count()).select_from(query.subquery())
-            total_result = await session.execute(count_query)
-            total = total_result.scalar_one()
-            print(f"[DEBUG] total: {total}", file=sys.stderr)
-
-            query = query.order_by(AfterSaleOrder.created_at.desc())
-            query = query.offset((page - 1) * page_size).limit(page_size)
-
-            result = await session.execute(query)
-            orders = result.scalars().all()
-
-            enriched = [enrich_order(o) for o in orders]
-
-            if exception:
-                enriched = [o for o in enriched if exception in o.exception_types]
-                total = len(enriched)
-
-            overdue_count = sum(1 for o in enriched if o.is_overdue)
-            near_count = sum(1 for o in enriched if o.is_near_deadline)
-
-            return OrderListResponse(
-                items=enriched,
-                total=total,
-                overdue_count=overdue_count,
-                near_deadline_count=near_count,
+        if user.role == UserRole.HEAD_OF_OPERATIONS:
+            query = query.where(
+                AfterSaleOrder.created_by == user.name,
+                AfterSaleOrder.status.in_([
+                    OrderStatus.DRAFT,
+                    OrderStatus.RETURNED,
+                    OrderStatus.PENDING_CORRECTION,
+                ])
             )
+        elif user.role == UserRole.AFTER_SALE_REGISTRAR:
+            query = query.where(AfterSaleOrder.status == OrderStatus.PENDING_CORRECTION)
+        elif user.role == UserRole.AFTER_SALE_SUPERVISOR:
+            query = query.where(
+                AfterSaleOrder.status == OrderStatus.PENDING_PROCESS,
+                AfterSaleOrder.fulfillment_verified.is_(True),
+                AfterSaleOrder.city_manager_confirmed.is_(True),
+            )
+        elif user.role == UserRole.PLATFORM_REVIEWER:
+            query = query.where(
+                AfterSaleOrder.status.in_([OrderStatus.PENDING_REVIEW, OrderStatus.ARCHIVED])
+            )
+        elif user.role == UserRole.FULFILLMENT_SPECIALIST:
+            query = query.where(
+                AfterSaleOrder.status == OrderStatus.PENDING_PROCESS,
+                AfterSaleOrder.fulfillment_verified.is_(False),
+                AfterSaleOrder.city_manager_confirmed.is_(False),
+            )
+        elif user.role == UserRole.CITY_MANAGER:
+            query = query.where(
+                AfterSaleOrder.status == OrderStatus.PENDING_PROCESS,
+                AfterSaleOrder.fulfillment_verified.is_(True),
+                AfterSaleOrder.city_manager_confirmed.is_(False),
+            )
+
+        count_query = select(func.count()).select_from(query.subquery())
+        total_result = await session.execute(count_query)
+        total = total_result.scalar_one()
+
+        query = query.order_by(AfterSaleOrder.created_at.desc())
+        query = query.offset((page - 1) * page_size).limit(page_size)
+
+        result = await session.execute(query)
+        orders = result.scalars().all()
+
+        enriched = [enrich_order(o) for o in orders]
+
+        if exception:
+            enriched = [o for o in enriched if exception in o.exception_types]
+            total = len(enriched)
+
+        overdue_count = sum(1 for o in enriched if o.is_overdue)
+        near_count = sum(1 for o in enriched if o.is_near_deadline)
+
+        return OrderListResponse(
+            items=enriched,
+            total=total,
+            overdue_count=overdue_count,
+            near_deadline_count=near_count,
+        )
 
 
 @get("/{order_id:int}")
 async def get_order_detail(request: Request, order_id: int) -> OrderDetailResponse:
-    user = await require_user(request)
+    _ = await require_user(request)
 
     async with async_session() as session:
         result = await session.execute(

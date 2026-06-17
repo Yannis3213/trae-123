@@ -2,9 +2,10 @@ import { Component, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { HttpErrorResponse } from '@angular/common/http';
 import { AfterSaleService } from '../../services/after-sale.service';
 import { AuthService } from '../../services/auth.service';
-import { AfterSaleOrder, UserRole, BatchResultItem } from '../../models/order';
+import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListResponse } from '../../models/order';
 
 @Component({
   selector: 'app-order-list',
@@ -17,6 +18,12 @@ import { AfterSaleOrder, UserRole, BatchResultItem } from '../../models/order';
         <div class="header-actions" *ngIf="canCreate">
           <button class="btn btn-primary" (click)="goToCreate()">+ 新建工单</button>
         </div>
+      </div>
+
+      <div class="error-bar" *ngIf="loadError">
+        <span class="error-icon">⚠</span>
+        <span class="error-text">{{ loadError }}</span>
+        <button class="error-close" (click)="clearError()">×</button>
       </div>
 
       <div class="stats-bar">
@@ -263,6 +270,30 @@ import { AfterSaleOrder, UserRole, BatchResultItem } from '../../models/order';
     .page-header h2 { margin: 0; font-size: 20px; color: #303133; }
     .header-actions { display: flex; gap: 10px; }
 
+    .error-bar {
+      background: #fef0f0;
+      border: 1px solid #fbc4c4;
+      border-radius: 4px;
+      padding: 10px 16px;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      color: #f56c6c;
+    }
+    .error-icon { font-size: 16px; }
+    .error-text { flex: 1; }
+    .error-close {
+      background: none;
+      border: none;
+      font-size: 18px;
+      color: #f56c6c;
+      cursor: pointer;
+      line-height: 1;
+      padding: 0 4px;
+    }
+
     .stats-bar { display: flex; gap: 20px; margin-bottom: 20px; }
     .stat-item {
       flex: 1;
@@ -502,6 +533,7 @@ export class OrderListComponent implements OnInit {
   nearCount = 0;
   page = 1;
   pageSize = 20;
+  loadError: string = '';
 
   filters = {
     status: '',
@@ -536,6 +568,10 @@ export class OrderListComponent implements OnInit {
     this.loadOrders();
   }
 
+  clearError(): void {
+    this.loadError = '';
+  }
+
   get canCreate(): boolean {
     return this.userRole === '团长运营';
   }
@@ -561,6 +597,7 @@ export class OrderListComponent implements OnInit {
   }
 
   loadOrders(): void {
+    this.loadError = '';
     this.afterSaleService
       .getOrders({
         ...this.filters,
@@ -568,14 +605,21 @@ export class OrderListComponent implements OnInit {
         page_size: this.pageSize,
       })
       .subscribe({
-        next: (res) => {
+        next: (res: OrderListResponse) => {
           this.orders = res.items;
           this.total = res.total;
           this.overdueCount = res.overdue_count;
           this.nearCount = res.near_deadline_count;
         },
-        error: (err) => {
+        error: (err: HttpErrorResponse) => {
           console.error('加载工单失败', err);
+          this.orders = [];
+          this.total = 0;
+          this.overdueCount = 0;
+          this.nearCount = 0;
+          this.selectedIds = [];
+          const errAny = err as unknown as { error?: { detail?: string }; message?: string };
+          this.loadError = '加载工单失败：' + (errAny.error?.detail || errAny.message || '请稍后重试');
         },
       });
   }
@@ -675,13 +719,14 @@ export class OrderListComponent implements OnInit {
     if (this.selectedIds.length === 0) return;
     const items = this.getSelectedItems();
     this.afterSaleService.batchProcess(items).subscribe({
-      next: (res) => {
+      next: (res: BatchResult) => {
         this.showBatchResult(res.details);
         this.selectedIds = [];
         this.loadOrders();
       },
-      error: (err) => {
-        alert('批量操作失败：' + (err.error?.detail || err.message));
+      error: (err: HttpErrorResponse) => {
+        const errAny = err as unknown as { error?: { detail?: string }; message?: string };
+        alert('批量操作失败：' + (errAny.error?.detail || errAny.message || '未知错误'));
       },
     });
   }
@@ -692,15 +737,16 @@ export class OrderListComponent implements OnInit {
     this.afterSaleService
       .batchReturn(items, { missing_reason: this.returnReason })
       .subscribe({
-        next: (res) => {
+        next: (res: BatchResult) => {
           this.showBatchResult(res.details);
           this.showReturnDialog = false;
           this.returnReason = '';
           this.selectedIds = [];
           this.loadOrders();
         },
-        error: (err) => {
-          alert('批量操作失败：' + (err.error?.detail || err.message));
+        error: (err: HttpErrorResponse) => {
+          const errAny = err as unknown as { error?: { detail?: string }; message?: string };
+          alert('批量操作失败：' + (errAny.error?.detail || errAny.message || '未知错误'));
         },
       });
   }
