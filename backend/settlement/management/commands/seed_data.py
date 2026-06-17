@@ -230,6 +230,60 @@ class Command(BaseCommand):
                 'overdue': True,
                 'concurrency': True,
             },
+            {
+                'no': 'JS202406011',
+                'supplier': '苏州园林旅游服务有限公司',
+                'group': 'SZYL20240611-K',
+                'amount': 14200.00,
+                'type': '综合服务费',
+                'status': 'processed',
+                'created_by': jizhuan,
+                'guide': daoyou,
+                'due_date': today + timedelta(days=2),
+                'remark': '苏州园林两日游综合服务，已办理完成等待复核',
+                'scenario': 'processed_waiting_review',
+            },
+            {
+                'no': 'JS202406012',
+                'supplier': '无锡灵山景区管理处',
+                'group': 'WXLS20240612-L',
+                'amount': 22800.00,
+                'type': '门票费',
+                'status': 'processed',
+                'created_by': jizhuan,
+                'guide': daoyou,
+                'due_date': today,
+                'remark': '无锡灵山景区团体门票+讲解服务',
+                'scenario': 'processed_review_blocked',
+            },
+            {
+                'no': 'JS202406013',
+                'supplier': '扬州美食餐饮连锁',
+                'group': 'YZMS20240613-M',
+                'amount': 7600.00,
+                'type': '餐饮费',
+                'status': 'accepted',
+                'created_by': jizhuan,
+                'guide': daoyou,
+                'due_date': today - timedelta(days=1),
+                'remark': '扬州淮扬菜特色餐',
+                'scenario': 'accepted_batch_review_blocked',
+                'overdue': True,
+            },
+            {
+                'no': 'JS202406014',
+                'supplier': '南京夫子庙文化旅游',
+                'group': 'NJFM20240614-N',
+                'amount': 11500.00,
+                'type': '地接费',
+                'status': 'approved',
+                'created_by': jizhuan,
+                'guide': daoyou,
+                'head': yunying,
+                'due_date': today - timedelta(days=7),
+                'remark': '南京夫子庙秦淮河一日游完整流程（已完整通过办理完成→复核）',
+                'scenario': 'processed_to_approved',
+            },
         ]
 
         for data in demo_data:
@@ -260,7 +314,7 @@ class Command(BaseCommand):
             pr_approved = False
             pr_evidence = False
 
-            if scenario == 'full_approved':
+            if scenario in ('full_approved', 'processed_to_approved', 'processed_waiting_review'):
                 ss_verified = True
                 iv_verified = True
                 pr_approved = True
@@ -269,6 +323,16 @@ class Command(BaseCommand):
                 ss_verified = True
                 iv_verified = True
                 pr_evidence = True
+            elif scenario == 'processed_review_blocked':
+                ss_verified = True
+                iv_verified = False
+                pr_evidence = True
+                pr_approved = False
+            elif scenario == 'accepted_batch_review_blocked':
+                ss_verified = True
+                iv_verified = False
+                pr_evidence = False
+                pr_approved = False
 
             ss, _ = SupplierSettlement.objects.get_or_create(
                 application=app,
@@ -320,7 +384,9 @@ class Command(BaseCommand):
 
             if scenario in ('pending_with_supplier', 'accepted_processing', 'accepted_with_evidence',
                              'material_missing', 'material_missing_overdue', 'full_approved',
-                             'returned', 'accepted_overdue_conflict'):
+                             'returned', 'accepted_overdue_conflict',
+                             'processed_waiting_review', 'processed_review_blocked',
+                             'accepted_batch_review_blocked', 'processed_to_approved'):
                 self._log(app, 'supplier_update', gongyingshang, 'supplier_settlement',
                           f'更新供应商结算信息：联系人=张经理，合同号=HT-{data["no"]}',
                           'pending', 'pending')
@@ -329,7 +395,9 @@ class Command(BaseCommand):
                               '供应商结算信息核对通过', 'pending', 'pending')
 
             if scenario in ('accepted_with_evidence', 'material_missing', 'material_missing_overdue',
-                             'full_approved', 'returned', 'accepted_overdue_conflict'):
+                             'full_approved', 'returned', 'accepted_overdue_conflict',
+                             'processed_waiting_review', 'processed_review_blocked',
+                             'accepted_batch_review_blocked', 'processed_to_approved'):
                 self._log(app, 'invoice_update', fapiao, 'invoice_verification',
                           f'更新发票信息：发票号=FP-{data["no"]}，金额={data["amount"]}',
                           'pending', 'pending')
@@ -337,7 +405,9 @@ class Command(BaseCommand):
                     self._log(app, 'invoice_verify', fapiao, 'invoice_verification',
                               f'发票核对通过，发票号=FP-{data["no"]}', 'pending', 'pending')
 
-            if scenario in ('accepted_with_evidence', 'full_approved', 'accepted_overdue_conflict'):
+            if scenario in ('accepted_with_evidence', 'full_approved', 'accepted_overdue_conflict',
+                             'processed_waiting_review', 'processed_review_blocked',
+                             'accepted_batch_review_blocked', 'processed_to_approved'):
                 self._log(app, 'payment_update', fukuan, 'payment_application',
                           f'更新付款申请：申请单号=FK-{data["no"]}，收款方={data["supplier"]}',
                           'pending', 'pending')
@@ -350,24 +420,36 @@ class Command(BaseCommand):
 
             if scenario in ('accepted_processing', 'accepted_with_evidence', 'material_missing',
                             'material_missing_overdue', 'full_approved', 'returned',
-                            'accepted_overdue_conflict'):
+                            'accepted_overdue_conflict',
+                            'processed_waiting_review', 'processed_review_blocked',
+                            'accepted_batch_review_blocked', 'processed_to_approved'):
                 self._log(app, 'accept', data.get('guide', daoyou), 'guide_supervisor',
                           '导游主管接单处理', 'pending', 'accepted')
                 self._log(app, 'process', data.get('guide', daoyou), 'guide_supervisor',
                           '办理中，审核结算材料', 'accepted', 'accepted')
 
-            if scenario in ('accepted_with_evidence', 'full_approved'):
+            if scenario in ('processed_waiting_review', 'processed_review_blocked', 'processed_to_approved'):
+                self._log(app, 'process_complete', data.get('guide', daoyou), 'guide_supervisor',
+                          '导游主管点击办理完成，材料完整，办理工作结束，提交运营复核',
+                          'accepted', 'processed')
+
+            if scenario in ('accepted_with_evidence', 'full_approved',
+                             'processed_waiting_review', 'processed_review_blocked',
+                             'processed_to_approved'):
                 att1 = self._create_attachment(app, f'{data["no"]}_合同扫描件.pdf', gongyingshang, 256000)
                 self._log(app, 'attachment_upload', gongyingshang, 'supplier_settlement',
-                          f'上传附件：{att1.file_name}', 'accepted', 'accepted')
+                          f'上传附件：{att1.file_name}（责任人：{gongyingshang.username}）',
+                          app.status, app.status)
 
                 att2 = self._create_attachment(app, f'{data["no"]}_发票.pdf', fapiao, 128000)
                 self._log(app, 'attachment_upload', fapiao, 'invoice_verification',
-                          f'上传附件：{att2.file_name}', 'accepted', 'accepted')
+                          f'上传附件：{att2.file_name}（责任人：{fapiao.username}）',
+                          app.status, app.status)
 
                 att3 = self._create_attachment(app, f'{data["no"]}_结算明细.xlsx', jizhuan, 45000)
                 self._log(app, 'attachment_upload', jizhuan, 'operation_specialist',
-                          f'上传附件：{att3.file_name}', 'accepted', 'accepted')
+                          f'上传附件：{att3.file_name}（责任人：{jizhuan.username}）',
+                          app.status, app.status)
 
             if scenario in ('material_missing', 'material_missing_overdue'):
                 self._log(app, 'material_missing', data.get('guide', daoyou), 'guide_supervisor',
@@ -387,7 +469,46 @@ class Command(BaseCommand):
                           '验收通过，结算完成，可进入付款流程',
                           'accepted', 'approved')
 
-            if scenario in ('pending_overdue', 'material_missing_overdue', 'accepted_overdue_conflict'):
+            if scenario == 'processed_to_approved':
+                self._log(app, 'review', yunying, 'operation_head',
+                          f'运营负责人复核：办理完成确认（办理人={daoyou.username}），三项证据齐全，符合结算要求',
+                          'processed', 'approved')
+                self._log(app, 'approve', yunying, 'operation_head',
+                          f'验收通过，办理人={daoyou.username}，审批人={yunying.username}，可进入付款流程',
+                          'processed', 'approved')
+
+            if scenario == 'processed_waiting_review':
+                pass
+
+            if scenario == 'processed_review_blocked':
+                audit_remark = (
+                    f'复核拦截：运营负责人 {yunying.username} 于 {today} 尝试验收，'
+                    f'证据不完整：发票未核对、付款申请未审批；'
+                    f'办理责任人：{daoyou.username}'
+                )
+                app.audit_remark = audit_remark
+                app.save()
+                self._log(app, 'review_blocked', yunying, 'operation_head',
+                          audit_remark,
+                          'processed', 'processed')
+
+            if scenario == 'accepted_batch_review_blocked':
+                audit_remark = (
+                    f'批量复核拦截：{data["no"]} 未走办理完成流程，'
+                    f'办理责任人={daoyou.username}，批量审批人={yunying.username}，'
+                    f'失败原因：导游主管尚未点击办理完成；同时发票未核对、证据不齐全、付款未审批'
+                )
+                app.audit_remark = audit_remark
+                app.save()
+                self._log(app, 'batch_review', yunying, 'operation_head',
+                          f'批量复核操作：批量审批人={yunying.username}，包含本单',
+                          'accepted', 'accepted')
+                self._log(app, 'review_blocked', yunying, 'operation_head',
+                          audit_remark,
+                          'accepted', 'accepted')
+
+            if scenario in ('pending_overdue', 'material_missing_overdue', 'accepted_overdue_conflict',
+                             'accepted_batch_review_blocked'):
                 self._log(app, 'overdue', None, '',
                           '系统检测到已超过截止日期，请尽快处理',
                           data['status'], data['status'])

@@ -27,6 +27,7 @@
     { value: '', label: '全部状态' },
     { value: 'pending', label: '待接单' },
     { value: 'accepted', label: '已接单' },
+    { value: 'processed', label: '办理完成' },
     { value: 'material_missing', label: '缺材料' },
     { value: 'returned', label: '退回' },
     { value: 'approved', label: '验收通过' },
@@ -137,6 +138,34 @@
     }
   }
 
+  async function batchProcessComplete() {
+    if (selectedIds.length === 0) {
+      toast.warning('请先选择要操作的申请单');
+      return;
+    }
+    const remark = prompt('请输入办理完成说明（可选）：', '批量办理完成，材料齐全');
+    if (remark === null) return;
+    if (!confirm(`确定要批量办理完成 ${selectedIds.length} 条申请单吗？`)) return;
+
+    try {
+      const result = await api.post('/applications/batch', {
+        ids: selectedIds,
+        action: 'process_complete',
+        remark: remark || '批量办理完成',
+      });
+      if (result.fail_count > 0) {
+        const reasons = result.failed_items.map(i => `#${i.id} ${i.reason}`).join('\n');
+        toast.warning(`成功 ${result.success_count} 条，失败 ${result.fail_count} 条\n${reasons}`);
+      } else {
+        toast.success(`成功 ${result.success_count} 条`);
+      }
+      selectedIds = [];
+      loadData();
+    } catch (err) {
+      toast.error(err.message || '操作失败');
+    }
+  }
+
   async function batchApprove() {
     if (selectedIds.length === 0) {
       toast.warning('请先选择要操作的申请单');
@@ -150,7 +179,12 @@
         action: 'approve',
         remark: '批量验收通过',
       });
-      toast.success(`成功 ${result.success_count} 条，失败 ${result.fail_count} 条`);
+      if (result.fail_count > 0) {
+        const reasons = result.failed_items.map(i => `#${i.id} ${i.reason}`).join('\n');
+        toast.warning(`成功 ${result.success_count} 条，失败 ${result.fail_count} 条\n${reasons}`);
+      } else {
+        toast.success(`成功 ${result.success_count} 条`);
+      }
       selectedIds = [];
       loadData();
     } catch (err) {
@@ -161,6 +195,22 @@
   function openSupplement(app) {
     supplementApp = app;
     showSupplementModal = true;
+  }
+
+  async function quickProcessComplete(app) {
+    const remark = prompt(`办理完成 - ${app.application_no}\n请输入说明：`, '材料完整，办理结束，提交复核');
+    if (remark === null) return;
+    try {
+      await api.put(`/applications/${app.id}/status`, {
+        status: 'processed',
+        remark,
+        version: app.version,
+      });
+      toast.success('办理完成，已提交运营复核');
+      loadData();
+    } catch (err) {
+      toast.error(err.message || '操作失败');
+    }
   }
 
   function closeSupplement() {
@@ -300,6 +350,9 @@
       <button class="primary" on:click={batchAccept} disabled={selectedIds.length === 0}>
         批量接单
       </button>
+      <button on:click={batchProcessComplete} disabled={selectedIds.length === 0} style="background: #7c3aed; color: white;">
+        批量办理完成
+      </button>
     {/if}
     {#if canHeadAction}
       <button class="success" on:click={batchApprove} disabled={selectedIds.length === 0}>
@@ -364,6 +417,14 @@
               <button style="padding: 4px 10px; font-size: 12px;" on:click={() => goToDetail(app.id)}>
                 详情
               </button>
+              {#if canGuideAction && app.status === 'accepted'}
+                <button
+                  style="padding: 4px 10px; font-size: 12px; margin-left: 4px; background: #7c3aed; color: white;"
+                  on:click={() => quickProcessComplete(app)}
+                >
+                  办理完成
+                </button>
+              {/if}
               {#if app.status === 'material_missing'}
                 <button
                   class="warning"

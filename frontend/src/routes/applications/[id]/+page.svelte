@@ -70,7 +70,15 @@
 
   function openAction(action) {
     currentAction = action;
-    actionRemark = '';
+    if (action === 'process_complete') {
+      actionRemark = '材料完整，办理结束，提交复核';
+    } else if (action === 'accept') {
+      actionRemark = '已接单，开始处理';
+    } else if (action === 'approve') {
+      actionRemark = '证据齐全，符合结算要求';
+    } else {
+      actionRemark = '';
+    }
     showActionModal = true;
   }
 
@@ -83,6 +91,7 @@
   async function confirmAction() {
     let status = '';
     if (currentAction === 'accept') status = 'accepted';
+    else if (currentAction === 'process_complete') status = 'processed';
     else if (currentAction === 'approve') status = 'approved';
     else if (currentAction === 'material_missing') status = 'material_missing';
     else if (currentAction === 'return') status = 'returned';
@@ -181,6 +190,7 @@
 
   const actionLabels = {
     accept: '接单',
+    process_complete: '办理完成',
     approve: '验收通过',
     material_missing: '标记缺材料',
     return: '退回',
@@ -189,9 +199,10 @@
 
   $: canAccept = $user?.role === 'guide_supervisor' && app?.status === 'pending';
   $: canProcess = $user?.role === 'guide_supervisor' && app?.status === 'accepted';
+  $: canProcessComplete = $user?.role === 'guide_supervisor' && app?.status === 'accepted';
   $: canMarkMissing = $user?.role === 'guide_supervisor' && ['pending', 'accepted'].includes(app?.status);
   $: canReturn = $user?.role === 'guide_supervisor' && app?.status !== 'approved';
-  $: canApprove = $user?.role === 'operation_head' && app?.status === 'accepted';
+  $: canApprove = $user?.role === 'operation_head' && ['accepted', 'processed'].includes(app?.status);
   $: canSupplement = ($user?.role === 'guide_supervisor' || $user?.role === 'operation_specialist') && app?.status === 'material_missing';
   $: canSupplierEdit = ['supplier_settlement', 'operation_specialist', 'guide_supervisor'].includes($user?.role);
   $: canSupplierVerify = ['supplier_settlement', 'operation_head'].includes($user?.role);
@@ -285,6 +296,9 @@
   <div style="display: flex; gap: 8px;">
     {#if canAccept}
       <button class="primary" on:click={() => openAction('accept')}>接单</button>
+    {/if}
+    {#if canProcessComplete}
+      <button style="background: #7c3aed; color: white;" on:click={() => openAction('process_complete')}>办理完成</button>
     {/if}
     {#if canMarkMissing}
       <button class="warning" on:click={() => openAction('material_missing')}>标记缺材料</button>
@@ -431,10 +445,20 @@
           </h3>
           <div class="info-grid">
             <div class="info-item">
+              <span class="label">导游主管办理完成</span>
+              <span class="value">
+                {#if app.evidence_status.details?.process_complete}
+                  <span style="color: var(--success);">✅ 已办理完成（责任人：{app.guide_supervisor || '-'}）</span>
+                {:else}
+                  <span style="color: var(--danger);">❌ 未办理完成</span>
+                {/if}
+              </span>
+            </div>
+            <div class="info-item">
               <span class="label">供应商结算核对</span>
               <span class="value">
                 {#if app.evidence_status.details?.supplier_verified}
-                  <span style="color: var(--success);">✅ 已核对</span>
+                  <span style="color: var(--success);">✅ 已核对（供应商结算岗）</span>
                 {:else}
                   <span style="color: var(--danger);">❌ 未核对</span>
                 {/if}
@@ -444,7 +468,7 @@
               <span class="label">发票核对</span>
               <span class="value">
                 {#if app.evidence_status.details?.invoice_verified}
-                  <span style="color: var(--success);">✅ 已核对</span>
+                  <span style="color: var(--success);">✅ 已核对（发票核对岗）</span>
                 {:else}
                   <span style="color: var(--danger);">❌ 未核对</span>
                 {/if}
@@ -454,7 +478,7 @@
               <span class="label">付款证据齐全</span>
               <span class="value">
                 {#if app.evidence_status.details?.payment_evidence_complete}
-                  <span style="color: var(--success);">✅ 齐全</span>
+                  <span style="color: var(--success);">✅ 齐全（付款申请岗确认）</span>
                 {:else}
                   <span style="color: var(--danger);">❌ 不齐全</span>
                 {/if}
@@ -464,7 +488,7 @@
               <span class="label">付款申请审批</span>
               <span class="value">
                 {#if app.evidence_status.details?.payment_approved}
-                  <span style="color: var(--success);">✅ 已审批</span>
+                  <span style="color: var(--success);">✅ 已审批（付款申请岗）</span>
                 {:else}
                   <span style="color: var(--danger);">❌ 未审批</span>
                 {/if}
@@ -869,14 +893,31 @@
       {#if app.operation_logs?.length > 0}
         <div class="timeline">
           {#each app.operation_logs as log}
-            <div class="timeline-item">
+            <div
+              class="timeline-item"
+              style={
+                ['review_blocked', 'batch_review', 'return'].includes(log.action)
+                  ? 'border-left: 3px solid var(--danger); background: #fef2f2;'
+                  : ['material_missing', 'overdue', 'concurrency_conflict'].includes(log.action)
+                    ? 'border-left: 3px solid #f59e0b; background: #fffbeb;'
+                    : ''
+              }
+            >
               <div class="timeline-time">{formatDateTime(log.created_at)}</div>
               <div class="timeline-content">
-                <strong>{log.action_display}</strong>
+                <strong>
+                  {#if ['review_blocked', 'batch_review', 'material_missing', 'return', 'overdue', 'concurrency_conflict'].includes(log.action)}⚠️ {/if}
+                  {log.action_display}
+                </strong>
                 {#if log.operator}
                   <span style="color: var(--gray-500); margin: 0 8px;">
-                    由 {log.operator}（{log.operator_role}）
+                    由 <span style="font-weight: 600; color: var(--gray-800);">{log.operator}</span>
+                    （<span class="badge" style="font-size: 10px; padding: 1px 6px;">
+                      {log.operator_role_display || log.operator_role || '系统'}
+                    </span>）
                   </span>
+                {:else}
+                  <span style="color: var(--gray-500); margin: 0 8px;">（系统自动操作）</span>
                 {/if}
                 {#if log.old_status || log.new_status}
                   <span style="color: var(--gray-500);">
@@ -886,7 +927,15 @@
                   </span>
                 {/if}
                 {#if log.remark}
-                  <p style="color: var(--gray-600); margin-top: 4px;">{log.remark}</p>
+                  <p
+                    style="margin-top: 4px; color: {
+                      ['review_blocked', 'batch_review', 'return'].includes(log.action)
+                        ? 'var(--danger)'
+                        : ['material_missing', 'overdue', 'concurrency_conflict'].includes(log.action)
+                          ? '#92400e'
+                          : 'var(--gray-600)'
+                    };"
+                  >{log.remark}</p>
                 {/if}
               </div>
             </div>
