@@ -208,7 +208,7 @@ func GetApplications(c echo.Context) error {
 	}
 	defer rows.Close()
 
-	var apps []models.EnterpriseApplication
+	apps := []models.EnterpriseApplication{}
 	for rows.Next() {
 		app, err := scanApplication(rows)
 		if err != nil {
@@ -1203,52 +1203,65 @@ func GetApplicationByNode(c echo.Context) error {
 	userRole, _ := c.Get("userRole").(string)
 	userID, _ := c.Get("userID").(string)
 
-	whereClauses := []string{"current_node = ?"}
+	whereClauses := []string{"ea.current_node = ?"}
 	args := []interface{}{node}
 
 	if userRole == models.RoleCommissioner {
-		whereClauses = append(whereClauses, "(assigned_to = ? OR submitted_by = ?)")
-		args = append(args, userID, userID)
+		whereClauses = append(whereClauses, "ea.assigned_to = ?")
+		args = append(args, userID)
+	} else if query.AssignedTo != "" {
+		whereClauses = append(whereClauses, "ea.assigned_to = ?")
+		args = append(args, query.AssignedTo)
 	}
 
 	if query.Keyword != "" {
-		whereClauses = append(whereClauses, "(enterprise_name LIKE ? OR application_no LIKE ?)")
+		whereClauses = append(whereClauses, "(ea.enterprise_name LIKE ? OR ea.application_no LIKE ? OR ea.contact_person LIKE ?)")
 		kw := "%" + query.Keyword + "%"
-		args = append(args, kw, kw)
+		args = append(args, kw, kw, kw)
 	}
 	if query.Status != "" {
-		whereClauses = append(whereClauses, "status = ?")
+		whereClauses = append(whereClauses, "ea.status = ?")
 		args = append(args, query.Status)
 	}
 	if query.WarningStatus != "" {
-		whereClauses = append(whereClauses, "warning_status = ?")
+		whereClauses = append(whereClauses, "ea.warning_status = ?")
 		args = append(args, query.WarningStatus)
+	}
+	if query.StartDate != "" {
+		whereClauses = append(whereClauses, "DATE(ea.submitted_at) >= ?")
+		args = append(args, query.StartDate)
+	}
+	if query.EndDate != "" {
+		whereClauses = append(whereClauses, "DATE(ea.submitted_at) <= ?")
+		args = append(args, query.EndDate)
 	}
 
 	whereSQL := strings.Join(whereClauses, " AND ")
 
-	countQuery := "SELECT COUNT(*) FROM enterprise_applications WHERE " + whereSQL
+	countQuery := "SELECT COUNT(*) FROM enterprise_applications ea LEFT JOIN qualification_reviews qr ON ea.id = qr.application_id WHERE " + whereSQL
 	var total int64
 	database.DB.QueryRow(countQuery, args...).Scan(&total)
 
 	offset := (query.Page - 1) * query.PageSize
 	dataQuery := `
-		SELECT id, application_no, enterprise_name, unified_credit_code, legal_person,
-			contact_person, contact_phone, industry_category, registered_capital,
-			intended_park_area, lease_area, business_scope, status, sub_status,
-			current_node, warning_status, assigned_to, assigned_to_name,
-			submitted_by, submitted_by_name, submitted_at, expected_finish_date,
-			actual_finish_date, node_deadline, is_overdue, overdue_days,
-			created_at, updated_at
-		FROM enterprise_applications
+		SELECT ea.id, ea.application_no, ea.enterprise_name, ea.unified_credit_code, ea.legal_person,
+			ea.contact_person, ea.contact_phone, ea.industry_category, ea.registered_capital,
+			ea.intended_park_area, ea.lease_area, ea.business_scope, ea.status, ea.sub_status,
+			ea.current_node, ea.warning_status, ea.assigned_to, ea.assigned_to_name,
+			ea.submitted_by, ea.submitted_by_name, ea.submitted_at, ea.expected_finish_date,
+			ea.actual_finish_date, ea.node_deadline, ea.is_overdue, ea.overdue_days,
+			qr.reject_reason,
+			ea.created_at, ea.updated_at
+		FROM enterprise_applications ea
+		LEFT JOIN qualification_reviews qr ON ea.id = qr.application_id
 		WHERE ` + whereSQL + `
 		ORDER BY 
-			CASE warning_status 
+			CASE ea.warning_status 
 				WHEN 'overdue' THEN 1 
 				WHEN 'nearing' THEN 2 
 				ELSE 3 
 			END,
-			submitted_at DESC
+			ea.submitted_at DESC
 		LIMIT ? OFFSET ?
 	`
 	args = append(args, query.PageSize, offset)
@@ -1259,7 +1272,7 @@ func GetApplicationByNode(c echo.Context) error {
 	}
 	defer rows.Close()
 
-	var apps []models.EnterpriseApplication
+	apps := []models.EnterpriseApplication{}
 	for rows.Next() {
 		app, err := scanApplication(rows)
 		if err != nil {

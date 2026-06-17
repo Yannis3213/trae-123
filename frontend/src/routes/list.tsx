@@ -1,6 +1,5 @@
 import { createSignal, onMount } from "solid-js";
 import { A } from "@solidjs/router";
-import StatisticsCards from "../components/StatisticsCards";
 import ApplicationList from "../components/ApplicationList";
 import { authStore } from "../store/auth";
 
@@ -63,8 +62,6 @@ export default function ListPage() {
               </A>
             )}
           </div>
-
-          <StatisticsCards />
 
           <div class="section-title">企业入驻单列表</div>
 
