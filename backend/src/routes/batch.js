@@ -5,6 +5,8 @@ export const batchRoutes = new Hono();
 
 const VALID_STATUSES = ['待签收', '异常回传', '签收完成'];
 const VALID_CATEGORIES = ['公共巡检', '隐患整改', '复查关闭'];
+const ROLE_NAMES = { customer_service: '客服管家', maintenance_supervisor: '维修主管', project_manager: '项目经理' };
+const ALLOWED_IMPORT_ROLES = ['customer_service', 'maintenance_supervisor'];
 
 function getOperator(c) {
   return {
@@ -48,9 +50,24 @@ function generateBatchNo() {
   return `BATCH${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${rand}`;
 }
 
-function validateImportRow(row, index, existingOrderNos) {
+function classifyFailType(errors) {
+  const joined = errors.join('；');
+  if (joined.includes('越权')) return '越权';
+  if (joined.includes('缺证据') || joined.includes('不可缺证据')) return '缺证据';
+  if (joined.includes('旧版本') || joined.includes('重复单号') || joined.includes('冲突')) return '旧版本';
+  if (joined.includes('状态冲突') || joined.includes('批次内重复')) return '状态冲突';
+  if (joined.includes('状态必须') || joined.includes('非法')) return '状态冲突';
+  return '校验失败';
+}
+
+function validateImportRow(row, index, existingOrderNos, operatorRole) {
   const errors = [];
   const lineNo = index + 1;
+
+  if (!ALLOWED_IMPORT_ROLES.includes(operatorRole)) {
+    errors.push(`第${lineNo}行：越权 - ${ROLE_NAMES[operatorRole] || operatorRole} 无权批量导入巡检整改单`);
+    return { errors, fail_type: '越权' };
+  }
 
   if (!row.title || !String(row.title).trim()) {
     errors.push(`第${lineNo}行：整改单标题（title）不能为空`);
@@ -77,7 +94,8 @@ function validateImportRow(row, index, existingOrderNos) {
     errors.push(`第${lineNo}行：状态为 [签收完成] 时，证据摘要和复查摘要均不可缺证据`);
   }
 
-  return errors;
+  const fail_type = errors.length > 0 ? classifyFailType(errors) : null;
+  return { errors, fail_type };
 }
 
 batchRoutes.post('/import', async (c) => {
@@ -110,8 +128,8 @@ batchRoutes.post('/import', async (c) => {
   const batchOrderNos = new Set();
 
   const iItem = dbPrepare(db, `
-    INSERT INTO batch_import_items (batch_id, row_index, order_no, success, fail_reason, order_id)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO batch_import_items (batch_id, row_index, order_no, success, fail_reason, fail_type, operator_role, order_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const iOrder = dbPrepare(db, `
     INSERT INTO inspection_orders
@@ -122,12 +140,11 @@ batchRoutes.post('/import', async (c) => {
   let successCount = 0;
   let failCount = 0;
   const results = [];
-  let hasError = false;
 
   try {
     for (let index = 0; index < items.length; index++) {
       const row = items[index];
-      const errors = validateImportRow(row, index, existingOrderNos);
+      const { errors, fail_type } = validateImportRow(row, index, existingOrderNos, op.role);
       const rowOrderNo = row.order_no && String(row.order_no).trim() ? row.order_no : null;
 
       if (rowOrderNo) {
@@ -137,10 +154,12 @@ batchRoutes.post('/import', async (c) => {
         batchOrderNos.add(rowOrderNo);
       }
 
+      const finalFailType = errors.length > 0 ? (fail_type || classifyFailType(errors)) : null;
+
       if (errors.length > 0) {
         failCount++;
-        iItem.run(batchId, index, rowOrderNo, 0, errors.join('；'), null);
-        results.push({ row_index: index, success: false, order_no: rowOrderNo, fail_reason: errors.join('；') });
+        iItem.run(batchId, index, rowOrderNo, 0, errors.join('；'), finalFailType, op.role, null);
+        results.push({ row_index: index, success: false, order_no: rowOrderNo, fail_reason: errors.join('；'), fail_type: finalFailType });
         continue;
       }
 
@@ -165,7 +184,7 @@ batchRoutes.post('/import', async (c) => {
         );
 
         const orderId = orderR.lastInsertRowid;
-        iItem.run(batchId, index, finalOrderNo, 1, null, orderId);
+        iItem.run(batchId, index, finalOrderNo, 1, null, null, op.role, orderId);
         addAuditTrail(db, orderId, '批量导入', null, status, op, `批次号 [${batch_no}] 第${index + 1}行导入`, null, 1);
 
         successCount++;
@@ -173,11 +192,12 @@ batchRoutes.post('/import', async (c) => {
         results.push({ row_index: index, success: true, order_no: finalOrderNo, order_id: orderId });
       } catch (e) {
         failCount++;
-        const reason = (e.message || '').includes('UNIQUE') || (e.message || '').includes('unique')
+        const catchFailType = (e.message || '').includes('UNIQUE') || (e.message || '').includes('unique') ? '旧版本' : '校验失败';
+        const reason = catchFailType === '旧版本'
           ? `第${index + 1}行：旧版本/重复单号冲突 - ${e.message}`
           : `第${index + 1}行：${e.message}`;
-        iItem.run(batchId, index, finalOrderNo, 0, reason, null);
-        results.push({ row_index: index, success: false, order_no: finalOrderNo, fail_reason: reason });
+        iItem.run(batchId, index, finalOrderNo, 0, reason, catchFailType, op.role, null);
+        results.push({ row_index: index, success: false, order_no: finalOrderNo, fail_reason: reason, fail_type: catchFailType });
       }
     }
 
@@ -188,7 +208,6 @@ batchRoutes.post('/import', async (c) => {
     addBatchAudit(db, batchId, '批量导入完成', op, `成功${successCount}条，失败${failCount}条`);
     saveDb();
   } catch (e) {
-    hasError = true;
     addBatchAudit(db, batchId, '批量导入异常回滚', op, e.message || '未知错误');
     saveDb();
     iItem.free();

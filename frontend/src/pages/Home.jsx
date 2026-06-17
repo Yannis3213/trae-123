@@ -9,7 +9,6 @@ export default function Home({ showToast, user }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    document.querySelector('.header') && (document.querySelector('.header').textContent = '首页 · 巡检整改单队列');
     loadData();
   }, []);
 

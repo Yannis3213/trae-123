@@ -77,6 +77,8 @@ db.run(`
     order_no TEXT,
     success INTEGER NOT NULL DEFAULT 0,
     fail_reason TEXT,
+    fail_type TEXT,
+    operator_role TEXT,
     order_id INTEGER REFERENCES inspection_orders(id),
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )

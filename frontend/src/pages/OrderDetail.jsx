@@ -166,7 +166,6 @@ export default function OrderDetail({ showToast, user, matches }) {
   const [showEdit, setShowEdit] = useState(false);
 
   useEffect(() => {
-    document.querySelector('.header') && (document.querySelector('.header').textContent = '巡检整改单详情');
     load();
   }, [id]);
 

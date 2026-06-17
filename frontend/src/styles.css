@@ -86,17 +86,25 @@ textarea { resize: vertical; min-height: 70px; }
 
 .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 .header {
-  height: 56px;
+  height: 52px;
+  min-height: 52px;
   background: #fff;
   border-bottom: 1px solid #ebeef5;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 0 24px;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: #303133;
+  position: sticky;
+  top: 0;
+  z-index: 100;
 }
-.content { flex: 1; padding: 20px 24px; overflow: auto; }
+.header-title { }
+.header-right { display: flex; align-items: center; gap: 12px; }
+.header-user { font-size: 12px; color: #909399; font-weight: normal; }
+.content { flex: 1; padding: 20px 24px; overflow-y: auto; }
 
 .page-title { font-size: 18px; font-weight: 600; margin-bottom: 16px; color: #303133; }
 .page-title .sub { font-size: 12px; color: #909399; font-weight: normal; margin-left: 10px; }

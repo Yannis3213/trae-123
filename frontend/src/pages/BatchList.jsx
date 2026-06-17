@@ -12,7 +12,6 @@ export default function BatchList({ showToast }) {
   const [loading, setL] = useState(false);
 
   useEffect(() => {
-    document.querySelector('.header') && (document.querySelector('.header').textContent = '批量结果查询');
     load();
   }, [page, kw]);
 

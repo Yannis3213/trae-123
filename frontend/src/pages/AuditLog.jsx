@@ -12,7 +12,6 @@ export default function AuditLog({ showToast }) {
   const [loading, setL] = useState(false);
 
   useEffect(() => {
-    document.querySelector('.header') && (document.querySelector('.header').textContent = '审计轨迹');
   }, []);
 
   useEffect(() => { setPage(1); load(); }, [type]);

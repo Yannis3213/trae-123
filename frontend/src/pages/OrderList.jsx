@@ -113,7 +113,6 @@ export default function OrderList({ showToast, user }) {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    document.querySelector('.header') && (document.querySelector('.header').textContent = '巡检整改单列表');
     const urlParams = new URLSearchParams(location.search);
     if (urlParams.get('status')) setStatus(urlParams.get('status'));
     if (urlParams.get('category')) setCategory(urlParams.get('category'));

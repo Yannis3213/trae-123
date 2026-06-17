@@ -123,7 +123,7 @@ orderRoutes.post('/', async (c) => {
   `);
   const r = insert.run(
     order_no, title.trim(), description || null, location || null, category,
-    current_handler || null, op.username,
+    current_handler || op.username, op.username,
     evidence_summary || null, hidden_danger_summary || null, recheck_summary || null, audit_remark || null
   );
   insert.free();
@@ -171,11 +171,12 @@ orderRoutes.put('/:id/status', async (c) => {
 
   const newVersion = order.version + 1;
   const now = new Date().toISOString();
+  const nextHandler = op.username;
 
   const up = dbPrepare(db, `
-    UPDATE inspection_orders SET status = ?, version = ?, updated_at = ?, audit_remark = COALESCE(?, audit_remark) WHERE id = ?
+    UPDATE inspection_orders SET status = ?, current_handler = ?, version = ?, updated_at = ?, audit_remark = ? WHERE id = ?
   `);
-  up.run(status, newVersion, now, remark || null, id);
+  up.run(status, nextHandler, newVersion, now, remark || null, id);
   up.free();
 
   const action = status === fromStatus ? '更新' : '流转';
@@ -218,13 +219,16 @@ orderRoutes.put('/:id', async (c) => {
       evidence_summary = COALESCE(?, evidence_summary),
       hidden_danger_summary = COALESCE(?, hidden_danger_summary),
       recheck_summary = COALESCE(?, recheck_summary),
-      version = ?, updated_at = ?
+      current_handler = ?,
+      version = ?,
+      updated_at = ?,
+      audit_remark = COALESCE(?, audit_remark)
     WHERE id = ?
   `);
   up.run(
     title ?? null, description ?? null, location ?? null, category ?? null,
     evidence_summary ?? null, hidden_danger_summary ?? null, recheck_summary ?? null,
-    newVersion, now, id
+    op.username, newVersion, now, null, id
   );
   up.free();
 

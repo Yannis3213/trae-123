@@ -3,6 +3,14 @@ import { useState, useEffect } from 'preact/hooks';
 import { route } from 'preact-router';
 import { api, ROLE_NAME } from '../api.js';
 
+const FAIL_TYPE_STYLE = {
+  '越权': { background: '#fef0f0', color: '#f56c6c', border: '1px solid #fbc4c4' },
+  '缺证据': { background: '#fdf6ec', color: '#e6a23c', border: '1px solid #f5dab1' },
+  '旧版本': { background: '#ecf5ff', color: '#409eff', border: '1px solid #d9ecff' },
+  '状态冲突': { background: '#f4f4f5', color: '#909399', border: '1px solid #e9e9eb' },
+  '校验失败': { background: '#f4f4f5', color: '#909399', border: '1px solid #e9e9eb' }
+};
+
 export default function BatchDetail({ showToast, matches }) {
   const id = parseInt(matches.id);
   const [batch, setBatch] = useState(null);
@@ -11,7 +19,6 @@ export default function BatchDetail({ showToast, matches }) {
   const [loading, setL] = useState(true);
 
   useEffect(() => {
-    document.querySelector('.header') && (document.querySelector('.header').textContent = '批量结果详情');
     load();
   }, [id]);
 
@@ -34,8 +41,14 @@ export default function BatchDetail({ showToast, matches }) {
                   : items;
   const rate = batch.total_count > 0 ? Math.round(batch.success_count / batch.total_count * 100) : 0;
 
+  const failTypeStats = {};
+  items.filter(i => !i.success).forEach(i => {
+    const ft = i.fail_type || '未分类';
+    failTypeStats[ft] = (failTypeStats[ft] || 0) + 1;
+  });
+
   return (
-    <div class="content">
+    <div>
       <div class="page-title">
         批量结果详情
         <span class="sub">批次号 {batch.batch_no} · 成功 {batch.success_count} / 失败 {batch.fail_count} / 总数 {batch.total_count}</span>
@@ -64,6 +77,19 @@ export default function BatchDetail({ showToast, matches }) {
           <div class="item"><div class="k">导入时间</div><div class="v">{batch.created_at}</div></div>
           <div class="item"><div class="k">处理状态</div><div class="v">{batch.status}</div></div>
         </div>
+
+        {Object.keys(failTypeStats).length > 0 && (
+          <>
+            <div class="section-title">失败类型分布</div>
+            <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
+              {Object.entries(failTypeStats).map(([ft, cnt]) => (
+                <div key={ft} style={Object.assign({padding:'6px 14px',borderRadius:4,fontSize:13}, FAIL_TYPE_STYLE[ft] || FAIL_TYPE_STYLE['校验失败'])}>
+                  {ft}：<strong>{cnt}</strong> 条
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </div>
 
       <div class="card">
@@ -78,18 +104,20 @@ export default function BatchDetail({ showToast, matches }) {
         <table>
           <thead>
             <tr>
-              <th style={{width:60}}>行号</th>
-              <th style={{width:70}}>结果</th>
+              <th style={{width:50}}>行号</th>
+              <th style={{width:56}}>结果</th>
               <th>单号</th>
-              <th>关联订单状态</th>
+              <th>失败类型</th>
+              <th>操作者岗位</th>
+              <th>关联状态</th>
               <th>当前处理人</th>
               <th>版本</th>
-              <th>失败原因（可读：缺证据/旧版本/状态冲突等）</th>
-              <th style={{width:100}}>操作</th>
+              <th>失败原因（可读）</th>
+              <th style={{width:80}}>操作</th>
             </tr>
           </thead>
           <tbody>
-            {filtered.length === 0 && <tr><td colspan="8" class="empty">暂无数据</td></tr>}
+            {filtered.length === 0 && <tr><td colspan="10" class="empty">暂无数据</td></tr>}
             {filtered.map(i => (
               <tr key={i.id} style={{background: i.success ? 'transparent' : '#fef0f0'}}>
                 <td>{i.row_index + 1}</td>
@@ -97,10 +125,14 @@ export default function BatchDetail({ showToast, matches }) {
                   ? <span class="badge-mini ok">成功</span>
                   : <span class="badge-mini no">失败</span>}</td>
                 <td style={{fontFamily:'monospace',fontSize:12}}>{i.order_no || '-'}</td>
+                <td>{i.fail_type
+                  ? <span style={Object.assign({padding:'1px 8px',borderRadius:3,fontSize:11}, FAIL_TYPE_STYLE[i.fail_type] || {})}>{i.fail_type}</span>
+                  : '-'}</td>
+                <td style={{fontSize:12}}>{i.operator_role ? ROLE_NAME[i.operator_role] || i.operator_role : '-'}</td>
                 <td>{i.order_status ? <span class={`status-tag ${i.order_status}`}>{i.order_status}</span> : '-'}</td>
-                <td>{i.current_handler || '-'}</td>
+                <td style={{fontSize:12}}>{i.current_handler || '-'}</td>
                 <td>{i.version ? 'v' + i.version : '-'}</td>
-                <td style={{color:'#f56c6c',fontSize:12,whiteSpace:'pre-wrap',maxWidth:360}}>{i.fail_reason || '-'}</td>
+                <td style={{color:'#f56c6c',fontSize:12,whiteSpace:'pre-wrap',maxWidth:320}}>{i.fail_reason || '-'}</td>
                 <td>{i.order_id
                   ? <button class="link-btn" onClick={() => route(`/orders/${i.order_id}`)}>查看订单</button>
                   : '-'}</td>

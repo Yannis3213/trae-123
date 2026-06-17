@@ -1,6 +1,6 @@
 import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
-import { Router, route } from 'preact-router';
+import { Router, route, getCurrentUrl } from 'preact-router';
 import { api, currentUser, saveUser, clearUser, ROLE_NAME } from './api.js';
 import Home from './pages/Home.jsx';
 import OrderList from './pages/OrderList.jsx';
@@ -64,8 +64,7 @@ function Login({ onLogin, showToast }) {
   );
 }
 
-function Sidebar({ user, onLogout }) {
-  const path = location.pathname;
+function Sidebar({ user, onLogout, currentPath }) {
   const nav = [
     { p: '/', l: '首页队列' },
     { p: '/orders', l: '巡检整改单列表' },
@@ -73,6 +72,10 @@ function Sidebar({ user, onLogout }) {
     { p: '/batch', l: '批量结果查询' },
     { p: '/audit', l: '审计轨迹' }
   ];
+  const isActive = (p) => {
+    if (p === '/') return currentPath === '/';
+    return currentPath.startsWith(p);
+  };
   return (
     <aside class="sidebar">
       <div class="logo">物业服务中心<br /><span style={{fontSize:12,fontWeight:'normal',opacity:.8}}>批量导入后校验巡检整改单</span></div>
@@ -83,7 +86,7 @@ function Sidebar({ user, onLogout }) {
       </div>
       <nav>
         {nav.map(n => (
-          <a href={n.p} class={path === n.p || (n.p !== '/' && path.startsWith(n.p)) ? 'active' : ''}
+          <a href={n.p} class={isActive(n.p) ? 'active' : ''}
              onClick={e => { e.preventDefault(); route(n.p); }}>{n.l}</a>
         ))}
       </nav>
@@ -92,11 +95,38 @@ function Sidebar({ user, onLogout }) {
   );
 }
 
+const HEADER_MAP = {
+  '/': '首页 · 巡检整改单队列',
+  '/orders': '巡检整改单列表',
+  '/batch/import': '批量导入校验',
+  '/batch': '批量结果查询',
+  '/audit': '审计轨迹'
+};
+
+function getHeaderTitle(path) {
+  if (path.match(/^\/orders\/\d+$/)) return '巡检整改单详情';
+  if (path.match(/^\/batch\/\d+$/)) return '批量结果详情';
+  for (const [p, t] of Object.entries(HEADER_MAP)) {
+    if (p !== '/' && path.startsWith(p)) return t;
+  }
+  if (path === '/') return HEADER_MAP['/'];
+  return '物业服务中心';
+}
+
 export default function App() {
   const [user, setUser] = useState(currentUser());
   const [toast, setToast] = useState(null);
+  const [currentPath, setCurrentPath] = useState(getCurrentUrl());
 
   const showToast = (msg, type = '') => setToast({ msg, type });
+
+  useEffect(() => {
+    const track = () => setCurrentPath(getCurrentUrl());
+    window.addEventListener('popstate', track);
+    return () => window.removeEventListener('popstate', track);
+  }, []);
+
+  const headerTitle = getHeaderTitle(currentPath);
 
   if (!user) {
     return (
@@ -109,11 +139,17 @@ export default function App() {
 
   return (
     <div class="layout">
-      <Sidebar user={user} onLogout={() => setUser(null)} />
+      <Sidebar user={user} onLogout={() => setUser(null)} currentPath={currentPath} />
       <div class="main">
-        <div class="header">
+        <header class="header">
+          <span class="header-title">{headerTitle}</span>
+          <div class="header-right">
+            <span class="header-user">{ROLE_NAME[user.role]}：{user.name}</span>
+          </div>
+        </header>
+        <div class="content">
           <Router>
-            <Home path="/" showToast={showToast} user={user} setHeader={h => document.querySelector('.header').innerHTML = h || ''} />
+            <Home path="/" showToast={showToast} user={user} />
             <OrderList path="/orders" showToast={showToast} user={user} />
             <OrderDetail path="/orders/:id" showToast={showToast} user={user} />
             <BatchImport path="/batch/import" showToast={showToast} user={user} />
