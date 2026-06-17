@@ -7,7 +7,7 @@ import { api, ApprovalFormDetail } from '~/lib/api';
 import {
   APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES,
   URGENCY_COLORS, URGENCY_NAMES, URGENCY_TEXT_COLORS,
-  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES, ACTION_LABELS, AllowedAction
+  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES, ACTION_LABELS, AllowedAction, ALLOWED_ACTIONS
 } from '~/lib/constants';
 import { toast, ConfirmModal } from '~/components/Toast';
 
@@ -42,17 +42,17 @@ function ApprovalDetailPage() {
   const doAction = async (action: AllowedAction, extra?: any) => {
     let res: any;
     switch (action) {
-      case 'submit':
+      case ALLOWED_ACTIONS.SUBMIT:
         res = await api.submitApproval(approvalId); break;
-      case 'resubmit':
+      case ALLOWED_ACTIONS.RESUBMIT:
         res = await api.resubmitApproval(approvalId, extra?.reason || extra?.remark); break;
-      case 'supplement':
+      case ALLOWED_ACTIONS.SUPPLEMENT:
         res = await api.supplementApproval(approvalId, extra?.reason || ''); break;
-      case 'process':
+      case ALLOWED_ACTIONS.PROCESS:
         res = await api.processApproval(approvalId, extra?.remark); break;
-      case 'archive':
+      case ALLOWED_ACTIONS.ARCHIVE:
         res = await api.archiveApproval(approvalId, extra?.remark); break;
-      case 'return':
+      case ALLOWED_ACTIONS.RETURN:
         res = await api.returnApproval(approvalId, extra?.reason || ''); break;
       default:
         return;
@@ -174,11 +174,11 @@ function ApprovalDetailPage() {
                 key={act}
                 className={`${btnClass} text-xs`}
                 onClick={() => {
-                  if (act === 'edit') {
+                  if (act === ALLOWED_ACTIONS.EDIT) {
                     toast.info('请在下方各业务模块维护数据后，点击提交/办理按钮推进流程');
-                  } else if (act === 'delete') {
-                    setConfirm({ open: true, action: 'delete', title: '⚠ 删除确认', content: `确定删除审批单「${data.form_no}」？\n此操作不可恢复。`, danger: true });
-                  } else if (act === 'supplement' || act === 'return') {
+                  } else if (act === ALLOWED_ACTIONS.DELETE) {
+                    setConfirm({ open: true, action: ALLOWED_ACTIONS.DELETE, title: '⚠ 删除确认', content: `确定删除审批单「${data.form_no}」？\n此操作不可恢复。`, danger: true });
+                  } else if (act === ALLOWED_ACTIONS.SUPPLEMENT || act === ALLOWED_ACTIONS.RETURN) {
                     promptReasonAction(act, label[act] || act);
                   } else {
                     setConfirm({
@@ -410,7 +410,7 @@ function ApprovalDetailPage() {
         content={confirm.content}
         type={confirm.danger ? 'danger' : 'default'}
         onConfirm={() => {
-          if (confirm.action && confirm.action !== 'edit') doAction(confirm.action);
+          if (confirm.action && confirm.action !== ALLOWED_ACTIONS.EDIT) doAction(confirm.action);
           setConfirm({ open: false });
         }}
         onCancel={() => setConfirm({ open: false })}

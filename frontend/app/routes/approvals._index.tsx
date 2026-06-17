@@ -7,7 +7,7 @@ import { api, ApprovalFormBase, ApprovalsListResponse } from '~/lib/api';
 import {
   APPROVAL_STATUS, APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, ApprovalStatus,
   URGENCY_COLORS, URGENCY_NAMES, URGENCY_TEXT_COLORS, UrgencyLevel, ROLES,
-  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ACTION_LABELS, AllowedAction
+  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ACTION_LABELS, AllowedAction, ALLOWED_ACTIONS
 } from '~/lib/constants';
 import { toast, ConfirmModal, Modal } from '~/components/Toast';
 
@@ -109,19 +109,19 @@ function ApprovalsPage() {
   const doSingleAction = async (action: AllowedAction, id: number, extra?: any) => {
     let res: any;
     switch (action) {
-      case 'submit':
+      case ALLOWED_ACTIONS.SUBMIT:
         res = await api.submitApproval(id); break;
-      case 'resubmit':
+      case ALLOWED_ACTIONS.RESUBMIT:
         res = await api.resubmitApproval(id, extra?.remark); break;
-      case 'supplement':
+      case ALLOWED_ACTIONS.SUPPLEMENT:
         res = await api.supplementApproval(id, extra?.reason || ''); break;
-      case 'process':
+      case ALLOWED_ACTIONS.PROCESS:
         res = await api.processApproval(id, extra?.remark); break;
-      case 'archive':
+      case ALLOWED_ACTIONS.ARCHIVE:
         res = await api.archiveApproval(id, extra?.remark); break;
-      case 'return':
+      case ALLOWED_ACTIONS.RETURN:
         res = await api.returnApproval(id, extra?.reason || ''); break;
-      case 'delete':
+      case ALLOWED_ACTIONS.DELETE:
         res = await api.deleteApproval(id); break;
       default:
         return;
@@ -136,7 +136,7 @@ function ApprovalsPage() {
 
   const handleBatchAction = async () => {
     if (!batchAction || selected.length === 0) return;
-    const reason = (batchAction === 'supplement' || batchAction === 'return') ? batchReason.trim() : undefined;
+    const reason = (batchAction === ALLOWED_ACTIONS.SUPPLEMENT || batchAction === ALLOWED_ACTIONS.RETURN) ? batchReason.trim() : undefined;
     const res = await api.batchApprovals(selected, batchAction, reason);
     if (res.code === 0) {
       toast.success(res.message || `批量操作完成：成功${res.data?.success_count ?? 0}，失败${res.data?.fail_count ?? 0}`);
@@ -151,9 +151,9 @@ function ApprovalsPage() {
 
   const availableBatch = useMemo((): AllowedAction[] => {
     if (!user) return [];
-    if (user.role === ROLES.REGISTRAR) return ['delete'];
-    if (user.role === ROLES.SUPERVISOR) return ['supplement', 'process'];
-    if (user.role === ROLES.REVIEWER) return ['archive'];
+    if (user.role === ROLES.REGISTRAR) return [ALLOWED_ACTIONS.DELETE];
+    if (user.role === ROLES.SUPERVISOR) return [ALLOWED_ACTIONS.SUPPLEMENT, ALLOWED_ACTIONS.PROCESS];
+    if (user.role === ROLES.REVIEWER) return [ALLOWED_ACTIONS.ARCHIVE];
     return [];
   }, [user]);
 
@@ -331,24 +331,27 @@ function ApprovalsPage() {
                         onClick={() => navigate(`/approvals/${item.id}`)}
                       >详情</button>
                       {item.allowed_actions.map(act => {
-                        const label = ACTION_LABELS[act as AllowedAction] || act;
-                        const variant: Record<string, string> = {
+                        const label = ACTION_LABELS[act] || act;
+                        const variant: Record<AllowedAction, string> = {
+                          edit: 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100',
+                          save_draft: 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100',
                           delete: 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100',
                           archive: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100',
                           submit: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100',
                           resubmit: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100',
                           process: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100',
                           supplement: 'bg-orange-50 text-orange-600 border-orange-200 hover:bg-orange-100',
+                          return: 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100',
                         }[act] || 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100';
                         return (
                           <button
                             key={act}
                             className={`px-2 py-1 text-xs rounded border ${variant}`}
                             onClick={() => {
-                              if (act === 'delete') {
-                                setConfirmPayload({ action: 'delete', id: item.id, content: `确定删除审批单「${item.form_no}」？此操作不可恢复。` });
+                              if (act === ALLOWED_ACTIONS.DELETE) {
+                                setConfirmPayload({ action: ALLOWED_ACTIONS.DELETE, id: item.id, content: `确定删除审批单「${item.form_no}」？此操作不可恢复。` });
                                 setConfirmOpen(true);
-                              } else if (act === 'supplement' || act === 'return') {
+                              } else if (act === ALLOWED_ACTIONS.SUPPLEMENT || act === ALLOWED_ACTIONS.RETURN) {
                                 setConfirmPayload({ action: act, id: item.id });
                                 setConfirmOpen(true);
                               } else {
@@ -441,8 +444,8 @@ function ApprovalsPage() {
       </Modal>
 
       <Modal
-        open={batchAction === 'supplement' || batchAction === 'return' ? !!batchAction : false}
-        title={batchAction === 'supplement' ? '批量退回补正原因' : '批量退回原因'}
+        open={batchAction === ALLOWED_ACTIONS.SUPPLEMENT || batchAction === ALLOWED_ACTIONS.RETURN ? !!batchAction : false}
+        title={batchAction === ALLOWED_ACTIONS.SUPPLEMENT ? '批量退回补正原因' : '批量退回原因'}
         onClose={() => { setBatchAction(null); setBatchReason(''); }}
         footer={<>
           <button className="btn-default" onClick={() => { setBatchAction(null); setBatchReason(''); }}>取消</button>
@@ -450,7 +453,7 @@ function ApprovalsPage() {
         </>}>
         <textarea
           className="input h-28 resize-none"
-          placeholder={`请填写${batchAction === 'supplement' ? '补正原因（标明缺料项、时间要求）' : '退回原因'}`}
+          placeholder={`请填写${batchAction === ALLOWED_ACTIONS.SUPPLEMENT ? '补正原因（标明缺料项、时间要求）' : '退回原因'}`}
           value={batchReason}
           onChange={e => setBatchReason(e.target.value)}
         />
@@ -458,23 +461,23 @@ function ApprovalsPage() {
 
       <ConfirmModal
         open={confirmOpen}
-        title={confirmPayload?.action === 'delete' ? '⚠ 删除确认' : '操作确认'}
+        title={confirmPayload?.action === ALLOWED_ACTIONS.DELETE ? '⚠ 删除确认' : '操作确认'}
         content={confirmPayload?.content || (
-          (confirmPayload?.action === 'supplement' || confirmPayload?.action === 'return')
+          (confirmPayload?.action === ALLOWED_ACTIONS.SUPPLEMENT || confirmPayload?.action === ALLOWED_ACTIONS.RETURN)
             ? '请在下一步对话框中填写具体原因'
             : `确定执行${confirmPayload?.action || '此操作'}？`
         )}
         confirmText="确认"
         cancelText="取消"
-        type={confirmPayload?.action === 'delete' ? 'danger' : 'default'}
+        type={confirmPayload?.action === ALLOWED_ACTIONS.DELETE ? 'danger' : 'default'}
         onConfirm={() => {
-          if (confirmPayload?.action === 'delete' && confirmPayload.id) {
-            doSingleAction('delete', confirmPayload.id);
-          } else if ((confirmPayload?.action === 'supplement' || confirmPayload?.action === 'return') && confirmPayload?.id) {
-            const reason = prompt(`请填写${confirmPayload.action === 'supplement' ? '补正原因' : '退回原因'}：`);
+          if (confirmPayload?.action === ALLOWED_ACTIONS.DELETE && confirmPayload.id) {
+            doSingleAction(ALLOWED_ACTIONS.DELETE, confirmPayload.id);
+          } else if ((confirmPayload?.action === ALLOWED_ACTIONS.SUPPLEMENT || confirmPayload?.action === ALLOWED_ACTIONS.RETURN) && confirmPayload?.id) {
+            const reason = prompt(`请填写${confirmPayload.action === ALLOWED_ACTIONS.SUPPLEMENT ? '补正原因' : '退回原因'}：`);
             if (reason) doSingleAction(confirmPayload.action, confirmPayload.id!, { reason });
           } else if (batchAction) {
-            if (batchAction !== 'supplement' && batchAction !== 'return') {
+            if (batchAction !== ALLOWED_ACTIONS.SUPPLEMENT && batchAction !== ALLOWED_ACTIONS.RETURN) {
               handleBatchAction();
             }
           }

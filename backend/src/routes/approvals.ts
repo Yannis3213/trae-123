@@ -8,6 +8,7 @@ import {
   RoleType,
   URGENCY_NAMES,
   REVIEW_STATUS,
+  ALLOWED_ACTIONS,
 } from '../constants.js';
 import { authMiddleware, AuthContext, getIpAddress, requireRole } from '../middleware.js';
 import { calcUrgency, generateFormNo, validateDeadline } from '../utils.js';
@@ -558,7 +559,7 @@ app.post('/batch/action', async (c: AuthContext) => {
 
   for (const row of rows) {
     try {
-      if (action === 'supplement' && user.role === ROLES.SUPERVISOR) {
+      if (action === ALLOWED_ACTIONS.SUPPLEMENT && user.role === ROLES.SUPERVISOR) {
         if (!isExpectedStatus(row.status, [APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT])) {
           results.push({ id: row.id, success: false, message: stateConflictMessage(row.status, [APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT]) });
           continue;
@@ -575,7 +576,7 @@ app.post('/batch/action', async (c: AuthContext) => {
           updates: { supplement_reason: reason, current_handler: handlerName, responsible_person: handlerName },
         });
         results.push(r);
-      } else if (action === 'process' && user.role === ROLES.SUPERVISOR) {
+      } else if (action === ALLOWED_ACTIONS.PROCESS && user.role === ROLES.SUPERVISOR) {
         if (!isExpectedStatus(row.status, [APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT])) {
           results.push({ id: row.id, success: false, message: stateConflictMessage(row.status, [APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT]) });
           continue;
@@ -595,7 +596,7 @@ app.post('/batch/action', async (c: AuthContext) => {
           },
         });
         results.push(r);
-      } else if (action === 'archive' && user.role === ROLES.REVIEWER) {
+      } else if (action === ALLOWED_ACTIONS.ARCHIVE && user.role === ROLES.REVIEWER) {
         if (row.status !== APPROVAL_STATUS.PENDING_REVIEW) {
           results.push({ id: row.id, success: false, message: stateConflictMessage(row.status, APPROVAL_STATUS.PENDING_REVIEW) });
           continue;
@@ -611,7 +612,7 @@ app.post('/batch/action', async (c: AuthContext) => {
           },
         });
         results.push(r);
-      } else if (action === 'delete' && user.role === ROLES.REGISTRAR) {
+      } else if (action === ALLOWED_ACTIONS.DELETE && user.role === ROLES.REGISTRAR) {
         if (row.status !== APPROVAL_STATUS.DRAFT || row.created_by !== user.userId) {
           results.push({ id: row.id, success: false, message: '无权限或状态不允许' });
           continue;

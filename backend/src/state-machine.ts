@@ -1,5 +1,5 @@
 import db from './db.js';
-import { APPROVAL_STATUS, APPROVAL_STATUS_NAMES, REVIEW_STATUS, RoleType } from './constants.js';
+import { APPROVAL_STATUS, APPROVAL_STATUS_NAMES, REVIEW_STATUS, ROLES, RoleType } from './constants.js';
 import type { ApprovalFormRow, AuthenticatedUser, StateTransitionContext, BatchResult } from './types.js';
 
 export const getApprovalById = (id: number): ApprovalFormRow | undefined => {
@@ -38,7 +38,7 @@ export const stateConflictMessage = (current: string, expected: string | string[
 };
 
 export const requireOwnership = (approval: ApprovalFormRow, user: AuthenticatedUser): boolean => {
-  if (user.role === 'registrar' && approval.created_by !== user.userId) return false;
+  if (user.role === ROLES.REGISTRAR && approval.created_by !== user.userId) return false;
   return true;
 };
 

@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import AppLayout from '~/components/AppLayout';
 import { AuthProvider, useAuth } from '~/lib/auth-context';
 import { api } from '~/lib/api';
-import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, REVIEW_STATUS, REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES } from '~/lib/constants';
+import { APPROVAL_STATUS, APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, REVIEW_STATUS, REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES } from '~/lib/constants';
 import { toast } from '~/components/Toast';
 
 const MODULE_CONFIG = {
@@ -50,7 +50,7 @@ function EntryReleasePage() {
 
   useEffect(() => { if (user) loadData(); }, [user, id]);
 
-  const canEdit = user?.role === ROLES.REGISTRAR && ['draft', 'supplement'].includes(data?.approval_info?.status || '');
+  const canEdit = user?.role === ROLES.REGISTRAR && [APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT].includes(data?.approval_info?.status || '');
   const canReview = user?.role === ROLES.SUPERVISOR;
 
   const handleSave = async (action: 'save' | 'submit') => {

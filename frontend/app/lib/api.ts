@@ -1,4 +1,4 @@
-import { API_BASE, RoleType, ApprovalStatus, ReviewStatus, UrgencyLevel, AllowedAction } from './constants';
+import { API_BASE, RoleType, ApprovalStatus, ReviewStatus, UrgencyLevel, AllowedAction, ModuleKey } from './constants';
 
 export interface ApiResponse<T = any> {
   code: number;
@@ -129,7 +129,7 @@ export interface AuditLogItem {
 }
 
 export interface ApprovalFormDetail extends ApprovalFormBase {
-  modules_ready: Record<string, boolean>;
+  modules_ready: Record<ModuleKey, boolean>;
   build_application: BuildApplication | null;
   drawing_review: DrawingReview | null;
   entry_release: EntryRelease | null;

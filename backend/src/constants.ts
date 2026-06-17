@@ -77,3 +77,43 @@ export const URGENCY_NAMES: Record<UrgencyLevel, string> = {
   [URGENCY_LEVEL.WARNING]: '临期',
   [URGENCY_LEVEL.OVERDUE]: '逾期'
 };
+
+export const MODULE_KEYS = {
+  BUILD: 'build_application',
+  DRAWING: 'drawing_review',
+  ENTRY: 'entry_release'
+} as const;
+
+export type ModuleKey = typeof MODULE_KEYS[keyof typeof MODULE_KEYS];
+
+export const MODULE_NAMES: Record<ModuleKey, string> = {
+  [MODULE_KEYS.BUILD]: '搭建申请',
+  [MODULE_KEYS.DRAWING]: '图纸审核',
+  [MODULE_KEYS.ENTRY]: '进场放行'
+};
+
+export const ALLOWED_ACTIONS = {
+  EDIT: 'edit',
+  DELETE: 'delete',
+  SUBMIT: 'submit',
+  SAVE_DRAFT: 'save_draft',
+  RESUBMIT: 'resubmit',
+  SUPPLEMENT: 'supplement',
+  PROCESS: 'process',
+  ARCHIVE: 'archive',
+  RETURN: 'return'
+} as const;
+
+export type AllowedAction = typeof ALLOWED_ACTIONS[keyof typeof ALLOWED_ACTIONS];
+
+export const ACTION_LABELS: Record<AllowedAction, string> = {
+  [ALLOWED_ACTIONS.EDIT]: '编辑',
+  [ALLOWED_ACTIONS.DELETE]: '删除',
+  [ALLOWED_ACTIONS.SUBMIT]: '提交',
+  [ALLOWED_ACTIONS.SAVE_DRAFT]: '暂存',
+  [ALLOWED_ACTIONS.RESUBMIT]: '补正提交',
+  [ALLOWED_ACTIONS.SUPPLEMENT]: '退回补正',
+  [ALLOWED_ACTIONS.PROCESS]: '办理送审',
+  [ALLOWED_ACTIONS.ARCHIVE]: '归档',
+  [ALLOWED_ACTIONS.RETURN]: '退回'
+};

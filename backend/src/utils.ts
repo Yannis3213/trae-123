@@ -29,12 +29,12 @@ export const validateDeadline = (deadline: string): { valid: boolean; message?: 
 
 export const calcResponsible = (status: string, createdBy: string, currentHandler?: string): string => {
   switch (status) {
-    case 'draft':
-    case 'supplement':
+    case APPROVAL_STATUS.DRAFT:
+    case APPROVAL_STATUS.SUPPLEMENT:
       return createdBy;
-    case 'pending_review':
-      return currentHandler || 'reviewer';
-    case 'archived':
+    case APPROVAL_STATUS.PENDING_REVIEW:
+      return currentHandler || ROLES.REVIEWER;
+    case APPROVAL_STATUS.ARCHIVED:
       return 'system';
     default:
       return createdBy;
