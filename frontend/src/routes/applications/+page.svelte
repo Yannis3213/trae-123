@@ -131,7 +131,11 @@
         remark: '批量接单',
       });
       if (result.fail_count > 0) {
-        const reasons = result.failed_items.map(i => `#${i.id} ${i.reason}`).join('\n');
+        const reasons = result.failed_items.map(i => {
+          let line = `#${i.id} ${i.reason || i.error}`;
+          if (i.missing_items?.length) line += `\n   缺失：${i.missing_items.join('、')}`;
+          return line;
+        }).join('\n');
         toast.warning(`成功 ${result.success_count} 条，失败 ${result.fail_count} 条\n${reasons}`);
       } else {
         toast.success(`成功 ${result.success_count} 条`);
@@ -160,7 +164,11 @@
         remark: remark || '批量办理完成',
       });
       if (result.fail_count > 0) {
-        const reasons = result.failed_items.map(i => `#${i.id} ${i.reason}`).join('\n');
+        const reasons = result.failed_items.map(i => {
+          let line = `#${i.id} ${i.reason || i.error}`;
+          if (i.missing_items?.length) line += `\n   缺失：${i.missing_items.join('、')}`;
+          return line;
+        }).join('\n');
         toast.warning(`成功 ${result.success_count} 条，失败 ${result.fail_count} 条\n${reasons}`);
       } else {
         toast.success(`成功 ${result.success_count} 条`);
@@ -187,7 +195,11 @@
         remark: '批量验收通过',
       });
       if (result.fail_count > 0) {
-        const reasons = result.failed_items.map(i => `#${i.id} ${i.reason}`).join('\n');
+        const reasons = result.failed_items.map(i => {
+          let line = `#${i.id} ${i.reason || i.error}`;
+          if (i.missing_items?.length) line += `\n   缺失：${i.missing_items.join('、')}`;
+          return line;
+        }).join('\n');
         toast.warning(`成功 ${result.success_count} 条，失败 ${result.fail_count} 条\n${reasons}`);
       } else {
         toast.success(`成功 ${result.success_count} 条`);

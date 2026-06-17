@@ -628,7 +628,28 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
                     add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
                     app.save()
                     fail_count += 1
-                    failed_items.append({'id': app_id, 'reason': '只有运营负责人可以验收通过'})
+                    failed_items.append({
+                        'id': app_id,
+                        'reason': '只有运营负责人可以验收通过',
+                        'error': '只有运营负责人可以验收通过',
+                    })
+                    continue
+
+                if old_status not in ('accepted', 'processed'):
+                    audit = (
+                        f'批量复核拦截：{app.application_no} 当前状态{old_status}不满足验收条件，'
+                        f'仅accepted/processed可提交复核，操作人={user.username}'
+                    )
+                    app.audit_remark = audit
+                    add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
+                    app.save()
+                    fail_count += 1
+                    failed_items.append({
+                        'id': app_id,
+                        'reason': f'当前状态{old_status}不满足验收条件',
+                        'error': f'当前状态{old_status}不满足验收条件',
+                        'missing_items': [f'状态不满足：{old_status}，需为accepted或processed'],
+                    })
                     continue
 
                 if not app.guide_supervisor:
@@ -637,7 +658,12 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
                     add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
                     app.save()
                     fail_count += 1
-                    failed_items.append({'id': app_id, 'reason': '导游主管未处理，无法批量验收'})
+                    failed_items.append({
+                        'id': app_id,
+                        'reason': '导游主管未处理，无法批量验收',
+                        'error': '导游主管未处理，无法批量验收',
+                        'missing_items': ['导游主管未处理'],
+                    })
                     continue
 
                 has_process_complete = OperationLog.objects.filter(
@@ -653,19 +679,12 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
                     add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
                     app.save()
                     fail_count += 1
-                    failed_items.append({'id': app_id, 'reason': '导游主管尚未点击办理完成'})
-                    continue
-
-                if old_status not in ('accepted', 'processed'):
-                    audit = (
-                        f'批量复核拦截：{app.application_no} 当前状态{old_status}不满足验收条件，'
-                        f'仅accepted/processed可提交复核，操作人={user.username}'
-                    )
-                    app.audit_remark = audit
-                    add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
-                    app.save()
-                    fail_count += 1
-                    failed_items.append({'id': app_id, 'reason': f'当前状态{old_status}不满足验收条件'})
+                    failed_items.append({
+                        'id': app_id,
+                        'reason': '导游主管尚未点击办理完成',
+                        'error': '导游主管尚未点击办理完成',
+                        'missing_items': ['导游主管办理完成未确认'],
+                    })
                     continue
 
                 missing_evidence = []
@@ -702,7 +721,9 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
                     fail_count += 1
                     failed_items.append({
                         'id': app_id,
-                        'reason': f'证据不完整：{", ".join(missing_evidence)}'
+                        'reason': f'证据不完整：{", ".join(missing_evidence)}',
+                        'error': f'证据不完整：{", ".join(missing_evidence)}',
+                        'missing_items': missing_evidence,
                     })
                     continue
 

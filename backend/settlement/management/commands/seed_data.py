@@ -323,6 +323,19 @@ class Command(BaseCommand):
                 'remark': '西塘民宿住宿，曾被批量办理完成拦截（状态非accepted），audit_remark 已记录拦截详情',
                 'scenario': 'pending_batch_process_blocked',
             },
+            {
+                'no': 'JS202406018',
+                'supplier': '千岛湖游船码头',
+                'group': 'QDH20240618-S',
+                'amount': 16800.00,
+                'type': '游船包船费',
+                'status': 'accepted',
+                'created_by': jizhuan,
+                'guide': daoyou,
+                'due_date': today + timedelta(days=1),
+                'remark': '千岛湖中心湖区包船，导游主管已接单、证据齐全，但未点击办理完成，运营尝试验收被拦截（办理记录缺失）',
+                'scenario': 'accepted_process_missing_review_blocked',
+            },
         ]
 
         for data in demo_data:
@@ -353,7 +366,8 @@ class Command(BaseCommand):
             pr_approved = False
             pr_evidence = False
 
-            if scenario in ('full_approved', 'processed_to_approved', 'processed_waiting_review', 'processed_success_audit'):
+            if scenario in ('full_approved', 'processed_to_approved', 'processed_waiting_review', 'processed_success_audit',
+                            'accepted_process_missing_review_blocked'):
                 ss_verified = True
                 iv_verified = True
                 pr_approved = True
@@ -427,7 +441,7 @@ class Command(BaseCommand):
                              'processed_waiting_review', 'processed_review_blocked',
                              'accepted_batch_review_blocked', 'processed_to_approved',
                              'processed_success_audit', 'pending_status_review_blocked',
-                             'pending_batch_process_blocked'):
+                             'pending_batch_process_blocked', 'accepted_process_missing_review_blocked'):
                 self._log(app, 'supplier_update', gongyingshang, 'supplier_settlement',
                           f'更新供应商结算信息：联系人=张经理，合同号=HT-{data["no"]}',
                           'pending', 'pending')
@@ -440,7 +454,7 @@ class Command(BaseCommand):
                              'processed_waiting_review', 'processed_review_blocked',
                              'accepted_batch_review_blocked', 'processed_to_approved',
                              'processed_success_audit', 'pending_status_review_blocked',
-                             'pending_batch_process_blocked'):
+                             'pending_batch_process_blocked', 'accepted_process_missing_review_blocked'):
                 self._log(app, 'invoice_update', fapiao, 'invoice_verification',
                           f'更新发票信息：发票号=FP-{data["no"]}，金额={data["amount"]}',
                           'pending', 'pending')
@@ -452,7 +466,7 @@ class Command(BaseCommand):
                              'processed_waiting_review', 'processed_review_blocked',
                              'accepted_batch_review_blocked', 'processed_to_approved',
                              'processed_success_audit', 'pending_status_review_blocked',
-                             'pending_batch_process_blocked'):
+                             'pending_batch_process_blocked', 'accepted_process_missing_review_blocked'):
                 self._log(app, 'payment_update', fukuan, 'payment_application',
                           f'更新付款申请：申请单号=FK-{data["no"]}，收款方={data["supplier"]}',
                           'pending', 'pending')
@@ -468,7 +482,7 @@ class Command(BaseCommand):
                             'accepted_overdue_conflict',
                             'processed_waiting_review', 'processed_review_blocked',
                             'accepted_batch_review_blocked', 'processed_to_approved',
-                            'processed_success_audit'):
+                            'processed_success_audit', 'accepted_process_missing_review_blocked'):
                 self._log(app, 'accept', data.get('guide', daoyou), 'guide_supervisor',
                           '导游主管接单处理', 'pending', 'accepted')
                 self._log(app, 'process', data.get('guide', daoyou), 'guide_supervisor',
@@ -483,7 +497,8 @@ class Command(BaseCommand):
             if scenario in ('accepted_with_evidence', 'full_approved',
                              'processed_waiting_review', 'processed_review_blocked',
                              'processed_to_approved', 'processed_success_audit',
-                             'pending_status_review_blocked', 'pending_batch_process_blocked'):
+                             'pending_status_review_blocked', 'pending_batch_process_blocked',
+                             'accepted_process_missing_review_blocked'):
                 att1 = self._create_attachment(app, f'{data["no"]}_合同扫描件.pdf', gongyingshang, 256000)
                 self._log(app, 'attachment_upload', gongyingshang, 'supplier_settlement',
                           f'上传附件：{att1.file_name}（责任人：{gongyingshang.username}）',
@@ -603,6 +618,17 @@ class Command(BaseCommand):
                 self._log(app, 'review_blocked', daoyou, 'guide_supervisor',
                           audit_remark,
                           'pending', 'pending')
+
+            if scenario == 'accepted_process_missing_review_blocked':
+                audit_remark = (
+                    f'复核拦截：未走办理完成流程，由运营负责人 {yunying.username} 强制复核前被拦截，'
+                    f'办理责任人={daoyou.username}，失败原因：导游主管尚未点击办理完成'
+                )
+                app.audit_remark = audit_remark
+                app.save()
+                self._log(app, 'review_blocked', yunying, 'operation_head',
+                          '复核拦截：导游主管尚未点击办理完成，需先完成办理再提交复核',
+                          'accepted', 'accepted')
 
             if scenario in ('pending_overdue', 'material_missing_overdue', 'accepted_overdue_conflict',
                              'accepted_batch_review_blocked'):
