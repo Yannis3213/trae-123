@@ -17,7 +17,7 @@
 
 ### CORS 详细配置
 
-**后端 CORS（`backend/src/main.rs` 第 52-56 行）**：
+**后端 CORS（[main.rs#L52-L56](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/backend/src/main.rs#L52-L56)）**：
 ```rust
 let allowed_origin: HeaderValue = "http://localhost:3006".parse().unwrap();
 let cors = CorsLayer::new()
@@ -26,19 +26,29 @@ let cors = CorsLayer::new()
     .allow_headers(AllowHeaders::any());
 ```
 - `allow_origin`：**仅允许 `http://localhost:3006`**，严格匹配（非全开放）
-- `allow_methods` / `allow_headers`：允许任意方法和头，便于调试
+- `allow_methods` / `allow_headers`：允许任意 HTTP 方法和请求头，便于前后端调试
 
-**前端代理（`frontend/vite.config.ts`）**：
+**前端代理（[vite.config.ts#L3-L11](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/frontend/vite.config.ts#L3-L11)）**：
 ```typescript
 server: {
   port: 3006,
   proxy: {
-    '/api': 'http://localhost:8006'
-  }
+    '/api': {
+      target: 'http://localhost:8006',
+      changeOrigin: true,
+    },
+  },
 }
 ```
-- 浏览器向 `http://localhost:3006/api/*` 发起请求，命中 Vite 代理后转发到 `http://localhost:8006/api/*`
-- 同源策略下浏览器感知不到跨域，CORS 规则只在直接访问后端端口时生效
+- API 基地址：前端所有接口调用使用相对路径 `/api/*`（[api.ts#L13](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/frontend/src/utils/api.ts#L13-L13)）
+- 代理转发：`http://localhost:3006/api/*` → `http://localhost:8006/api/*`
+- 同源策略：浏览器感知不到跨域，CORS 规则仅在直接访问后端 8006 端口时生效
+
+**前端 API 基地址（[api.ts#L13](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/frontend/src/utils/api.ts#L13-L13)）**：
+```typescript
+const API_BASE = '/api';
+```
+无需配置后端地址，完全依赖 Vite 代理。
 
 ## 快速开始
 
@@ -49,7 +59,12 @@ cd backend
 cargo run
 ```
 
-后端服务启动后，会自动创建 SQLite 数据库并 seed 演示数据（orders 表为空时触发）。数据库文件位于 `backend/data/special_service.db`。
+后端服务启动后，会自动创建 SQLite 数据库并 **seed 演示数据**（当 `orders` 表为空时触发，逻辑见 [main.rs#L38-L48](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/backend/src/main.rs#L38-L48)）。
+
+**配置位置**：
+- 数据库文件目录：`backend/data/special_service.db`
+- 建表 SQL：[db.rs#L58-L130](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/backend/src/db.rs#L58-L130)
+- Seed 逻辑：[seed.rs](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/backend/src/seed.rs)，包含 3 个用户 + 4 条订单 + 附件 + 初始审计
 
 如需强制重新 seed，请删除数据库目录后重启：
 
@@ -81,61 +96,94 @@ npm run dev
 
 ## 四类演示数据
 
+**配置位置**：Seed 数据定义在 [seed.rs](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/backend/src/seed.rs)，启动时自动写入（orders 表为空时触发）。
+
+**字段格式统一说明**：
+- `difference_fields`：JSON 数组，如 `["wheelchair_type", "special_meal"]`
+- `online_data` / `import_data`：JSON 对象，如 `{"wheelchair_type": "manual", "special_meal": true}`
+- `current_handler_role`：角色枚举字符串，`check_in_agent` / `baggage_supervisor` / `station_manager`
+- `last_action_phase`：动作阶段字符串，`correction` / `processing` / `review` / `reject`
+- 所有时间字段：ISO8601 格式字符串（RFC3339），如 `"2024-06-15T10:30:00+08:00"`
+
 系统预置了 4 条特殊服务单，覆盖不同状态、服务类型、当前处理人角色、及是否存在线上/导入差异：
 
 ### 1. SSO-2024-001 · 待核验（特殊旅客）
 
-| 字段 | 值 |
-|------|-----|
-| **状态** | 待核验 `pending_verification` |
-| **服务类型** | 特殊旅客 |
-| **优先级** | 高 |
-| **责任人 / 当前处理人** | 值机员-李明 / 值机员李明（当前处理人角色：`check_in_agent`） |
-| **线上 vs 导入差异** | ✅ 存在 3 处差异：`wheelchair_type`（轮椅类型）、`special_meal`（特殊餐食）、`meal_type`（餐食类型） |
-| **异常标签** | 轮椅旅客、无人陪伴 |
-| **导入来源** | 批量导入-20240615批次 |
-| **演示场景** | 作为值机员登录 → 执行【补正】，流转至行李主管办理 |
+| 字段 | 值 | 数据格式示例 |
+|------|-----|-------------|
+| **状态** | 待核验 `pending_verification` | `status: "pending_verification"` |
+| **服务类型** | 特殊旅客 | `service_type: "special_passenger"` |
+| **优先级** | 高 | `priority: "high"` |
+| **责任人 / 当前处理人** | 值机员-李明 / 值机员李明（当前处理人角色：`check_in_agent`） | `current_handler_role: "check_in_agent"` |
+| **线上 vs 导入差异** | ✅ 存在 3 处差异：`wheelchair_type`（轮椅类型）、`special_meal`（特殊餐食）、`meal_type`（餐食类型） | `difference_fields: ["wheelchair_type", "special_meal", "meal_type"]` |
+| **异常标签** | 轮椅旅客、无人陪伴 | `abnormal_tags: ["轮椅旅客", "无人陪伴"]` |
+| **导入来源** | 批量导入-20240615批次 | `import_source: "批量导入-20240615批次"` |
+| **最近动作** | 初始 seed（未执行任何动作） | `last_action_phase: null`, `last_action_by: null` |
+| **版本号** | 初始版本 | `version: 1` |
+| **演示场景** | 作为值机员登录 → 执行【补正】，流转至行李主管办理 | |
+
+**online_data / import_data 示例**：
+```json
+{
+  "online_data": {"wheelchair_type": "manual", "special_meal": true, "meal_type": "normal"},
+  "import_data": {"wheelchair_type": "electric", "special_meal": false, "meal_type": "vegetarian"}
+}
+```
 
 ### 2. SSO-2024-002 · 待核验（服务预约）
 
-| 字段 | 值 |
-|------|-----|
-| **状态** | 待核验 `pending_verification` |
-| **服务类型** | 服务预约（特殊餐食） |
-| **优先级** | 中 |
-| **责任人 / 当前处理人** | 行李主管-王芳 / 行李主管-待办理（当前处理人角色：`baggage_supervisor`） |
-| **线上 vs 导入差异** | ✅ 数据完全一致，无差异字段 |
-| **异常标签** | 无 |
-| **导入来源** | 批量导入-20240615批次 |
-| **演示场景** | 作为行李主管登录 → 执行【办理】，流转至站点经理复核 |
+| 字段 | 值 | 数据格式示例 |
+|------|-----|-------------|
+| **状态** | 待核验 `pending_verification` | `status: "pending_verification"` |
+| **服务类型** | 服务预约（特殊餐食） | `service_type: "service_appointment"` |
+| **优先级** | 中 | `priority: "medium"` |
+| **责任人 / 当前处理人** | 行李主管-王芳 / 行李主管-待办理（当前处理人角色：`baggage_supervisor`） | `current_handler_role: "baggage_supervisor"` |
+| **线上 vs 导入差异** | ✅ 数据完全一致，无差异字段 | `difference_fields: []` |
+| **异常标签** | 无 | `abnormal_tags: []` |
+| **导入来源** | 批量导入-20240615批次 | `import_source: "批量导入-20240615批次"` |
+| **最近动作** | 初始 seed（未执行任何动作） | `last_action_phase: null`, `last_action_by: null` |
+| **版本号** | 初始版本 | `version: 1` |
+| **演示场景** | 作为行李主管登录 → 执行【办理】，流转至站点经理复核 | |
 
 ### 3. SSO-2024-003 · 核验失败（到达交接）
 
-| 字段 | 值 |
-|------|-----|
-| **状态** | 核验失败 `verification_failed` |
-| **服务类型** | 到达交接（VIP 转机） |
-| **优先级** | 高 |
-| **责任人 / 当前处理人** | 站点经理-张伟 / 值机员-待补正（当前处理人角色：`check_in_agent`） |
-| **线上 vs 导入差异** | ✅ 存在差异：`vip_level`（VIP 等级）、`baggage_count`（行李件数） |
-| **退回原因** | VIP等级与系统不符，请核实旅客会员等级信息 |
-| **异常标签** | VIP旅客、转机时间紧 |
-| **导入来源** | 线上申请 |
-| **演示场景** | 作为值机员登录 → 执行【补正】入口；或作为站点经理看最终审计 |
+| 字段 | 值 | 数据格式示例 |
+|------|-----|-------------|
+| **状态** | 核验失败 `verification_failed` | `status: "verification_failed"` |
+| **服务类型** | 到达交接（VIP 转机） | `service_type: "arrival_transfer"` |
+| **优先级** | 高 | `priority: "high"` |
+| **责任人 / 当前处理人** | 站点经理-张伟 / 值机员-待补正（当前处理人角色：`check_in_agent`） | `current_handler_role: "check_in_agent"` |
+| **线上 vs 导入差异** | ✅ 存在差异：`vip_level`（VIP 等级）、`baggage_count`（行李件数） | `difference_fields: ["vip_level", "baggage_count"]` |
+| **退回原因** | VIP等级与系统不符，请核实旅客会员等级信息 | `reject_reason: "VIP等级与系统不符..."` |
+| **异常标签** | VIP旅客、转机时间紧 | `abnormal_tags: ["VIP旅客", "转机时间紧"]` |
+| **导入来源** | 线上申请 | `import_source: "线上申请"` |
+| **最近动作** | 初始 seed（模拟退回动作） | `last_action_phase: "reject"`, `last_action_by: "站点经理-张伟"` |
+| **版本号** | 已退回一次 | `version: 2` |
+| **演示场景** | 作为值机员登录 → 执行【补正】入口；或作为站点经理看最终审计 | |
+
+**online_data / import_data 示例**：
+```json
+{
+  "online_data": {"vip_level": "gold", "baggage_count": 2},
+  "import_data": {"vip_level": "platinum", "baggage_count": 3}
+}
+```
 
 ### 4. SSO-2024-004 · 核验完成（特殊旅客）
 
-| 字段 | 值 |
-|------|-----|
-| **状态** | 核验完成 `verification_completed` |
-| **服务类型** | 特殊旅客（盲人+导盲犬） |
-| **优先级** | 低 |
-| **责任人 / 当前处理人** | 站点经理-张伟 / 已完成（当前处理人角色：`station_manager`） |
-| **线上 vs 导入差异** | ✅ 数据完全一致 |
-| **办理结果** | 核验通过，服务已安排妥当，导盲犬证明文件齐全 |
-| **异常标签** | 盲人旅客 |
-| **导入来源** | 批量导入-20240610批次 |
-| **演示场景** | 查看审计轨迹 Tab，观察补正→办理→复核的完整闭环链路 |
+| 字段 | 值 | 数据格式示例 |
+|------|-----|-------------|
+| **状态** | 核验完成 `verification_completed` | `status: "verification_completed"` |
+| **服务类型** | 特殊旅客（盲人+导盲犬） | `service_type: "special_passenger"` |
+| **优先级** | 低 | `priority: "low"` |
+| **责任人 / 当前处理人** | 站点经理-张伟 / 已完成（当前处理人角色：`station_manager`） | `current_handler_role: "station_manager"` |
+| **线上 vs 导入差异** | ✅ 数据完全一致 | `difference_fields: []` |
+| **办理结果** | 核验通过，服务已安排妥当，导盲犬证明文件齐全 | `result: "核验通过，服务已安排妥当..."` |
+| **异常标签** | 盲人旅客 | `abnormal_tags: ["盲人旅客"]` |
+| **导入来源** | 批量导入-20240610批次 | `import_source: "批量导入-20240610批次"` |
+| **最近动作** | 初始 seed（模拟复核通过） | `last_action_phase: "review"`, `last_action_by: "站点经理-张伟"` |
+| **版本号** | 补正→办理→复核，共 3 次 | `version: 4` |
+| **演示场景** | 查看审计轨迹 Tab，观察补正→办理→复核的完整闭环链路 | |
 
 ## 补正入口说明
 
@@ -304,16 +352,18 @@ npm run dev
 
 ### 3. `special_service_orders` — 特殊服务单主表
 
+**配置位置**：建表 SQL 见 [db.rs#L78-L99](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/backend/src/db.rs#L78-L99)，数据行映射见 [db.rs#L199-L237](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/backend/src/db.rs#L199-L237)。
+
 核心字段：
-- **主键**: `id`
+- **主键**: `id` (TEXT, UUID)
 - **基本信息**: `order_no`, `passenger_name`, `passenger_id`, `flight_no`, `flight_date`
-- **业务**: `service_type`, `priority`, `deadline`, `status`
-- **处理人 & 责任人**: `current_handler`（展示名）, `current_handler_role`（角色枚举，用于权限校验）, `responsible_person`
-- **异常**: `abnormal_tags` (JSON 数组)
-- **数据来源**: `import_source`, `online_data` (JSON), `import_data` (JSON), `difference_fields` (JSON 数组)
+- **业务**: `service_type` (`special_passenger` / `service_appointment` / `arrival_transfer`), `priority` (`high` / `medium` / `low`), `deadline`, `status` (`pending_verification` / `verification_failed` / `verification_completed`)
+- **处理人 & 责任人**: `current_handler`（展示名）, `current_handler_role`（角色枚举，用于权限校验：`check_in_agent` / `baggage_supervisor` / `station_manager`）, `responsible_person`
+- **异常**: `abnormal_tags` (JSON 数组，`["轮椅旅客", "无人陪伴"]`)
+- **数据来源**: `import_source`, `online_data` (JSON 对象), `import_data` (JSON 对象), `difference_fields` (JSON 数组，`["wheelchair_type", "special_meal"]`)
 - **结果字段**: `result`, `reject_reason`, `audit_remark`
-- **最近动作**: `last_action_phase`, `last_action_by`, `last_action_at`
-- **版本控制**: `version`（每次操作 +1）
+- **最近动作**: `last_action_phase` (`correction` / `processing` / `review` / `reject`), `last_action_by` (真实操作人中文名), `last_action_at` (ISO8601 时间戳)
+- **版本控制**: `version`（每次操作 +1，乐观锁）
 - **时间戳**: `created_at`, `updated_at`
 
 ### 4. `order_attachments` — 附件表
@@ -324,18 +374,20 @@ id, order_id, file_name, file_type, file_size, uploaded_by, uploaded_at
 
 完整链路日志，字段：
 
-| 字段 | 说明 |
-|------|------|
-| operator_id | 用户 UUID（取前 8 位展示） |
-| operator / operator_role | 中文名 + 角色 |
-| action_phase | `correction` / `processing` / `review` / `reject` |
-| old_status / new_status | 状态变更前后 |
-| old_handler / new_handler | **处理人变更前后**，体现角色流转 |
-| remark | 审计备注 |
-| reject_reason | 退回原因（红色展示） |
-| process_result | 办理/复核结果（绿色展示） |
-| difference_fields_snapshot | **差异字段 JSON 快照**（黄色 tag 展示） |
-| created_at | 操作时间 |
+| 字段 | 说明 | 数据格式 |
+|------|------|----------|
+| operator_id | 用户 UUID（取前 8 位展示） | TEXT |
+| operator / operator_role | 中文名 + 角色 | TEXT |
+| action_phase | `correction` / `processing` / `review` / `reject` | TEXT |
+| old_status / new_status | 状态变更前后 | TEXT / NULL |
+| old_handler / new_handler | **处理人变更前后**，体现角色流转 | TEXT / NULL |
+| remark | 审计备注 | TEXT / NULL |
+| reject_reason | 退回原因（红色展示） | TEXT / NULL |
+| process_result | 办理/复核结果（绿色展示） | TEXT / NULL |
+| **difference_fields_snapshot** | **差异字段 JSON 快照**（黄色 tag 展示） | **JSON 对象**：`{ difference_fields: string[], online_data: object, import_data: object, action_at: string }`；兼容历史数组格式 `string[]` |
+| created_at | 操作时间 | TEXT (ISO8601) |
+
+**返回格式（当前 API）**：API 返回时统一规范化为 JSON 对象（[db.rs#L166-L192](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/backend/src/db.rs#L166-L192)），无论数据库存的是数组还是对象。
 
 ### 6. `batch_operations` — 批量操作主记录
 
@@ -360,7 +412,7 @@ id, order_id, file_name, file_type, file_size, uploaded_by, uploaded_at
 - message: 执行结果文案
 - **reject_reason**: 对应批次动作的退回原因
 - **process_result**: 对应批次动作的办理结果
-- **difference_fields**: JSON 字符串，差异字段快照（读取时解析为黄色 tag）
+- **difference_fields**: **差异字段数组**（`string[]` 或 `null`），读取时自动兼容 JSON 字符串 / 数组 / 对象三种历史格式（[db.rs#L148-L163](file:///Users/echo/Desktop/zqzl/yannis3213/trae-123-6/backend/src/db.rs#L148-L163)）
 - **operator / operator_role / action_phase**: 真实审计人 + 角色 + 动作阶段
 - created_at
 
@@ -372,7 +424,7 @@ id, order_id, file_name, file_type, file_size, uploaded_by, uploaded_at
 trae-123-6/
 ├── backend/                      # Rust 后端（Axum）
 │   ├── src/
-│   │   ├── main.rs              # 入口 + 路由注册（端口 8006，CorsLayer 全开放）
+│   │   ├── main.rs              # 入口 + 路由注册（端口 8006，CorsLayer 仅放行 http://localhost:3006）
 │   │   ├── models.rs            # 数据模型 + ActionPhase 权限矩阵映射
 │   │   ├── db.rs                # SQLite 操作（8 张表建表 / 动作执行 / 批量历史 / 差异快照）
 │   │   ├── handlers.rs          # HTTP Handler + Token 解析 + JSON 响应
