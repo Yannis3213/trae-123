@@ -160,9 +160,19 @@ class ImportPage extends LitElement {
     }
     .retry-btn:hover { text-decoration: underline; }
     .retry-btn:disabled { color: #d9d9d9; cursor: not-allowed; }
+    .retry-idempotent-btn { color: #d46b08; font-weight: 500; }
+    .retry-idempotent-btn:hover { background: #fff7e6; }
     .error-main { display: flex; align-items: center; width: 100%; }
     .error-editing { background: #f0f7ff; border-radius: 4px; padding: 8px; margin: 4px 0; }
     .retry-edit-form { margin-top: 10px; padding: 10px; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; }
+    .retry-idempotent-form { border-color: #faad14; background: #fffbe6; }
+    .idempotent-header { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; margin-bottom: 10px; background: #fff7e6; border: 1px dashed #faad14; border-radius: 4px; }
+    .idempotent-icon { font-size: 20px; }
+    .idempotent-title { font-size: 13px; font-weight: 600; color: #d46b08; margin-bottom: 2px; }
+    .idempotent-desc { font-size: 12px; color: #8c6d00; }
+    .btn-warning { background: #faad14; border-color: #faad14; color: #fff; }
+    .btn-warning:hover { background: #d48806; }
+    .retry-history-noop { background: #fffbe6; }
     .form-row { display: flex; align-items: center; margin-bottom: 8px; }
     .form-row label { width: 110px; font-size: 12px; color: #666; flex-shrink: 0; }
     .form-row input, .form-row select {
@@ -195,7 +205,8 @@ class ImportPage extends LitElement {
     user: { type: Object },
     dragOver: { type: Boolean },
     editingErrorId: { type: Number },
-    editingForm: { type: Object }
+    editingForm: { type: Object },
+    editingMode: { type: String }
   };
 
   constructor() {
@@ -212,6 +223,7 @@ class ImportPage extends LitElement {
     this.dragOver = false;
     this.editingErrorId = null;
     this.editingForm = {};
+    this.editingMode = null; // 'edit' | 'idempotent'
   }
 
   firstUpdated() {
@@ -331,7 +343,7 @@ class ImportPage extends LitElement {
     }
   }
 
-  async handleRetry(errorId) {
+  async handleRetry(errorId, isIdempotent = false) {
     const err = this.errors.find(e => e.id === errorId);
     if (!err) return;
 
@@ -339,6 +351,7 @@ class ImportPage extends LitElement {
     try { rawData = JSON.parse(err.raw_data || '{}'); } catch (e) {}
 
     this.editingErrorId = errorId;
+    this.editingMode = isIdempotent ? 'idempotent' : 'edit';
     this.editingForm = {
       evidence: rawData.evidence || '',
       version: rawData.version || '',
@@ -350,6 +363,7 @@ class ImportPage extends LitElement {
   cancelRetry() {
     this.editingErrorId = null;
     this.editingForm = {};
+    this.editingMode = null;
   }
 
   canRetryAudit() {
@@ -359,6 +373,9 @@ class ImportPage extends LitElement {
 
   getEditingDisableReason(err) {
     if (!err) return null;
+    if (this.editingMode === 'idempotent') {
+      return '幂等模式：仅保留审计痕迹，不会修改结算单状态、版本号或操作日志';
+    }
     if (err.is_retried) return '该错误已成功重试过，再次提交不会变更计数（幂等）';
     if (this.editingForm.action === 'audit' && !this.canRetryAudit()) {
       return `越权：当前账号是${ROLE_NAMES[this.user?.role] || this.user?.role}，无审核权限，请切换 action 为覆盖`;
@@ -373,7 +390,9 @@ class ImportPage extends LitElement {
   async submitRetry() {
     try {
       const result = await api.retryImportError(this.editingErrorId, this.editingForm);
-      if (result.idempotent) {
+      if (result.noop) {
+        alert(`⚡ 幂等提交成功\n\n此操作不会修改结算单状态、版本号或操作日志，\n仅在数据库中保留审计痕迹。\n\nAction: ${result.action}, 版本: v${result.version}`);
+      } else if (result.idempotent) {
         alert(`重试成功（幂等，计数未重复累加）\nAction: ${result.action}, 版本: v${result.version}`);
       } else {
         alert(`重试成功！Action: ${result.action}, 版本: v${result.version}`);
@@ -573,14 +592,26 @@ class ImportPage extends LitElement {
                       <div class="error-msg">${err.error_message}</div>
                     </div>
                     ${err.is_retried ? html`
-                      <span style="color:#52c41a; font-size:12px;">已重试</span>
+                      <span style="display:flex;align-items:center;gap:6px;">
+                        <span style="color:#52c41a; font-size:12px;">✓ 已成功重试</span>
+                        <span class="retry-btn retry-idempotent-btn" @click=${() => this.handleRetry(err.id, true)}>幂等提交</span>
+                      </span>
                     ` : html`
-                      <span class="retry-btn" @click=${() => this.handleRetry(err.id)}>编辑重试</span>
+                      <span class="retry-btn" @click=${() => this.handleRetry(err.id, false)}>编辑重试</span>
                     `}
                   </div>
 
                   ${this.editingErrorId === err.id ? html`
-                    <div class="retry-edit-form">
+                    <div class="retry-edit-form ${this.editingMode === 'idempotent' ? 'retry-idempotent-form' : ''}">
+                      ${this.editingMode === 'idempotent' ? html`
+                        <div class="idempotent-header">
+                          <span class="idempotent-icon">⚡</span>
+                          <div>
+                            <div class="idempotent-title">幂等提交入口</div>
+                            <div class="idempotent-desc">此错误已成功重试过，再次提交<strong style="color:#d46b08;">不会执行任何实际办理</strong>，仅在数据库保留审计痕迹</div>
+                          </div>
+                        </div>
+                      ` : ''}
                       <div class="form-row">
                         <label>当前账号</label>
                         <span style="font-size:12px; color:#666;">
@@ -590,15 +621,15 @@ class ImportPage extends LitElement {
                       </div>
                       <div class="form-row">
                         <label>凭证(evidence)</label>
-                        <input type="text" .value=${this.editingForm.evidence || ''} @input=${e => this.updateEditingField('evidence', e.target.value)} placeholder="上传凭证链接">
+                        <input type="text" .value=${this.editingForm.evidence || ''} @input=${e => this.updateEditingField('evidence', e.target.value)} placeholder="上传凭证链接" ?readonly=${this.editingMode === 'idempotent'}>
                       </div>
                       <div class="form-row">
                         <label>版本号(version)</label>
-                        <input type="text" .value=${this.editingForm.version || ''} @input=${e => this.updateEditingField('version', e.target.value)} placeholder="当前版本号">
+                        <input type="text" .value=${this.editingForm.version || ''} @input=${e => this.updateEditingField('version', e.target.value)} placeholder="当前版本号" ?readonly=${this.editingMode === 'idempotent'}>
                       </div>
                       <div class="form-row">
                         <label>操作类型(action)</label>
-                        <select .value=${this.editingForm.action || 'override'} @change=${e => this.updateEditingField('action', e.target.value)}>
+                        <select .value=${this.editingForm.action || 'override'} @change=${e => this.updateEditingField('action', e.target.value)} ?disabled=${this.editingMode === 'idempotent'}>
                           <option value="override">覆盖</option>
                           <option value="audit" ?disabled=${!this.canRetryAudit()}>审核${!this.canRetryAudit() ? '（无权限）' : ''}</option>
                           <option value="new">新增</option>
@@ -609,14 +640,14 @@ class ImportPage extends LitElement {
                         <input type="text" .value=${this.editingForm.note || ''} @input=${e => this.updateEditingField('note', e.target.value)} placeholder="可选，记录补正说明">
                       </div>
                       ${this.getEditingDisableReason(err) ? html`
-                        <div class="disable-hint" style="padding:6px 10px;background:${err.is_retried ? '#fff7e6' : '#fff1f0'};color:${err.is_retried ? '#d46b08' : '#ff4d4f'};border-radius:4px;font-size:12px;margin-bottom:8px;">
-                          ${err.is_retried ? '⚠ ' : '✗ '}${this.getEditingDisableReason(err)}
+                        <div class="disable-hint" style="padding:6px 10px;background:${this.editingMode === 'idempotent' ? '#fff7e6' : '#fff1f0'};color:${this.editingMode === 'idempotent' ? '#d46b08' : '#ff4d4f'};border-radius:4px;font-size:12px;margin-bottom:8px;">
+                          ${this.editingMode === 'idempotent' ? '⚡ ' : err.is_retried ? '⚠ ' : '✗ '}${this.getEditingDisableReason(err)}
                         </div>
                       ` : ''}
                       <div class="form-actions">
                         <button class="btn btn-sm" @click=${this.cancelRetry}>取消</button>
-                        <button class="btn btn-sm btn-primary" @click=${this.submitRetry} ?disabled=${this.getEditingDisableReason(err) && !err.is_retried}>
-                          ${err.is_retried ? '再次提交（幂等）' : '提交重试'}
+                        <button class="btn btn-sm ${this.editingMode === 'idempotent' ? 'btn-warning' : 'btn-primary'}" @click=${this.submitRetry}>
+                          ${this.editingMode === 'idempotent' ? '确认幂等提交' : '提交重试'}
                         </button>
                       </div>
                     </div>
@@ -625,11 +656,16 @@ class ImportPage extends LitElement {
                   ${err.retry_history && err.retry_history.length > 0 ? html`
                     <div class="retry-history">
                       <div class="retry-history-title">重试历史 (${err.retry_history.length} 次)</div>
-                      ${err.retry_history.map(h => html`
-                        <div class="retry-history-item">
+                      ${err.retry_history.map(h => {
+                        const isNoop = h.error_type === 'retry_success' && h.error_message && h.error_message.includes('幂等');
+                        const isFirst = h.error_message && h.error_message.includes('首次');
+                        return html`
+                        <div class="retry-history-item ${isNoop ? 'retry-history-noop' : ''}">
                           <span class="retry-result-tag" style="background:${h.retry_result === 'success' ? '#52c41a' : '#ff4d4f'};">
                             ${h.retry_result === 'success' ? '成功' : '失败'}
                           </span>
+                          ${isFirst ? html`<span style="background:#1890ff;color:#fff;padding:1px 6px;border-radius:3px;font-size:11px;margin-left:6px;">首次</span>` : ''}
+                          ${isNoop ? html`<span style="background:#faad14;color:#fff;padding:1px 6px;border-radius:3px;font-size:11px;margin-left:6px;">⚡ 幂等</span>` : ''}
                           <span class="error-type-tag" style="background:${this.getErrorStyle(h.error_type).color};margin-left:6px;">
                             ${this.getErrorStyle(h.error_type).label}
                           </span>
@@ -641,7 +677,7 @@ class ImportPage extends LitElement {
                             ${h.retry_operator_name || '未知'} · ${h.retried_at || h.created_at}
                           </div>
                         </div>
-                      `)}
+                      `})}
                     </div>
                   ` : ''}
                 </div>

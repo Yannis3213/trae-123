@@ -302,6 +302,8 @@ class SettlementsPage extends LitElement {
 
   getLogSourceTag(detail) {
     if (!detail) return null;
+    if (detail.includes('首次重试')) return { label: '首次重试', color: '#1890ff' };
+    if (detail.includes('幂等')) return { label: '幂等', color: '#faad14' };
     if (detail.includes('导入')) return { label: '导入', color: '#1890ff' };
     if (detail.includes('重试')) return { label: '重试', color: '#722ed1' };
     if (detail.includes('付款')) return { label: '付款', color: '#fa8c16' };

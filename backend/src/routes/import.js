@@ -8,7 +8,7 @@ const router = new Router({ prefix: '/api/import' });
 function processImportRow(row, user, db, source = 'import') {
   const canAudit = ['operations_manager', 'admin'].includes(user.role);
   const canSync = user.role === 'admin';
-  const prefix = source === 'retry' ? '重试' : '导入';
+  const prefix = source === 'retry-first' ? '首次重试' : source === 'retry' ? '重试' : '导入';
 
   if (!row.settlement_no) {
     throw { type: 'missing_field', message: '缺少结算单号' };
@@ -210,6 +210,34 @@ router.post('/retry/:errorId', authMiddleware, roleMiddleware('dispatch_supervis
   const retryNote = body.note || '';
   const isAlreadySuccess = originalError.is_retried === 1;
 
+  if (isAlreadySuccess) {
+    const retryAction = rawData.action || 'override';
+    const retryVersion = Number(rawData.version || 1) + 1;
+
+    db.prepare(`
+      INSERT INTO import_errors (
+        import_record_id, row_no, settlement_no, error_type, error_message, raw_data,
+        is_retried, retry_of, retry_operator_id, retry_operator_name, retry_result, retry_note, retried_at
+      ) VALUES (?, ?, ?, 'retry_success', '幂等：已成功重试过，未执行实际操作', ?, 1, ?, ?, ?, 'success', ?, CURRENT_TIMESTAMP)
+    `).run(
+      originalError.import_record_id, originalError.row_no, row.settlement_no || '',
+      JSON.stringify(row),
+      originalError.id,
+      user.id, user.name,
+      retryNote || '（幂等：重复提交，仅保留审计痕迹'
+    );
+
+    ctx.body = {
+      success: true,
+      newErrorId: null,
+      action: retryAction,
+      version: retryVersion,
+      idempotent: true,
+      noop: true
+    };
+    return;
+  }
+
   const canAudit = ['operations_manager', 'admin'].includes(user.role);
   if ((row.action === 'audit' || row.audit === true) && !canAudit) {
     db.prepare(`
@@ -235,24 +263,22 @@ router.post('/retry/:errorId', authMiddleware, roleMiddleware('dispatch_supervis
   }
 
   try {
-    const result = processImportRow(row, user, db, 'retry');
+    const result = processImportRow(row, user, db, 'retry-first');
 
-    if (!isAlreadySuccess) {
-      db.prepare('UPDATE import_errors SET is_retried = 1 WHERE id = ?').run(ctx.params.errorId);
-      db.prepare('UPDATE import_records SET success_count = success_count + 1, fail_count = fail_count - 1 WHERE id = ?').run(originalError.import_record_id);
-    }
+    db.prepare('UPDATE import_errors SET is_retried = 1 WHERE id = ?').run(ctx.params.errorId);
+    db.prepare('UPDATE import_records SET success_count = success_count + 1, fail_count = fail_count - 1 WHERE id = ?').run(originalError.import_record_id);
 
     const newErrorId = db.prepare(`
       INSERT INTO import_errors (
         import_record_id, row_no, settlement_no, error_type, error_message, raw_data,
         is_retried, retry_of, retry_operator_id, retry_operator_name, retry_result, retry_note, retried_at
-      ) VALUES (?, ?, ?, 'retry_success', ${isAlreadySuccess ? "'重试成功（幂等，未改计数）'" : "'重试成功'"}, ?, 1, ?, ?, ?, 'success', ?, CURRENT_TIMESTAMP)
+      ) VALUES (?, ?, ?, 'retry_success', '重试成功（首次）', ?, 1, ?, ?, ?, 'success', ?, CURRENT_TIMESTAMP)
     `).run(
       originalError.import_record_id, originalError.row_no, row.settlement_no,
       JSON.stringify(row),
       originalError.id,
       user.id, user.name,
-      retryNote + (isAlreadySuccess ? '（已重试过，计数不重复累加）' : '')
+      retryNote
     ).lastInsertRowid;
 
     ctx.body = {
@@ -260,7 +286,7 @@ router.post('/retry/:errorId', authMiddleware, roleMiddleware('dispatch_supervis
       newErrorId,
       action: result.action,
       version: result.version,
-      idempotent: isAlreadySuccess
+      idempotent: false
     };
   } catch (err) {
     const errorType = err.type || 'unknown';
