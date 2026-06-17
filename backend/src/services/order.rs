@@ -24,7 +24,7 @@ impl OrderService {
                 conditions.push(format!("created_by = {}", claims.user_id));
             }
             UserRole::Supervisor => {
-                conditions.push("status IN ('submitted', 'rejected', 'corrected', 'returned')".to_string());
+                conditions.push("status IN ('submitted', 'corrected', 'returned')".to_string());
             }
             UserRole::Reviewer => {
                 conditions.push("status IN ('approved', 'reviewed', 'archived')".to_string());
@@ -134,6 +134,10 @@ impl OrderService {
         req: CreateOrderRequest,
         claims: &Claims,
     ) -> AppResult<ReplenishmentOrder> {
+        if !matches!(claims.role, UserRole::Clerk) {
+            return Err(AppError::AuthorizationError("只有补货计划登记员可以新增补货计划单".to_string()));
+        }
+
         Self::validate_order_no_unique(pool, &req.order_no, None).await?;
 
         let total_amount: f64 = req.items.iter().map(|i| i.unit_price * i.quantity as f64).sum();
@@ -396,10 +400,12 @@ impl OrderService {
 
         let mut tx = pool.begin().await?;
 
+        let now = Utc::now();
         sqlx::query(
-            "UPDATE replenishment_orders SET status = 'returned', updated_at = ? WHERE id = ?"
+            "UPDATE replenishment_orders SET status = 'returned', returned_at = ?, updated_at = ? WHERE id = ?"
         )
-        .bind(Utc::now())
+        .bind(now)
+        .bind(now)
         .bind(order_id)
         .execute(&mut *tx)
         .await?;
@@ -588,11 +594,12 @@ impl OrderService {
 
         let mut tx = pool.begin().await?;
 
+        let now = Utc::now();
         sqlx::query(
             r#"UPDATE replenishment_orders 
                SET order_no = ?, batch_no = ?, source = ?, status = 'corrected',
                    total_amount = ?, total_quantity = ?, overseas_warehouse = ?,
-                   customs_declaration_no = ?, remarks = ?, updated_at = ?
+                   customs_declaration_no = ?, remarks = ?, corrected_at = ?, updated_at = ?
                WHERE id = ?"#
         )
         .bind(&req.order_no)
@@ -603,7 +610,8 @@ impl OrderService {
         .bind(&req.overseas_warehouse)
         .bind(&req.customs_declaration_no)
         .bind(&req.remarks)
-        .bind(Utc::now())
+        .bind(now)
+        .bind(now)
         .bind(order_id)
         .execute(&mut *tx)
         .await?;

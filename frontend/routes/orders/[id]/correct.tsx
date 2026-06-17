@@ -1,5 +1,5 @@
 import { Handlers, PageProps } from "$fresh/server.ts";
-import OrderCorrectPage from "../../islands/OrderCorrectPage.tsx";
+import OrderCorrectPage from "../../../islands/OrderCorrectPage.tsx";
 
 interface PageData {
   orderId: number;

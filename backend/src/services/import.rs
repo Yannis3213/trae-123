@@ -16,6 +16,10 @@ impl ImportService {
         source: &str,
         claims: &Claims,
     ) -> AppResult<BatchImportResult> {
+        if !matches!(claims.role, UserRole::Clerk) {
+            return Err(AppError::AuthorizationError("只有补货计划登记员可以进行批量导入".to_string()));
+        }
+
         let batch_no = generate_batch_no();
         let file_type = detect_file_type(file_name)?;
 

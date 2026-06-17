@@ -19,7 +19,7 @@ export default function OrderActions({ order, userRole, onSuccess }: OrderAction
 
   const canSubmit = () => {
     if (userRole !== "clerk") return false;
-    return ["draft", "corrected", "returned"].includes(order.status);
+    return order.status === "draft";
   };
 
   const canReturn = () => {
