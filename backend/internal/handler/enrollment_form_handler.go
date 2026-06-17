@@ -268,54 +268,24 @@ func (h *EnrollmentFormHandler) BatchArchive(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	result := BatchArchiveResult{
-		Success: 0,
-		Failed:  0,
-		Total:   len(req.IDs),
-		Items:   []BatchArchiveResultItem{},
+	serviceResult, err := h.formService.BatchArchive(req.IDs, user)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
-	for _, id := range req.IDs {
-		form, err := h.formService.GetByID(id)
-		if err != nil {
-			result.Failed++
-			result.Items = append(result.Items, BatchArchiveResultItem{
-				ID:      id,
-				FormNo:  "",
-				Success: false,
-				Message: "单据不存在",
-			})
-			continue
-		}
-		if form.Status != "pending_review" {
-			result.Failed++
-			result.Items = append(result.Items, BatchArchiveResultItem{
-				ID:      id,
-				FormNo:  form.FormNo,
-				Success: false,
-				Message: "只有待复核状态可以归档",
-			})
-			continue
-		}
-
-		_, err = h.formService.Archive(id, user)
-		if err != nil {
-			result.Failed++
-			result.Items = append(result.Items, BatchArchiveResultItem{
-				ID:      id,
-				FormNo:  form.FormNo,
-				Success: false,
-				Message: err.Error(),
-			})
-			continue
-		}
-
-		result.Success++
+	result := BatchArchiveResult{
+		Success: serviceResult.Success,
+		Failed:  serviceResult.Failed,
+		Total:   serviceResult.Total,
+		Items:   []BatchArchiveResultItem{},
+	}
+	for _, item := range serviceResult.Items {
 		result.Items = append(result.Items, BatchArchiveResultItem{
-			ID:      id,
-			FormNo:  form.FormNo,
-			Success: true,
-			Message: "归档成功",
+			ID:      item.ID,
+			FormNo:  item.FormNo,
+			Success: item.Success,
+			Message: item.Message,
 		})
 	}
 

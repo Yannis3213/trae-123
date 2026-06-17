@@ -54,8 +54,10 @@ const FormDetail = () => {
   const [activeTab, setActiveTab] = useState('basic');
   const [correctionModalVisible, setCorrectionModalVisible] = useState(false);
   const [returnModalVisible, setReturnModalVisible] = useState(false);
+  const [approveModalVisible, setApproveModalVisible] = useState(false);
   const [correctionForm] = Form.useForm();
   const [returnForm] = Form.useForm();
+  const [approveRemarkForm] = Form.useForm();
 
   useEffect(() => {
     const userStr = localStorage.getItem('user');
@@ -147,21 +149,16 @@ const FormDetail = () => {
     });
   };
 
-  const handleApprove = async () => {
-    Modal.confirm({
-      title: '确认通过',
-      icon: <CheckCircleOutlined />,
-      content: '确定审核通过此报名单吗？',
-      onOk: async () => {
-        try {
-          await approveForm(Number(id));
-          message.success('审核通过');
-          refreshData();
-        } catch {
-          message.error('操作失败');
-        }
-      },
-    });
+  const handleApprove = async (values: { remark?: string }) => {
+    try {
+      await approveForm(Number(id), values);
+      message.success('审核通过');
+      setApproveModalVisible(false);
+      approveRemarkForm.resetFields();
+      refreshData();
+    } catch {
+      message.error('操作失败');
+    }
   };
 
   const handleCorrection = async (values: { remark: string; studentName?: string; studentPhone?: string }) => {
@@ -245,51 +242,47 @@ const FormDetail = () => {
     },
   ];
 
+  const isCurrentHandler = (): boolean => {
+    return user?.name === formData?.currentHandler;
+  };
+
   const renderActions = () => {
     if (!formData || !user) return null;
 
     const actions: React.ReactNode[] = [];
 
-    if (user.role === 'registrar') {
-      if (formData.status === 'draft') {
-        actions.push(
-          <Button key="submit" type="primary" onClick={handleSubmitReview}>
-            提交审核
-          </Button>
-        );
-      }
-      if (formData.status === 'draft' && formData.abnormalReason) {
-        actions.push(
-          <Button key="correction" type="primary" icon={<EditOutlined />} onClick={() => setCorrectionModalVisible(true)}>
-            补正
-          </Button>
-        );
-      }
+    if (user.role === 'registrar' && formData.status === 'draft' && isCurrentHandler()) {
+      actions.push(
+        <Button key="correction" type="primary" icon={<EditOutlined />} onClick={() => setCorrectionModalVisible(true)}>
+          补正
+        </Button>
+      );
+      actions.push(
+        <Button key="submit" type="primary" onClick={handleSubmitReview}>
+          提交审核
+        </Button>
+      );
     }
 
-    if (user.role === 'auditor') {
-      if (formData.status === 'pending_review') {
-        actions.push(
-          <Button key="return" danger icon={<CloseCircleOutlined />} onClick={() => setReturnModalVisible(true)}>
-            退回补正
-          </Button>
-        );
-        actions.push(
-          <Button key="approve" type="primary" icon={<CheckCircleOutlined />} onClick={handleApprove}>
-            通过
-          </Button>
-        );
-      }
+    if (user.role === 'auditor' && formData.status === 'pending_review' && isCurrentHandler()) {
+      actions.push(
+        <Button key="return" danger icon={<CloseCircleOutlined />} onClick={() => setReturnModalVisible(true)}>
+          退回补正
+        </Button>
+      );
+      actions.push(
+        <Button key="approve" type="primary" icon={<CheckCircleOutlined />} onClick={() => setApproveModalVisible(true)}>
+          办理通过
+        </Button>
+      );
     }
 
-    if (user.role === 'manager') {
-      if (formData.status === 'pending_review') {
-        actions.push(
-          <Button key="archive" type="primary" icon={<FileTextOutlined />} onClick={handleArchive}>
-            归档
-          </Button>
-        );
-      }
+    if (user.role === 'manager' && formData.status === 'pending_review' && isCurrentHandler()) {
+      actions.push(
+        <Button key="archive" type="primary" icon={<FileTextOutlined />} onClick={handleArchive}>
+          归档
+        </Button>
+      );
     }
 
     if (actions.length === 0) {
@@ -616,6 +609,37 @@ const FormDetail = () => {
               <Button onClick={() => setReturnModalVisible(false)}>取消</Button>
               <Button danger htmlType="submit">
                 确认退回
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="办理通过"
+        open={approveModalVisible}
+        onCancel={() => {
+          setApproveModalVisible(false);
+          approveRemarkForm.resetFields();
+        }}
+        footer={null}
+        width={500}
+      >
+        <Form form={approveRemarkForm} layout="vertical" onFinish={handleApprove}>
+          <Form.Item
+            name="remark"
+            label="备注"
+          >
+            <TextArea rows={4} placeholder="请输入备注信息（选填）" />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
+            <Space>
+              <Button onClick={() => {
+                setApproveModalVisible(false);
+                approveRemarkForm.resetFields();
+              }}>取消</Button>
+              <Button type="primary" htmlType="submit">
+                确认通过
               </Button>
             </Space>
           </Form.Item>

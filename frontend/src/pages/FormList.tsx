@@ -9,6 +9,8 @@ import {
   Alert,
   message,
   Modal,
+  Form,
+  Input,
 } from 'antd';
 import {
   EyeOutlined,
@@ -16,12 +18,16 @@ import {
   ClockCircleOutlined,
   SelectOutlined,
   InboxOutlined,
+  EditOutlined,
+  CheckCircleOutlined,
+  CloseCircleOutlined,
+  FileTextOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
-import type { EnrollmentForm, FormStatus, User } from '@/types';
+import type { EnrollmentForm, FormStatus, User, FormUpdateData } from '@/types';
 import { FORM_STATUS_MAP, SIGNIN_STATUS_MAP, CERTIFICATE_STATUS_MAP, ROLE_MAP } from '@/types';
-import { getFormList, batchArchive } from '@/api';
+import { getFormList, batchArchive, submitForm, approveForm, rejectForm, archiveForm, updateForm } from '@/api';
 
 const { Title, Text } = Typography;
 
@@ -32,6 +38,8 @@ const isExpiringSoon = (expireDate: string): boolean => {
   return diffDays >= 0 && diffDays <= 7;
 };
 
+const { TextArea } = Input;
+
 const FormList = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
@@ -39,6 +47,13 @@ const FormList = () => {
   const [data, setData] = useState<EnrollmentForm[]>([]);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [user, setUser] = useState<User | null>(null);
+  const [currentFormId, setCurrentFormId] = useState<number | null>(null);
+  const [correctionModalVisible, setCorrectionModalVisible] = useState(false);
+  const [approveModalVisible, setApproveModalVisible] = useState(false);
+  const [returnModalVisible, setReturnModalVisible] = useState(false);
+  const [correctionForm] = Form.useForm();
+  const [approveRemarkForm] = Form.useForm();
+  const [returnForm] = Form.useForm();
 
   useEffect(() => {
     const userStr = localStorage.getItem('user');
@@ -91,6 +106,110 @@ const FormList = () => {
     return <Tag color={colorMap[status]}>{FORM_STATUS_MAP[status]}</Tag>;
   };
 
+  const handleSubmit = (id: number) => {
+    Modal.confirm({
+      title: '确认提交审核',
+      icon: <ExclamationCircleOutlined />,
+      content: '确定要提交此报名单进入审核流程吗？',
+      onOk: async () => {
+        try {
+          await submitForm(id);
+          message.success('提交审核成功');
+          fetchData();
+        } catch {
+          message.error('提交审核失败');
+        }
+      },
+    });
+  };
+
+  const handleCorrectionClick = (id: number) => {
+    setCurrentFormId(id);
+    setCorrectionModalVisible(true);
+  };
+
+  const handleCorrection = async (values: { remark: string; studentName?: string; studentPhone?: string }) => {
+    if (!currentFormId) return;
+    try {
+      const updateData: FormUpdateData = {
+        remark: values.remark,
+      };
+      if (values.studentName) {
+        updateData.studentName = values.studentName;
+      }
+      if (values.studentPhone) {
+        updateData.studentPhone = values.studentPhone;
+      }
+      await updateForm(currentFormId, updateData);
+      message.success('补正提交成功');
+      setCorrectionModalVisible(false);
+      correctionForm.resetFields();
+      setCurrentFormId(null);
+      fetchData();
+    } catch {
+      message.error('补正提交失败');
+    }
+  };
+
+  const handleApproveClick = (id: number) => {
+    setCurrentFormId(id);
+    setApproveModalVisible(true);
+  };
+
+  const handleApprove = async (values: { remark?: string }) => {
+    if (!currentFormId) return;
+    try {
+      await approveForm(currentFormId, values);
+      message.success('审核通过');
+      setApproveModalVisible(false);
+      approveRemarkForm.resetFields();
+      setCurrentFormId(null);
+      fetchData();
+    } catch {
+      message.error('操作失败');
+    }
+  };
+
+  const handleReturnClick = (id: number) => {
+    setCurrentFormId(id);
+    setReturnModalVisible(true);
+  };
+
+  const handleReturn = async (values: { remark: string }) => {
+    if (!currentFormId) return;
+    try {
+      await rejectForm(currentFormId, values);
+      message.success('退回补正成功');
+      setReturnModalVisible(false);
+      returnForm.resetFields();
+      setCurrentFormId(null);
+      fetchData();
+    } catch {
+      message.error('操作失败');
+    }
+  };
+
+  const handleArchive = (id: number) => {
+    Modal.confirm({
+      title: '确认归档',
+      icon: <ExclamationCircleOutlined />,
+      content: '确定要归档此报名单吗？归档后将无法修改。',
+      onOk: async () => {
+        try {
+          await archiveForm(id);
+          message.success('归档成功');
+          fetchData();
+        } catch {
+          message.error('归档失败');
+        }
+      },
+    });
+  };
+
+  const isCurrentHandler = (record: EnrollmentForm): boolean => {
+    return user?.name === record.currentHandler;
+  };
+
   const handleBatchArchive = () => {
     if (selectedRowKeys.length === 0) {
       message.warning('请先选择要归档的单据');
@@ -121,7 +240,7 @@ const FormList = () => {
       setSelectedRowKeys(newSelectedRowKeys);
     },
     getCheckboxProps: (record: EnrollmentForm) => ({
-      disabled: record.status !== 'pending_review' || user?.role !== 'manager',
+      disabled: record.status !== 'pending_review' || user?.role !== 'manager' || !isCurrentHandler(record),
     }),
   };
 
@@ -182,13 +301,53 @@ const FormList = () => {
     {
       title: '操作',
       key: 'action',
-      width: 100,
+      width: 240,
       fixed: 'right' as const,
-      render: (_: unknown, record: EnrollmentForm) => (
-        <Button type="link" icon={<EyeOutlined />} onClick={() => navigate(`/form/${record.id}`)}>
-          查看
-        </Button>
-      ),
+      render: (_: unknown, record: EnrollmentForm) => {
+        const actions: React.ReactNode[] = [];
+
+        if (user?.role === 'registrar' && record.status === 'draft' && isCurrentHandler(record)) {
+          actions.push(
+            <Button key="correction" type="link" size="small" icon={<EditOutlined />} onClick={(e) => { e.stopPropagation(); handleCorrectionClick(record.id); }}>
+              补正
+            </Button>
+          );
+          actions.push(
+            <Button key="submit" type="link" size="small" onClick={(e) => { e.stopPropagation(); handleSubmit(record.id); }}>
+              提交
+            </Button>
+          );
+        }
+
+        if (user?.role === 'auditor' && record.status === 'pending_review' && isCurrentHandler(record)) {
+          actions.push(
+            <Button key="approve" type="link" size="small" icon={<CheckCircleOutlined />} onClick={(e) => { e.stopPropagation(); handleApproveClick(record.id); }}>
+              办理
+            </Button>
+          );
+          actions.push(
+            <Button key="return" type="link" size="small" danger icon={<CloseCircleOutlined />} onClick={(e) => { e.stopPropagation(); handleReturnClick(record.id); }}>
+              退回
+            </Button>
+          );
+        }
+
+        if (user?.role === 'manager' && record.status === 'pending_review' && isCurrentHandler(record)) {
+          actions.push(
+            <Button key="archive" type="link" size="small" icon={<FileTextOutlined />} onClick={(e) => { e.stopPropagation(); handleArchive(record.id); }}>
+              归档
+            </Button>
+          );
+        }
+
+        actions.push(
+          <Button key="view" type="link" size="small" icon={<EyeOutlined />} onClick={(e) => { e.stopPropagation(); navigate(`/form/${record.id}`); }}>
+            查看
+          </Button>
+        );
+
+        return <Space size={4}>{actions}</Space>;
+      },
     },
   ];
 
@@ -299,12 +458,125 @@ const FormList = () => {
       {user?.role === 'manager' && data.length > 0 && (
         <Alert
           message="操作提示"
-          description="项目经理可勾选待复核状态的单据进行批量归档操作"
+          description="项目经理可勾选待复核状态且当前处理人为自己的单据进行批量归档操作"
           type="info"
           showIcon
           style={{ marginTop: 16 }}
         />
       )}
+
+      <Modal
+        title="补正信息"
+        open={correctionModalVisible}
+        onCancel={() => {
+          setCorrectionModalVisible(false);
+          setCurrentFormId(null);
+          correctionForm.resetFields();
+        }}
+        footer={null}
+        width={500}
+      >
+        <Form form={correctionForm} layout="vertical" onFinish={handleCorrection}>
+          <Form.Item
+            name="studentName"
+            label="学员姓名"
+          >
+            <Input placeholder="请输入学员姓名（选填）" />
+          </Form.Item>
+          <Form.Item
+            name="studentPhone"
+            label="联系电话"
+          >
+            <Input placeholder="请输入联系电话（选填）" />
+          </Form.Item>
+          <Form.Item
+            name="remark"
+            label="补正说明"
+            rules={[{ required: true, message: '请填写补正说明' }]}
+          >
+            <TextArea rows={4} placeholder="请描述补正内容和原因" />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
+            <Space>
+              <Button onClick={() => {
+                setCorrectionModalVisible(false);
+                setCurrentFormId(null);
+                correctionForm.resetFields();
+              }}>取消</Button>
+              <Button type="primary" htmlType="submit">
+                提交补正
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="办理通过"
+        open={approveModalVisible}
+        onCancel={() => {
+          setApproveModalVisible(false);
+          setCurrentFormId(null);
+          approveRemarkForm.resetFields();
+        }}
+        footer={null}
+        width={500}
+      >
+        <Form form={approveRemarkForm} layout="vertical" onFinish={handleApprove}>
+          <Form.Item
+            name="remark"
+            label="备注"
+          >
+            <TextArea rows={4} placeholder="请输入备注信息（选填）" />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
+            <Space>
+              <Button onClick={() => {
+                setApproveModalVisible(false);
+                setCurrentFormId(null);
+                approveRemarkForm.resetFields();
+              }}>取消</Button>
+              <Button type="primary" htmlType="submit">
+                确认通过
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="退回补正"
+        open={returnModalVisible}
+        onCancel={() => {
+          setReturnModalVisible(false);
+          setCurrentFormId(null);
+          returnForm.resetFields();
+        }}
+        footer={null}
+        width={500}
+      >
+        <Form form={returnForm} layout="vertical" onFinish={handleReturn}>
+          <Form.Item
+            name="remark"
+            label="退回原因"
+            rules={[{ required: true, message: '请填写退回原因' }]}
+          >
+            <TextArea rows={4} placeholder="请描述退回补正的原因" />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
+            <Space>
+              <Button onClick={() => {
+                setReturnModalVisible(false);
+                setCurrentFormId(null);
+                returnForm.resetFields();
+              }}>取消</Button>
+              <Button danger htmlType="submit">
+                确认退回
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 };

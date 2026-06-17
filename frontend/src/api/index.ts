@@ -71,8 +71,8 @@ export const submitForm = async (id: number): Promise<void> => {
   return response.data;
 };
 
-export const approveForm = async (id: number): Promise<void> => {
-  const response: ApiResponse<void> = await request.post(`/enrollment-forms/${id}/approve`);
+export const approveForm = async (id: number, data: { remark?: string } = {}): Promise<void> => {
+  const response: ApiResponse<void> = await request.post(`/enrollment-forms/${id}/approve`, data);
   return response.data;
 };
 

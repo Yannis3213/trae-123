@@ -48,6 +48,24 @@ func (s *EnrollmentFormService) isExpiringSoon(expireDate string) bool {
 	return diff > 0 && diff <= 7*24*time.Hour
 }
 
+func (s *EnrollmentFormService) getAuditorName() string {
+	var name string
+	database.DB.QueryRow("SELECT name FROM users WHERE role = 'auditor' LIMIT 1").Scan(&name)
+	if name == "" {
+		return "讲师运营"
+	}
+	return name
+}
+
+func (s *EnrollmentFormService) getManagerName() string {
+	var name string
+	database.DB.QueryRow("SELECT name FROM users WHERE role = 'manager' LIMIT 1").Scan(&name)
+	if name == "" {
+		return "项目经理"
+	}
+	return name
+}
+
 func (s *EnrollmentFormService) GetList(role string, status string, groupType string, page int, pageSize int) (*model.FormListResponse, error) {
 	query := `SELECT id, form_no, student_name, student_phone, course_name, course_date, status, 
 		current_handler, version, created_by, created_at, updated_at, expire_date, is_overdue,
@@ -136,6 +154,10 @@ func (s *EnrollmentFormService) GetByID(id int64) (*model.EnrollmentForm, error)
 }
 
 func (s *EnrollmentFormService) Create(user *model.User, req *model.EnrollmentFormCreate) (*model.EnrollmentForm, error) {
+	if user.Role != "registrar" {
+		return nil, fmt.Errorf("只有课程顾问可以创建报名单")
+	}
+
 	formNo := s.generateFormNo()
 	isOverdue := s.checkOverdue(req.ExpireDate)
 
@@ -155,6 +177,11 @@ func (s *EnrollmentFormService) Create(user *model.User, req *model.EnrollmentFo
 	}
 
 	id, _ := result.LastInsertId()
+
+	form, _ := s.GetByID(id)
+	s.saveVersion(form, user.Name)
+	s.addAuditLog(id, user.ID, user.Name, "create", "", "draft", "创建报名单")
+
 	return s.GetByID(id)
 }
 
@@ -164,26 +191,42 @@ func (s *EnrollmentFormService) Update(id int64, user *model.User, req *model.En
 		return nil, err
 	}
 
-	if form.Status != "draft" {
-		return nil, fmt.Errorf("只有草稿状态可以编辑")
+	if user.Role != "registrar" {
+		return nil, fmt.Errorf("只有课程顾问可以补正报名单")
 	}
+
+	if form.Status != "draft" {
+		return nil, fmt.Errorf("只有草稿状态可以补正")
+	}
+
+	if form.CurrentHandler != user.Name {
+		return nil, fmt.Errorf("只有当前处理人可以补正")
+	}
+
+	s.saveVersion(form, user.Name)
 
 	isOverdue := s.checkOverdue(req.ExpireDate)
 
 	query := `UPDATE enrollment_forms SET 
 		student_name = ?, student_phone = ?, course_name = ?, course_date = ?,
 		expire_date = ?, is_overdue = ?, sign_in_status = ?, certificate_status = ?,
-		remark = ?, evidence = ?, abnormal_reason = ?, updated_at = CURRENT_TIMESTAMP
+		remark = ?, evidence = ?, abnormal_reason = '', version = version + 1, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`
 
 	_, err = database.DB.Exec(query,
 		req.StudentName, req.StudentPhone, req.CourseName, req.CourseDate,
 		req.ExpireDate, isOverdue, req.SignInStatus, req.CertificateStatus,
-		req.Remark, req.Evidence, req.AbnormalReason, id,
+		req.Remark, req.Evidence, id,
 	)
 	if err != nil {
 		return nil, err
 	}
+
+	remark := "补正更新"
+	if req.Remark != "" {
+		remark = req.Remark
+	}
+	s.addAuditLog(id, user.ID, user.Name, "update", "draft", "draft", remark)
 
 	return s.GetByID(id)
 }
@@ -194,21 +237,33 @@ func (s *EnrollmentFormService) Submit(id int64, user *model.User) (*model.Enrol
 		return nil, err
 	}
 
+	if user.Role != "registrar" {
+		return nil, fmt.Errorf("只有课程顾问可以提交审核")
+	}
+
 	if form.Status != "draft" {
 		return nil, fmt.Errorf("只有草稿状态可以提交")
 	}
 
+	if form.CurrentHandler != user.Name {
+		return nil, fmt.Errorf("只有当前处理人可以提交")
+	}
+
 	s.saveVersion(form, user.Name)
 
+	auditorName := s.getAuditorName()
+
 	query := `UPDATE enrollment_forms SET 
-		status = 'pending_review', current_handler = '张经理', version = version + 1, updated_at = CURRENT_TIMESTAMP
+		status = 'pending_review', current_handler = ?, version = version + 1, 
+		abnormal_reason = '', updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`
-	_, err = database.DB.Exec(query, id)
+	_, err = database.DB.Exec(query, auditorName, id)
 	if err != nil {
 		return nil, err
 	}
 
-	s.addAuditLog(id, user.ID, user.Name, "submit", "draft", "pending_review", "提交审核")
+	s.addAuditLog(id, user.ID, user.Name, "submit", "draft", "pending_review",
+		fmt.Sprintf("提交审核，转交%s处理", auditorName))
 
 	return s.GetByID(id)
 }
@@ -219,19 +274,35 @@ func (s *EnrollmentFormService) Approve(id int64, user *model.User, remark strin
 		return nil, err
 	}
 
-	if form.Status != "pending_review" {
-		return nil, fmt.Errorf("只有待复核状态可以审核通过")
+	if user.Role != "auditor" {
+		return nil, fmt.Errorf("只有讲师运营可以办理报名单")
 	}
 
+	if form.Status != "pending_review" {
+		return nil, fmt.Errorf("只有待复核状态可以办理")
+	}
+
+	if form.CurrentHandler != user.Name {
+		return nil, fmt.Errorf("只有当前处理人可以办理")
+	}
+
+	s.saveVersion(form, user.Name)
+
+	managerName := s.getManagerName()
+
 	query := `UPDATE enrollment_forms SET 
-		status = 'pending_review', current_handler = '张经理', updated_at = CURRENT_TIMESTAMP
+		current_handler = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`
-	_, err = database.DB.Exec(query, id)
+	_, err = database.DB.Exec(query, managerName, id)
 	if err != nil {
 		return nil, err
 	}
 
-	s.addAuditLog(id, user.ID, user.Name, "approve", "pending_review", "pending_review", remark)
+	auditRemark := fmt.Sprintf("办理通过，转交%s复核归档", managerName)
+	if remark != "" {
+		auditRemark = remark
+	}
+	s.addAuditLog(id, user.ID, user.Name, "approve", "pending_review", "pending_review", auditRemark)
 
 	return s.GetByID(id)
 }
@@ -242,19 +313,31 @@ func (s *EnrollmentFormService) Reject(id int64, user *model.User, remark string
 		return nil, err
 	}
 
+	if user.Role != "auditor" {
+		return nil, fmt.Errorf("只有讲师运营可以退回补正")
+	}
+
 	if form.Status != "pending_review" {
 		return nil, fmt.Errorf("只有待复核状态可以退回")
 	}
 
+	if form.CurrentHandler != user.Name {
+		return nil, fmt.Errorf("只有当前处理人可以退回")
+	}
+
+	s.saveVersion(form, user.Name)
+
 	query := `UPDATE enrollment_forms SET 
-		status = 'draft', current_handler = ?, abnormal_reason = ?, updated_at = CURRENT_TIMESTAMP
+		status = 'draft', current_handler = ?, abnormal_reason = ?, 
+		version = version + 1, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`
 	_, err = database.DB.Exec(query, form.CreatedBy, remark, id)
 	if err != nil {
 		return nil, err
 	}
 
-	s.addAuditLog(id, user.ID, user.Name, "reject", "pending_review", "draft", remark)
+	s.addAuditLog(id, user.ID, user.Name, "reject", "pending_review", "draft",
+		fmt.Sprintf("退回补正：%s", remark))
 
 	return s.GetByID(id)
 }
@@ -265,12 +348,23 @@ func (s *EnrollmentFormService) Archive(id int64, user *model.User) (*model.Enro
 		return nil, err
 	}
 
+	if user.Role != "manager" {
+		return nil, fmt.Errorf("只有项目经理可以归档")
+	}
+
 	if form.Status != "pending_review" {
 		return nil, fmt.Errorf("只有待复核状态可以归档")
 	}
 
+	if form.CurrentHandler != user.Name {
+		return nil, fmt.Errorf("只有当前处理人可以归档")
+	}
+
+	s.saveVersion(form, user.Name)
+
 	query := `UPDATE enrollment_forms SET 
-		status = 'archived', current_handler = '', updated_at = CURRENT_TIMESTAMP
+		status = 'archived', current_handler = '', version = version + 1, 
+		updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`
 	_, err = database.DB.Exec(query, id)
 	if err != nil {
@@ -282,29 +376,97 @@ func (s *EnrollmentFormService) Archive(id int64, user *model.User) (*model.Enro
 	return s.GetByID(id)
 }
 
-func (s *EnrollmentFormService) BatchArchive(ids []int64, user *model.User) (int, error) {
-	count := 0
+type BatchArchiveResultItem struct {
+	ID      int64
+	FormNo  string
+	Success bool
+	Message string
+}
+
+type BatchArchiveResult struct {
+	Success int
+	Failed  int
+	Total   int
+	Items   []BatchArchiveResultItem
+}
+
+func (s *EnrollmentFormService) BatchArchive(ids []int64, user *model.User) (*BatchArchiveResult, error) {
+	if user.Role != "manager" {
+		return nil, fmt.Errorf("只有项目经理可以批量归档")
+	}
+
+	result := &BatchArchiveResult{
+		Success: 0,
+		Failed:  0,
+		Total:   len(ids),
+		Items:   []BatchArchiveResultItem{},
+	}
+
 	for _, id := range ids {
 		form, err := s.GetByID(id)
 		if err != nil {
-			continue
-		}
-		if form.Status != "pending_review" {
+			result.Failed++
+			result.Items = append(result.Items, BatchArchiveResultItem{
+				ID:      id,
+				FormNo:  "",
+				Success: false,
+				Message: "单据不存在",
+			})
 			continue
 		}
 
+		if form.Status != "pending_review" {
+			result.Failed++
+			result.Items = append(result.Items, BatchArchiveResultItem{
+				ID:      id,
+				FormNo:  form.FormNo,
+				Success: false,
+				Message: "只有待复核状态可以归档",
+			})
+			continue
+		}
+
+		if form.CurrentHandler != user.Name {
+			result.Failed++
+			result.Items = append(result.Items, BatchArchiveResultItem{
+				ID:      id,
+				FormNo:  form.FormNo,
+				Success: false,
+				Message: "只有当前处理人可以归档",
+			})
+			continue
+		}
+
+		s.saveVersion(form, user.Name)
+
 		query := `UPDATE enrollment_forms SET 
-			status = 'archived', current_handler = '', updated_at = CURRENT_TIMESTAMP
+			status = 'archived', current_handler = '', version = version + 1, 
+			updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?`
 		_, err = database.DB.Exec(query, id)
 		if err != nil {
+			result.Failed++
+			result.Items = append(result.Items, BatchArchiveResultItem{
+				ID:      id,
+				FormNo:  form.FormNo,
+				Success: false,
+				Message: err.Error(),
+			})
 			continue
 		}
 
 		s.addAuditLog(id, user.ID, user.Name, "archive", "pending_review", "archived", "批量归档")
-		count++
+
+		result.Success++
+		result.Items = append(result.Items, BatchArchiveResultItem{
+			ID:      id,
+			FormNo:  form.FormNo,
+			Success: true,
+			Message: "归档成功",
+		})
 	}
-	return count, nil
+
+	return result, nil
 }
 
 func (s *EnrollmentFormService) GetAuditLogs(formID int64) ([]model.AuditLog, error) {
