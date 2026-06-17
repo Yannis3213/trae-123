@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { ApplicationService } from '../../services/application.service';
 import {
   MonthlyQueueItem,
+  Statistics,
   StatusLabels,
   TypeLabels,
   WarningLabels,
@@ -25,6 +26,25 @@ import {
           <li>蓝色边框：低优先级，按时处理即可</li>
           <li>护士长（审核主管）不能替院区主任归档，护理员（登记员）不能跳处理环节</li>
         </ul>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-card">
+          <div class="label">全部待处理</div>
+          <div class="value">{{ queue.length }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">草稿（待提交）</div>
+          <div class="value" style="color: #1890ff;">{{ statistics?.draft || 0 }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">待办理</div>
+          <div class="value" style="color: #fa8c16;">{{ statistics?.pending_handle || 0 }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">待归档</div>
+          <div class="value" style="color: #52c41a;">{{ statistics?.pending_archive || 0 }}</div>
+        </div>
       </div>
 
       <div class="card">
@@ -122,6 +142,7 @@ import {
 })
 export class MonthlyQueueComponent implements OnInit {
   queue: MonthlyQueueItem[] = [];
+  statistics: Statistics | null = null;
   StatusLabels = StatusLabels;
   TypeLabels = TypeLabels;
   WarningLabels = WarningLabels;
@@ -133,10 +154,13 @@ export class MonthlyQueueComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    this.loadQueue();
+    this.loadData();
   }
 
-  loadQueue(): void {
+  loadData(): void {
+    this.applicationService.getStatistics().subscribe(stats => {
+      this.statistics = stats;
+    });
     this.applicationService.getMonthlyQueue().subscribe(queue => {
       this.queue = queue;
     });

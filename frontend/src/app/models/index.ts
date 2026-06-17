@@ -98,6 +98,12 @@ export interface Statistics {
   archived: number;
 }
 
+export interface UpdateStatusResponse {
+  application: VisitApplication;
+  statistics: Statistics;
+  logs: OperationLog[];
+}
+
 export const RoleLabels: Record<Role, string> = {
   'registrar': '探视登记员',
   'auditor': '探视审核主管',

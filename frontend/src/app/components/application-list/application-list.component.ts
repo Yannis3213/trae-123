@@ -561,9 +561,15 @@ export class ApplicationListComponent implements OnInit {
       status: 'pending_review',
       remark: '提交审核，进入过程核验阶段'
     }).subscribe({
-      next: () => {
+      next: (res) => {
+        this.statistics = res.statistics;
+        this.updatePendingCounts();
+        const idx = this.applications.findIndex(a => a.id === app.id);
+        if (idx > -1) {
+          this.applications[idx] = res.application;
+        }
+        this.applyFilter();
         alert('提交成功，已进入【过程核验 · 待办理】节点');
-        this.loadData();
       },
       error: (err) => {
         alert('操作失败：' + (err.error || err.message));
@@ -592,10 +598,16 @@ export class ApplicationListComponent implements OnInit {
       evidence: this.handleForm.evidence,
       remark: this.handleForm.remark || '审核办理完成，进入待归档节点'
     }).subscribe({
-      next: () => {
-        alert('办理完成，已进入【复核归档 · 待归档】节点');
+      next: (res) => {
+        this.statistics = res.statistics;
+        this.updatePendingCounts();
+        const idx = this.applications.findIndex(a => a.id === this.selectedApplication!.id);
+        if (idx > -1) {
+          this.applications[idx] = res.application;
+        }
+        this.applyFilter();
         this.closeHandleModal();
-        this.loadData();
+        alert('办理完成，已进入【复核归档 · 待归档】节点');
       },
       error: (err) => {
         alert('操作失败：' + (err.error || err.message));
@@ -628,10 +640,16 @@ export class ApplicationListComponent implements OnInit {
       correction_note: this.correction_note,
       remark: '退回补正'
     }).subscribe({
-      next: () => {
-        alert('已退回补正，申请回到【探视申请登记 · 草稿】状态');
+      next: (res) => {
+        this.statistics = res.statistics;
+        this.updatePendingCounts();
+        const idx = this.applications.findIndex(a => a.id === this.selectedApplication!.id);
+        if (idx > -1) {
+          this.applications[idx] = res.application;
+        }
+        this.applyFilter();
         this.closeReturnModal();
-        this.loadData();
+        alert('已退回补正，申请回到【探视申请登记 · 草稿】状态');
       },
       error: (err) => {
         alert('操作失败：' + (err.error || err.message));
@@ -650,9 +668,15 @@ export class ApplicationListComponent implements OnInit {
       status: 'archived',
       remark: '复核通过，已归档'
     }).subscribe({
-      next: () => {
+      next: (res) => {
+        this.statistics = res.statistics;
+        this.updatePendingCounts();
+        const idx = this.applications.findIndex(a => a.id === app.id);
+        if (idx > -1) {
+          this.applications[idx] = res.application;
+        }
+        this.applyFilter();
         alert('归档成功');
-        this.loadData();
       },
       error: (err) => {
         alert('操作失败：' + (err.error || err.message));

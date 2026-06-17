@@ -13,7 +13,8 @@ import {
   TypeLabels,
   WarningLabels,
   BusinessLineLabels,
-  RoleLabels
+  RoleLabels,
+  UpdateStatusResponse
 } from '../../models';
 
 @Component({
@@ -481,9 +482,9 @@ export class ApplicationDetailComponent implements OnInit {
       status: 'pending_review',
       remark: '提交审核，进入过程核验阶段'
     }).subscribe({
-      next: () => {
+      next: (res) => {
+        this.applyUpdateResponse(res);
         alert('提交成功，已进入【过程核验 · 待办理】节点');
-        this.loadData(this.application!.id);
       },
       error: (err) => {
         alert('操作失败：' + (err.error || err.message));
@@ -500,11 +501,11 @@ export class ApplicationDetailComponent implements OnInit {
       evidence: this.handleForm.evidence,
       remark: this.handleForm.remark || '审核办理完成，进入待归档节点'
     }).subscribe({
-      next: () => {
-        alert('办理完成，已进入【复核归档 · 待归档】节点');
+      next: (res) => {
+        this.applyUpdateResponse(res);
         this.showHandleModal = false;
         this.handleForm = { evidence: '', remark: '' };
-        this.loadData(this.application!.id);
+        alert('办理完成，已进入【复核归档 · 待归档】节点');
       },
       error: (err) => {
         alert('操作失败：' + (err.error || err.message));
@@ -524,11 +525,11 @@ export class ApplicationDetailComponent implements OnInit {
       correction_note: this.returnForm.correction_note,
       remark: this.returnForm.remark || '退回补正'
     }).subscribe({
-      next: () => {
-        alert('已退回补正，申请回到【探视申请登记 · 草稿】状态');
+      next: (res) => {
+        this.applyUpdateResponse(res);
         this.showReturnModal = false;
         this.returnForm = { correction_note: '', remark: '' };
-        this.loadData(this.application!.id);
+        alert('已退回补正，申请回到【探视申请登记 · 草稿】状态');
       },
       error: (err) => {
         alert('操作失败：' + (err.error || err.message));
@@ -548,13 +549,18 @@ export class ApplicationDetailComponent implements OnInit {
       status: 'archived',
       remark: '复核通过，已归档'
     }).subscribe({
-      next: () => {
+      next: (res) => {
+        this.applyUpdateResponse(res);
         alert('归档成功');
-        this.loadData(this.application!.id);
       },
       error: (err) => {
         alert('操作失败：' + (err.error || err.message));
       }
     });
+  }
+
+  applyUpdateResponse(res: UpdateStatusResponse): void {
+    this.application = res.application;
+    this.logs = res.logs;
   }
 }

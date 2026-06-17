@@ -8,6 +8,7 @@ import {
   MonthlyQueueItem,
   Statistics,
   UpdateStatusRequest,
+  UpdateStatusResponse,
   ApplicationStatus
 } from '../models';
 
@@ -33,8 +34,8 @@ export class ApplicationService {
     return this.http.post<VisitApplication>(`${environment.apiBaseUrl}/applications`, application);
   }
 
-  updateApplicationStatus(id: number, request: UpdateStatusRequest): Observable<any> {
-    return this.http.patch(`${environment.apiBaseUrl}/applications/${id}/status`, request);
+  updateApplicationStatus(id: number, request: UpdateStatusRequest): Observable<UpdateStatusResponse> {
+    return this.http.patch<UpdateStatusResponse>(`${environment.apiBaseUrl}/applications/${id}/status`, request);
   }
 
   getApplicationLogs(id: number): Observable<OperationLog[]> {

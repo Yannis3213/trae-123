@@ -314,8 +314,23 @@ func UpdateApplicationStatus(w http.ResponseWriter, r *http.Request) {
 	logOperation(id, claims.UserID, userName, claims.Role,
 		action, models.ApplicationStatus(currentStatus), req.Status, req.Remark, newBusinessLine)
 
+	app, err := getApplicationByID(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	stats := getStatistics()
+	logs := getApplicationLogs(id)
+
+	response := models.UpdateStatusResponse{
+		Application: app,
+		Statistics:  stats,
+		Logs:        logs,
+	}
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "success"})
+	json.NewEncoder(w).Encode(response)
 }
 
 func GetApplicationLogs(w http.ResponseWriter, r *http.Request) {
@@ -496,4 +511,91 @@ func logOperation(appID, operatorID int64, operatorName string, operatorRole mod
 			action, old_status, new_status, remark, business_line, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, appID, operatorID, operatorName, operatorRole, action, oldStatus, newStatus, remark, businessLine, time.Now())
+}
+
+func getApplicationByID(id int64) (models.VisitApplication, error) {
+	var app models.VisitApplication
+	var handlerID, reviewerID sql.NullInt64
+	var handlerName, reviewerName sql.NullString
+	var handledCompletedInt int
+	var handledAt sql.NullString
+
+	err := database.DB.QueryRow(`
+		SELECT id, application_no, elder_name, elder_room_no, visitor_name, visitor_relation,
+			visitor_phone, visit_date, visit_time_slot, status, application_type, business_line,
+			evidence, exception_reason, correction_note, handled_completed, handled_at,
+			created_by, created_by_name, handler_id, handler_name, reviewer_id, reviewer_name,
+			due_date, warning_level, created_at, updated_at
+		FROM visit_applications WHERE id = ?
+	`, id).Scan(
+		&app.ID, &app.ApplicationNo, &app.ElderName, &app.ElderRoomNo,
+		&app.VisitorName, &app.VisitorRelation, &app.VisitorPhone,
+		&app.VisitDate, &app.VisitTimeSlot, &app.Status, &app.ApplicationType,
+		&app.BusinessLine, &app.Evidence, &app.ExceptionReason, &app.CorrectionNote,
+		&handledCompletedInt, &handledAt,
+		&app.CreatedBy, &app.CreatedByName, &handlerID, &handlerName,
+		&reviewerID, &reviewerName, &app.DueDate, &app.WarningLevel,
+		&app.CreatedAt, &app.UpdatedAt,
+	)
+	if err != nil {
+		return app, err
+	}
+
+	app.HandledCompleted = handledCompletedInt == 1
+	if handledAt.Valid {
+		ha := handledAt.String
+		app.HandledAt = &ha
+	}
+	if handlerID.Valid {
+		hid := handlerID.Int64
+		app.HandlerID = &hid
+		app.HandlerName = handlerName.String
+	}
+	if reviewerID.Valid {
+		rid := reviewerID.Int64
+		app.ReviewerID = &rid
+		app.ReviewerName = reviewerName.String
+	}
+
+	return app, nil
+}
+
+func getStatistics() models.Statistics {
+	var stats models.Statistics
+
+	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications").Scan(&stats.Total)
+	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ?", models.StatusDraft).Scan(&stats.Draft)
+	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ?", models.StatusPendingReview).Scan(&stats.PendingReview)
+	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ? AND handled_completed = 0", models.StatusPendingReview).Scan(&stats.PendingHandle)
+	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ? AND handled_completed = 1", models.StatusPendingReview).Scan(&stats.PendingArchive)
+	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ?", models.StatusArchived).Scan(&stats.Archived)
+
+	return stats
+}
+
+func getApplicationLogs(id int64) []models.OperationLog {
+	rows, err := database.DB.Query(`
+		SELECT id, application_id, operator_id, operator_name, operator_role,
+			action, old_status, new_status, remark, business_line, created_at
+		FROM operation_logs WHERE application_id = ? ORDER BY created_at DESC
+	`, id)
+	if err != nil {
+		return []models.OperationLog{}
+	}
+	defer rows.Close()
+
+	var logs []models.OperationLog
+	for rows.Next() {
+		var log models.OperationLog
+		err := rows.Scan(
+			&log.ID, &log.ApplicationID, &log.OperatorID, &log.OperatorName,
+			&log.OperatorRole, &log.Action, &log.OldStatus, &log.NewStatus,
+			&log.Remark, &log.BusinessLine, &log.CreatedAt,
+		)
+		if err != nil {
+			continue
+		}
+		logs = append(logs, log)
+	}
+	return logs
 }

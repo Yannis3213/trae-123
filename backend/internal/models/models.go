@@ -153,3 +153,9 @@ type Statistics struct {
 	PendingArchive int64 `json:"pending_archive"`
 	Archived       int64 `json:"archived"`
 }
+
+type UpdateStatusResponse struct {
+	Application VisitApplication `json:"application"`
+	Statistics  Statistics       `json:"statistics"`
+	Logs        []OperationLog   `json:"logs"`
+}
