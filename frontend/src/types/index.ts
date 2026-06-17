@@ -123,3 +123,25 @@ export const EXCEPTION_REASON_LABELS: Record<ExceptionReasonCode, string> = {
   old_version: '版本过期',
   status_conflict: '状态冲突',
 };
+
+export interface StatusUpdateRequest {
+  status: ApplicationStatus;
+  currentVersion: number;
+  remark?: string;
+}
+
+export interface BatchProcessItem {
+  id: string;
+  currentVersion: number;
+}
+
+export interface BatchProcessRequest {
+  items: BatchProcessItem[];
+  targetStatus: ApplicationStatus;
+  remark?: string;
+}
+
+export interface TestDriveApplicationRectify {
+  rectificationNote: string;
+  evidences?: Array<{ type: EvidenceType; name: string; url: string }>;
+}

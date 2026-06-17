@@ -38,7 +38,15 @@ export function RectifyModal({ isOpen, onClose, application }: RectifyModalProps
   };
 
   const addEvidence = () => {
-    setEvidences([...evidences, { type: 'driving_license', name: '', url: '/static/evidence/rectify.jpg' }]);
+    let defaultType: EvidenceType = 'driving_license';
+    if (application?.exceptionReason?.includes('风险告知') || application?.exceptionReason?.includes('签字')) {
+      defaultType = 'signature';
+    } else if (application?.exceptionReason?.includes('驾驶证')) {
+      defaultType = 'driving_license';
+    } else if (application?.exceptionReason?.includes('身份证')) {
+      defaultType = 'id_card';
+    }
+    setEvidences([...evidences, { type: defaultType, name: '', url: '/static/evidence/rectify.jpg' }]);
   };
 
   const removeEvidence = (index: number) => {

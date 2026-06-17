@@ -172,6 +172,24 @@ def _check_evidence_complete(app: TestDriveApplication) -> Tuple[bool, str]:
     return True, ""
 
 
+def _check_risk_signature(app: TestDriveApplication) -> Tuple[bool, str]:
+    has_signature = any(e.type == "signature" for e in app.evidences)
+    if not has_signature:
+        return False, "缺少风险告知书客户签字"
+    return True, ""
+
+
+def _add_exception_reason(db: Session, app_id: str, reason_code: str, reason_detail: str, reported_by: str):
+    ex = ExceptionReason(
+        id=f"ex{uuid.uuid4().hex[:8]}",
+        application_id=app_id,
+        reason_code=reason_code,
+        reason_detail=reason_detail,
+        reported_by=reported_by,
+    )
+    db.add(ex)
+
+
 def update_application_status(
     db: Session, app_id: str, data: StatusUpdateRequest, user_role: str, user_name: str
 ):
@@ -191,6 +209,28 @@ def update_application_status(
     if data.status == "review_passed":
         ok, msg = _check_evidence_complete(app)
         if not ok:
+            raise MissingEvidenceException(app_id, msg)
+    
+    if data.status == "synced":
+        ok, msg = _check_risk_signature(app)
+        if not ok:
+            _add_exception_reason(db, app_id, "missing_evidence", msg, user_name)
+            app.exception_reason = f"missing_evidence:{msg}"
+            app.version += 1
+            app.updated_at = datetime.now().isoformat()
+            record = ProcessRecord(
+                id=f"r{uuid.uuid4().hex[:8]}",
+                application_id=app_id,
+                operator=user_name,
+                operator_role=user_role,
+                action="风险告知复核驳回",
+                from_status=app.status,
+                to_status=app.status,
+                remark=f"缺少风险告知签字：{msg}",
+            )
+            db.add(record)
+            db.commit()
+            db.refresh(app)
             raise MissingEvidenceException(app_id, msg)
     
     action_map = {
@@ -311,6 +351,31 @@ def batch_process(
             if data.targetStatus == "review_passed":
                 ok, msg = _check_evidence_complete(app)
                 if not ok:
+                    failed.append(BatchFailure(
+                        id=item.id,
+                        reason=ExceptionReasonCode.MISSING_EVIDENCE,
+                        message=f"{item.id}: {msg}"
+                    ))
+                    continue
+            
+            if data.targetStatus == "synced":
+                ok, msg = _check_risk_signature(app)
+                if not ok:
+                    _add_exception_reason(db, item.id, "missing_evidence", msg, user_name)
+                    app.exception_reason = f"missing_evidence:{msg}"
+                    app.version += 1
+                    app.updated_at = datetime.now().isoformat()
+                    record = ProcessRecord(
+                        id=f"r{uuid.uuid4().hex[:8]}",
+                        application_id=item.id,
+                        operator=user_name,
+                        operator_role=user_role,
+                        action="批量风险告知复核驳回",
+                        from_status=app.status,
+                        to_status=app.status,
+                        remark=f"缺少风险告知签字：{msg}",
+                    )
+                    db.add(record)
                     failed.append(BatchFailure(
                         id=item.id,
                         reason=ExceptionReasonCode.MISSING_EVIDENCE,

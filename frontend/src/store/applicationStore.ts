@@ -78,10 +78,21 @@ export const useApplicationStore = create<ApplicationState>((set, get) => ({
     try {
       const updated = await applicationApi.updateStatus(id, data);
       set({ loading: false });
-      await get().fetchApplications();
+      await Promise.all([
+        get().fetchApplications(),
+        get().fetchQueueStats(),
+        get().fetchMonthlyBoard(),
+        get().fetchApplication(id),
+      ]);
       return updated;
     } catch (e: any) {
-      set({ error: e.message, loading: false });
+      set({ loading: false });
+      await Promise.all([
+        get().fetchApplications(),
+        get().fetchQueueStats(),
+        get().fetchMonthlyBoard(),
+      ]);
+      set({ error: e.message });
       throw e;
     }
   },
@@ -105,8 +116,12 @@ export const useApplicationStore = create<ApplicationState>((set, get) => ({
     try {
       await applicationApi.rectify(id, data);
       set({ loading: false });
-      await get().fetchApplications();
-      await get().fetchApplication(id);
+      await Promise.all([
+        get().fetchApplications(),
+        get().fetchQueueStats(),
+        get().fetchMonthlyBoard(),
+        get().fetchApplication(id),
+      ]);
     } catch (e: any) {
       set({ error: e.message, loading: false });
       throw e;

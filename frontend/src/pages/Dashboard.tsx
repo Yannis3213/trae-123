@@ -244,14 +244,32 @@ export function Dashboard() {
                   <p className="text-center text-gray-400 py-8 text-sm">暂无审核通过申请</p>
                 ) : (
                   reviewPassedApps.map((app) => (
-                    <ApplicationCard
-                      key={app.id}
-                      application={app}
-                      selectable={user?.role === 'manager'}
-                      selected={selectedIds.has(app.id)}
-                      onSelect={() => toggleSelected(app.id)}
-                      onClick={() => navigate(`/applications/${app.id}`)}
-                    />
+                    <div key={app.id}>
+                      <ApplicationCard
+                        application={app}
+                        selectable={user?.role === 'manager'}
+                        selected={selectedIds.has(app.id)}
+                        onSelect={() => toggleSelected(app.id)}
+                        onClick={() => navigate(`/applications/${app.id}`)}
+                        showRectifyButton={!!app.exceptionReason}
+                        onRectify={() => setRectifyApp(app)}
+                      />
+                      {user?.role === 'manager' && (
+                        <div className="mt-2 flex justify-end">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAdvanceStatus(app, 'synced');
+                            }}
+                            disabled={loading}
+                            className="px-3 py-1.5 text-sm bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors disabled:opacity-50 flex items-center gap-1"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            风险告知复核
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   ))
                 )}
               </div>

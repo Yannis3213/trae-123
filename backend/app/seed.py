@@ -89,7 +89,8 @@ def init_seed_data(db: Session):
         test_drive_time="10:30",
         status="review_passed",
         created_by="u1",
-        version=2,
+        version=3,
+        exception_reason="missing_evidence:缺少风险告知书客户签字",
     )
     app7 = TestDriveApplication(
         id="app7",
@@ -111,16 +112,19 @@ def init_seed_data(db: Session):
         Evidence(id="e1", application_id="app1", type="id_card", name="身份证正面.jpg", url="/static/evidence/id1.jpg"),
         Evidence(id="e2", application_id="app1", type="driving_license", name="驾驶证.jpg", url="/static/evidence/license1.jpg"),
         Evidence(id="e3", application_id="app2", type="id_card", name="身份证正面.jpg", url="/static/evidence/id2.jpg"),
-        Evidence(id="e4", application_id="app2", type="signature", name="试驾确认书签字.png", url="/static/evidence/sign2.png"),
-        Evidence(id="e5", application_id="app3", type="id_card", name="身份证正面.jpg", url="/static/evidence/id3.jpg"),
-        Evidence(id="e6", application_id="app3", type="driving_license", name="驾驶证.jpg", url="/static/evidence/license3.jpg"),
-        Evidence(id="e7", application_id="app3", type="signature", name="风险告知书签字.png", url="/static/evidence/sign3.png"),
-        Evidence(id="e8", application_id="app4", type="id_card", name="身份证正面.jpg", url="/static/evidence/id4.jpg"),
-        Evidence(id="e9", application_id="app5", type="id_card", name="身份证正面.jpg", url="/static/evidence/id5.jpg"),
-        Evidence(id="e10", application_id="app6", type="id_card", name="身份证正面.jpg", url="/static/evidence/id6.jpg"),
-        Evidence(id="e11", application_id="app6", type="driving_license", name="驾驶证.jpg", url="/static/evidence/license6.jpg"),
-        Evidence(id="e12", application_id="app7", type="id_card", name="身份证正面.jpg", url="/static/evidence/id7.jpg"),
-        Evidence(id="e13", application_id="app7", type="driving_license", name="驾驶证.jpg", url="/static/evidence/license7.jpg"),
+        Evidence(id="e4", application_id="app2", type="driving_license", name="驾驶证.jpg", url="/static/evidence/license2.jpg"),
+        Evidence(id="e5", application_id="app2", type="signature", name="风险告知书签字.png", url="/static/evidence/sign2.png"),
+        Evidence(id="e6", application_id="app3", type="id_card", name="身份证正面.jpg", url="/static/evidence/id3.jpg"),
+        Evidence(id="e7", application_id="app3", type="driving_license", name="驾驶证.jpg", url="/static/evidence/license3.jpg"),
+        Evidence(id="e8", application_id="app3", type="signature", name="风险告知书签字.png", url="/static/evidence/sign3.png"),
+        Evidence(id="e9", application_id="app4", type="id_card", name="身份证正面.jpg", url="/static/evidence/id4.jpg"),
+        Evidence(id="e10", application_id="app5", type="id_card", name="身份证正面.jpg", url="/static/evidence/id5.jpg"),
+        Evidence(id="e11", application_id="app5", type="driving_license", name="驾驶证.jpg", url="/static/evidence/license5.jpg"),
+        Evidence(id="e12", application_id="app5", type="signature", name="风险告知书签字.png", url="/static/evidence/sign5.png"),
+        Evidence(id="e13", application_id="app6", type="id_card", name="身份证正面.jpg", url="/static/evidence/id6.jpg"),
+        Evidence(id="e14", application_id="app6", type="driving_license", name="驾驶证.jpg", url="/static/evidence/license6.jpg"),
+        Evidence(id="e15", application_id="app7", type="id_card", name="身份证正面.jpg", url="/static/evidence/id7.jpg"),
+        Evidence(id="e16", application_id="app7", type="driving_license", name="驾驶证.jpg", url="/static/evidence/license7.jpg"),
     ]
     db.add_all(evidences)
 
@@ -131,7 +135,7 @@ def init_seed_data(db: Session):
                       action="创建申请", to_status="pending_review", remark="线上预约客户"),
         ProcessRecord(id="r3", application_id="app2", operator="李维修技师", operator_role="technician",
                       action="确认客户信息", from_status="pending_review", to_status="review_passed",
-                      remark="资料齐全，客户信息确认无误"),
+                      remark="资料齐全，客户信息确认无误，已上传风险告知签字"),
         ProcessRecord(id="r4", application_id="app3", operator="张服务顾问", operator_role="advisor",
                       action="创建申请", to_status="pending_review", remark="老客户推荐"),
         ProcessRecord(id="r5", application_id="app3", operator="李维修技师", operator_role="technician",
@@ -147,7 +151,10 @@ def init_seed_data(db: Session):
                       action="创建申请", to_status="pending_review", remark="朋友推荐"),
         ProcessRecord(id="r10", application_id="app6", operator="李维修技师", operator_role="technician",
                       action="确认客户信息", from_status="pending_review", to_status="review_passed",
-                      remark="资料齐全，确认通过"),
+                      remark="资料齐全，确认通过，待补风险告知签字"),
+        ProcessRecord(id="r12", application_id="app6", operator="王售后经理", operator_role="manager",
+                      action="风险告知复核驳回", from_status="review_passed", to_status="review_passed",
+                      remark="缺少风险告知签字，已通知服务顾问联系客户补签"),
         ProcessRecord(id="r11", application_id="app7", operator="张服务顾问", operator_role="advisor",
                       action="创建申请", to_status="pending_review", remark="展厅到店"),
     ]
@@ -158,14 +165,22 @@ def init_seed_data(db: Session):
                         reason_detail="缺少驾驶证扫描件，无法确认客户驾驶资质", reported_by="李维修技师"),
         ExceptionReason(id="ex2", application_id="app7", reason_code="missing_evidence",
                         reason_detail="缺少风险告知书客户签字", reported_by="李维修技师"),
+        ExceptionReason(id="ex3", application_id="app6", reason_code="missing_evidence",
+                        reason_detail="缺少风险告知书客户签字，无法完成最终同步", reported_by="王售后经理"),
     ]
     db.add_all(exceptions)
 
     audit_notes = [
         AuditNote(id="n1", application_id="app3", author="王售后经理",
-                  content="该客户为老客户，之前已购买过两台车，信用良好。"),
+                  content="该客户为老客户，之前已购买过两台车，信用良好。试驾路线已提前安排销售顾问全程陪同。"),
         AuditNote(id="n2", application_id="app2", author="李维修技师",
-                  content="客户询问了保修政策，已详细解答。"),
+                  content="客户询问了保修政策和保养费用，已详细解答。客户表示周末有活动，已告知。"),
+        AuditNote(id="n3", application_id="app6", author="李维修技师",
+                  content="客户信息确认无误，但客户表示下周出差，提醒尽快安排试驾。"),
+        AuditNote(id="n4", application_id="app1", author="张服务顾问",
+                  content="首次到店客户，对车型非常感兴趣，已留联系方式。"),
+        AuditNote(id="n5", application_id="app5", author="王售后经理",
+                  content="重点关注客户，竞品对比中，需要加强跟进。"),
     ]
     db.add_all(audit_notes)
 
