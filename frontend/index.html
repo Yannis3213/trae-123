@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>养老护理院-月底集中处理探视申请系统</title>
+  <base href="/">
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      background-color: #f5f7fa;
+      color: #333;
+    }
+    .container {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    .btn {
+      padding: 8px 16px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: all 0.2s;
+    }
+    .btn-primary {
+      background-color: #1890ff;
+      color: white;
+    }
+    .btn-primary:hover {
+      background-color: #40a9ff;
+    }
+    .btn-success {
+      background-color: #52c41a;
+      color: white;
+    }
+    .btn-success:hover {
+      background-color: #73d13d;
+    }
+    .btn-warning {
+      background-color: #faad14;
+      color: white;
+    }
+    .btn-warning:hover {
+      background-color: #ffc53d;
+    }
+    .btn-danger {
+      background-color: #ff4d4f;
+      color: white;
+    }
+    .btn-danger:hover {
+      background-color: #ff7875;
+    }
+    .btn-default {
+      background-color: #fff;
+      border: 1px solid #d9d9d9;
+      color: #333;
+    }
+    .btn-default:hover {
+      border-color: #40a9ff;
+      color: #1890ff;
+    }
+    .card {
+      background: white;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    th, td {
+      padding: 12px;
+      text-align: left;
+      border-bottom: 1px solid #f0f0f0;
+    }
+    th {
+      background-color: #fafafa;
+      font-weight: 600;
+    }
+    tr:hover {
+      background-color: #fafafa;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .badge-draft {
+      background-color: #e6f7ff;
+      color: #1890ff;
+    }
+    .badge-pending {
+      background-color: #fff7e6;
+      color: #fa8c16;
+    }
+    .badge-archived {
+      background-color: #f6ffed;
+      color: #52c41a;
+    }
+    .badge-warning-high {
+      background-color: #fff1f0;
+      color: #ff4d4f;
+    }
+    .badge-warning-medium {
+      background-color: #fff7e6;
+      color: #fa8c16;
+    }
+    .badge-warning-low {
+      background-color: #e6f7ff;
+      color: #1890ff;
+    }
+    .form-group {
+      margin-bottom: 16px;
+    }
+    .form-group label {
+      display: block;
+      margin-bottom: 8px;
+      font-weight: 500;
+    }
+    .form-group input,
+    .form-group select,
+    .form-group textarea {
+      width: 100%;
+      padding: 8px 12px;
+      border: 1px solid #d9d9d9;
+      border-radius: 4px;
+      font-size: 14px;
+    }
+    .form-group input:focus,
+    .form-group select:focus,
+    .form-group textarea:focus {
+      outline: none;
+      border-color: #1890ff;
+    }
+    .header {
+      background: linear-gradient(135deg, #1890ff 0%, #096dd9 100%);
+      color: white;
+      padding: 20px 0;
+      margin-bottom: 20px;
+    }
+    .header-content {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 0 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .header h1 {
+      font-size: 24px;
+      margin: 0;
+    }
+    .user-info {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .nav-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 20px;
+      border-bottom: 2px solid #f0f0f0;
+    }
+    .nav-tab {
+      padding: 12px 24px;
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -2px;
+      color: #666;
+    }
+    .nav-tab.active {
+      color: #1890ff;
+      border-bottom-color: #1890ff;
+      font-weight: 500;
+    }
+    .nav-tab:hover {
+      color: #1890ff;
+    }
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+    .stat-card {
+      background: white;
+      border-radius: 8px;
+      padding: 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+    .stat-card .label {
+      color: #888;
+      font-size: 14px;
+      margin-bottom: 8px;
+    }
+    .stat-card .value {
+      font-size: 32px;
+      font-weight: bold;
+      color: #1890ff;
+    }
+    .filter-bar {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    .filter-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .filter-item input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+    }
+    .timeline {
+      position: relative;
+      padding-left: 24px;
+    }
+    .timeline::before {
+      content: '';
+      position: absolute;
+      left: 6px;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background-color: #e8e8e8;
+    }
+    .timeline-item {
+      position: relative;
+      margin-bottom: 20px;
+    }
+    .timeline-item::before {
+      content: '';
+      position: absolute;
+      left: -22px;
+      top: 4px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background-color: #1890ff;
+      border: 2px solid white;
+      box-shadow: 0 0 0 2px #1890ff;
+    }
+    .timeline-item .time {
+      color: #888;
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+    .timeline-item .action {
+      font-weight: 500;
+      margin-bottom: 4px;
+    }
+    .timeline-item .operator {
+      color: #666;
+      font-size: 13px;
+    }
+    .timeline-item .remark {
+      margin-top: 8px;
+      padding: 8px;
+      background-color: #f5f5f5;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+    .business-line-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 4px;
+    }
+    .line-registration {
+      background-color: #e6f7ff;
+      color: #1890ff;
+    }
+    .line-verification {
+      background-color: #fff7e6;
+      color: #fa8c16;
+    }
+    .line-review {
+      background-color: #f6ffed;
+      color: #52c41a;
+    }
+    .modal-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: rgba(0,0,0,0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    .modal {
+      background: white;
+      border-radius: 8px;
+      padding: 24px;
+      min-width: 500px;
+      max-width: 90%;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #f0f0f0;
+    }
+    .modal-header h3 {
+      margin: 0;
+    }
+    .close-btn {
+      background: none;
+      border: none;
+      font-size: 20px;
+      cursor: pointer;
+      color: #888;
+    }
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 12px;
+      margin-top: 20px;
+    }
+    .login-container {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    }
+    .login-card {
+      background: white;
+      border-radius: 12px;
+      padding: 40px;
+      width: 400px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+    }
+    .login-card h2 {
+      text-align: center;
+      margin-bottom: 8px;
+      color: #1890ff;
+    }
+    .login-card .subtitle {
+      text-align: center;
+      color: #888;
+      margin-bottom: 30px;
+      font-size: 14px;
+    }
+    .login-card .btn {
+      width: 100%;
+      padding: 12px;
+      font-size: 16px;
+    }
+    .error-message {
+      color: #ff4d4f;
+      background-color: #fff1f0;
+      padding: 12px;
+      border-radius: 4px;
+      margin-bottom: 16px;
+      font-size: 14px;
+    }
+    .section-title {
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 16px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid #f0f0f0;
+    }
+    .detail-row {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .detail-row .label {
+      color: #888;
+    }
+    .detail-row .value {
+      font-weight: 500;
+    }
+    .action-buttons {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .queue-item {
+      display: grid;
+      grid-template-columns: 1fr auto auto auto;
+      gap: 16px;
+      align-items: center;
+      padding: 16px;
+      background: white;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      border-left: 4px solid transparent;
+    }
+    .queue-item.high {
+      border-left-color: #ff4d4f;
+    }
+    .queue-item.medium {
+      border-left-color: #faad14;
+    }
+    .queue-item.low {
+      border-left-color: #1890ff;
+    }
+    .queue-info h4 {
+      margin: 0 0 4px 0;
+    }
+    .queue-info .meta {
+      color: #888;
+      font-size: 13px;
+    }
+    .text-danger { color: #ff4d4f; }
+    .text-warning { color: #faad14; }
+    .text-success { color: #52c41a; }
+    .text-info { color: #1890ff; }
+    .info-box {
+      background-color: #e6f7ff;
+      border: 1px solid #91d5ff;
+      border-radius: 4px;
+      padding: 12px;
+      margin-bottom: 16px;
+      font-size: 13px;
+    }
+    .info-box ul {
+      margin: 8px 0 0 20px;
+    }
+    .info-box li {
+      margin-bottom: 4px;
+    }
+  </style>
+</head>
+<body>
+  <app-root></app-root>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
