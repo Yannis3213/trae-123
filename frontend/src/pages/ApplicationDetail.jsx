@@ -83,10 +83,17 @@ export default function ApplicationDetail({ id, user, onBack }) {
   )
   const canMarkException = createMemo(() =>
     (user.role === 'supervisor' || user.role === 'reviewer') &&
+    !app()?.is_archived &&
+    app()?.flow_phase !== 'archived' &&
+    app()?.flow_phase !== 'reviewed' &&
     (app()?.status === 'pending_receive' || app()?.status === 'received')
   )
   const canMaintainException = createMemo(() =>
-    (user.role === 'supervisor' || user.role === 'reviewer') && app()?.status === 'exception'
+    (user.role === 'supervisor' || user.role === 'reviewer') &&
+    !app()?.is_archived &&
+    app()?.flow_phase !== 'archived' &&
+    app()?.flow_phase !== 'reviewed' &&
+    app()?.status === 'exception'
   )
   const canReview = createMemo(() =>
     user.role === 'reviewer' && app()?.status === 'received' && app()?.flow_phase === 'submitted'

@@ -243,6 +243,12 @@ func MarkException(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
 	}
 
+	if app.IsArchived || app.FlowPhase == "archived" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "已归档的申请不可标记异常，仅可追加审计备注"})
+	}
+	if app.FlowPhase == "reviewed" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "已复核的申请不可回退异常，请先与复核负责人确认"})
+	}
 	if app.Status != "pending_receive" && app.Status != "received" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前主状态不允许标记异常"})
 	}

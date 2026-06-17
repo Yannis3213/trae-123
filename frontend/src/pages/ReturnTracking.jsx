@@ -37,10 +37,16 @@ export default function ReturnTracking({ user, onViewDetail }) {
 
   const canQuickReceive = (app) =>
     user.role === 'supervisor' &&
+    !app.is_archived &&
+    app.flow_phase !== 'archived' &&
+    app.flow_phase !== 'reviewed' &&
     (app.status === 'pending_receive' || app.status === 'exception')
 
   const canQuickException = (app) =>
     (user.role === 'supervisor' || user.role === 'reviewer') &&
+    !app.is_archived &&
+    app.flow_phase !== 'archived' &&
+    app.flow_phase !== 'reviewed' &&
     (app.status === 'pending_receive' || app.status === 'received')
 
   const executeQuick = async () => {
