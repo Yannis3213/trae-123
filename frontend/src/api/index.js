@@ -24,7 +24,14 @@ service.interceptors.response.use(
       router.push('/login')
       ElMessage.error('登录已过期，请重新登录')
     } else {
-      ElMessage.error(error.response?.data?.detail || error.message || '请求失败')
+      const raw = error.response?.data?.detail
+      let msg
+      if (typeof raw === 'object' && raw !== null) {
+        msg = raw.summary || raw.message || JSON.stringify(raw)
+      } else {
+        msg = raw
+      }
+      ElMessage.error(msg || error.message || '请求失败')
     }
     return Promise.reject(error)
   }

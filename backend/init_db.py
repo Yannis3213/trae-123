@@ -52,7 +52,7 @@ def init_db():
                     current_role="药材验收审核主管",
                     is_overdue=True,
                     evidence_complete=True,
-                    abnormal_reason="验收超时；还有1条补正未完成",
+                    abnormal_reason="验收超时；主管退回，需补正：验收逾期，请说明原因",
                     correction_count=1,
                     created_by="赵助理"
                 ),
@@ -68,8 +68,8 @@ def init_db():
                     status="已转办",
                     current_role="药材验收审核主管",
                     evidence_complete=False,
-                    abnormal_reason="缺少：质检报告；审核退回补正：药材含水量超标，需重新检测",
-                    correction_count=2,
+                    abnormal_reason="缺少：质检报告；主管退回，需补正：药材含水量超标，需重新检测",
+                    correction_count=3,
                     created_by="赵助理"
                 ),
                 HerbAcceptance(
@@ -99,7 +99,7 @@ def init_db():
                     current_role="药材验收审核主管",
                     is_overdue=True,
                     evidence_complete=True,
-                    abnormal_reason="验收超时",
+                    abnormal_reason="验收超时；主管退回，需补正：验收超时，请说明延误原因",
                     correction_count=1,
                     created_by="赵助理"
                 ),
@@ -128,11 +128,11 @@ def init_db():
                     supplier="内蒙古鄂尔多斯甘草基地",
                     incoming_date=now - timedelta(days=8),
                     expected_date=now - timedelta(days=5),
-                    status="已回访",
-                    current_role="中医馆复核负责人",
+                    status="已转办",
+                    current_role="药材验收审核主管",
                     is_overdue=True,
                     evidence_complete=True,
-                    abnormal_reason="曾逾期；复核退回，需补正：产地证明不清晰",
+                    abnormal_reason="验收逾期；主管退回，需补正：产地证明不清晰；复核退回，需补正：产地证明二维码无法扫描验证",
                     correction_count=3,
                     created_by="赵助理"
                 ),

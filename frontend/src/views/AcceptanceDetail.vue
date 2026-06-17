@@ -32,7 +32,7 @@
             <el-button v-if="canPharmacyConfirm" type="success" @click="showPharmacyConfirm">药房确认</el-button>
           </template>
           <template v-else-if="acceptance.status === '已回访'">
-            <el-button v-if="canTransition(acceptance.status, '已转办')" type="warning" :icon="RefreshLeft" @click="showStatusDialog('已转办')">退回补正</el-button>
+            <el-button v-if="canReturnCorrection(acceptance.status)" type="warning" :icon="EditPen" @click="showReturnCorrection">退回补正</el-button>
             <el-button v-if="canArchive" type="primary" :icon="Folder" @click="handleArchive">归档</el-button>
             <el-button v-if="canPharmacyConfirm" type="success" @click="showPharmacyConfirm">药房确认</el-button>
           </template>
@@ -457,13 +457,22 @@ const showStatusDialog = (target, remark = '') => {
 }
 
 const showReturnCorrection = () => {
-  statusForm.target_status = acceptance.value.status
+  const curStatus = acceptance.value.status
+  const targetMap = {
+    '已转办': '已转办',
+    '已回访': '已转办'
+  }
+  statusForm.target_status = targetMap[curStatus] || curStatus
   statusForm.operator_name = state.user?.full_name || ''
   statusForm.operator_role = state.user?.role || ''
-  statusForm.remark = '退回补正：'
+  statusForm.remark = curStatus === '已回访'
+    ? '复核退回，需补正：'
+    : '退回补正：'
   statusForm.action_type = '退回补正'
   statusForm.remark_required = true
-  statusForm.remark_placeholder = '请填写退回补正的原因（必填）'
+  statusForm.remark_placeholder = curStatus === '已回访'
+    ? '请填写复核退回补正的具体原因（必填，将写入异常原因）'
+    : '请填写退回补正的原因（必填）'
   statusDialogVisible.value = true
 }
 

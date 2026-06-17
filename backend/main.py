@@ -496,6 +496,20 @@ def batch_update_status(data: BatchStatusUpdate, db: Session = Depends(get_db)):
         success_count += 1
 
     db.commit()
+
+    if success_count == 0:
+        failed_summary = '；'.join(
+            f"单据{f['id']}：{f['reason']}" for f in failed_ids
+        ) or '未选中任何单据或全部不满足执行条件'
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": f"批量{action_type}失败：{len(failed_ids)} 条全部无可执行项",
+                "failed_ids": failed_ids,
+                "summary": failed_summary
+            }
+        )
+
     return {
         "success_count": success_count,
         "failed_ids": failed_ids,

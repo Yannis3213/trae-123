@@ -134,7 +134,7 @@
               <el-button v-if="canPharmacyConfirm" size="small" type="success" link @click="showPharmacyConfirm(row)">药房确认</el-button>
             </template>
             <template v-else-if="row.status === '已回访'">
-              <el-button v-if="canTransition(row.status, '已转办')" size="small" type="warning" link @click="showSingleStatus(row, '已转办')">退回补正</el-button>
+              <el-button v-if="canReturnCorrection(row.status)" size="small" type="warning" link @click="showReturnCorrection(row)">退回补正</el-button>
               <el-button v-if="canArchive" size="small" type="primary" link @click="showArchive(row)">归档</el-button>
               <el-button v-if="canPharmacyConfirm" size="small" type="success" link @click="showPharmacyConfirm(row)">药房确认</el-button>
             </template>
@@ -488,15 +488,23 @@ const showBatchStatus = (action_type) => {
 }
 
 const showReturnCorrection = (row) => {
-  statusForm.target_status = row.status
+  const targetMap = {
+    '已转办': '已转办',
+    '已回访': '已转办'
+  }
+  statusForm.target_status = targetMap[row.status] || row.status
   statusForm.operator_name = state.user?.full_name || ''
   statusForm.operator_role = state.user?.role || ''
   statusForm.ids = [row.id]
   statusForm.singleRow = row
-  statusForm.remark = '退回补正：'
+  statusForm.remark = row.status === '已回访'
+    ? '复核退回，需补正：'
+    : '退回补正：'
   statusForm.action_type = '退回补正'
   statusForm.remark_required = true
-  statusForm.remark_placeholder = '请填写退回补正的原因（必填）'
+  statusForm.remark_placeholder = row.status === '已回访'
+    ? '请填写复核退回补正的具体原因（必填，将写入异常原因）'
+    : '请填写退回补正的原因（必填）'
   showStatusDialog.value = true
 }
 
@@ -555,15 +563,36 @@ const submitStatus = async () => {
     })
     ElMessage.success(`${statusForm.action_type}成功`)
   } else {
-    const res = await api.batchUpdateStatus({
-      ids: statusForm.ids,
-      target_status: statusForm.target_status,
-      operator_name: statusForm.operator_name,
-      operator_role: statusForm.operator_role,
-      remark: statusForm.remark,
-      action_type: statusForm.action_type
-    })
-    ElMessage.success(res.message)
+    try {
+      const res = await api.batchUpdateStatus({
+        ids: statusForm.ids,
+        target_status: statusForm.target_status,
+        operator_name: statusForm.operator_name,
+        operator_role: statusForm.operator_role,
+        remark: statusForm.remark,
+        action_type: statusForm.action_type
+      })
+      if (res.failed_ids && res.failed_ids.length > 0) {
+        const lines = res.failed_ids.map(f => `  · 单据${f.id}：${f.reason}`).join('\n')
+        ElMessageBox.alert(
+          `成功 ${res.success_count} 条，失败 ${res.failed_ids.length} 条：\n${lines}`,
+          '批量部分完成',
+          { type: 'warning', confirmButtonText: '知道了' }
+        )
+      } else {
+        ElMessage.success(res.message)
+      }
+    } catch (e) {
+      const detail = e?.response?.data?.detail
+      if (detail && typeof detail === 'object' && detail.failed_ids && detail.failed_ids.length > 0) {
+        const lines = detail.failed_ids.map(f => `  · 单据${f.id}：${f.reason}`).join('\n')
+        ElMessageBox.alert(
+          `批量${statusForm.action_type}失败：全部 ${detail.failed_ids.length} 条无可执行项。\n\n明细：\n${lines}`,
+          '批量失败',
+          { type: 'error', confirmButtonText: '知道了' }
+        )
+      }
+    }
   }
   showStatusDialog.value = false
   selectedIds.value = []
