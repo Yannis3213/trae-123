@@ -46,8 +46,6 @@ export default function OrderDetail(props: Props) {
   const correctQty = useSignal(1);
   const correctNote = useSignal("");
   const correctPriority = useSignal("normal");
-  const correctWarning = useSignal("normal");
-  const correctDeadline = useSignal("");
   const correctRemark = useSignal("");
 
   const evType = useSignal("parts_application");
@@ -89,8 +87,6 @@ export default function OrderDetail(props: Props) {
     correctQty.value = o.parts_quantity;
     correctNote.value = o.repair_note || "";
     correctPriority.value = o.priority;
-    correctWarning.value = o.warning_level;
-    correctDeadline.value = o.deadline ? o.deadline.slice(0, 16) : "";
     correctRemark.value = "";
     showCorrect.value = true;
   }
@@ -107,8 +103,6 @@ export default function OrderDetail(props: Props) {
       parts_quantity: correctQty.value,
       repair_note: correctNote.value,
       priority: correctPriority.value,
-      warning_level: correctWarning.value,
-      deadline: correctDeadline.value,
       remark: correctRemark.value,
       version: o.version,
     });
@@ -183,6 +177,11 @@ export default function OrderDetail(props: Props) {
 
   const statusActions = getStatusActions();
   const canCorrect = isCS && o.status === "待签收";
+  const correctDisabledReason = (() => {
+    if (role !== "customer_service") return "只有【客服专员】可以补正申请单";
+    if (o.status !== "待签收") return `当前状态【${o.status}】不允许补正，仅【待签收】可补正`;
+    return "";
+  })();
 
   const evidenceSummary = {
     parts: computed(() => evidences.value.filter(e => e.evidence_type === "parts_application").length),
@@ -215,10 +214,13 @@ export default function OrderDetail(props: Props) {
             <h3 style={{ margin: 0 }}>
               {o.order_no} · {o.title}
             </h3>
-            <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
-              当前版本 v{o.version} · 创建于 {new Date(o.created_at).toLocaleString("zh-CN")}
+            <div style={{ fontSize: 12, color: "#64748b", marginTop: 4, display: "flex", flexWrap: "wrap", gap: 16 }}>
+              <span>📌 版本：<b style={{ color: "#1d4ed8" }}>v{o.version}</b></span>
+              <span>👤 当前处理人：<b style={{ color: "#92400e" }}>{o.current_handler}</b></span>
+              <span>📝 创建人：{o.owner}</span>
+              <span>🕒 创建：{new Date(o.created_at).toLocaleString("zh-CN")}</span>
               {o.updated_at !== o.created_at && (
-                <> · 最后更新 {new Date(o.updated_at).toLocaleString("zh-CN")}</>
+                <span>🔄 最后更新：{new Date(o.updated_at).toLocaleString("zh-CN")}</span>
               )}
             </div>
           </div>
@@ -293,11 +295,15 @@ export default function OrderDetail(props: Props) {
             {a.label}
           </button>
         ))}
-        {canCorrect && (
+        {canCorrect ? (
           <button class="btn btn-primary" onClick={openCorrect}>
-            ✎ 补正申请单（客服专员）
+            ✎ 补正申请单（客服专员 · 待签收）
           </button>
-        )}
+        ) : correctDisabledReason ? (
+          <button class="btn" style={{ opacity: 0.55, cursor: "not-allowed" }} title={correctDisabledReason}>
+            ✎ 补正申请单 <span style={{ fontSize: 11, color: "#94a3b8", marginLeft: 4 }}>（不可用）</span>
+          </button>
+        ) : null}
         <button class="btn" onClick={() => showEvidence.value = true}>
           + 上传证据
         </button>
@@ -403,10 +409,13 @@ export default function OrderDetail(props: Props) {
         <div class="modal-mask" onClick={e => { if (e.target === e.currentTarget) showCorrect.value = false; }}>
           <div class="modal" style={{ width: 640 }}>
             <div class="modal-header">
-              <h3>补正备件申请单（客服专员） · 当前版本 v{o.version}</h3>
+              <h3>补正备件申请单（客服专员专属） · 当前版本 v{o.version}</h3>
               <button class="close-x" onClick={() => showCorrect.value = false}>×</button>
             </div>
             <div class="modal-body">
+              <div style={{ background: "#eff6ff", padding: "8px 12px", borderRadius: 6, marginBottom: 14, fontSize: 12, color: "#1e40af" }}>
+                ⚠️ 补正操作仅在【待签收】状态下可执行；补正后版本号会 +1，经理和调度只能通过状态流转接口修改单据
+              </div>
               <div class="form-grid">
                 <div class="form-item full">
                   <label>标题</label>
@@ -432,7 +441,7 @@ export default function OrderDetail(props: Props) {
                   <label>数量</label>
                   <input type="text" value={String(correctQty.value)} onInput={e => correctQty.value = parseInt((e.target as HTMLInputElement).value) || 1} />
                 </div>
-                <div class="form-item">
+                <div class="form-item full">
                   <label>优先级</label>
                   <select class="form-input" value={correctPriority.value} onInput={e => correctPriority.value = (e.target as HTMLSelectElement).value}>
                     <option value="normal">普通</option>
@@ -440,32 +449,19 @@ export default function OrderDetail(props: Props) {
                     <option value="low">低</option>
                   </select>
                 </div>
-                <div class="form-item">
-                  <label>预警等级</label>
-                  <select class="form-input" value={correctWarning.value} onInput={e => correctWarning.value = (e.target as HTMLSelectElement).value}>
-                    <option value="low">低</option>
-                    <option value="normal">普通</option>
-                    <option value="high">高</option>
-                    <option value="critical">紧急</option>
-                  </select>
-                </div>
-                <div class="form-item">
-                  <label>截止时间</label>
-                  <input type="datetime-local" value={correctDeadline.value} onInput={e => correctDeadline.value = (e.target as HTMLInputElement).value} />
-                </div>
                 <div class="form-item full">
                   <label>维修说明</label>
                   <textarea rows={3} value={correctNote.value} onInput={e => correctNote.value = (e.target as HTMLTextAreaElement).value} />
                 </div>
                 <div class="form-item full">
-                  <label>补正备注（将写入审计轨迹）</label>
-                  <textarea rows={2} value={correctRemark.value} onInput={e => correctRemark.value = (e.target as HTMLTextAreaElement).value} placeholder="如：补正客户地址和备件型号" />
+                  <label>补正备注（将写入审计轨迹，必填）</label>
+                  <textarea rows={2} value={correctRemark.value} onInput={e => correctRemark.value = (e.target as HTMLTextAreaElement).value} placeholder="如：补正客户地址、修改备件型号，修改原因说明" />
                 </div>
               </div>
             </div>
             <div class="modal-footer">
               <button class="btn" onClick={() => showCorrect.value = false}>取消</button>
-              <button class="btn btn-primary" onClick={doCorrect}>提交补正</button>
+              <button class="btn btn-primary" onClick={doCorrect}>提交补正（版本 +1）</button>
             </div>
           </div>
         </div>

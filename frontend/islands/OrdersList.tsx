@@ -211,8 +211,8 @@ export default function OrdersList() {
                   <th>客户</th>
                   <th>备件</th>
                   <th>状态</th>
-                  <th>版本</th>
-                  <th>当前处理人</th>
+                  <th style={{ color: "#1d4ed8" }}>📌 版本</th>
+                  <th style={{ color: "#92400e" }}>👤 当前处理人</th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -242,8 +242,8 @@ export default function OrdersList() {
                         {o.status}
                       </span>
                     </td>
-                    <td>v{o.version}</td>
-                    <td>{o.current_handler}</td>
+                    <td style={{ fontFamily: "monospace", fontWeight: 600, color: "#1d4ed8" }}>v{o.version}</td>
+                    <td style={{ fontWeight: 500, color: "#92400e" }}>{o.current_handler}</td>
                     <td>
                       <a class="order-link" href={`/orders/${o.id}`}>查看 / 处理</a>
                     </td>

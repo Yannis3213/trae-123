@@ -262,10 +262,17 @@ pub async fn update_parts_order(
     };
 
     let id = path.into_inner();
-    let mut conn = match state.db.lock() {
+    let conn = match state.db.lock() {
         Ok(c) => c,
         Err(_) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error("数据库错误")),
     };
+
+    if !can_correct_order(&user.role) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&format!(
+            "越权操作：只有客服专员可以补正申请单，您的角色是 [{}]",
+            user.role
+        )));
+    }
 
     let current: Result<(i64, String, String), _> = conn.query_row(
         "SELECT version, status, current_handler FROM parts_orders WHERE id = ?1",
@@ -277,15 +284,24 @@ pub async fn update_parts_order(
         Err(_) => return HttpResponse::NotFound().json(ApiResponse::<()>::error("备件申请单不存在")),
     };
 
+    if cur_status != "待签收" {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&format!(
+            "状态冲突：只有「待签收」状态的申请单可以补正，当前状态是 [{}]",
+            cur_status
+        )));
+    }
+
     if cur_version != body.version {
         return HttpResponse::Conflict().json(ApiResponse::<()>::error(&format!(
             "版本冲突：当前版本为 v{}，您提交的是 v{}，请刷新后重试", cur_version, body.version
         )));
     }
 
-    if !can_correct_order(&user.role) && !can_review_order(&user.role) && !can_process_order(&user.role) {
-        return HttpResponse::Forbidden().json(ApiResponse::<()>::error("无权限修改此单据"));
-    }
+    drop(conn);
+    let mut conn = match state.db.lock() {
+        Ok(c) => c,
+        Err(_) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error("数据库错误")),
+    };
 
     let now = now_str();
     let new_version = cur_version + 1;
@@ -309,29 +325,31 @@ pub async fn update_parts_order(
     sets.push("version = ?".to_string()); p.push(Box::new(new_version));
     sets.push("updated_at = ?".to_string()); p.push(Box::new(now.clone()));
 
-    let sql = format!("UPDATE parts_orders SET {} WHERE id = ?", sets.join(", "));
+    if sets.is_empty() {
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error("没有提供任何需要更新的字段"));
+    }
+
+    let sql = format!("UPDATE parts_orders SET {} WHERE id = ? AND version = ?", sets.join(", "));
     p.push(Box::new(id.clone()));
+    p.push(Box::new(cur_version));
 
     let refs: Vec<&dyn rusqlite::ToSql> = p.iter().map(|x| x.as_ref()).collect();
     match conn.execute(&sql, refs.as_slice()) {
-        Ok(_) => {}
+        Ok(n) if n > 0 => {}
+        Ok(_) => return HttpResponse::Conflict().json(ApiResponse::<()>::error("版本冲突：单据已被其他人修改，请刷新")),
         Err(e) => return map_err(e),
     }
 
-    let action_remark = body.remark.clone().unwrap_or_else(|| {
-        if user.role == "customer_service" { "客服补正申请单信息".to_string() }
-        else if can_review_order(&user.role) { "经理复核调整".to_string() }
-        else { "调度处理调整".to_string() }
-    });
+    let action_remark = body.remark.clone().unwrap_or_else(|| "客服专员补正申请单信息".to_string());
 
     let _ = conn.execute(
         "INSERT INTO audit_trail (parts_order_id, action, from_status, to_status,
             operator, operator_role, remark, version, created_at)
-         VALUES (?1, '更新', ?2, ?2, ?3, ?4, ?5, ?6, ?7)",
+         VALUES (?1, '补正更新', ?2, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![id, cur_status, user.display_name, user.role, action_remark, new_version, now],
     );
 
-    HttpResponse::Ok().json(ApiResponse::ok(serde_json::json!({"id": id, "version": new_version})))
+    HttpResponse::Ok().json(ApiResponse::ok(serde_json::json!({"id": id, "version": new_version, "action": "补正更新"})))
 }
 
 pub async fn update_status(
@@ -408,13 +426,16 @@ pub async fn update_status(
         Err(e) => return map_err(e),
     }
 
-    let action_name = match action {
-        "process" => "调度处理",
-        "complete" => "调度完成转复核",
-        "return" => "退回补正",
-        "approve" => "复核通过",
-        "complete_review" => "复核完成",
-        "correct" => "补正更新",
+    let action_name = match (action, user.role.as_str()) {
+        ("process", "dispatcher") => "调度处理",
+        ("complete", "dispatcher") => "调度处理完成转复核",
+        ("return", "service_manager") => "【经理复核】退回补正",
+        ("return", "reviewer") => "【复核员】退回补正",
+        ("approve", "service_manager") => "【经理复核】复核通过",
+        ("approve", "reviewer") => "【复核员】复核通过",
+        ("complete_review", "service_manager") => "【经理复核】复核完成",
+        ("complete_review", "reviewer") => "【复核员】复核完成",
+        ("correct", "customer_service") => "补正更新",
         _ => action,
     };
 
@@ -554,13 +575,16 @@ pub async fn batch_process(
             params![next_status, new_handler, new_version, now, item.id, cur_version],
         ) {
             Ok(n) if n > 0 => {
-                let action_name = match action {
-                    "process" => "批量调度处理",
-                    "complete" => "批量转复核",
-                    "return" => "批量退回补正",
-                    "approve" => "批量复核通过",
-                    "complete_review" => "批量复核完成",
-                    "correct" => "批量补正",
+                let action_name = match (action, user.role.as_str()) {
+                    ("process", "dispatcher") => "【批量】调度处理",
+                    ("complete", "dispatcher") => "【批量】调度处理完成转复核",
+                    ("return", "service_manager") => "【批量·经理复核】退回补正",
+                    ("return", "reviewer") => "【批量·复核员】退回补正",
+                    ("approve", "service_manager") => "【批量·经理复核】复核通过",
+                    ("approve", "reviewer") => "【批量·复核员】复核通过",
+                    ("complete_review", "service_manager") => "【批量·经理复核】复核完成",
+                    ("complete_review", "reviewer") => "【批量·复核员】复核完成",
+                    ("correct", "customer_service") => "【批量】补正更新",
                     _ => action,
                 };
                 let remark = body.remark.clone().unwrap_or_else(|| format!("{} {}", user.display_name, action_name));
