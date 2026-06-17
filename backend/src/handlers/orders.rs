@@ -1,11 +1,11 @@
 use crate::models::*;
 use crate::handlers::auth::{AppState, get_current_user};
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
-use rusqlite::{params, Row};
+use rusqlite::{params, Row, Connection, params_from_iter};
 use chrono::{Utc, NaiveDate};
 use uuid::Uuid;
 
-fn row_to_order(row: &Row) -> Result<MedicationOrder, rusqlite::Error> {
+pub fn row_to_order(row: &Row) -> Result<MedicationOrder, rusqlite::Error> {
     Ok(MedicationOrder {
         id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
         order_no: row.get(1)?,
@@ -45,7 +45,7 @@ fn row_to_order(row: &Row) -> Result<MedicationOrder, rusqlite::Error> {
     })
 }
 
-fn calculate_warning_level(due_date: &NaiveDate) -> String {
+pub fn calculate_warning_level(due_date: &NaiveDate) -> String {
     let today = Utc::now().date_naive();
     if due_date < &today {
         "overdue".to_string()
@@ -56,8 +56,8 @@ fn calculate_warning_level(due_date: &NaiveDate) -> String {
     }
 }
 
-fn add_audit_remark(
-    conn: &rusqlite::Connection,
+pub fn add_audit_remark(
+    conn: &Connection,
     order_id: &Uuid,
     action: &str,
     from_status: Option<&str>,
@@ -85,8 +85,8 @@ fn add_audit_remark(
     Ok(())
 }
 
-fn add_processing_record(
-    conn: &rusqlite::Connection,
+pub fn add_processing_record(
+    conn: &Connection,
     order_id: &Uuid,
     stage: &str,
     action: &str,
@@ -112,13 +112,65 @@ fn add_processing_record(
     Ok(())
 }
 
+pub fn add_exception_record(
+    conn: &Connection,
+    order_id: &Uuid,
+    exception_type: &str,
+    description: &str,
+    reported_by: &Uuid,
+    reported_by_name: &str,
+) -> Result<(), rusqlite::Error> {
+    let id = Uuid::new_v4().to_string();
+    conn.execute(
+        r#"INSERT INTO exception_records
+           (id, order_id, exception_type, description, reported_by, reported_by_name)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
+        params![
+            id,
+            order_id.to_string(),
+            exception_type,
+            description,
+            reported_by.to_string(),
+            reported_by_name,
+        ],
+    )?;
+    Ok(())
+}
+
+fn check_version_and_get_status(
+    conn: &Connection,
+    order_id: &Uuid,
+    expected_version: i32,
+) -> Result<(String, i32), HttpResponse> {
+    let result: Result<(String, i32), rusqlite::Error> = conn.query_row(
+        "SELECT status, version FROM medication_orders WHERE id = ?1",
+        params![order_id.to_string()],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
+    );
+
+    match result {
+        Ok((status, version)) => {
+            if version != expected_version {
+                Err(HttpResponse::Conflict().json(serde_json::json!({
+                    "error": "并发冲突：数据已被修改，请刷新后重试"
+                })))
+            } else {
+                Ok((status, version))
+            }
+        }
+        Err(_) => Err(HttpResponse::NotFound().json(serde_json::json!({
+            "error": "会员用药单不存在"
+        }))),
+    }
+}
+
 pub async fn get_order_list(
     req: HttpRequest,
     state: web::Data<AppState>,
     query: web::Query<OrderListQuery>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -138,41 +190,45 @@ pub async fn get_order_list(
     let mut params_vec: Vec<String> = Vec::new();
 
     if let Some(status) = &query.status {
-        where_clauses.push("status = ?".to_string());
-        params_vec.push(status.clone());
+        if !status.is_empty() {
+            where_clauses.push("status = ?".to_string());
+            params_vec.push(status.clone());
+        }
     }
 
     if let Some(stage) = &query.stage {
-        where_clauses.push("current_stage = ?".to_string());
-        params_vec.push(stage.clone());
+        if !stage.is_empty() {
+            where_clauses.push("current_stage = ?".to_string());
+            params_vec.push(stage.clone());
+        }
     }
 
     if let Some(store_id) = &query.store_id {
-        where_clauses.push("store_id = ?".to_string());
-        params_vec.push(store_id.clone());
+        if !store_id.is_empty() {
+            where_clauses.push("store_id = ?".to_string());
+            params_vec.push(store_id.clone());
+        }
     }
 
     if let Some(member_name) = &query.member_name {
-        where_clauses.push("member_name LIKE ?".to_string());
-        params_vec.push(format!("%{}%", member_name));
+        if !member_name.is_empty() {
+            where_clauses.push("member_name LIKE ?".to_string());
+            params_vec.push(format!("%{}%", member_name));
+        }
     }
 
     if let Some(warning_level) = &query.warning_level {
-        where_clauses.push("warning_level = ?".to_string());
-        params_vec.push(warning_level.clone());
+        if !warning_level.is_empty() {
+            where_clauses.push("warning_level = ?".to_string());
+            params_vec.push(warning_level.clone());
+        }
     }
 
     match user.role {
-        UserRole::StoreClerk | UserRole::Pharmacist => {
+        UserRole::StoreClerk | UserRole::Pharmacist | UserRole::RegistrationClerk => {
             if let Some(store_id) = &user.store_id {
                 where_clauses.push("store_id = ?".to_string());
                 params_vec.push(store_id.clone());
-            }
-        }
-        UserRole::AreaManager => {
-            if let Some(area_id) = &user.area_id {
-                // In a real system, we'd join with stores table
-                // For now, we'll just show all stores in this demo
             }
         }
         _ => {}
@@ -185,7 +241,8 @@ pub async fn get_order_list(
     };
 
     let count_sql = format!("SELECT COUNT(*) FROM medication_orders {}", where_sql);
-    let total: i64 = conn.query_row(&count_sql, params_vec.iter().map(|s| s.as_str()).collect::<Vec<&str>>().as_slice(), |row| row.get(0)).unwrap_or(0);
+    let count_params: Vec<&str> = params_vec.iter().map(|s| s.as_str()).collect();
+    let total: i64 = conn.query_row(&count_sql, params_from_iter(count_params.iter().copied()), |row| row.get(0)).unwrap_or(0);
 
     let sql = format!(
         "SELECT id, order_no, member_id, member_name, member_phone,
@@ -196,18 +253,27 @@ pub async fn get_order_list(
                 submitted_at, archived_at
          FROM medication_orders
          {}
-         ORDER BY created_at DESC
+         ORDER BY CASE warning_level
+             WHEN 'overdue' THEN 0
+             WHEN 'near_due' THEN 1
+             ELSE 2
+         END, due_date ASC, created_at DESC
          LIMIT ? OFFSET ?",
         where_sql
     );
 
-    let mut params_final: Vec<&str> = params_vec.iter().map(|s| s.as_str()).collect();
-    params_final.push(&page_size.to_string());
-    params_final.push(&offset.to_string());
+    let mut params_final: Vec<String> = params_vec.clone();
+    params_final.push(page_size.to_string());
+    params_final.push(offset.to_string());
+    let params_refs: Vec<&str> = params_final.iter().map(|s| s.as_str()).collect();
 
-    let mut stmt = conn.prepare(&sql).unwrap();
+    let mut stmt = match conn.prepare(&sql) {
+        Ok(s) => s,
+        Err(_) => return HttpResponse::InternalServerError().json(serde_json::json!({"error": "查询失败"})),
+    };
+
     let orders: Vec<MedicationOrder> = stmt
-        .query_map(params_final.as_slice(), |row| row_to_order(row))
+        .query_map(params_from_iter(params_refs.iter().copied()), |row| row_to_order(row))
         .unwrap()
         .filter_map(|r| r.ok())
         .collect();
@@ -223,13 +289,109 @@ pub async fn get_order_list(
     })
 }
 
+pub async fn get_my_queue(
+    req: HttpRequest,
+    state: web::Data<AppState>,
+) -> impl Responder {
+    let user = match get_current_user(
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
+        &state,
+    ) {
+        Some(u) => u,
+        None => return HttpResponse::Unauthorized().json(serde_json::json!({"error": "未登录"})),
+    };
+
+    let conn = match state.db.lock() {
+        Ok(conn) => conn,
+        Err(_) => return HttpResponse::InternalServerError().json(serde_json::json!({"error": "数据库连接失败"})),
+    };
+
+    let (status_in, stage_in): (Option<Vec<&str>>, Option<Vec<&str>>) = match user.role {
+        UserRole::RegistrationClerk => {
+            (Some(vec!["pending_submit", "returned", "draft"]), None)
+        }
+        UserRole::StoreClerk => {
+            (Some(vec!["submitted", "in_purchase", "reminder_completed", "in_followup"]), None)
+        }
+        UserRole::Pharmacist => {
+            (Some(vec!["purchase_completed", "in_reminder"]), None)
+        }
+        UserRole::AuditSupervisor => {
+            (None, None)
+        }
+        UserRole::ReviewManager => {
+            (Some(vec!["followup_completed", "reviewing"]), None)
+        }
+        UserRole::AreaManager => {
+            (None, None)
+        }
+    };
+
+    let mut where_clauses: Vec<String> = vec!["status != 'archived'".to_string()];
+    let mut params_vec: Vec<String> = Vec::new();
+
+    if let Some(statuses) = status_in {
+        let placeholders: Vec<String> = statuses.iter().enumerate().map(|(i, _)| format!("?{}", params_vec.len() + i + 1)).collect();
+        where_clauses.push(format!("status IN ({})", placeholders.join(", ")));
+        params_vec.extend(statuses.iter().map(|s| s.to_string()));
+    }
+
+    if let Some(stages) = stage_in {
+        let placeholders: Vec<String> = stages.iter().enumerate().map(|(i, _)| format!("?{}", params_vec.len() + i + 1)).collect();
+        where_clauses.push(format!("current_stage IN ({})", placeholders.join(", ")));
+        params_vec.extend(stages.iter().map(|s| s.to_string()));
+    }
+
+    if let Some(store_id) = &user.store_id {
+        if matches!(user.role, UserRole::StoreClerk | UserRole::Pharmacist | UserRole::RegistrationClerk) {
+            where_clauses.push("store_id = ?".to_string());
+            params_vec.push(store_id.clone());
+        }
+    }
+
+    let where_sql = format!("WHERE {}", where_clauses.join(" AND "));
+
+    let sql = format!(
+        "SELECT id, order_no, member_id, member_name, member_phone,
+                store_id, store_name, diagnosis, medications, status,
+                current_stage, created_by, created_by_name, assigned_to,
+                assigned_to_name, purchase_info, reminder_info, followup_info,
+                due_date, warning_level, version, created_at, updated_at,
+                submitted_at, archived_at
+         FROM medication_orders
+         {}
+         ORDER BY CASE warning_level
+             WHEN 'overdue' THEN 0
+             WHEN 'near_due' THEN 1
+             ELSE 2
+         END, due_date ASC, created_at DESC
+         LIMIT 100",
+        where_sql
+    );
+
+    let params_refs: Vec<&str> = params_vec.iter().map(|s| s.as_str()).collect();
+
+    let mut stmt = match conn.prepare(&sql) {
+        Ok(s) => s,
+        Err(_) => return HttpResponse::InternalServerError().json(serde_json::json!({"error": "查询失败"})),
+    };
+
+    let orders: Vec<MedicationOrder> = stmt
+        .query_map(params_from_iter(params_refs.iter().copied()), |row| row_to_order(row))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+
+    HttpResponse::Ok().json(orders)
+}
+
 pub async fn get_order_detail(
     req: HttpRequest,
     state: web::Data<AppState>,
     order_id: web::Path<String>,
 ) -> impl Responder {
-    let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+    let _user = match get_current_user(
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -270,7 +432,7 @@ pub async fn create_order(
     body: web::Json<CreateMedicationOrderRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -286,15 +448,22 @@ pub async fn create_order(
         Err(_) => return HttpResponse::InternalServerError().json(serde_json::json!({"error": "数据库连接失败"})),
     };
 
+    if body.member_id.is_empty() || body.member_name.is_empty() || body.medications.is_empty() || body.diagnosis.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "缺少必要信息：会员编号、姓名、诊断和用药信息不能为空"}));
+    }
+
     let id = Uuid::new_v4();
     let order_no = format!("HYD{}", Utc::now().format("%Y%m%d%H%M%S"));
     let due_date = match NaiveDate::parse_from_str(&body.due_date, "%Y-%m-%d") {
         Ok(d) => d,
-        Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "日期格式错误"})),
+        Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "日期格式错误，应为 YYYY-MM-DD"})),
     };
     let warning_level = calculate_warning_level(&due_date);
 
-    let tx = conn.transaction().unwrap();
+    let tx = match conn.transaction() {
+        Ok(tx) => tx,
+        Err(_) => return HttpResponse::InternalServerError().json(serde_json::json!({"error": "事务启动失败"})),
+    };
 
     let result = tx.execute(
         r#"INSERT INTO medication_orders
@@ -322,8 +491,8 @@ pub async fn create_order(
     );
 
     if result.is_err() {
-        tx.rollback().unwrap();
-        return HttpResponse::InternalServerError().json(serde_json::json!({"error": "创建失败"}));
+        tx.rollback().ok();
+        return HttpResponse::InternalServerError().json(serde_json::json!({"error": "创建失败，可能是订单号重复"}));
     }
 
     add_audit_remark(
@@ -332,7 +501,7 @@ pub async fn create_order(
         "创建",
         None,
         Some("pending_submit"),
-        "创建会员用药单",
+        "创建会员用药单，状态为待提交",
         &user.id,
         &user.name,
     ).ok();
@@ -347,13 +516,14 @@ pub async fn create_order(
         Some("创建会员用药单"),
     ).ok();
 
-    tx.commit().unwrap();
-
-    HttpResponse::Created().json(serde_json::json!({
-        "id": id,
-        "order_no": order_no,
-        "message": "创建成功"
-    }))
+    match tx.commit() {
+        Ok(_) => HttpResponse::Created().json(serde_json::json!({
+            "id": id.to_string(),
+            "order_no": order_no,
+            "message": "创建成功"
+        })),
+        Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "提交事务失败"})),
+    }
 }
 
 pub async fn update_order(
@@ -363,7 +533,7 @@ pub async fn update_order(
     body: web::Json<UpdateMedicationOrderRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -384,66 +554,61 @@ pub async fn update_order(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let current_version: i32 = match conn.query_row(
-        "SELECT version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| row.get(0),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
-    };
-
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({
-            "error": "并发冲突：数据已被修改，请刷新后重试",
-            "current_version": current_version
-        }));
-    }
-
-    let current_status: String = match conn.query_row(
-        "SELECT status FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| row.get(0),
-    ) {
-        Ok(s) => s,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
     if current_status != "pending_submit" && current_status != "returned" && current_status != "draft" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可修改"}));
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可修改，仅待提交和已退回可修改"}));
     }
 
     let mut updates: Vec<String> = Vec::new();
     let mut params_vec: Vec<String> = Vec::new();
 
     if let Some(diagnosis) = &body.diagnosis {
-        updates.push("diagnosis = ?".to_string());
-        params_vec.push(diagnosis.clone());
+        if !diagnosis.is_empty() {
+            updates.push("diagnosis = ?".to_string());
+            params_vec.push(diagnosis.clone());
+        }
     }
     if let Some(medications) = &body.medications {
-        updates.push("medications = ?".to_string());
-        params_vec.push(medications.clone());
+        if !medications.is_empty() {
+            updates.push("medications = ?".to_string());
+            params_vec.push(medications.clone());
+        }
     }
     if let Some(member_phone) = &body.member_phone {
         updates.push("member_phone = ?".to_string());
         params_vec.push(member_phone.clone());
     }
     if let Some(due_date) = &body.due_date {
-        updates.push("due_date = ?".to_string());
-        params_vec.push(due_date.clone());
-        let d = NaiveDate::parse_from_str(due_date, "%Y-%m-%d").unwrap_or(Utc::now().date_naive());
-        updates.push("warning_level = ?".to_string());
-        params_vec.push(calculate_warning_level(&d));
+        if !due_date.is_empty() {
+            updates.push("due_date = ?".to_string());
+            params_vec.push(due_date.clone());
+            let d = NaiveDate::parse_from_str(due_date, "%Y-%m-%d").unwrap_or(Utc::now().date_naive());
+            updates.push("warning_level = ?".to_string());
+            params_vec.push(calculate_warning_level(&d));
+        }
     }
 
     if updates.is_empty() {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "没有需要更新的字段"})));
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "没有需要更新的字段"}));
     }
 
     updates.push("version = version + 1".to_string());
     updates.push("updated_at = datetime('now')".to_string());
-
     params_vec.push(id.to_string());
+
+    let _placeholders: Vec<String> = (1..params_vec.len()).map(|i| format!("?{}", i)).collect();
+    let mut sql_parts: Vec<String> = Vec::new();
+    for (i, update) in updates.iter().enumerate() {
+        if update.contains("version") || update.contains("updated_at") {
+            sql_parts.push(update.clone());
+        } else {
+            sql_parts.push(update.replace("?", &format!("?{}", i + 1)));
+        }
+    }
 
     let sql = format!(
         "UPDATE medication_orders SET {} WHERE id = ?{}",
@@ -451,17 +616,17 @@ pub async fn update_order(
         params_vec.len()
     );
 
-    let result = conn.execute(
-        &sql,
-        params_vec.iter().map(|s| s.as_str()).collect::<Vec<&str>>().as_slice(),
-    );
+    let params_refs: Vec<&str> = params_vec.iter().map(|s| s.as_str()).collect();
+
+    let result = conn.execute(&sql, params_from_iter(params_refs.iter().copied()));
 
     match result {
         Ok(_) => {
+            let action = if current_status == "returned" { "补正修改" } else { "修改" };
             add_audit_remark(
                 &conn,
                 &id,
-                "修改",
+                action,
                 Some(&current_status),
                 Some(&current_status),
                 "修改会员用药单信息",
@@ -469,9 +634,19 @@ pub async fn update_order(
                 &user.name,
             ).ok();
 
+            add_processing_record(
+                &conn,
+                &id,
+                "registration",
+                "update",
+                &user.id,
+                &user.name,
+                Some("修改会员用药单信息"),
+            ).ok();
+
             HttpResponse::Ok().json(serde_json::json!({"message": "更新成功"}))
         }
-        Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "更新失败"})),
+        Err(e) => HttpResponse::InternalServerError().json(serde_json::json!({"error": format!("更新失败: {}", e)})),
     }
 }
 
@@ -482,7 +657,7 @@ pub async fn submit_order(
     body: web::Json<StatusTransitionRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -490,7 +665,7 @@ pub async fn submit_order(
     };
 
     if !matches!(user.role, UserRole::RegistrationClerk) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限提交"}));
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限提交，请使用登记员账号"}));
     }
 
     let conn = match state.db.lock() {
@@ -503,23 +678,17 @@ pub async fn submit_order(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({
-            "error": "并发冲突：数据已被修改，请刷新后重试"
-        }));
+    if current_status != "pending_submit" && current_status != "returned" {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可提交"}));
     }
 
-    if current_status != "pending_submit" && current_status != "returned" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可提交"})));
+    if body.remark.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "请填写提交备注"}));
     }
 
     let new_status = "submitted";
@@ -528,17 +697,19 @@ pub async fn submit_order(
     let result = conn.execute(
         r#"UPDATE medication_orders
            SET status = ?1, current_stage = ?2, version = version + 1,
-               updated_at = datetime('now'), submitted_at = datetime('now')
+               updated_at = datetime('now'), submitted_at = COALESCE(submitted_at, datetime('now'))
            WHERE id = ?3"#,
         params![new_status, new_stage, id.to_string()],
     );
 
     match result {
         Ok(_) => {
+            let action = if current_status == "returned" { "重新提交" } else { "提交" };
+
             add_audit_remark(
                 &conn,
                 &id,
-                "提交",
+                action,
                 Some(&current_status),
                 Some(new_status),
                 &body.remark,
@@ -550,13 +721,13 @@ pub async fn submit_order(
                 &conn,
                 &id,
                 "registration",
-                "submit",
+                if current_status == "returned" { "resubmit" } else { "submit" },
                 &user.id,
                 &user.name,
-                Some(&format!("提交会员用药单：{}", body.remark)),
+                Some(&format!("{}：{}", action, body.remark)),
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "提交成功"}))
+            HttpResponse::Ok().json(serde_json::json!({"message": format!("{}成功", action)}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "提交失败"})),
     }
@@ -569,7 +740,7 @@ pub async fn start_purchase(
     body: web::Json<StatusTransitionRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -577,7 +748,7 @@ pub async fn start_purchase(
     };
 
     if !matches!(user.role, UserRole::AuditSupervisor | UserRole::StoreClerk) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限办理购药"}));
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限办理购药，请使用审核主管或门店店员账号"}));
     }
 
     let conn = match state.db.lock() {
@@ -590,21 +761,13 @@ pub async fn start_purchase(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({"error": "并发冲突"}));
-    }
-
     if current_status != "submitted" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可开始购药"})));
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可开始购药，仅已提交状态可开始"}));
     }
 
     let new_status = "in_purchase";
@@ -638,10 +801,10 @@ pub async fn start_purchase(
                 "start",
                 &user.id,
                 &user.name,
-                Some(&format!("开始购药办理：{}", body.remark)),
+                Some(&format!("开始办理购药：{}", body.remark)),
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "开始购药"}))
+            HttpResponse::Ok().json(serde_json::json!({"message": "已开始购药阶段"}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "操作失败"})),
     }
@@ -654,7 +817,7 @@ pub async fn complete_purchase(
     body: web::Json<PurchaseInfoRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -675,21 +838,17 @@ pub async fn complete_purchase(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({"error": "并发冲突"}));
+    if current_status != "in_purchase" {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可完成购药"}));
     }
 
-    if current_status != "in_purchase" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可完成购药"})));
+    if body.purchase_info.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "请填写购药信息"}));
     }
 
     let new_status = "purchase_completed";
@@ -711,7 +870,7 @@ pub async fn complete_purchase(
                 "完成购药",
                 Some(&current_status),
                 Some(new_status),
-                "购药完成，进入用药提醒阶段",
+                "购药办理完成，进入用药提醒阶段",
                 &user.id,
                 &user.name,
             ).ok();
@@ -723,10 +882,10 @@ pub async fn complete_purchase(
                 "complete",
                 &user.id,
                 &user.name,
-                Some(&format!("购药完成：{}", body.purchase_info)),
+                Some(&body.purchase_info),
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "购药完成"}))
+            HttpResponse::Ok().json(serde_json::json!({"message": "购药已完成，进入用药提醒阶段"}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "操作失败"})),
     }
@@ -739,7 +898,7 @@ pub async fn start_reminder(
     body: web::Json<StatusTransitionRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -747,7 +906,7 @@ pub async fn start_reminder(
     };
 
     if !matches!(user.role, UserRole::Pharmacist | UserRole::AuditSupervisor) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限进行用药提醒"}));
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限进行用药提醒，请使用执业药师或审核主管账号"}));
     }
 
     let conn = match state.db.lock() {
@@ -760,21 +919,13 @@ pub async fn start_reminder(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({"error": "并发冲突"})));
-    }
-
     if current_status != "purchase_completed" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可开始用药提醒"})));
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可开始用药提醒，仅购药完成状态可开始"}));
     }
 
     let new_status = "in_reminder";
@@ -811,7 +962,7 @@ pub async fn start_reminder(
                 Some("开始用药提醒阶段"),
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "开始用药提醒"}))
+            HttpResponse::Ok().json(serde_json::json!({"message": "已开始用药提醒阶段"}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "操作失败"})),
     }
@@ -824,7 +975,7 @@ pub async fn complete_reminder(
     body: web::Json<ReminderInfoRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -832,7 +983,7 @@ pub async fn complete_reminder(
     };
 
     if !matches!(user.role, UserRole::Pharmacist | UserRole::AuditSupervisor) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限完成用药提醒"})));
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限完成用药提醒"}));
     }
 
     let conn = match state.db.lock() {
@@ -845,21 +996,17 @@ pub async fn complete_reminder(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({"error": "并发冲突"})));
+    if current_status != "in_reminder" {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可完成用药提醒"}));
     }
 
-    if current_status != "in_reminder" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可完成用药提醒"})));
+    if body.reminder_info.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "请填写用药提醒记录"}));
     }
 
     let new_status = "reminder_completed";
@@ -893,10 +1040,10 @@ pub async fn complete_reminder(
                 "complete",
                 &user.id,
                 &user.name,
-                Some(&format!("用药提醒完成：{}", body.reminder_info)),
+                Some(&body.reminder_info),
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "用药提醒完成"}))
+            HttpResponse::Ok().json(serde_json::json!({"message": "用药提醒已完成，进入回访登记阶段"}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "操作失败"})),
     }
@@ -909,7 +1056,7 @@ pub async fn start_followup(
     body: web::Json<StatusTransitionRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -917,7 +1064,7 @@ pub async fn start_followup(
     };
 
     if !matches!(user.role, UserRole::AuditSupervisor | UserRole::StoreClerk) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限进行回访登记"})));
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限进行回访登记，请使用审核主管或门店店员账号"}));
     }
 
     let conn = match state.db.lock() {
@@ -930,21 +1077,13 @@ pub async fn start_followup(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({"error": "并发冲突"})));
-    }
-
     if current_status != "reminder_completed" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可开始回访"})));
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可开始回访，仅用药提醒完成状态可开始"}));
     }
 
     let new_status = "in_followup";
@@ -981,7 +1120,7 @@ pub async fn start_followup(
                 Some("开始回访登记阶段"),
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "开始回访登记"}))
+            HttpResponse::Ok().json(serde_json::json!({"message": "已开始回访登记阶段"}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "操作失败"})),
     }
@@ -994,7 +1133,7 @@ pub async fn complete_followup(
     body: web::Json<FollowupInfoRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -1002,7 +1141,7 @@ pub async fn complete_followup(
     };
 
     if !matches!(user.role, UserRole::AuditSupervisor | UserRole::StoreClerk) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限完成回访"})));
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限完成回访"}));
     }
 
     let conn = match state.db.lock() {
@@ -1015,21 +1154,17 @@ pub async fn complete_followup(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({"error": "并发冲突"})));
+    if current_status != "in_followup" {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可完成回访"}));
     }
 
-    if current_status != "in_followup" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可完成回访"})));
+    if body.followup_info.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "请填写回访登记记录"}));
     }
 
     let new_status = "followup_completed";
@@ -1063,10 +1198,10 @@ pub async fn complete_followup(
                 "complete",
                 &user.id,
                 &user.name,
-                Some(&format!("回访完成：{}", body.followup_info)),
+                Some(&body.followup_info),
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "回访完成"}))
+            HttpResponse::Ok().json(serde_json::json!({"message": "回访已完成，等待复核归档"}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "操作失败"})),
     }
@@ -1079,7 +1214,7 @@ pub async fn return_order(
     body: web::Json<StatusTransitionRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -1087,7 +1222,7 @@ pub async fn return_order(
     };
 
     if !matches!(user.role, UserRole::AuditSupervisor | UserRole::ReviewManager) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限退回"})));
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限退回，请使用审核主管或复核负责人账号"}));
     }
 
     let conn = match state.db.lock() {
@@ -1100,18 +1235,10 @@ pub async fn return_order(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
-
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({"error": "并发冲突"})));
-    }
 
     let can_return = matches!(
         current_status.as_str(),
@@ -1121,7 +1248,11 @@ pub async fn return_order(
     );
 
     if !can_return {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可退回"})));
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可退回"}));
+    }
+
+    if body.remark.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "请填写退回原因"}));
     }
 
     let new_status = "returned";
@@ -1158,22 +1289,16 @@ pub async fn return_order(
                 Some(&format!("退回原因：{}", body.remark)),
             ).ok();
 
-            let exception_id = Uuid::new_v4();
-            conn.execute(
-                r#"INSERT INTO exception_records
-                   (id, order_id, exception_type, description, reported_by, reported_by_name)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
-                params![
-                    exception_id.to_string(),
-                    id.to_string(),
-                    "returned",
-                    &body.remark,
-                    user.id.to_string(),
-                    user.name,
-                ],
+            add_exception_record(
+                &conn,
+                &id,
+                "returned",
+                &body.remark,
+                &user.id,
+                &user.name,
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "已退回"}))
+            HttpResponse::Ok().json(serde_json::json!({"message": "已退回登记员补正"}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "操作失败"})),
     }
@@ -1186,7 +1311,7 @@ pub async fn review_order(
     body: web::Json<StatusTransitionRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -1194,7 +1319,7 @@ pub async fn review_order(
     };
 
     if !matches!(user.role, UserRole::ReviewManager) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限复核"})));
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限复核，请使用复核负责人账号"}));
     }
 
     let conn = match state.db.lock() {
@@ -1207,21 +1332,13 @@ pub async fn review_order(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({"error": "并发冲突"})));
-    }
-
     if current_status != "followup_completed" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可复核"})));
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可开始复核，仅回访完成状态可复核"}));
     }
 
     let new_status = "reviewing";
@@ -1229,10 +1346,10 @@ pub async fn review_order(
 
     let result = conn.execute(
         r#"UPDATE medication_orders
-           SET status = ?1, current_stage = ?2, version = version + 1,
-               updated_at = datetime('now')
-           WHERE id = ?3"#,
-        params![new_status, new_stage, id.to_string()],
+           SET status = ?1, current_stage = ?2, assigned_to = ?3,
+               assigned_to_name = ?4, version = version + 1, updated_at = datetime('now')
+           WHERE id = ?5"#,
+        params![new_status, new_stage, user.id.to_string(), user.name, id.to_string()],
     );
 
     match result {
@@ -1248,7 +1365,17 @@ pub async fn review_order(
                 &user.name,
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "开始复核"}))
+            add_processing_record(
+                &conn,
+                &id,
+                "review",
+                "start",
+                &user.id,
+                &user.name,
+                Some("开始复核流程"),
+            ).ok();
+
+            HttpResponse::Ok().json(serde_json::json!({"message": "已开始复核"}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "操作失败"})),
     }
@@ -1261,7 +1388,7 @@ pub async fn archive_order(
     body: web::Json<StatusTransitionRequest>,
 ) -> impl Responder {
     let user = match get_current_user(
-        req.headers().get("Authorization").and_then(|h| h.to_str().unwrap_or("")),
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
         &state,
     ) {
         Some(u) => u,
@@ -1269,7 +1396,7 @@ pub async fn archive_order(
     };
 
     if !matches!(user.role, UserRole::ReviewManager) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限归档"})));
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限归档，请使用复核负责人账号"}));
     }
 
     let conn = match state.db.lock() {
@@ -1282,21 +1409,13 @@ pub async fn archive_order(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
-    let (current_status, current_version): (String, i32) = match conn.query_row(
-        "SELECT status, version FROM medication_orders WHERE id = ?1",
-        params![id.to_string()],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(serde_json::json!({"error": "会员用药单不存在"})),
+    let current_status = match check_version_and_get_status(&conn, &id, body.version) {
+        Ok((s, _)) => s,
+        Err(resp) => return resp,
     };
 
-    if current_version != body.version {
-        return HttpResponse::Conflict().json(serde_json::json!({"error": "并发冲突"})));
-    }
-
     if current_status != "reviewing" {
-        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可归档"})));
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "当前状态不可归档，仅复核中状态可归档"}));
     }
 
     let new_status = "archived";
@@ -1330,11 +1449,288 @@ pub async fn archive_order(
                 "archive",
                 &user.id,
                 &user.name,
-                Some("复核完成，已归档"),
+                Some("复核通过，完成归档"),
             ).ok();
 
-            HttpResponse::Ok().json(serde_json::json!({"message": "已归档"}))
+            HttpResponse::Ok().json(serde_json::json!({"message": "复核通过，已归档"}))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"error": "操作失败"})),
     }
+}
+
+pub async fn get_warning_stats(
+    req: HttpRequest,
+    state: web::Data<AppState>,
+) -> impl Responder {
+    let user = match get_current_user(
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
+        &state,
+    ) {
+        Some(u) => u,
+        None => return HttpResponse::Unauthorized().json(serde_json::json!({"error": "未登录"})),
+    };
+
+    let conn = match state.db.lock() {
+        Ok(conn) => conn,
+        Err(_) => return HttpResponse::InternalServerError().json(serde_json::json!({"error": "数据库连接失败"})),
+    };
+
+    let mut where_clause = String::from("WHERE status != 'archived'");
+    if let Some(store_id) = &user.store_id {
+        if matches!(user.role, UserRole::StoreClerk | UserRole::Pharmacist | UserRole::RegistrationClerk) {
+            where_clause.push_str(&format!(" AND store_id = '{}'", store_id));
+        }
+    }
+
+    let normal: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM medication_orders {} AND warning_level = 'normal'", where_clause),
+        [],
+        |row| row.get(0),
+    ).unwrap_or(0);
+
+    let near_due: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM medication_orders {} AND warning_level = 'near_due'", where_clause),
+        [],
+        |row| row.get(0),
+    ).unwrap_or(0);
+
+    let overdue: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM medication_orders {} AND warning_level = 'overdue'", where_clause),
+        [],
+        |row| row.get(0),
+    ).unwrap_or(0);
+
+    HttpResponse::Ok().json(serde_json::json!({
+        "normal": normal,
+        "near_due": near_due,
+        "overdue": overdue,
+        "total": normal + near_due + overdue,
+    }))
+}
+
+fn get_order_no(conn: &Connection, order_id: &Uuid) -> Option<String> {
+    conn.query_row(
+        "SELECT order_no FROM medication_orders WHERE id = ?1",
+        params![order_id.to_string()],
+        |row| row.get(0),
+    ).ok()
+}
+
+fn batch_op_submit(
+    conn: &Connection,
+    order_id: &Uuid,
+    user: &User,
+    remark: &str,
+) -> Result<(), String> {
+    let (current_status, _): (String, i32) = conn.query_row(
+        "SELECT status, version FROM medication_orders WHERE id = ?1",
+        params![order_id.to_string()],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
+    ).map_err(|_| "单据不存在".to_string())?;
+
+    if current_status != "pending_submit" && current_status != "returned" {
+        return Err("当前状态不可提交".to_string());
+    }
+
+    conn.execute(
+        r#"UPDATE medication_orders
+           SET status = 'submitted', current_stage = 'purchase',
+               version = version + 1, updated_at = datetime('now'),
+               submitted_at = COALESCE(submitted_at, datetime('now'))
+           WHERE id = ?1"#,
+        params![order_id.to_string()],
+    ).map_err(|_| "更新失败".to_string())?;
+
+    let action = if current_status == "returned" { "批量重新提交" } else { "批量提交" };
+    add_audit_remark(conn, order_id, action, Some(&current_status), Some("submitted"), remark, &user.id, &user.name)
+        .map_err(|_| "审计记录失败".to_string())?;
+    add_processing_record(conn, order_id, "registration", "batch_submit", &user.id, &user.name, Some(remark))
+        .ok();
+
+    Ok(())
+}
+
+fn batch_op_start_purchase(
+    conn: &Connection,
+    order_id: &Uuid,
+    user: &User,
+) -> Result<(), String> {
+    let (current_status, _): (String, i32) = conn.query_row(
+        "SELECT status, version FROM medication_orders WHERE id = ?1",
+        params![order_id.to_string()],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
+    ).map_err(|_| "单据不存在".to_string())?;
+
+    if current_status != "submitted" {
+        return Err("当前状态不可开始购药".to_string());
+    }
+
+    conn.execute(
+        r#"UPDATE medication_orders
+           SET status = 'in_purchase', current_stage = 'purchase',
+               assigned_to = ?1, assigned_to_name = ?2,
+               version = version + 1, updated_at = datetime('now')
+           WHERE id = ?3"#,
+        params![user.id.to_string(), user.name, order_id.to_string()],
+    ).map_err(|_| "更新失败".to_string())?;
+
+    add_audit_remark(conn, order_id, "批量开始购药", Some(&current_status), Some("in_purchase"), "批量分配购药任务", &user.id, &user.name)
+        .map_err(|_| "审计记录失败".to_string())?;
+    add_processing_record(conn, order_id, "purchase", "batch_start", &user.id, &user.name, Some("批量分配购药"))
+        .ok();
+
+    Ok(())
+}
+
+fn batch_op_return(
+    conn: &Connection,
+    order_id: &Uuid,
+    user: &User,
+    remark: &str,
+) -> Result<(), String> {
+    let (current_status, _): (String, i32) = conn.query_row(
+        "SELECT status, version FROM medication_orders WHERE id = ?1",
+        params![order_id.to_string()],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
+    ).map_err(|_| "单据不存在".to_string())?;
+
+    let can_return = matches!(
+        current_status.as_str(),
+        "submitted" | "in_purchase" | "purchase_completed" |
+        "in_reminder" | "reminder_completed" | "in_followup" |
+        "followup_completed" | "reviewing"
+    );
+
+    if !can_return {
+        return Err("当前状态不可退回".to_string());
+    }
+
+    conn.execute(
+        r#"UPDATE medication_orders
+           SET status = 'returned', current_stage = 'registration',
+               version = version + 1, updated_at = datetime('now')
+           WHERE id = ?1"#,
+        params![order_id.to_string()],
+    ).map_err(|_| "更新失败".to_string())?;
+
+    add_audit_remark(conn, order_id, "批量退回", Some(&current_status), Some("returned"), remark, &user.id, &user.name)
+        .map_err(|_| "审计记录失败".to_string())?;
+    add_processing_record(conn, order_id, "registration", "batch_return", &user.id, &user.name, Some(remark))
+        .ok();
+    add_exception_record(conn, order_id, "returned", remark, &user.id, &user.name)
+        .ok();
+
+    Ok(())
+}
+
+fn batch_op_archive(
+    conn: &Connection,
+    order_id: &Uuid,
+    user: &User,
+    remark: &str,
+) -> Result<(), String> {
+    let (current_status, _): (String, i32) = conn.query_row(
+        "SELECT status, version FROM medication_orders WHERE id = ?1",
+        params![order_id.to_string()],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?)),
+    ).map_err(|_| "单据不存在".to_string())?;
+
+    if current_status != "reviewing" {
+        return Err("当前状态不可归档".to_string());
+    }
+
+    conn.execute(
+        r#"UPDATE medication_orders
+           SET status = 'archived', current_stage = 'archived',
+               version = version + 1, updated_at = datetime('now'),
+               archived_at = datetime('now')
+           WHERE id = ?1"#,
+        params![order_id.to_string()],
+    ).map_err(|_| "更新失败".to_string())?;
+
+    add_audit_remark(conn, order_id, "批量归档", Some(&current_status), Some("archived"), remark, &user.id, &user.name)
+        .map_err(|_| "审计记录失败".to_string())?;
+    add_processing_record(conn, order_id, "review", "batch_archive", &user.id, &user.name, Some(remark))
+        .ok();
+
+    Ok(())
+}
+
+pub async fn batch_operation(
+    req: HttpRequest,
+    state: web::Data<AppState>,
+    body: web::Json<BatchOperationRequest>,
+) -> impl Responder {
+    let user = match get_current_user(
+        req.headers().get("Authorization").and_then(|h| h.to_str().ok()).unwrap_or(""),
+        &state,
+    ) {
+        Some(u) => u,
+        None => return HttpResponse::Unauthorized().json(serde_json::json!({"error": "未登录"})),
+    };
+
+    let conn = match state.db.lock() {
+        Ok(conn) => conn,
+        Err(_) => return HttpResponse::InternalServerError().json(serde_json::json!({"error": "数据库连接失败"})),
+    };
+
+    if body.order_ids.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "请选择要操作的单据"}));
+    }
+
+    let mut success_count = 0;
+    let mut failed_orders: Vec<FailedOrder> = Vec::new();
+    let default_remark = "";
+
+    for order_id in &body.order_ids {
+        let result: Result<(), String> = match body.action.as_str() {
+            "submit" => {
+                if !matches!(user.role, UserRole::RegistrationClerk) {
+                    Err("无权限提交，请使用登记员账号".to_string())
+                } else {
+                    batch_op_submit(&conn, order_id, &user, body.remark.as_deref().unwrap_or(default_remark))
+                }
+            }
+            "start_purchase" => {
+                if !matches!(user.role, UserRole::AuditSupervisor | UserRole::StoreClerk) {
+                    Err("无权限分配购药".to_string())
+                } else {
+                    batch_op_start_purchase(&conn, order_id, &user)
+                }
+            }
+            "return" => {
+                if !matches!(user.role, UserRole::AuditSupervisor | UserRole::ReviewManager) {
+                    Err("无权限退回".to_string())
+                } else {
+                    batch_op_return(&conn, order_id, &user, body.remark.as_deref().unwrap_or(default_remark))
+                }
+            }
+            "archive" => {
+                if !matches!(user.role, UserRole::ReviewManager) {
+                    Err("无权限归档".to_string())
+                } else {
+                    batch_op_archive(&conn, order_id, &user, body.remark.as_deref().unwrap_or(default_remark))
+                }
+            }
+            _ => Err(format!("不支持的操作: {}", body.action)),
+        };
+
+        match result {
+            Ok(_) => success_count += 1,
+            Err(reason) => {
+                let order_no = get_order_no(&conn, order_id).unwrap_or_else(|| "未知编号".to_string());
+                failed_orders.push(FailedOrder {
+                    order_id: *order_id,
+                    order_no,
+                    reason,
+                });
+            }
+        }
+    }
+
+    HttpResponse::Ok().json(BatchOperationResult {
+        success_count,
+        failed_count: failed_orders.len(),
+        failed_orders,
+    })
 }

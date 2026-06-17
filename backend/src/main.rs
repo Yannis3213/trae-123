@@ -6,10 +6,6 @@ use actix_web::{web, App, HttpServer, middleware};
 use actix_cors::Cors;
 use dotenv::dotenv;
 use std::env;
-use handlers::auth::AppState;
-use handlers::auth::login;
-use handlers::orders::*;
-use handlers::*;
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -23,7 +19,7 @@ async fn main() -> std::io::Result<()> {
 
     let conn = db::init_db(&database_url).expect("Failed to initialize database");
 
-    let app_state = web::Data::new(AppState {
+    let app_state = web::Data::new(handlers::auth::AppState {
         db: std::sync::Mutex::new(conn),
         jwt_secret,
     });
@@ -38,6 +34,7 @@ async fn main() -> std::io::Result<()> {
             .allowed_origin(&frontend_url)
             .allowed_methods(vec!["GET", "POST", "PUT", "DELETE", "OPTIONS"])
             .allowed_headers(vec!["Authorization", "Content-Type"])
+            .supports_credentials()
             .max_age(3600);
 
         App::new()
@@ -46,29 +43,29 @@ async fn main() -> std::io::Result<()> {
             .wrap(middleware::Logger::default())
             .service(
                 web::scope("/api")
-                    .route("/auth/login", web::post().to(login))
-                    .route("/orders", web::get().to(get_order_list))
-                    .route("/orders", web::post().to(create_order))
-                    .route("/orders/my-queue", web::get().to(get_my_queue))
-                    .route("/orders/warning-stats", web::get().to(get_warning_stats))
-                    .route("/orders/batch", web::post().to(batch_operation))
-                    .route("/orders/{id}", web::get().to(get_order_detail))
-                    .route("/orders/{id}", web::put().to(update_order))
-                    .route("/orders/{id}/submit", web::post().to(submit_order))
-                    .route("/orders/{id}/start-purchase", web::post().to(start_purchase))
-                    .route("/orders/{id}/complete-purchase", web::post().to(complete_purchase))
-                    .route("/orders/{id}/start-reminder", web::post().to(start_reminder))
-                    .route("/orders/{id}/complete-reminder", web::post().to(complete_reminder))
-                    .route("/orders/{id}/start-followup", web::post().to(start_followup))
-                    .route("/orders/{id}/complete-followup", web::post().to(complete_followup))
-                    .route("/orders/{id}/return", web::post().to(return_order))
-                    .route("/orders/{id}/review", web::post().to(review_order))
-                    .route("/orders/{id}/archive", web::post().to(archive_order))
-                    .route("/orders/{id}/audit-remarks", web::get().to(get_audit_remarks))
-                    .route("/orders/{id}/remarks", web::post().to(add_remark))
-                    .route("/orders/{id}/processing-records", web::get().to(get_processing_records))
-                    .route("/orders/{id}/attachments", web::get().to(get_attachments))
-                    .route("/orders/{id}/exceptions", web::get().to(get_exceptions))
+                    .route("/auth/login", web::post().to(handlers::auth::login))
+                    .route("/orders", web::get().to(handlers::orders::get_order_list))
+                    .route("/orders", web::post().to(handlers::orders::create_order))
+                    .route("/orders/my-queue", web::get().to(handlers::orders::get_my_queue))
+                    .route("/orders/warning-stats", web::get().to(handlers::orders::get_warning_stats))
+                    .route("/orders/batch", web::post().to(handlers::orders::batch_operation))
+                    .route("/orders/{id}", web::get().to(handlers::orders::get_order_detail))
+                    .route("/orders/{id}", web::put().to(handlers::orders::update_order))
+                    .route("/orders/{id}/submit", web::post().to(handlers::orders::submit_order))
+                    .route("/orders/{id}/start-purchase", web::post().to(handlers::orders::start_purchase))
+                    .route("/orders/{id}/complete-purchase", web::post().to(handlers::orders::complete_purchase))
+                    .route("/orders/{id}/start-reminder", web::post().to(handlers::orders::start_reminder))
+                    .route("/orders/{id}/complete-reminder", web::post().to(handlers::orders::complete_reminder))
+                    .route("/orders/{id}/start-followup", web::post().to(handlers::orders::start_followup))
+                    .route("/orders/{id}/complete-followup", web::post().to(handlers::orders::complete_followup))
+                    .route("/orders/{id}/return", web::post().to(handlers::orders::return_order))
+                    .route("/orders/{id}/review", web::post().to(handlers::orders::review_order))
+                    .route("/orders/{id}/archive", web::post().to(handlers::orders::archive_order))
+                    .route("/orders/{id}/audit-remarks", web::get().to(handlers::audit::get_audit_remarks))
+                    .route("/orders/{id}/remarks", web::post().to(handlers::audit::add_remark))
+                    .route("/orders/{id}/processing-records", web::get().to(handlers::audit::get_processing_records))
+                    .route("/orders/{id}/attachments", web::get().to(handlers::audit::get_attachments))
+                    .route("/orders/{id}/exceptions", web::get().to(handlers::audit::get_exceptions))
             )
     })
     .bind(format!("0.0.0.0:{}", port))?

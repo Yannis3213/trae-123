@@ -1,0 +1,1 @@
+{"rustc":8730184584288912426,"features":"[]","declared_features":"[\"clap\", \"cli\"]","target":15428447746133145201,"profile":5347358027863023418,"path":15437436668053926450,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"debug/.fingerprint/dotenv-64c14e77fb053a77/dep-lib-dotenv","checksum":false}}],"rustflags":[],"config":8247474407144887393,"compile_kind":0}

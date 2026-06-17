@@ -2,7 +2,7 @@ use crate::models::*;
 use actix_web::{web, HttpResponse, Responder};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use chrono::{Utc, Duration};
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use std::sync::Mutex;
 use bcrypt::verify;
 
