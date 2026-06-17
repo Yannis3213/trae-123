@@ -1,0 +1,16 @@
+[default]
+address = "127.0.0.1"
+port = 8007
+workers = 4
+keep_alive = 5
+ident = "Rocket"
+limits = { form = "32768", data-form = "2MiB", file = "1MiB", json = "8MiB", string = "8MiB", bytes = "8MiB" }
+
+[default.databases.main]
+url = "sqlite:service_tickets.db"
+
+[debug]
+log_level = "debug"
+
+[release]
+log_level = "normal"
