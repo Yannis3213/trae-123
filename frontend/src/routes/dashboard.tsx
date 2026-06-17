@@ -67,15 +67,15 @@ export default function Dashboard() {
               <div class="result-label">总记录数</div>
             </div>
             <div class="result-item">
-              <div class="result-number success">{recentBatch()?.success}</div>
+              <div class="result-number success">{recentBatch()?.success_count}</div>
               <div class="result-label">成功</div>
             </div>
             <div class="result-item">
-              <div class="result-number failed">{recentBatch()?.failed}</div>
+              <div class="result-number failed">{recentBatch()?.failed_count}</div>
               <div class="result-label">失败</div>
             </div>
             <div class="result-item">
-              <div class="result-number duplicate">{recentBatch()?.duplicates}</div>
+              <div class="result-number duplicate">{recentBatch()?.duplicate_count}</div>
               <div class="result-label">重复</div>
             </div>
           </div>

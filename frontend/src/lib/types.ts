@@ -30,6 +30,9 @@ export interface Bill {
   reviewer_id: number | null;
   created_at: string;
   updated_at: string;
+  registrant_name?: string;
+  supervisor_name?: string;
+  reviewer_name?: string;
 }
 
 export interface Evidence {
@@ -41,6 +44,10 @@ export interface Evidence {
   uploaded_by: string;
   uploaded_at: string;
   category: "registration" | "verification" | "review";
+  stage: string;
+  stage_name: string;
+  handler_name: string;
+  difference: string;
 }
 
 export interface ExceptionRecord {
@@ -52,6 +59,11 @@ export interface ExceptionRecord {
   recorded_by: string;
   recorded_at: string;
   category: "registration" | "verification" | "review";
+  stage: string;
+  stage_name: string;
+  handler_name: string;
+  difference: string;
+  audit_remark: string;
 }
 
 export interface AuditLogEntry {
@@ -80,12 +92,15 @@ export interface BillStats {
 }
 
 export interface BatchImportResult {
-  success: number;
-  failed: number;
-  duplicates: number;
   total: number;
-  errors: Array<{ row: number; message: string; data: Record<string, unknown> }>;
+  success_count: number;
+  failed_count: number;
+  duplicate_count: number;
+  batch_no: string;
   success_items: Bill[];
+  failed_items: Array<{ index: number; bill_no: string; error: string; data?: Record<string, unknown> }>;
+  duplicate_items: Array<{ index: number; bill_no: string; error: string }>;
+  message: string;
 }
 
 export interface AuthState {

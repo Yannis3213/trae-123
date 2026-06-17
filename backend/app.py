@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 
 from models import (
     init_db, get_db, row_to_dict, rows_to_list,
-    ROLE_MAPPING, STATUS_MAPPING
+    ROLE_MAPPING, STATUS_MAPPING, STAGE_MAPPING
 )
 
 load_dotenv()
@@ -79,7 +79,8 @@ def add_role_info(user):
 
 def add_status_info(bill):
     if bill:
-        bill['status_name'] = STATUS_MAPPING.get(bill['status'], bill['status'])
+        status = bill.get('status', '')
+        bill['status_name'] = STATUS_MAPPING.get(status, status)
     return bill
 
 
@@ -168,17 +169,23 @@ def list_bills():
     if status:
         query += ' AND lb.status = ?'
         params.append(status)
-    
-    if role == 'registrant' or current_user['role'] == 'registrant':
-        pass
-    elif role == 'supervisor' or current_user['role'] == 'supervisor':
-        if not status:
-            query += ' AND lb.status IN (?, ?)'
-            params.extend(['pending', 'accepted'])
-    elif role == 'reviewer' or current_user['role'] == 'reviewer':
-        if not status:
+    else:
+        effective_role = role or current_user['role']
+        
+        if effective_role in ['case_assistant', 'registrant']:
+            query += ' AND lb.status = ?'
+            params.append('pending')
+        elif effective_role == 'lawyer':
             query += ' AND lb.status = ?'
             params.append('accepted')
+        elif effective_role == 'supervisor':
+            query += ' AND lb.status IN (?, ?)'
+            params.extend(['pending', 'accepted'])
+        elif effective_role == 'reviewer':
+            query += ' AND lb.status IN (?, ?)'
+            params.extend(['accepted', 'verified'])
+        elif effective_role == 'director':
+            pass
     
     query += ' ORDER BY lb.created_at DESC'
     
@@ -186,7 +193,7 @@ def list_bills():
     conn.close()
     
     bill_list = rows_to_list(bills)
-    bill_list = [add_status_info(add_role_info(bill)) for bill in bill_list]
+    bill_list = [add_status_info(bill) for bill in bill_list]
     
     user_info = add_role_info(current_user)
     user_info.pop('password', None)
@@ -359,16 +366,30 @@ def update_bill_status(bill_id):
         VALUES (?, ?, ?, ?, ?, ?, ?)
     ''', (bill_id, current_user['id'], current_user['role'], action, old_status, new_status, remark))
     
+    updated_bill = conn.execute('''
+        SELECT lb.*, 
+               u1.full_name as registrant_name,
+               u2.full_name as supervisor_name,
+               u3.full_name as reviewer_name
+        FROM legal_bills lb
+        LEFT JOIN users u1 ON lb.registrant_id = u1.id
+        LEFT JOIN users u2 ON lb.supervisor_id = u2.id
+        LEFT JOIN users u3 ON lb.reviewer_id = u3.id
+        WHERE lb.id = ?
+    ''', (bill_id,)).fetchone()
+    
     conn.commit()
     conn.close()
+    
+    bill_dict = row_to_dict(updated_bill)
+    bill_dict = add_status_info(bill_dict)
     
     user_info = add_role_info(current_user)
     user_info.pop('password', None)
     
     return jsonify({
         'message': '状态更新成功',
-        'old_status': old_status,
-        'new_status': new_status,
+        'bill': bill_dict,
         'current_role': user_info['role'],
         'current_role_name': user_info['role_name'],
         'current_user': user_info
@@ -389,22 +410,21 @@ def batch_import_bills():
     conn = get_db()
     cursor = conn.cursor()
     
-    results = {
-        'success': [],
-        'failed': [],
-        'duplicates': [],
-        'total': len(bills)
-    }
+    success_items = []
+    failed_items = []
+    duplicate_items = []
+    total = len(bills)
     
     for idx, bill_data in enumerate(bills):
         try:
             required_fields = ['bill_no', 'client_name', 'amount']
             missing = [f for f in required_fields if f not in bill_data]
             if missing:
-                results['failed'].append({
+                failed_items.append({
                     'index': idx,
                     'bill_no': bill_data.get('bill_no', '未知'),
-                    'error': f'缺少必填字段: {", ".join(missing)}'
+                    'error': f'缺少必填字段: {", ".join(missing)}',
+                    'data': bill_data
                 })
                 continue
             
@@ -414,9 +434,10 @@ def batch_import_bills():
             ).fetchone()
             
             if existing:
-                results['duplicates'].append({
+                duplicate_items.append({
                     'index': idx,
-                    'bill_no': bill_data['bill_no']
+                    'bill_no': bill_data['bill_no'],
+                    'error': '账单编号重复'
                 })
                 
                 cursor.execute('''
@@ -470,17 +491,22 @@ def batch_import_bills():
                 datetime.now().isoformat()
             ))
             
-            results['success'].append({
-                'index': idx,
-                'bill_id': bill_id,
-                'bill_no': bill_data['bill_no']
+            success_items.append({
+                'id': bill_id,
+                'bill_no': bill_data['bill_no'],
+                'client_name': bill_data.get('client_name'),
+                'case_no': bill_data.get('case_no'),
+                'amount': bill_data.get('amount'),
+                'status': 'pending',
+                'status_name': STATUS_MAPPING.get('pending', 'pending')
             })
             
         except Exception as e:
-            results['failed'].append({
+            failed_items.append({
                 'index': idx,
                 'bill_no': bill_data.get('bill_no', '未知'),
-                'error': str(e)
+                'error': str(e),
+                'data': bill_data
             })
     
     conn.commit()
@@ -489,10 +515,20 @@ def batch_import_bills():
     user_info = add_role_info(current_user)
     user_info.pop('password', None)
     
+    success_count = len(success_items)
+    failed_count = len(failed_items)
+    duplicate_count = len(duplicate_items)
+    
     return jsonify({
-        'message': f'批量导入完成，成功{len(results["success"])}条，失败{len(results["failed"])}条，重复{len(results["duplicates"])}条',
+        'total': total,
+        'success_count': success_count,
+        'failed_count': failed_count,
+        'duplicate_count': duplicate_count,
         'batch_no': batch_no,
-        'results': results,
+        'success_items': success_items,
+        'failed_items': failed_items,
+        'duplicate_items': duplicate_items,
+        'message': f'批量导入完成，成功{success_count}条，失败{failed_count}条，重复{duplicate_count}条',
         'current_role': user_info['role'],
         'current_role_name': user_info['role_name'],
         'current_user': user_info
@@ -504,7 +540,10 @@ def batch_import_bills():
 def list_evidence(bill_id):
     conn = get_db()
     evidence = conn.execute('''
-        SELECT be.*, u.full_name as uploader_name
+        SELECT be.id, be.bill_id, be.type, be.description, be.file_name, 
+               be.stage, be.uploader_id, be.handler_name, be.difference,
+               be.created_at, u.full_name as uploader_name,
+               COALESCE(be.handler_name, u.full_name) as handler_name
         FROM bill_evidence be
         LEFT JOIN users u ON be.uploader_id = u.id
         WHERE be.bill_id = ?
@@ -532,8 +571,11 @@ def add_evidence(bill_id):
     if not data.get('description'):
         return jsonify({'error': '请填写证据描述'}), 400
     
+    stage = data.get('stage')
+    stage_name = STAGE_MAPPING.get(stage, stage) if stage else ''
+    
     conn = get_db()
-    bill = conn.execute('SELECT id FROM legal_bills WHERE id = ?', (bill_id,)).fetchone()
+    bill = conn.execute('SELECT id, status FROM legal_bills WHERE id = ?', (bill_id,)).fetchone()
     if not bill:
         conn.close()
         return jsonify({'error': '账单不存在'}), 404
@@ -541,15 +583,23 @@ def add_evidence(bill_id):
     cursor = conn.cursor()
     cursor.execute('''
         INSERT INTO bill_evidence 
-        (bill_id, type, description, file_name, uploader_id)
-        VALUES (?, ?, ?, ?, ?)
+        (bill_id, type, description, file_name, stage, uploader_id, handler_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
     ''', (
         bill_id,
         data.get('type', 'other'),
         data.get('description'),
         data.get('file_name'),
-        current_user['id']
+        stage,
+        current_user['id'],
+        current_user.get('full_name')
     ))
+    
+    evidence_id = cursor.lastrowid
+    
+    audit_remark = f'添加证据: {data.get("description")[:50]}'
+    if stage:
+        audit_remark = f'[{stage_name}] {audit_remark}'
     
     cursor.execute('''
         INSERT INTO bill_audits 
@@ -559,21 +609,32 @@ def add_evidence(bill_id):
         bill_id, 
         current_user['id'], 
         current_user['role'],
-        None,
-        None,
-        f'添加证据: {data.get("description")[:50]}'
+        bill['status'],
+        bill['status'],
+        audit_remark
     ))
     
+    evidence = conn.execute('''
+        SELECT be.id, be.bill_id, be.type, be.description, be.file_name, 
+               be.stage, be.uploader_id, be.handler_name, be.difference,
+               be.created_at, u.full_name as uploader_name,
+               COALESCE(be.handler_name, u.full_name) as handler_name
+        FROM bill_evidence be
+        LEFT JOIN users u ON be.uploader_id = u.id
+        WHERE be.id = ?
+    ''', (evidence_id,)).fetchone()
+    
     conn.commit()
-    evidence_id = cursor.lastrowid
     conn.close()
+    
+    evidence_dict = row_to_dict(evidence)
     
     user_info = add_role_info(current_user)
     user_info.pop('password', None)
     
     return jsonify({
         'message': '证据添加成功',
-        'evidence_id': evidence_id,
+        'evidence': evidence_dict,
         'current_role': user_info['role'],
         'current_role_name': user_info['role_name'],
         'current_user': user_info
@@ -585,7 +646,10 @@ def add_evidence(bill_id):
 def list_exceptions(bill_id):
     conn = get_db()
     exceptions = conn.execute('''
-        SELECT be.*, u.full_name as handler_name
+        SELECT be.id, be.bill_id, be.field, be.original_value, be.corrected_value,
+               be.reason, be.stage, be.handler_id, be.handler_name, be.difference,
+               be.audit_remark, be.created_at, u.full_name as handler_name_from_join,
+               COALESCE(be.handler_name, u.full_name) as handler_name
         FROM bill_exceptions be
         LEFT JOIN users u ON be.handler_id = u.id
         WHERE be.bill_id = ?
@@ -618,6 +682,13 @@ def add_exception(bill_id):
         if field not in data:
             return jsonify({'error': f'缺少必填字段: {field}'}), 400
     
+    stage = data.get('stage')
+    stage_name = STAGE_MAPPING.get(stage, stage) if stage else ''
+    
+    original_value = data.get('original_value', '')
+    corrected_value = data.get('corrected_value', '')
+    difference = f'{original_value} -> {corrected_value}' if corrected_value else original_value
+    
     conn = get_db()
     bill = conn.execute('SELECT * FROM legal_bills WHERE id = ?', (bill_id,)).fetchone()
     if not bill:
@@ -629,23 +700,32 @@ def add_exception(bill_id):
     cursor = conn.cursor()
     cursor.execute('''
         INSERT INTO bill_exceptions 
-        (bill_id, field, original_value, corrected_value, reason, handler_id)
-        VALUES (?, ?, ?, ?, ?, ?)
+        (bill_id, field, original_value, corrected_value, reason, stage, handler_id, handler_name, difference)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', (
         bill_id,
         data.get('field'),
-        data.get('original_value'),
-        data.get('corrected_value'),
+        original_value,
+        corrected_value,
         data.get('reason'),
-        current_user['id']
+        stage,
+        current_user['id'],
+        current_user.get('full_name'),
+        difference
     ))
     
-    if data.get('corrected_value') and data.get('field') in bill_dict:
+    exception_id = cursor.lastrowid
+    
+    if corrected_value and data.get('field') in bill_dict:
         field = data['field']
         cursor.execute(
             f'UPDATE legal_bills SET {field} = ?, updated_at = ? WHERE id = ?',
-            (data['corrected_value'], datetime.now().isoformat(), bill_id)
+            (corrected_value, datetime.now().isoformat(), bill_id)
         )
+    
+    audit_remark = f'异常记录: {data.get("field")} - {difference}'
+    if stage:
+        audit_remark = f'[{stage_name}] {audit_remark}'
     
     cursor.execute('''
         INSERT INTO bill_audits 
@@ -657,19 +737,30 @@ def add_exception(bill_id):
         current_user['role'],
         bill_dict['status'],
         bill_dict['status'],
-        f'异常记录: {data.get("field")} - {data.get("reason")[:50]}'
+        audit_remark
     ))
     
+    exception = conn.execute('''
+        SELECT be.id, be.bill_id, be.field, be.original_value, be.corrected_value,
+               be.reason, be.stage, be.handler_id, be.handler_name, be.difference,
+               be.audit_remark, be.created_at, u.full_name as handler_name_from_join,
+               COALESCE(be.handler_name, u.full_name) as handler_name
+        FROM bill_exceptions be
+        LEFT JOIN users u ON be.handler_id = u.id
+        WHERE be.id = ?
+    ''', (exception_id,)).fetchone()
+    
     conn.commit()
-    exception_id = cursor.lastrowid
     conn.close()
+    
+    exception_dict = row_to_dict(exception)
     
     user_info = add_role_info(current_user)
     user_info.pop('password', None)
     
     return jsonify({
         'message': '异常记录添加成功',
-        'exception_id': exception_id,
+        'exception': exception_dict,
         'current_role': user_info['role'],
         'current_role_name': user_info['role_name'],
         'current_user': user_info

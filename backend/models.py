@@ -19,6 +19,12 @@ STATUS_MAPPING = {
     'verified': '验收通过'
 }
 
+STAGE_MAPPING = {
+    'registration': '登记阶段',
+    'verification': '核验阶段',
+    'review': '复核阶段'
+}
+
 
 def get_db():
     conn = sqlite3.connect(DATABASE_FILE)
@@ -72,7 +78,10 @@ def init_db():
             type TEXT,
             description TEXT,
             file_name TEXT,
+            stage TEXT,
             uploader_id INTEGER,
+            handler_name TEXT,
+            difference TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (bill_id) REFERENCES legal_bills (id),
             FOREIGN KEY (uploader_id) REFERENCES users (id)
@@ -87,7 +96,11 @@ def init_db():
             original_value TEXT,
             corrected_value TEXT,
             reason TEXT,
+            stage TEXT,
             handler_id INTEGER,
+            handler_name TEXT,
+            difference TEXT,
+            audit_remark TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (bill_id) REFERENCES legal_bills (id),
             FOREIGN KEY (handler_id) REFERENCES users (id)

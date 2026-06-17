@@ -7,6 +7,34 @@ interface PreviewData {
   rows: Record<string, unknown>[];
 }
 
+const FIELD_MAPPINGS: Record<string, string> = {
+  "账单编号": "bill_no",
+  "bill_no": "bill_no",
+  "billNo": "bill_no",
+  "客户名称": "client_name",
+  "client_name": "client_name",
+  "clientName": "client_name",
+  "案件编号": "case_no",
+  "case_no": "case_no",
+  "caseNo": "case_no",
+  "承办律师": "lawyer_name",
+  "律师": "lawyer_name",
+  "lawyer_name": "lawyer_name",
+  "lawyerName": "lawyer_name",
+  "金额": "amount",
+  "账单金额": "amount",
+  "amount": "amount",
+  "账单日期": "bill_date",
+  "bill_date": "bill_date",
+  "billDate": "bill_date",
+  "到期日期": "due_date",
+  "due_date": "due_date",
+  "dueDate": "due_date",
+  "数据来源": "source",
+  "来源": "source",
+  "source": "source",
+};
+
 export function BatchImport() {
   const [file, setFile] = useSignal<File | null>(null);
   const [preview, setPreview] = useSignal<PreviewData | null>(null);
@@ -14,6 +42,7 @@ export function BatchImport() {
   const [loading, setLoading] = useSignal(false);
   const [dragOver, setDragOver] = useSignal(false);
   const [error, setError] = useSignal("");
+  const [batchNo, setBatchNo] = useSignal("");
 
   const parseCSV = (text: string): PreviewData => {
     const lines = text.trim().split("\n");
@@ -36,6 +65,23 @@ export function BatchImport() {
     }
     const headers = data.length > 0 ? Object.keys(data[0]) : [];
     return { headers, rows: data };
+  };
+
+  const mapRowToBill = (row: Record<string, unknown>): Partial<Bill> => {
+    const bill: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(row)) {
+      const mappedKey = FIELD_MAPPINGS[key] || key;
+      if (mappedKey === "amount") {
+        const num = Number(value);
+        bill[mappedKey] = isNaN(num) ? 0 : num;
+      } else {
+        bill[mappedKey] = value;
+      }
+    }
+    if (!bill.source) {
+      bill.source = "batch_import";
+    }
+    return bill as Partial<Bill>;
   };
 
   const handleFileSelect = async (selectedFile: File) => {
@@ -72,13 +118,14 @@ export function BatchImport() {
   };
 
   const handleImport = async () => {
-    if (!file()) return;
+    if (!preview() || !preview()!.rows.length) return;
 
     setLoading(true);
     setError("");
 
     try {
-      const importResult = await api.bills.batchImport(file()!);
+      const bills = preview()!.rows.map((row) => mapRowToBill(row));
+      const importResult = await api.bills.batchImport(bills, batchNo() || undefined);
       setResult(importResult.result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "导入失败");
@@ -92,6 +139,7 @@ export function BatchImport() {
     setPreview(null);
     setResult(null);
     setError("");
+    setBatchNo("");
   };
 
   return (
@@ -129,6 +177,21 @@ export function BatchImport() {
             </div>
             <div class="upload-hint">支持 CSV、JSON 格式文件</div>
           </div>
+
+          {preview() && (
+            <div style="margin-top: 24px;">
+              <div class="form-group">
+                <label class="form-label">批次编号（可选，留空自动生成）</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  placeholder="例如：BATCH-2024-001"
+                  value={batchNo()}
+                  onInput={(e) => setBatchNo(e.currentTarget.value)}
+                />
+              </div>
+            </div>
+          )}
 
           {preview() && (
             <div style="margin-top: 24px;">
@@ -182,54 +245,29 @@ export function BatchImport() {
       {result() && (
         <div class="card">
           <h3 class="detail-section-title">导入结果</h3>
+          {result()?.batch_no && (
+            <div class="alert alert-info" style="margin-bottom: 16px;">
+              批次编号: {result()?.batch_no}
+            </div>
+          )}
           <div class="result-summary">
             <div class="result-item">
               <div class="result-number total">{result()?.total}</div>
               <div class="result-label">总记录数</div>
             </div>
             <div class="result-item">
-              <div class="result-number success">{result()?.success}</div>
+              <div class="result-number success">{result()?.success_count}</div>
               <div class="result-label">成功</div>
             </div>
             <div class="result-item">
-              <div class="result-number failed">{result()?.failed}</div>
+              <div class="result-number failed">{result()?.failed_count}</div>
               <div class="result-label">失败</div>
             </div>
             <div class="result-item">
-              <div class="result-number duplicate">{result()?.duplicates}</div>
+              <div class="result-number duplicate">{result()?.duplicate_count}</div>
               <div class="result-label">重复</div>
             </div>
           </div>
-
-          {result()?.errors && result()!.errors.length > 0 && (
-            <div style="margin-top: 24px;">
-              <h4 style="margin-bottom: 16px; font-size: 16px; color: #f56c6c;">错误详情</h4>
-              <div class="preview-table">
-                <table class="table">
-                  <thead>
-                    <tr>
-                      <th>行号</th>
-                      <th>错误信息</th>
-                      <th>数据</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <For each={result()?.errors}>
-                      {(err) => (
-                        <tr class="row-error">
-                          <td>{err.row}</td>
-                          <td>{err.message}</td>
-                          <td style="font-size: 12px; color: #909399;">
-                            {JSON.stringify(err.data)}
-                          </td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
 
           {result()?.success_items && result()!.success_items.length > 0 && (
             <div style="margin-top: 24px;">
@@ -252,6 +290,62 @@ export function BatchImport() {
                           <td>{bill.client_name}</td>
                           <td>{bill.case_no}</td>
                           <td>¥{bill.amount.toLocaleString()}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {result()?.failed_items && result()!.failed_items.length > 0 && (
+            <div style="margin-top: 24px;">
+              <h4 style="margin-bottom: 16px; font-size: 16px; color: #f56c6c;">导入失败</h4>
+              <div class="preview-table">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>行号</th>
+                      <th>账单编号</th>
+                      <th>错误信息</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={result()?.failed_items}>
+                      {(item) => (
+                        <tr class="row-error">
+                          <td>{item.index}</td>
+                          <td>{item.bill_no}</td>
+                          <td>{item.error}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {result()?.duplicate_items && result()!.duplicate_items.length > 0 && (
+            <div style="margin-top: 24px;">
+              <h4 style="margin-bottom: 16px; font-size: 16px; color: #e6a23c;">重复拦截</h4>
+              <div class="preview-table">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>行号</th>
+                      <th>账单编号</th>
+                      <th>提示</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={result()?.duplicate_items}>
+                      {(item) => (
+                        <tr class="row-error">
+                          <td>{item.index}</td>
+                          <td>{item.bill_no}</td>
+                          <td>{item.error || "账单编号已存在"}</td>
                         </tr>
                       )}
                     </For>

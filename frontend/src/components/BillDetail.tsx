@@ -265,7 +265,7 @@ export function BillDetail(props: BillDetailProps) {
                         【{item.type}】{item.description}
                       </span>
                       <span class="evidence-meta">
-                        {item.uploaded_by} · {new Date(item.uploaded_at).toLocaleString("zh-CN")}
+                        {item.stage_name || ""} · {item.uploaded_by} · {new Date(item.uploaded_at).toLocaleString("zh-CN")}
                       </span>
                     </div>
                     {item.file_url && (
@@ -299,7 +299,7 @@ export function BillDetail(props: BillDetailProps) {
                         【{item.type}】{item.reason}
                       </span>
                       <span class="exception-meta">
-                        {item.recorded_by} · {new Date(item.recorded_at).toLocaleString("zh-CN")}
+                        {item.stage_name || ""} · {item.recorded_by} · {new Date(item.recorded_at).toLocaleString("zh-CN")}
                       </span>
                     </div>
                     {item.correction && (
@@ -359,6 +359,7 @@ export function BillDetail(props: BillDetailProps) {
             <EvidenceForm
               billId={props.billId}
               category={activeTab()}
+              stage={activeTab()}
               onSuccess={() => {
                 fetchData();
               }}
@@ -375,6 +376,7 @@ export function BillDetail(props: BillDetailProps) {
             <ExceptionForm
               billId={props.billId}
               category={activeTab()}
+              stage={activeTab()}
               onSuccess={() => {
                 fetchData();
               }}

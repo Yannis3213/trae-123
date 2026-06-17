@@ -5,6 +5,7 @@ import { api } from "~/lib/api";
 interface EvidenceFormProps {
   billId: string;
   category: "registration" | "verification" | "review";
+  stage: string;
   onSuccess?: (evidence: Evidence) => void;
   onClose?: () => void;
 }
@@ -30,6 +31,7 @@ export function EvidenceForm(props: EvidenceFormProps) {
       const result = await api.evidence.add(props.billId, {
         type: type(),
         description: description(),
+        stage: props.stage,
         file: file() || undefined,
       });
 

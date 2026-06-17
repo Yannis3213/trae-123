@@ -244,8 +244,8 @@ def seed_evidence(bill_ids):
     conn = get_db()
     cursor = conn.cursor()
     
-    users = conn.execute('SELECT id, username FROM users').fetchall()
-    user_map = {u['username']: u['id'] for u in users}
+    users = conn.execute('SELECT id, username, full_name FROM users').fetchall()
+    user_map = {u['username']: {'id': u['id'], 'full_name': u['full_name']} for u in users}
     
     evidence_list = [
         {
@@ -253,35 +253,63 @@ def seed_evidence(bill_ids):
             'type': 'contract',
             'description': '服务合同原件扫描件',
             'file_name': 'service_contract_001.pdf',
-            'uploader': 'supervisor1'
+            'uploader': 'supervisor1',
+            'stage': 'verification',
+            'difference': '补充合同附件'
         },
         {
             'bill_no': 'BILL-EVID-001',
             'type': 'invoice',
             'description': '增值税专用发票',
             'file_name': 'invoice_001.pdf',
-            'uploader': 'supervisor1'
+            'uploader': 'supervisor1',
+            'stage': 'verification',
+            'difference': '发票金额与账单一致'
         },
         {
             'bill_no': 'BILL-EVID-002',
             'type': 'contract',
             'description': '涉外法律服务协议',
             'file_name': 'international_agreement.pdf',
-            'uploader': 'registrant1'
+            'uploader': 'registrant1',
+            'stage': 'registration',
+            'difference': '登记时上传的基础材料'
         },
         {
             'bill_no': 'BILL-EVID-002',
             'type': 'delivery',
             'description': '工作成果交付确认单',
             'file_name': 'delivery_note.pdf',
-            'uploader': 'supervisor1'
+            'uploader': 'supervisor1',
+            'stage': 'verification',
+            'difference': '核验阶段补充交付凭证'
         },
         {
             'bill_no': 'BILL-NORM-001',
             'type': 'other',
             'description': '案件进展报告',
             'file_name': 'case_report.pdf',
-            'uploader': 'registrant1'
+            'uploader': 'registrant1',
+            'stage': 'registration',
+            'difference': '登记阶段收集的进展材料'
+        },
+        {
+            'bill_no': 'BILL-EXCP-003',
+            'type': 'correction',
+            'description': '客户名称更正说明函',
+            'file_name': 'name_correction_letter.pdf',
+            'uploader': 'reviewer1',
+            'stage': 'review',
+            'difference': '复核阶段发现客户名称不完整，补充更正说明'
+        },
+        {
+            'bill_no': 'BILL-CORR-001',
+            'type': 'supplement',
+            'description': '案件编号调整申请单',
+            'file_name': 'case_no_adjustment.pdf',
+            'uploader': 'supervisor1',
+            'stage': 'verification',
+            'difference': '核验阶段发现编号格式问题，补充申请单'
         }
     ]
     
@@ -290,13 +318,15 @@ def seed_evidence(bill_ids):
         if not bill_id:
             continue
         
+        uploader = user_map[ev['uploader']]
         cursor.execute('''
             INSERT INTO bill_evidence 
-            (bill_id, type, description, file_name, uploader_id)
-            VALUES (?, ?, ?, ?, ?)
+            (bill_id, type, description, file_name, uploader_id, stage, handler_name, difference)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             bill_id, ev['type'], ev['description'],
-            ev['file_name'], user_map[ev['uploader']]
+            ev['file_name'], uploader['id'],
+            ev['stage'], uploader['full_name'], ev['difference']
         ))
     
     conn.commit()
@@ -308,8 +338,8 @@ def seed_exceptions(bill_ids):
     conn = get_db()
     cursor = conn.cursor()
     
-    users = conn.execute('SELECT id, username, role FROM users').fetchall()
-    user_map = {u['username']: {'id': u['id'], 'role': u['role']} for u in users}
+    users = conn.execute('SELECT id, username, full_name, role FROM users').fetchall()
+    user_map = {u['username']: {'id': u['id'], 'full_name': u['full_name'], 'role': u['role']} for u in users}
     
     exceptions = [
         {
@@ -318,7 +348,10 @@ def seed_exceptions(bill_ids):
             'original_value': '45000.00',
             'corrected_value': '48000.00',
             'reason': '客户反馈金额计算有误，经核实确实少算3000元服务费',
-            'handler': 'reviewer1'
+            'handler': 'reviewer1',
+            'stage': 'review',
+            'difference': '45000.00 → 48000.00',
+            'audit_remark': '复核阶段发现金额差异，已更正并记录'
         },
         {
             'bill_no': 'BILL-EXCP-001',
@@ -326,7 +359,10 @@ def seed_exceptions(bill_ids):
             'original_value': '郑华律师',
             'corrected_value': '郑华律师、王芳律师',
             'reason': '遗漏了协办律师信息',
-            'handler': 'supervisor1'
+            'handler': 'supervisor1',
+            'stage': 'verification',
+            'difference': '单人 → 双人',
+            'audit_remark': '核验阶段补充协办律师信息'
         },
         {
             'bill_no': 'BILL-EXCP-002',
@@ -334,7 +370,10 @@ def seed_exceptions(bill_ids):
             'original_value': '2024-03-08',
             'corrected_value': '2024-04-08',
             'reason': '客户申请延期付款一个月',
-            'handler': 'registrant1'
+            'handler': 'registrant1',
+            'stage': 'registration',
+            'difference': '延期30天',
+            'audit_remark': '登记阶段客户申请延期'
         },
         {
             'bill_no': 'BILL-EXCP-003',
@@ -342,7 +381,10 @@ def seed_exceptions(bill_ids):
             'original_value': '重庆建设集团',
             'corrected_value': '重庆建设（集团）有限责任公司',
             'reason': '客户名称不完整，补充完整工商注册名称',
-            'handler': 'reviewer1'
+            'handler': 'reviewer1',
+            'stage': 'review',
+            'difference': '简称 → 全称',
+            'audit_remark': '复核阶段发现客户名称不规范，已修正'
         },
         {
             'bill_no': 'BILL-CORR-001',
@@ -350,7 +392,21 @@ def seed_exceptions(bill_ids):
             'original_value': 'CASE-2024-004',
             'corrected_value': 'CASE-2024-004-LAW',
             'reason': '案件编号格式不规范，需要添加部门标识',
-            'handler': 'supervisor1'
+            'handler': 'supervisor1',
+            'stage': 'verification',
+            'difference': 'CASE-2024-004 → CASE-2024-004-LAW',
+            'audit_remark': '核验阶段发现编号格式问题，已补正'
+        },
+        {
+            'bill_no': 'BILL-CORR-002',
+            'field': 'lawyer_name',
+            'original_value': '陈静律师',
+            'corrected_value': '陈静律师（主办）、赵磊律师（协办）',
+            'reason': '律师信息不完整，需补充协办律师',
+            'handler': 'registrant1',
+            'stage': 'registration',
+            'difference': '单人 → 主协办两人',
+            'audit_remark': '登记阶段补正律师信息'
         }
     ]
     
@@ -363,11 +419,12 @@ def seed_exceptions(bill_ids):
         
         cursor.execute('''
             INSERT INTO bill_exceptions 
-            (bill_id, field, original_value, corrected_value, reason, handler_id)
-            VALUES (?, ?, ?, ?, ?, ?)
+            (bill_id, field, original_value, corrected_value, reason, handler_id, stage, handler_name, difference, audit_remark)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             bill_id, exc['field'], exc['original_value'],
-            exc['corrected_value'], exc['reason'], handler['id']
+            exc['corrected_value'], exc['reason'], handler['id'],
+            exc['stage'], handler['full_name'], exc['difference'], exc['audit_remark']
         ))
     
     conn.commit()

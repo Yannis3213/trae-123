@@ -108,14 +108,10 @@ export const api = {
       return request("/dashboard/stats");
     },
 
-    batchImport(file: File): Promise<BatchImportResponse> {
-      const formData = new FormData();
-      formData.append("file", file);
-
+    batchImport(bills: Partial<Bill>[], batchNo?: string): Promise<BatchImportResponse> {
       return request("/legal-bills/batch-import", {
         method: "POST",
-        body: formData as unknown as BodyInit,
-        headers: {},
+        body: JSON.stringify({ bills, batch_no: batchNo }),
       });
     },
   },
@@ -130,12 +126,14 @@ export const api = {
       data: {
         type: string;
         description: string;
+        stage: string;
         file?: File;
       }
     ): Promise<{ evidence: Evidence; message: string; current_role: string; current_role_name: string }> {
       const formData = new FormData();
       formData.append("type", data.type);
       formData.append("description", data.description);
+      formData.append("stage", data.stage);
       if (data.file) {
         formData.append("file", data.file);
       }
@@ -160,6 +158,7 @@ export const api = {
         original_value: string;
         corrected_value: string;
         reason: string;
+        stage: string;
       }
     ): Promise<{ exception: ExceptionRecord; message: string; current_role: string; current_role_name: string }> {
       return request(`/legal-bills/${billId}/exceptions`, {

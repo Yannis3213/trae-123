@@ -5,6 +5,7 @@ import { api } from "~/lib/api";
 interface ExceptionFormProps {
   billId: string;
   category: "registration" | "verification" | "review";
+  stage: string;
   onSuccess?: (exception: ExceptionRecord) => void;
   onClose?: () => void;
 }
@@ -32,6 +33,7 @@ export function ExceptionForm(props: ExceptionFormProps) {
         original_value: "",
         corrected_value: correction() || "",
         reason: reason(),
+        stage: props.stage,
       });
 
       setType("");
