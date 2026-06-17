@@ -1,13 +1,13 @@
 <script>
-  import { goto } from '$app/navigation';
-  import { user, toast } from '$lib/stores';
+  import { goto, beforeNavigate } from '$app/navigation';
+  import { user, toast, filterStore } from '$lib/stores';
   import { api, formatDate, formatDateTime, formatAmount } from '$lib/api';
   import { onMount } from 'svelte';
 
   let applications = [];
   let stats = {};
   let total = 0;
-  let page = 1;
+  let currentPage = 1;
   let pageSize = 20;
   let loading = false;
 
@@ -44,16 +44,26 @@
   ];
 
   onMount(() => {
+    const saved = $filterStore;
+    if (saved && Object.keys(saved).length > 0) {
+      filters = { ...filters, ...saved };
+    }
     loadData();
+  });
+
+  beforeNavigate(({ to }) => {
+    if (to?.url.pathname !== '/applications') {
+      filterStore.set({ ...filters });
+    }
   });
 
   async function loadData() {
     loading = true;
     try {
       const params = new URLSearchParams({
-        page,
+        page: currentPage,
         page_size: pageSize,
-        ...filters,
+        ...Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== '' && v !== null && v !== undefined)),
       });
       const data = await api.get(`/applications?${params.toString()}`);
       applications = data.items;
@@ -67,7 +77,8 @@
   }
 
   function search() {
-    page = 1;
+    currentPage = 1;
+    filterStore.set({ ...filters });
     loadData();
   }
 
@@ -79,11 +90,13 @@
       settlement_type: '',
       is_overdue: '',
     };
-    page = 1;
+    currentPage = 1;
+    filterStore.set({ ...filters });
     loadData();
   }
 
   function goToDetail(id) {
+    filterStore.set({ ...filters });
     goto(`/applications/${id}`);
   }
 
@@ -157,7 +170,7 @@
 
   function goToPage(p) {
     if (p < 1 || p > totalPages) return;
-    page = p;
+    currentPage = p;
     loadData();
   }
 
@@ -375,11 +388,11 @@
 
     <div class="pagination">
       <span>共 {total} 条</span>
-      <button on:click={() => goToPage(1)} disabled={page === 1}>首页</button>
-      <button on:click={() => goToPage(page - 1)} disabled={page === 1}>上一页</button>
-      <span>第 {page} / {totalPages} 页</span>
-      <button on:click={() => goToPage(page + 1)} disabled={page === totalPages}>下一页</button>
-      <button on:click={() => goToPage(totalPages)} disabled={page === totalPages}>末页</button>
+      <button on:click={() => goToPage(1)} disabled={currentPage === 1}>首页</button>
+      <button on:click={() => goToPage(currentPage - 1)} disabled={currentPage === 1}>上一页</button>
+      <span>第 {currentPage} / {totalPages} 页</span>
+      <button on:click={() => goToPage(currentPage + 1)} disabled={currentPage === totalPages}>下一页</button>
+      <button on:click={() => goToPage(totalPages)} disabled={currentPage === totalPages}>末页</button>
     </div>
   {/if}
 </div>

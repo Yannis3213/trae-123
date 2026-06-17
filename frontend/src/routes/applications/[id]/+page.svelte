@@ -45,7 +45,7 @@
   $: appId = $page.params.id;
 
   onMount(() => {
-    loadDetail();
+    loadAll();
   });
 
   async function loadDetail() {
@@ -102,6 +102,7 @@
       toast.success('操作成功');
       app = result;
       closeAction();
+      await loadAll();
     } catch (err) {
       if (err.status === 409) {
         toast.error('并发冲突：数据已被他人修改，请刷新后重试');
@@ -116,7 +117,7 @@
       await api.put(`/supplier/${appId}`, supplierData);
       toast.success('供应商结算信息已保存');
       supplierEditing = false;
-      loadDetail();
+      await loadAll();
     } catch (err) {
       toast.error(err.message || '保存失败');
     }
@@ -126,7 +127,7 @@
     try {
       await api.post(`/supplier/${appId}/verify`);
       toast.success('核对成功');
-      loadDetail();
+      await loadAll();
     } catch (err) {
       toast.error(err.message || '核对失败');
     }
@@ -137,7 +138,7 @@
       await api.put(`/invoice/${appId}`, invoiceData);
       toast.success('发票核对信息已保存');
       invoiceEditing = false;
-      loadDetail();
+      await loadAll();
     } catch (err) {
       toast.error(err.message || '保存失败');
     }
@@ -147,7 +148,7 @@
     try {
       await api.post(`/invoice/${appId}/verify`, { remark: invoiceData.mismatch_reason });
       toast.success('发票核对成功');
-      loadDetail();
+      await loadAll();
     } catch (err) {
       toast.error(err.message || '核对失败');
     }
@@ -158,7 +159,7 @@
       await api.put(`/payment/${appId}`, paymentData);
       toast.success('付款申请信息已保存');
       paymentEditing = false;
-      loadDetail();
+      await loadAll();
     } catch (err) {
       toast.error(err.message || '保存失败');
     }
@@ -168,7 +169,7 @@
     try {
       await api.post(`/payment/${appId}/approve`);
       toast.success('付款审批通过');
-      loadDetail();
+      await loadAll();
     } catch (err) {
       toast.error(err.message || '审批失败');
     }
@@ -198,6 +199,11 @@
   $: canInvoiceVerify = ['invoice_verification', 'operation_head'].includes($user?.role);
   $: canPaymentEdit = ['payment_application', 'operation_specialist', 'guide_supervisor'].includes($user?.role);
   $: canPaymentApprove = ['payment_application', 'operation_head'].includes($user?.role);
+  $: canUploadAttachment = app?.status !== 'approved';
+
+  let attachments = [];
+  let uploading = false;
+  let fileInput = null;
 
   const tabs = [
     { id: 'info', label: '基本信息', icon: '📋' },
@@ -205,8 +211,57 @@
     { id: 'invoice', label: '发票核对', icon: '🧾' },
     { id: 'payment', label: '付款申请', icon: '💰' },
     { id: 'attachments', label: '附件', icon: '📎' },
+    { id: 'import', label: '导入批次', icon: '📥' },
     { id: 'logs', label: '处理轨迹', icon: '📜' },
   ];
+
+  async function loadAttachments() {
+    try {
+      attachments = await api.get(`/applications/${appId}/attachments`);
+    } catch (e) {
+      attachments = [];
+    }
+  }
+
+  function triggerUpload() {
+    fileInput?.click();
+  }
+
+  async function handleFileChange(e) {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    uploading = true;
+    try {
+      const formData = new FormData();
+      formData.append('file', files[0]);
+      await api.upload(`/applications/${appId}/attachments`, formData);
+      toast.success('附件上传成功');
+      fileInput.value = '';
+      await loadAttachments();
+      await loadDetail();
+    } catch (err) {
+      toast.error(err.message || '上传失败');
+    } finally {
+      uploading = false;
+    }
+  }
+
+  async function deleteAttachment(attId) {
+    if (!confirm('确定要删除该附件吗？')) return;
+    try {
+      await api.del(`/applications/${appId}/attachments/${attId}`);
+      toast.success('删除成功');
+      await loadAttachments();
+      await loadDetail();
+    } catch (err) {
+      toast.error(err.message || '删除失败');
+    }
+  }
+
+  async function loadAll() {
+    await loadDetail();
+    await loadAttachments();
+  }
 </script>
 
 <div class="page-header">
@@ -363,6 +418,71 @@
           {app.remark || '暂无备注'}
         </p>
       </div>
+
+      {#if app.evidence_status}
+        <div class="detail-section">
+          <h3>
+            证据完整性状态
+            {#if app.evidence_status.complete}
+              <span class="badge badge-approved" style="margin-left: 8px;">✅ 齐全</span>
+            {:else}
+              <span class="badge badge-material_missing" style="margin-left: 8px;">⚠️ 不齐全</span>
+            {/if}
+          </h3>
+          <div class="info-grid">
+            <div class="info-item">
+              <span class="label">供应商结算核对</span>
+              <span class="value">
+                {#if app.evidence_status.details?.supplier_verified}
+                  <span style="color: var(--success);">✅ 已核对</span>
+                {:else}
+                  <span style="color: var(--danger);">❌ 未核对</span>
+                {/if}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="label">发票核对</span>
+              <span class="value">
+                {#if app.evidence_status.details?.invoice_verified}
+                  <span style="color: var(--success);">✅ 已核对</span>
+                {:else}
+                  <span style="color: var(--danger);">❌ 未核对</span>
+                {/if}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="label">付款证据齐全</span>
+              <span class="value">
+                {#if app.evidence_status.details?.payment_evidence_complete}
+                  <span style="color: var(--success);">✅ 齐全</span>
+                {:else}
+                  <span style="color: var(--danger);">❌ 不齐全</span>
+                {/if}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="label">付款申请审批</span>
+              <span class="value">
+                {#if app.evidence_status.details?.payment_approved}
+                  <span style="color: var(--success);">✅ 已审批</span>
+                {:else}
+                  <span style="color: var(--danger);">❌ 未审批</span>
+                {/if}
+              </span>
+            </div>
+          </div>
+          {#if !app.evidence_status.complete && app.evidence_status.missing_items?.length > 0}
+            <div style="margin-top: 12px; background: #fef3c7; padding: 10px 14px; border-radius: 6px; color: #92400e;">
+              <strong>缺失项：</strong>
+              <ul style="margin: 4px 0 0 20px;">
+                {#each app.evidence_status.missing_items as item}
+                  <li>{item}</li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
+        </div>
+      {/if}
     </div>
   {/if}
 
@@ -609,8 +729,23 @@
 
   {#if activeTab === 'attachments'}
     <div class="card">
-      <h3 style="margin-bottom: 16px;">附件列表</h3>
-      {#if app.attachments?.length > 0}
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <h3 style="margin: 0;">附件列表</h3>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          {#if canUploadAttachment}
+            <input
+              type="file"
+              bind:this={fileInput}
+              on:change={handleFileChange}
+              style="display: none;"
+            />
+            <button class="primary" on:click={triggerUpload} disabled={uploading}>
+              {uploading ? '上传中...' : '📤 上传附件'}
+            </button>
+          {/if}
+        </div>
+      </div>
+      {#if attachments.length > 0}
         <table>
           <thead>
             <tr>
@@ -623,14 +758,24 @@
             </tr>
           </thead>
           <tbody>
-            {#each app.attachments as att}
+            {#each attachments as att}
               <tr>
                 <td>📎 {att.file_name}</td>
                 <td>{att.file_type || '-'}</td>
                 <td>{Math.round(att.file_size / 1024)} KB</td>
                 <td>{att.uploaded_by || '-'}</td>
                 <td>{formatDateTime(att.created_at)}</td>
-                <td><button style="padding: 4px 10px; font-size: 12px;">查看</button></td>
+                <td>
+                  {#if canUploadAttachment}
+                    <button
+                      class="danger"
+                      style="padding: 4px 10px; font-size: 12px;"
+                      on:click={() => deleteAttachment(att.id)}
+                    >
+                      删除
+                    </button>
+                  {/if}
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -638,6 +783,81 @@
       {:else}
         <p style="text-align: center; color: var(--gray-500); padding: 40px;">
           暂无附件
+        </p>
+      {/if}
+    </div>
+  {/if}
+
+  {#if activeTab === 'import'}
+    <div class="card">
+      <h3 style="margin-bottom: 16px;">导入批次信息</h3>
+      {#if app.import_info}
+        <div class="info-grid">
+          <div class="info-item">
+            <span class="label">导入批次号</span>
+            <span class="value">
+              <strong>{app.import_info.import_no}</strong>
+            </span>
+          </div>
+          <div class="info-item">
+            <span class="label">文件名</span>
+            <span class="value">{app.import_info.file_name}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">导入人</span>
+            <span class="value">{app.import_info.imported_by}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">导入时间</span>
+            <span class="value">{formatDateTime(app.import_info.created_at)}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">批次状态</span>
+            <span class="value">
+              <span class="badge badge-approved">{app.import_info.status}</span>
+            </span>
+          </div>
+          <div class="info-item">
+            <span class="label">批次统计</span>
+            <span class="value">
+              共 {app.import_info.total_count} 条
+              <span style="color: var(--success);">成功 {app.import_info.success_count}</span>
+              <span style="color: var(--danger); margin-left: 8px;">失败 {app.import_info.fail_count}</span>
+            </span>
+          </div>
+        </div>
+        {#if app.import_info.remark}
+          <div style="margin-top: 16px;">
+            <h4>批次备注</h4>
+            <p style="color: var(--gray-700);">{app.import_info.remark}</p>
+          </div>
+        {/if}
+        {#if app.import_info.fail_details?.length > 0}
+          <div style="margin-top: 16px;">
+            <h4>该批次失败记录</h4>
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 60px;">行号</th>
+                  <th>申请单号</th>
+                  <th>失败原因</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each app.import_info.fail_details as d}
+                  <tr>
+                    <td>{d.row_number}</td>
+                    <td>{d.application_no || '-'}</td>
+                    <td style="color: var(--danger);">{d.fail_reason}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+      {:else}
+        <p style="text-align: center; color: var(--gray-500); padding: 40px;">
+          该申请单非批量导入创建
         </p>
       {/if}
     </div>

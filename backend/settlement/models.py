@@ -80,6 +80,13 @@ class OperationLog(models.Model):
         ('concurrency_conflict', '并发冲突'),
         ('import', '导入'),
         ('update', '更新'),
+        ('supplier_update', '更新供应商结算信息'),
+        ('supplier_verify', '核对供应商结算'),
+        ('invoice_update', '更新发票核对信息'),
+        ('invoice_verify', '发票核对通过'),
+        ('payment_update', '更新付款申请信息'),
+        ('payment_approve', '付款申请审批'),
+        ('attachment_upload', '上传附件'),
     ]
 
     application = models.ForeignKey(SettlementApplication, on_delete=models.CASCADE, related_name='operation_logs')

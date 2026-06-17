@@ -54,12 +54,46 @@ class Command(BaseCommand):
             else:
                 self.stdout.write(f'  用户已存在: {data["username"]}')
 
+    def _log(self, app, action, operator, role, remark, old='', new=''):
+        OperationLog.objects.create(
+            application=app,
+            action=action,
+            operator=operator,
+            operator_role=role,
+            remark=remark,
+            old_status=old,
+            new_status=new,
+        )
+
+    def _create_attachment(self, app, file_name, operator, size=102400):
+        from django.conf import settings
+        upload_dir = os.path.join(settings.MEDIA_ROOT, 'attachments', str(app.id))
+        os.makedirs(upload_dir, exist_ok=True)
+        file_path = os.path.join(upload_dir, file_name)
+        try:
+            with open(file_path, 'w') as f:
+                f.write(f'Demo attachment for {app.application_no}')
+        except Exception:
+            pass
+
+        return Attachment.objects.create(
+            application=app,
+            file_name=file_name,
+            file_path=file_path,
+            file_size=size,
+            file_type=file_name.split('.')[-1] if '.' in file_name else '',
+            uploaded_by=operator,
+        )
+
     def _create_applications(self):
-        self.stdout.write('创建结算申请单演示数据...')
+        self.stdout.write('创建结算申请单演示数据（含附件、操作轨迹、三段动作）...')
 
         jizhuan = User.objects.get(username='jizhuan')
         daoyou = User.objects.get(username='daoyou')
         yunying = User.objects.get(username='yunying')
+        gongyingshang = User.objects.get(username='gongyingshang')
+        fapiao = User.objects.get(username='fapiao')
+        fukuan = User.objects.get(username='fukuan')
 
         today = date.today()
 
@@ -74,6 +108,7 @@ class Command(BaseCommand):
                 'created_by': jizhuan,
                 'due_date': today + timedelta(days=7),
                 'remark': '北京5日游地接服务费用',
+                'scenario': 'pending_new',
             },
             {
                 'no': 'JS202406002',
@@ -85,6 +120,7 @@ class Command(BaseCommand):
                 'created_by': jizhuan,
                 'due_date': today + timedelta(days=5),
                 'remark': '上海3晚四星酒店住宿',
+                'scenario': 'pending_with_supplier',
             },
             {
                 'no': 'JS202406003',
@@ -97,6 +133,7 @@ class Command(BaseCommand):
                 'guide': daoyou,
                 'due_date': today + timedelta(days=3),
                 'remark': '广州特色餐饮套餐',
+                'scenario': 'accepted_processing',
             },
             {
                 'no': 'JS202406004',
@@ -109,6 +146,7 @@ class Command(BaseCommand):
                 'guide': daoyou,
                 'due_date': today + timedelta(days=10),
                 'remark': '深圳旅游巴士租赁',
+                'scenario': 'accepted_with_evidence',
             },
             {
                 'no': 'JS202406005',
@@ -121,7 +159,7 @@ class Command(BaseCommand):
                 'guide': daoyou,
                 'due_date': today + timedelta(days=2),
                 'remark': '西湖景区团体门票',
-                'missing': True,
+                'scenario': 'material_missing',
             },
             {
                 'no': 'JS202406006',
@@ -134,7 +172,7 @@ class Command(BaseCommand):
                 'guide': daoyou,
                 'due_date': today - timedelta(days=1),
                 'remark': '南京三日游专业导游服务',
-                'missing': True,
+                'scenario': 'material_missing_overdue',
                 'overdue': True,
             },
             {
@@ -149,6 +187,7 @@ class Command(BaseCommand):
                 'head': yunying,
                 'due_date': today - timedelta(days=5),
                 'remark': '成都熊猫基地一日游综合服务',
+                'scenario': 'full_approved',
             },
             {
                 'no': 'JS202406008',
@@ -161,7 +200,7 @@ class Command(BaseCommand):
                 'guide': daoyou,
                 'due_date': today + timedelta(days=15),
                 'remark': '长江三峡豪华游轮五日游',
-                'returned': True,
+                'scenario': 'returned',
             },
             {
                 'no': 'JS202406009',
@@ -173,6 +212,7 @@ class Command(BaseCommand):
                 'created_by': jizhuan,
                 'due_date': today - timedelta(days=3),
                 'remark': '西安三日游地接服务',
+                'scenario': 'pending_overdue',
                 'overdue': True,
             },
             {
@@ -186,6 +226,7 @@ class Command(BaseCommand):
                 'guide': daoyou,
                 'due_date': today - timedelta(days=2),
                 'remark': '厦门海滨度假村四晚住宿',
+                'scenario': 'accepted_overdue_conflict',
                 'overdue': True,
                 'concurrency': True,
             },
@@ -210,212 +251,258 @@ class Command(BaseCommand):
                 }
             )
 
-            if created:
-                ss, _ = SupplierSettlement.objects.get_or_create(
-                    application=app,
-                    defaults={
-                        'supplier_contact': '张经理',
-                        'supplier_phone': '13900001234',
-                        'bank_name': '工商银行北京分行',
-                        'bank_account': '6222 0200 1234 5678 901',
-                        'contract_no': f'HT-{data["no"]}',
-                        'settlement_items': f'1. {data["type"]} x 1\n2. 税费 x 1',
-                    }
-                )
+            if not created:
+                continue
 
-                iv, _ = InvoiceVerification.objects.get_or_create(
-                    application=app,
-                    defaults={
-                        'invoice_no': f'FP-{data["no"]}',
-                        'invoice_amount': data['amount'],
-                        'invoice_date': today - timedelta(days=1),
-                        'invoice_type': '增值税专用发票',
-                        'verified': data['status'] == 'approved',
-                        'mismatch_reason': '发票金额与结算金额一致' if data['status'] == 'approved' else '',
-                    }
-                )
+            scenario = data['scenario']
+            ss_verified = False
+            iv_verified = False
+            pr_approved = False
+            pr_evidence = False
 
-                pr, _ = PaymentRequest.objects.get_or_create(
-                    application=app,
-                    defaults={
-                        'request_no': f'FK-{data["no"]}',
-                        'payee_name': data['supplier'],
-                        'payment_amount': data['amount'],
-                        'payment_method': '银行转账',
-                        'payment_date': data['due_date'],
-                        'status': 'completed' if data['status'] == 'approved' else 'pending',
-                        'evidence_complete': data['status'] == 'approved',
-                    }
-                )
+            if scenario == 'full_approved':
+                ss_verified = True
+                iv_verified = True
+                pr_approved = True
+                pr_evidence = True
+            elif scenario == 'accepted_with_evidence':
+                ss_verified = True
+                iv_verified = True
+                pr_evidence = True
 
-                OperationLog.objects.create(
-                    application=app,
-                    action='create',
-                    operator=data['created_by'],
-                    operator_role='operation_specialist',
-                    remark='创建结算申请单',
-                    old_status='',
-                    new_status='pending',
-                )
+            ss, _ = SupplierSettlement.objects.get_or_create(
+                application=app,
+                defaults={
+                    'supplier_contact': '张经理',
+                    'supplier_phone': '13900001234',
+                    'bank_name': '工商银行北京分行',
+                    'bank_account': '6222 0200 1234 5678 901',
+                    'contract_no': f'HT-{data["no"]}',
+                    'settlement_items': f'1. {data["type"]} x 1\n2. 税费 x 1',
+                    'verified': ss_verified,
+                    'verified_by': gongyingshang if ss_verified else None,
+                    'verified_at': datetime.now() if ss_verified else None,
+                }
+            )
 
-                if data['status'] == 'accepted':
-                    OperationLog.objects.create(
-                        application=app,
-                        action='accept',
-                        operator=data.get('guide', daoyou),
-                        operator_role='guide_supervisor',
-                        remark='导游主管接单处理',
-                        old_status='pending',
-                        new_status='accepted',
-                    )
-                    OperationLog.objects.create(
-                        application=app,
-                        action='process',
-                        operator=data.get('guide', daoyou),
-                        operator_role='guide_supervisor',
-                        remark='办理中，审核结算材料',
-                        old_status='accepted',
-                        new_status='accepted',
-                    )
+            iv, _ = InvoiceVerification.objects.get_or_create(
+                application=app,
+                defaults={
+                    'invoice_no': f'FP-{data["no"]}',
+                    'invoice_amount': data['amount'],
+                    'invoice_date': today - timedelta(days=1),
+                    'invoice_type': '增值税专用发票',
+                    'verified': iv_verified,
+                    'verified_by': fapiao if iv_verified else None,
+                    'verified_at': datetime.now() if iv_verified else None,
+                    'mismatch_reason': '发票金额与结算金额一致' if iv_verified else '',
+                }
+            )
 
-                if data.get('missing'):
-                    OperationLog.objects.create(
-                        application=app,
-                        action='accept',
-                        operator=data.get('guide', daoyou),
-                        operator_role='guide_supervisor',
-                        remark='导游主管接单',
-                        old_status='pending',
-                        new_status='accepted',
-                    )
-                    OperationLog.objects.create(
-                        application=app,
-                        action='material_missing',
-                        operator=data.get('guide', daoyou),
-                        operator_role='guide_supervisor',
-                        remark='缺少合同附件和发票原件，请补正材料',
-                        old_status='accepted',
-                        new_status='material_missing',
-                    )
+            pr_status = 'approved' if pr_approved else 'pending'
+            pr, _ = PaymentRequest.objects.get_or_create(
+                application=app,
+                defaults={
+                    'request_no': f'FK-{data["no"]}',
+                    'payee_name': data['supplier'],
+                    'payment_amount': data['amount'],
+                    'payment_method': '银行转账',
+                    'payment_date': data['due_date'],
+                    'status': pr_status,
+                    'evidence_complete': pr_evidence,
+                    'approved_by': fukuan if pr_approved else None,
+                    'approved_at': datetime.now() if pr_approved else None,
+                }
+            )
 
-                if data['status'] == 'approved':
-                    OperationLog.objects.create(
-                        application=app,
-                        action='accept',
-                        operator=data.get('guide', daoyou),
-                        operator_role='guide_supervisor',
-                        remark='导游主管接单并办理完成',
-                        old_status='pending',
-                        new_status='accepted',
-                    )
-                    OperationLog.objects.create(
-                        application=app,
-                        action='review',
-                        operator=data.get('head', yunying),
-                        operator_role='operation_head',
-                        remark='运营负责人复核通过',
-                        old_status='accepted',
-                        new_status='approved',
-                    )
-                    OperationLog.objects.create(
-                        application=app,
-                        action='approve',
-                        operator=data.get('head', yunying),
-                        operator_role='operation_head',
-                        remark='验收通过，结算完成',
-                        old_status='accepted',
-                        new_status='approved',
-                    )
+            self._log(app, 'create', data['created_by'], 'operation_specialist',
+                     '创建结算申请单', '', 'pending')
 
-                if data.get('returned'):
-                    OperationLog.objects.create(
-                        application=app,
-                        action='accept',
-                        operator=data.get('guide', daoyou),
-                        operator_role='guide_supervisor',
-                        remark='导游主管接单',
-                        old_status='pending',
-                        new_status='accepted',
-                    )
-                    OperationLog.objects.create(
-                        application=app,
-                        action='return',
-                        operator=data.get('guide', daoyou),
-                        operator_role='guide_supervisor',
-                        remark='结算金额与合同不符，退回重填',
-                        old_status='accepted',
-                        new_status='returned',
-                    )
+            if scenario in ('pending_with_supplier', 'accepted_processing', 'accepted_with_evidence',
+                             'material_missing', 'material_missing_overdue', 'full_approved',
+                             'returned', 'accepted_overdue_conflict'):
+                self._log(app, 'supplier_update', gongyingshang, 'supplier_settlement',
+                          f'更新供应商结算信息：联系人=张经理，合同号=HT-{data["no"]}',
+                          'pending', 'pending')
+                if ss_verified:
+                    self._log(app, 'supplier_verify', gongyingshang, 'supplier_settlement',
+                              '供应商结算信息核对通过', 'pending', 'pending')
 
-                if data.get('overdue'):
-                    OperationLog.objects.create(
-                        application=app,
-                        action='overdue',
-                        operator=None,
-                        operator_role='',
-                        remark='系统检测到已超过截止日期',
-                        old_status=data['status'],
-                        new_status=data['status'],
-                    )
+            if scenario in ('accepted_with_evidence', 'material_missing', 'material_missing_overdue',
+                             'full_approved', 'returned', 'accepted_overdue_conflict'):
+                self._log(app, 'invoice_update', fapiao, 'invoice_verification',
+                          f'更新发票信息：发票号=FP-{data["no"]}，金额={data["amount"]}',
+                          'pending', 'pending')
+                if iv_verified:
+                    self._log(app, 'invoice_verify', fapiao, 'invoice_verification',
+                              f'发票核对通过，发票号=FP-{data["no"]}', 'pending', 'pending')
 
-                if data.get('concurrency'):
-                    app.has_concurrency_conflict = True
-                    app.save()
-                    OperationLog.objects.create(
-                        application=app,
-                        action='concurrency_conflict',
-                        operator=None,
-                        operator_role='',
-                        remark='检测到并发修改冲突，请刷新后重试',
-                        old_status=data['status'],
-                        new_status=data['status'],
-                    )
+            if scenario in ('accepted_with_evidence', 'full_approved', 'accepted_overdue_conflict'):
+                self._log(app, 'payment_update', fukuan, 'payment_application',
+                          f'更新付款申请：申请单号=FK-{data["no"]}，收款方={data["supplier"]}',
+                          'pending', 'pending')
+                if pr_evidence:
+                    self._log(app, 'payment_update', fukuan, 'payment_application',
+                              '标记付款证据齐全', 'pending', 'pending')
+                if pr_approved:
+                    self._log(app, 'payment_approve', fukuan, 'payment_application',
+                              f'付款申请审批通过，金额={data["amount"]}', 'pending', 'pending')
 
-                self.stdout.write(f'  创建申请单: {data["no"]} - {data["status"]}')
+            if scenario in ('accepted_processing', 'accepted_with_evidence', 'material_missing',
+                            'material_missing_overdue', 'full_approved', 'returned',
+                            'accepted_overdue_conflict'):
+                self._log(app, 'accept', data.get('guide', daoyou), 'guide_supervisor',
+                          '导游主管接单处理', 'pending', 'accepted')
+                self._log(app, 'process', data.get('guide', daoyou), 'guide_supervisor',
+                          '办理中，审核结算材料', 'accepted', 'accepted')
+
+            if scenario in ('accepted_with_evidence', 'full_approved'):
+                att1 = self._create_attachment(app, f'{data["no"]}_合同扫描件.pdf', gongyingshang, 256000)
+                self._log(app, 'attachment_upload', gongyingshang, 'supplier_settlement',
+                          f'上传附件：{att1.file_name}', 'accepted', 'accepted')
+
+                att2 = self._create_attachment(app, f'{data["no"]}_发票.pdf', fapiao, 128000)
+                self._log(app, 'attachment_upload', fapiao, 'invoice_verification',
+                          f'上传附件：{att2.file_name}', 'accepted', 'accepted')
+
+                att3 = self._create_attachment(app, f'{data["no"]}_结算明细.xlsx', jizhuan, 45000)
+                self._log(app, 'attachment_upload', jizhuan, 'operation_specialist',
+                          f'上传附件：{att3.file_name}', 'accepted', 'accepted')
+
+            if scenario in ('material_missing', 'material_missing_overdue'):
+                self._log(app, 'material_missing', data.get('guide', daoyou), 'guide_supervisor',
+                          '缺少合同附件和发票原件，请补正材料；同时银行账户信息不完整',
+                          'accepted', 'material_missing')
+
+            if scenario == 'returned':
+                self._log(app, 'return', data.get('guide', daoyou), 'guide_supervisor',
+                          '结算金额与合同不符（合同金额应为48000元），退回重填',
+                          'accepted', 'returned')
+
+            if scenario == 'full_approved':
+                self._log(app, 'review', yunying, 'operation_head',
+                          '运营负责人复核：证据齐全，符合结算要求',
+                          'accepted', 'approved')
+                self._log(app, 'approve', yunying, 'operation_head',
+                          '验收通过，结算完成，可进入付款流程',
+                          'accepted', 'approved')
+
+            if scenario in ('pending_overdue', 'material_missing_overdue', 'accepted_overdue_conflict'):
+                self._log(app, 'overdue', None, '',
+                          '系统检测到已超过截止日期，请尽快处理',
+                          data['status'], data['status'])
+
+            if scenario == 'accepted_overdue_conflict':
+                self._log(app, 'concurrency_conflict', None, '',
+                          '检测到并发修改冲突，数据可能已被修改，请刷新后重试',
+                          'accepted', 'accepted')
+
+            self.stdout.write(f'  创建申请单: {data["no"]} - {data["status"]} ({scenario})')
 
     def _create_batch_import(self):
-        self.stdout.write('创建批量导入演示数据...')
+        self.stdout.write('创建批量导入演示数据（含失败原因和详细明细）...')
 
         jizhuan = User.objects.get(username='jizhuan')
+        gongyingshang = User.objects.get(username='gongyingshang')
         today = date.today()
 
-        batch = BatchImport.objects.create(
+        batch1, created1 = BatchImport.objects.get_or_create(
             import_no='IMP20240601001',
-            file_name='settlement_batch_demo.csv',
-            total_count=5,
-            success_count=3,
-            fail_count=2,
-            status='completed',
-            imported_by=jizhuan,
-            completed_at=datetime.now(),
-            remark='演示批量导入数据，3条成功，2条失败',
+            defaults={
+                'file_name': 'settlement_batch_20240601.csv',
+                'total_count': 5,
+                'success_count': 3,
+                'fail_count': 2,
+                'status': 'completed',
+                'imported_by': jizhuan,
+                'completed_at': datetime.now(),
+                'remark': '6月1日旅行社批量导入，3条成功，2条失败',
+            }
         )
 
-        success_apps = SettlementApplication.objects.filter(
-            application_no__in=['JS202406001', 'JS202406002', 'JS202406003']
+        if created1:
+            success_nos = ['JS202406001', 'JS202406002', 'JS202406003']
+            success_apps = SettlementApplication.objects.filter(application_no__in=success_nos)
+            for i, app in enumerate(success_apps):
+                BatchImportDetail.objects.get_or_create(
+                    batch=batch1,
+                    row_number=i + 1,
+                    defaults={
+                        'application_no': app.application_no,
+                        'success': True,
+                        'application': app,
+                        'raw_data': f'{app.application_no},{app.supplier_name},{app.travel_group_no},{app.total_amount},{app.settlement_type},CNY',
+                    }
+                )
+
+            fail_cases = [
+                {'row': 4, 'no': 'JS202406X01-BAD', 'supplier': '错误供应商',
+                 'reason': '申请单号格式不正确，必须以JS开头+8位数字',
+                 'raw': 'JS202406X01-BAD,错误供应商,ERR001,abc,住宿费,CNY'},
+                {'row': 5, 'no': '', 'supplier': '',
+                 'reason': '缺少必填字段：申请单号为空；供应商名称为空；结算金额为空',
+                 'raw': ',,,'''',,'''},
+            ]
+            for d in fail_cases:
+                BatchImportDetail.objects.get_or_create(
+                    batch=batch1,
+                    row_number=d['row'],
+                    defaults={
+                        'application_no': d['no'],
+                        'success': False,
+                        'fail_reason': d['reason'],
+                        'raw_data': d['raw'],
+                    }
+                )
+            self.stdout.write(f'  创建批量导入批次: {batch1.import_no}')
+
+        batch2, created2 = BatchImport.objects.get_or_create(
+            import_no='IMP20240615002',
+            defaults={
+                'file_name': '成都重庆线结算单_6月.xlsx',
+                'total_count': 3,
+                'success_count': 1,
+                'fail_count': 2,
+                'status': 'completed',
+                'imported_by': gongyingshang,
+                'completed_at': datetime.now(),
+                'remark': '6月15日西南地区结算导入，部分成功',
+            }
         )
-        for i, app in enumerate(success_apps):
-            BatchImportDetail.objects.create(
-                batch=batch,
-                row_number=i + 1,
-                application_no=app.application_no,
-                success=True,
-                application=app,
-                raw_data=f'{app.application_no},{app.supplier_name},{app.total_amount}',
-            )
 
-        fail_data = [
-            {'row': 4, 'no': 'JS202406X01', 'reason': '申请单号格式不正确'},
-            {'row': 5, 'no': '', 'reason': '缺少申请单号和供应商名称'},
-        ]
-        for d in fail_data:
-            BatchImportDetail.objects.create(
-                batch=batch,
-                row_number=d['row'],
-                application_no=d['no'],
-                success=False,
-                fail_reason=d['reason'],
-                raw_data=f'{d["no"]},示例供应商,1000.00',
-            )
+        if created2:
+            try:
+                app07 = SettlementApplication.objects.get(application_no='JS202406007')
+                BatchImportDetail.objects.get_or_create(
+                    batch=batch2,
+                    row_number=1,
+                    defaults={
+                        'application_no': app07.application_no,
+                        'success': True,
+                        'application': app07,
+                        'raw_data': f'{app07.application_no},{app07.supplier_name},CD001,{app07.total_amount},综合服务费,CNY',
+                    }
+                )
+            except SettlementApplication.DoesNotExist:
+                pass
 
-        self.stdout.write(f'  创建批量导入批次: {batch.import_no}')
+            more_fails = [
+                {'row': 2, 'no': 'JS202406007', 'supplier': '成都熊猫基地旅游有限公司',
+                 'reason': '申请单号JS202406007已存在，不允许重复导入',
+                 'raw': 'JS202406007,成都熊猫基地旅游有限公司,CD001,18900.00,综合服务费,CNY'},
+                {'row': 3, 'no': 'JS202406999', 'supplier': '测试旅行社',
+                 'reason': '结算金额必须大于0；结算类型不合法（"旅游费"不在允许列表中）',
+                 'raw': 'JS202406999,测试旅行社,TEST001,0.00,旅游费,CNY'},
+            ]
+            for d in more_fails:
+                BatchImportDetail.objects.get_or_create(
+                    batch=batch2,
+                    row_number=d['row'],
+                    defaults={
+                        'application_no': d['no'],
+                        'success': False,
+                        'fail_reason': d['reason'],
+                        'raw_data': d['raw'],
+                    }
+                )
+            self.stdout.write(f'  创建批量导入批次: {batch2.import_no}')

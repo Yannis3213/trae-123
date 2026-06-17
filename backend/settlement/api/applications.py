@@ -1,12 +1,16 @@
-from ninja import Router, Query
+from ninja import Router, Query, File, UploadedFile
 from django.http import HttpRequest
 from django.db import transaction, IntegrityError
 from django.db.models import Q, Count
 from datetime import date
+import os
+import uuid
+from django.conf import settings
 from settlement.models import (
     SettlementApplication, OperationLog, Attachment,
     UserProfile, STATUS_CHOICES, ROLE_CHOICES,
-    SupplierSettlement, InvoiceVerification, PaymentRequest
+    SupplierSettlement, InvoiceVerification, PaymentRequest,
+    BatchImportDetail,
 )
 from settlement.schemas import (
     SettlementApplicationIn, SettlementApplicationOut,
@@ -139,7 +143,7 @@ def list_applications(
     )
 
 
-@router.get('/{app_id}', response=SettlementApplicationDetail)
+@router.get('/{app_id}')
 def get_application(request: HttpRequest, app_id: int):
     try:
         app = SettlementApplication.objects.get(id=app_id)
@@ -226,6 +230,73 @@ def get_application(request: HttpRequest, app_id: int):
         }
         for log in app.operation_logs.all().order_by('-created_at')
     ]
+
+    import_details = BatchImportDetail.objects.filter(application=app).first()
+    if import_details:
+        batch = import_details.batch
+        fail_details = list(
+            BatchImportDetail.objects.filter(batch=batch, success=False)
+            .values('row_number', 'application_no', 'fail_reason')
+        )
+        detail['import_info'] = {
+            'batch_id': batch.id,
+            'import_no': batch.import_no,
+            'file_name': batch.file_name,
+            'row_number': import_details.row_number,
+            'success': import_details.success,
+            'fail_reason': import_details.fail_reason,
+            'imported_by': batch.imported_by.username if batch.imported_by else None,
+            'created_at': batch.created_at,
+            'status': batch.status,
+            'total_count': batch.total_count,
+            'success_count': batch.success_count,
+            'fail_count': batch.fail_count,
+            'remark': batch.remark,
+            'fail_details': fail_details,
+        }
+    else:
+        detail['import_info'] = None
+
+    missing_items = []
+    ss_ok = False
+    iv_ok = False
+    pr_ev_ok = False
+    pr_ap_ok = False
+    try:
+        ss = SupplierSettlement.objects.get(application=app)
+        ss_ok = ss.verified
+        if not ss_ok:
+            missing_items.append('供应商结算未核对')
+    except SupplierSettlement.DoesNotExist:
+        missing_items.append('供应商结算信息未录入')
+    try:
+        iv = InvoiceVerification.objects.get(application=app)
+        iv_ok = iv.verified
+        if not iv_ok:
+            missing_items.append('发票未核对')
+    except InvoiceVerification.DoesNotExist:
+        missing_items.append('发票信息未录入')
+    try:
+        pr = PaymentRequest.objects.get(application=app)
+        pr_ev_ok = pr.evidence_complete
+        pr_ap_ok = pr.status == 'approved'
+        if not pr_ev_ok:
+            missing_items.append('付款申请证据不齐全')
+        if not pr_ap_ok:
+            missing_items.append('付款申请未审批')
+    except PaymentRequest.DoesNotExist:
+        missing_items.append('付款申请信息未录入')
+
+    detail['evidence_status'] = {
+        'complete': len(missing_items) == 0,
+        'missing_items': missing_items,
+        'details': {
+            'supplier_verified': ss_ok,
+            'invoice_verified': iv_ok,
+            'payment_evidence_complete': pr_ev_ok,
+            'payment_approved': pr_ap_ok,
+        },
+    }
 
     return detail
 
@@ -322,6 +393,41 @@ def update_status(request: HttpRequest, app_id: int, payload: StatusUpdateSchema
                 add_operation_log(app, 'concurrency_conflict', user, '流程异常：导游主管未处理即尝试复核')
                 app.save()
                 return 400, {'error': '导游主管尚未处理，不能验收通过'}
+
+            missing_evidence = []
+            try:
+                ss = SupplierSettlement.objects.get(application=app)
+                if not ss.verified:
+                    missing_evidence.append('供应商结算未核对')
+            except SupplierSettlement.DoesNotExist:
+                missing_evidence.append('供应商结算信息未录入')
+            try:
+                iv = InvoiceVerification.objects.get(application=app)
+                if not iv.verified:
+                    missing_evidence.append('发票未核对')
+            except InvoiceVerification.DoesNotExist:
+                missing_evidence.append('发票信息未录入')
+            try:
+                pr = PaymentRequest.objects.get(application=app)
+                if not pr.evidence_complete:
+                    missing_evidence.append('付款申请证据不齐全')
+                if pr.status != 'approved':
+                    missing_evidence.append('付款申请未审批')
+            except PaymentRequest.DoesNotExist:
+                missing_evidence.append('付款申请信息未录入')
+
+            if missing_evidence:
+                app.audit_remark = f'办理证据不完整，复核被拦截：{", ".join(missing_evidence)}'
+                add_operation_log(
+                    app, 'concurrency_conflict', user,
+                    f'复核拦截：证据不完整 - {", ".join(missing_evidence)}'
+                )
+                app.save()
+                return 400, {
+                    'error': '导游主管办理证据不完整，请先完成以下核对：',
+                    'missing_items': missing_evidence,
+                }
+
             app.operation_head = user
             add_operation_log(app, 'review', user, payload.remark, old_status, new_status)
             add_operation_log(app, 'approve', user, '运营负责人验收通过', old_status, new_status)
@@ -384,10 +490,42 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
                     fail_count += 1
                     failed_items.append({'id': app_id, 'reason': '状态不满足验收通过条件'})
                     continue
+
+                missing_evidence = []
+                try:
+                    ss = SupplierSettlement.objects.get(application=app)
+                    if not ss.verified:
+                        missing_evidence.append('供应商结算未核对')
+                except SupplierSettlement.DoesNotExist:
+                    missing_evidence.append('供应商结算未录入')
+                try:
+                    iv = InvoiceVerification.objects.get(application=app)
+                    if not iv.verified:
+                        missing_evidence.append('发票未核对')
+                except InvoiceVerification.DoesNotExist:
+                    missing_evidence.append('发票未录入')
+                try:
+                    pr = PaymentRequest.objects.get(application=app)
+                    if not pr.evidence_complete:
+                        missing_evidence.append('证据不齐全')
+                    if pr.status != 'approved':
+                        missing_evidence.append('付款未审批')
+                except PaymentRequest.DoesNotExist:
+                    missing_evidence.append('付款未录入')
+
+                if missing_evidence:
+                    fail_count += 1
+                    failed_items.append({
+                        'id': app_id,
+                        'reason': f'证据不完整：{", ".join(missing_evidence)}'
+                    })
+                    continue
+
                 app.operation_head = user
                 app.status = 'approved'
                 app.version += 1
                 add_operation_log(app, 'review', user, f'批量复核：{payload.remark}', old_status, 'approved')
+                add_operation_log(app, 'approve', user, '批量验收通过', old_status, 'approved')
                 app.save()
                 success_count += 1
 
@@ -479,3 +617,108 @@ def get_settlement_types(request: HttpRequest):
         {'value': '导游服务费', 'label': '导游服务费'},
         {'value': '综合服务费', 'label': '综合服务费'},
     ]
+
+
+@router.get('/{app_id}/attachments')
+def list_attachments(request: HttpRequest, app_id: int):
+    try:
+        app = SettlementApplication.objects.get(id=app_id)
+    except SettlementApplication.DoesNotExist:
+        return 404, []
+
+    result = []
+    for att in app.attachments.all():
+        result.append({
+            'id': att.id,
+            'file_name': att.file_name,
+            'file_size': att.file_size,
+            'file_type': att.file_type,
+            'uploaded_by': att.uploaded_by.username if att.uploaded_by else None,
+            'created_at': att.created_at,
+        })
+    return result
+
+
+@router.post('/{app_id}/attachments')
+def upload_attachment(request: HttpRequest, app_id: int, file: UploadedFile = File(...)):
+    user = request.user
+    role = get_user_role(user)
+    if not role:
+        return 401, {'error': '请先登录'}
+
+    try:
+        app = SettlementApplication.objects.get(id=app_id)
+    except SettlementApplication.DoesNotExist:
+        return 404, {'error': '申请单不存在'}
+
+    if app.status == 'approved':
+        return 400, {'error': '申请单已验收通过，不可上传附件'}
+
+    upload_dir = os.path.join(settings.MEDIA_ROOT, 'attachments', str(app_id))
+    os.makedirs(upload_dir, exist_ok=True)
+
+    ext = os.path.splitext(file.name)[1] or ''
+    safe_name = f'{uuid.uuid4().hex}{ext}'
+    file_path = os.path.join(upload_dir, safe_name)
+
+    try:
+        with open(file_path, 'wb+') as f:
+            for chunk in file.chunks():
+                f.write(chunk)
+    except Exception as e:
+        return 500, {'error': f'文件保存失败: {str(e)}'}
+
+    att = Attachment.objects.create(
+        application=app,
+        file_name=file.name,
+        file_path=file_path,
+        file_size=file.size,
+        file_type=file.content_type or '',
+        uploaded_by=user,
+    )
+
+    add_operation_log(app, 'attachment_upload', user, f'上传附件：{file.name}（{att.file_size // 1024}KB）')
+
+    return {
+        'id': att.id,
+        'file_name': att.file_name,
+        'file_size': att.file_size,
+        'file_type': att.file_type,
+        'uploaded_by': att.uploaded_by.username if att.uploaded_by else None,
+        'created_at': att.created_at,
+    }
+
+
+@router.delete('/{app_id}/attachments/{att_id}')
+def delete_attachment(request: HttpRequest, app_id: int, att_id: int):
+    user = request.user
+    role = get_user_role(user)
+    if not role:
+        return 401, {'error': '请先登录'}
+
+    try:
+        app = SettlementApplication.objects.get(id=app_id)
+        att = Attachment.objects.get(id=att_id, application_id=app_id)
+    except SettlementApplication.DoesNotExist:
+        return 404, {'error': '申请单不存在'}
+    except Attachment.DoesNotExist:
+        return 404, {'error': '附件不存在'}
+
+    if app.status == 'approved':
+        return 400, {'error': '申请单已验收通过，不可删除附件'}
+
+    if role not in ('operation_head',) and att.uploaded_by_id != user.id:
+        return 403, {'error': '只有上传人或运营负责人可以删除附件'}
+
+    try:
+        if os.path.exists(att.file_path):
+            os.remove(att.file_path)
+    except Exception:
+        pass
+
+    file_name = att.file_name
+    att.delete()
+
+    add_operation_log(app, 'update', user, f'删除附件：{file_name}')
+
+    return {'message': '删除成功'}
