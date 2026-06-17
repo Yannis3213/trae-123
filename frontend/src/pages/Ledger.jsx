@@ -77,23 +77,15 @@ export default function Ledger() {
   };
 
   const getSourceTypeLabel = (type) => {
-    const labels = {
-      manual: '手工录入',
-      excel: 'Excel导入',
-      api: 'API同步',
-      email: '邮件采集',
-    };
-    return labels[type] || type || '-';
+    return type || '-';
   };
 
   const getSourceTypeColor = (type) => {
-    const colors = {
-      manual: 'bg-blue-100 text-blue-800',
-      excel: 'bg-green-100 text-green-800',
-      api: 'bg-purple-100 text-purple-800',
-      email: 'bg-orange-100 text-orange-800',
-    };
-    return colors[type] || 'bg-gray-100 text-gray-800';
+    if (type && type.includes('重复')) return 'bg-yellow-100 text-yellow-800';
+    if (type && type.includes('客户')) return 'bg-blue-100 text-blue-800';
+    if (type && type.includes('内部')) return 'bg-purple-100 text-purple-800';
+    if (type && type.includes('批量')) return 'bg-green-100 text-green-800';
+    return 'bg-gray-100 text-gray-800';
   };
 
   const filteredData = activeFilter === 'all'
@@ -259,23 +251,23 @@ export default function Ledger() {
                                 <ChevronDown size={16} className="text-gray-400" />
                               )}
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
+                            <td className="px-4 py-4 whitespace-nowrap">
                               <div className="flex items-center gap-2">
                                 <Hash size={14} className="text-primary-600" />
                                 <span className="font-medium text-primary-600">
-                                  {item.batch_no || item.id}
+                                  {item.batchNo || item.batch_no || item.id}
                                 </span>
                               </div>
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getSourceTypeColor(item.source_type)}`}>
+                            <td className="px-4 py-4 whitespace-nowrap">
+                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getSourceTypeColor(item.sourceType || item.source_type)}`}>
                                 <Tag size={10} className="mr-1" />
-                                {getSourceTypeLabel(item.source_type)}
+                                {getSourceTypeLabel(item.sourceType || item.source_type)}
                               </span>
                             </td>
-                            <td className="px-6 py-4 text-sm text-gray-700 max-w-xs">
-                              <div className="truncate" title={item.original_text}>
-                                {item.original_text || '-'}
+                            <td className="px-4 py-4 text-sm text-gray-700 max-w-xs">
+                              <div className="truncate" title={item.originalText || item.original_text}>
+                                {item.originalText || item.original_text || '-'}
                               </div>
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-700 max-w-xs">
@@ -285,8 +277,8 @@ export default function Ledger() {
                                 <span className="text-gray-400">-</span>
                               )}
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              {item.is_duplicate ? (
+                            <td className="px-4 py-4 whitespace-nowrap">
+                              {item.duplicateBlocked || item.is_duplicate || item.duplicate_blocked ? (
                                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
                                   <AlertTriangle size={10} className="mr-1" />
                                   已拦截
@@ -298,16 +290,16 @@ export default function Ledger() {
                                 </span>
                               )}
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                            <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
                               <div className="flex items-center gap-1">
                                 <Clock size={14} className="text-gray-400" />
-                                {formatDateTime(item.created_at)}
+                                {formatDateTime(item.importTime || item.createdAt || item.created_at)}
                               </div>
                             </td>
                           </tr>
                           {isExpanded && (
                             <tr className="bg-gray-50">
-                              <td colSpan={7} className="px-6 py-4">
+                              <td colSpan={7} className="px-4 py-4">
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                   <div>
                                     <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">

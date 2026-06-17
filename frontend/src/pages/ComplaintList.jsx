@@ -1,6 +1,6 @@
 import { useState, useEffect, useTransition } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Plus, Filter, Calendar, User, FileText, AlertTriangle } from 'lucide-react';
+import { Search, Plus, Filter, Calendar, User, FileText, AlertTriangle, Hash, Clock } from 'lucide-react';
 import { complaintAPI } from '../services/api';
 import StatusBadge from '../components/StatusBadge';
 
@@ -55,7 +55,7 @@ export default function ComplaintList() {
   }, [activeTab, searchText]);
 
   const checkOverdue = (item) => {
-    if (item.status === 'completed') return false;
+    if (!item || item.status === 'completed') return false;
     return item.isOverdue === true;
   };
 
@@ -124,25 +124,31 @@ export default function ComplaintList() {
               <table className="w-full">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       客诉编号
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       产品型号
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      批次
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       客诉类型
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       状态
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       处理人
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       到期日
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      创建时间
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       操作
                     </th>
                   </tr>
@@ -150,13 +156,13 @@ export default function ComplaintList() {
                 <tbody className="bg-white divide-y divide-gray-200">
                   {complaints.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-6 py-12 text-center text-gray-500">
+                      <td colSpan={9} className="px-6 py-12 text-center text-gray-500">
                         暂无数据
                       </td>
                     </tr>
                   ) : (
                     complaints.map((item) => {
-                      const isOverdue = checkOverdue(item.due_date) && item.status !== 'completed';
+                      const isOverdue = checkOverdue(item);
                       return (
                         <tr
                           key={item.id}
@@ -165,38 +171,50 @@ export default function ComplaintList() {
                             isOverdue ? 'overdue' : ''
                           }`}
                         >
-                          <td className="px-6 py-4 whitespace-nowrap">
+                          <td className="px-4 py-4 whitespace-nowrap">
                             <div className="font-medium text-primary-600">
-                              {item.complaint_no || item.id}
+                              {item.complaintNo || item.id}
                             </div>
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-gray-700">
-                            {item.product_model || '-'}
+                          <td className="px-4 py-4 whitespace-nowrap text-gray-700">
+                            {item.productModel || '-'}
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-gray-700">
-                            {item.complaint_type || '-'}
+                          <td className="px-4 py-4 whitespace-nowrap text-gray-700">
+                            <div className="flex items-center gap-1">
+                              <Hash size={14} className="text-gray-400" />
+                              {item.batchNo || '-'}
+                            </div>
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap">
+                          <td className="px-4 py-4 whitespace-nowrap text-gray-700">
+                            {item.complaintType || '-'}
+                          </td>
+                          <td className="px-4 py-4 whitespace-nowrap">
                             <StatusBadge status={item.status} />
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-gray-700">
+                          <td className="px-4 py-4 whitespace-nowrap text-gray-700">
                             <div className="flex items-center gap-1">
                               <User size={14} className="text-gray-400" />
-                              {item.handler || '-'}
+                              {item.currentHandler || '-'}
                             </div>
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap">
+                          <td className="px-4 py-4 whitespace-nowrap">
                             <div className="flex items-center gap-1">
                               <Calendar size={14} className={`${isOverdue ? 'text-red-500' : 'text-gray-400'}`} />
                               <span className={isOverdue ? 'text-red-600 font-medium' : 'text-gray-700'}>
-                                {formatDate(item.due_date)}
+                                {formatDate(item.dueDate)}
                               </span>
                               {isOverdue && (
                                 <AlertTriangle size={14} className="text-red-500" />
                               )}
                             </div>
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap">
+                          <td className="px-4 py-4 whitespace-nowrap text-gray-500 text-sm">
+                            <div className="flex items-center gap-1">
+                              <Clock size={14} className="text-gray-400" />
+                              {formatDate(item.createdAt)}
+                            </div>
+                          </td>
+                          <td className="px-4 py-4 whitespace-nowrap">
                             <button className="text-primary-600 hover:text-primary-800 text-sm font-medium">
                               查看详情
                             </button>

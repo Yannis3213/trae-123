@@ -17,20 +17,24 @@ export default function ImportResult() {
 
   const sampleJson = `[
   {
-    "complaint_no": "CS2024001",
-    "product_model": "Model-A-001",
-    "complaint_type": "质量问题",
-    "handler": "张三",
-    "due_date": "2024-12-31",
-    "description": "产品外观有划痕"
+    "complaintNo": "CS-2026-011",
+    "productModel": "MCU-STM32F103",
+    "complaintType": "虚焊",
+    "complaintSource": "客户A-华为终端",
+    "problemDescription": "SMT焊接后出现引脚虚焊，不良率3%",
+    "preliminaryAnalysis": "初步判断为焊盘氧化导致",
+    "batchNo": "B20260611",
+    "sourceType": "客户投诉"
   },
   {
-    "complaint_no": "CS2024002",
-    "product_model": "Model-B-002",
-    "complaint_type": "功能问题",
-    "handler": "李四",
-    "due_date": "2024-12-25",
-    "description": "设备无法正常启动"
+    "complaintNo": "CS-2026-012",
+    "productModel": "RES-0805-10K",
+    "complaintType": "阻值偏差",
+    "complaintSource": "客户B-小米",
+    "problemDescription": "贴片电阻阻值超出公差范围±5%",
+    "preliminaryAnalysis": "待补充8D报告",
+    "batchNo": "B20260612",
+    "sourceType": "客户投诉"
   }
 ]`;
 
@@ -142,7 +146,7 @@ export default function ImportResult() {
             重复拦截
           </span>
         );
-      case 'error':
+      case 'failed':
         return (
           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
             <XCircle size={12} className="mr-1" />
@@ -156,9 +160,9 @@ export default function ImportResult() {
 
   const stats = importResult ? {
     success: importResult.details?.filter(d => d.status === 'success').length || 0,
-    error: importResult.details?.filter(d => d.status === 'error').length || 0,
+    failed: importResult.details?.filter(d => d.status === 'failed').length || 0,
     duplicate: importResult.details?.filter(d => d.status === 'duplicate').length || 0,
-  } : { success: 0, error: 0, duplicate: 0 };
+  } : { success: 0, failed: 0, duplicate: 0 };
 
   return (
     <div className="min-h-screen bg-gray-50 p-6">
@@ -194,7 +198,7 @@ export default function ImportResult() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm text-gray-500 mb-1">导入失败</p>
-                  <p className="text-3xl font-bold text-red-600">{stats.error}</p>
+                  <p className="text-3xl font-bold text-red-600">{stats.failed}</p>
                 </div>
                 <XCircle size={40} className="text-red-500 opacity-20" />
               </div>
@@ -332,16 +336,22 @@ export default function ImportResult() {
               <table className="w-full">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       行号
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       客诉编号
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      产品型号
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      批次
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       状态
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       消息
                     </th>
                   </tr>
@@ -351,20 +361,26 @@ export default function ImportResult() {
                     <tr
                       key={index}
                       className={`hover:bg-gray-50 ${
-                        item.status === 'error' ? 'bg-red-50' :
+                        item.status === 'failed' ? 'bg-red-50' :
                         item.status === 'duplicate' ? 'bg-yellow-50' : ''
                       }`}
                     >
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                      <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-700">
                         {item.row || item.line_no || index + 1}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-800">
+                      <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-800">
                         {item.complaintNo || item.complaint_no || '-'}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-700">
+                        {item.productModel || item.product_model || '-'}
+                      </td>
+                      <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-700">
+                        {item.batchNo || item.batch_no || '-'}
+                      </td>
+                      <td className="px-4 py-4 whitespace-nowrap">
                         {getStatusBadge(item.status)}
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-600 max-w-md">
+                      <td className="px-4 py-4 text-sm text-gray-600 max-w-md">
                         {item.message || '-'}
                       </td>
                     </tr>

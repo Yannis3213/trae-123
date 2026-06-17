@@ -62,23 +62,23 @@ function getComplaintsByRole(role, userName, filters = {}) {
   const params = [];
 
   if (role === 'registrar') {
-    query += ' AND (handler_role = ? OR status = ?)';
-    params.push('registrar', 'pending_correction');
+    query += ' AND status = ?';
+    params.push('pending_correction');
   } else if (role === 'supervisor') {
-    query += ' AND (status = ? OR status = ?)';
-    params.push('under_review', 'pending_archive');
+    query += ' AND status = ?';
+    params.push('under_review');
   } else if (role === 'manager') {
     query += ' AND status = ?';
     params.push('pending_archive');
   } else if (role === 'material') {
-    query += ' AND current_handler = ?';
-    params.push(userName);
+    query += ' AND handler_role = ?';
+    params.push('material');
   } else if (role === 'quality') {
-    query += ' AND current_handler = ?';
-    params.push(userName);
+    query += ' AND handler_role = ?';
+    params.push('quality');
   } else if (role === 'production') {
-    query += ' AND current_handler = ?';
-    params.push(userName);
+    query += ' AND handler_role = ?';
+    params.push('production');
   }
 
   if (filters.status) {
@@ -111,6 +111,9 @@ function validateEvidence(complaint, phase) {
   const errors = [];
 
   if (phase === 'analysis' || phase === '8d_correction') {
+    if (!complaint.complaintSource || complaint.complaintSource.trim() === '') {
+      errors.push('客诉来源不能为空');
+    }
     if (!complaint.problemDescription || complaint.problemDescription.trim() === '') {
       errors.push('问题描述不能为空');
     }
@@ -125,6 +128,9 @@ function validateEvidence(complaint, phase) {
     if (!complaint.d3Containment || complaint.d3Containment.trim() === '') errors.push('D3围堵措施不能为空');
     if (!complaint.d4RootCause || complaint.d4RootCause.trim() === '') errors.push('D4根本原因不能为空');
     if (!complaint.d5Corrective || complaint.d5Corrective.trim() === '') errors.push('D5纠正措施不能为空');
+    if (!complaint.d6Verification || complaint.d6Verification.trim() === '') errors.push('D6效果验证不能为空');
+    if (!complaint.d7Prevention || complaint.d7Prevention.trim() === '') errors.push('D7预防措施不能为空');
+    if (!complaint.d8Closure || complaint.d8Closure.trim() === '') errors.push('D8闭环确认不能为空');
   }
 
   if (phase === 'recurrence_verification') {
@@ -133,6 +139,9 @@ function validateEvidence(complaint, phase) {
     }
     if (!complaint.verificationResult || complaint.verificationResult.trim() === '') {
       errors.push('验证结果不能为空');
+    }
+    if (!complaint.verificationConclusion || complaint.verificationConclusion.trim() === '') {
+      errors.push('验证结论不能为空');
     }
   }
 
