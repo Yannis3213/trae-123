@@ -101,7 +101,14 @@ type ProcessTrack struct {
 }
 
 type BatchResult struct {
-	ID      uint   `json:"id"`
-	Success bool   `json:"success"`
-	Message string `json:"message"`
+	ID           uint   `json:"id"`
+	StudentName  string `json:"student_name"`
+	StudentID    string `json:"student_id"`
+	Assessment   string `json:"assessment"`
+	FromStatus   string `json:"from_status"`
+	ToStatus     string `json:"to_status,omitempty"`
+	Success      bool   `json:"success"`
+	ErrorCode    string `json:"error_code,omitempty"`
+	Message      string `json:"message"`
+	Detail       string `json:"detail,omitempty"`
 }

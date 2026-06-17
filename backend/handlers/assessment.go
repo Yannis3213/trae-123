@@ -12,6 +12,21 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	ErrCodeNotFound           = "NOT_FOUND"
+	ErrCodePermission         = "PERMISSION_DENIED"
+	ErrCodeInvalidStatus      = "INVALID_STATUS"
+	ErrCodeOverdueBlocked     = "OVERDUE_BLOCKED"
+	ErrCodeLackSuggestion     = "LACK_SUGGESTION"
+	ErrCodeLackScore          = "LACK_SCORE"
+	ErrCodeLackMaterial       = "LACK_MATERIAL"
+	ErrCodeAlreadyProcessed   = "ALREADY_PROCESSED"
+	ErrCodeAlreadyReviewed    = "ALREADY_REVIEWED"
+	ErrCodeCannotReturn       = "CANNOT_RETURN"
+	ErrCodeInvalidAction      = "INVALID_ACTION"
+	ErrCodeCorrectionRequired = "CORRECTION_NOTE_REQUIRED"
+)
+
 type CreateAssessmentRequest struct {
 	StudentName    string  `json:"student_name" binding:"required"`
 	StudentID      string  `json:"student_id" binding:"required"`
@@ -191,17 +206,48 @@ func UpdateAssessment(c *gin.Context) {
 
 	var assessment models.Assessment
 	if err := utils.DB.First(&assessment, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Assessment not found"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "记录不存在", "error_code": ErrCodeNotFound})
 		return
 	}
 
 	var req UpdateAssessmentRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "error_code": "INVALID_PARAM"})
 		return
 	}
 
 	fromStatus := assessment.Status
+	fromSignStatus := assessment.SignStatus
+
+	isCorrection := false
+	if userRole == string(models.RoleTeacher) || userRole == string(models.RoleAdmin) {
+		if assessment.Status == models.StatusReturned || assessment.Status == models.StatusLackMaterial {
+			isCorrection = true
+			if req.CorrectionNote == "" {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "补正必须填写补正说明",
+					"error_code": ErrCodeCorrectionRequired,
+				})
+				return
+			}
+			assessment.CorrectionNote = req.CorrectionNote
+			assessment.Status = models.StatusNormal
+			assessment.SignStatus = models.GroupToSign
+			assessment.AbnormalReason = ""
+		} else if assessment.Status == models.StatusOverdue {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":      "逾期单据不能直接补正，请先联系班主任取消逾期标记",
+				"error_code": ErrCodeOverdueBlocked,
+			})
+			return
+		} else if assessment.Status == models.StatusCompleted || assessment.SignStatus == models.GroupSigned {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":      "已处理/已复核的记录不能编辑",
+				"error_code": ErrCodeAlreadyProcessed,
+			})
+			return
+		}
+	}
 
 	if req.StudentName != "" {
 		assessment.StudentName = req.StudentName
@@ -231,20 +277,14 @@ func UpdateAssessment(c *gin.Context) {
 		assessment.Suggestion = req.Suggestion
 	}
 
-	if userRole == string(models.RoleTeacher) && assessment.Status == models.StatusReturned {
-		assessment.Status = models.StatusNormal
-		assessment.SignStatus = models.GroupToSign
-		assessment.CorrectionNote = req.CorrectionNote
-	}
-
 	if err := utils.DB.Save(&assessment).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update assessment"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存失败"})
 		return
 	}
 
-	action := "补正测评记录"
-	if userRole != string(models.RoleTeacher) {
-		action = "更新测评记录"
+	action := "更新测评记录"
+	if isCorrection {
+		action = "教务补正测评记录"
 	}
 
 	track := models.ProcessTrack{
@@ -254,8 +294,8 @@ func UpdateAssessment(c *gin.Context) {
 		OperatorName: userName.(string),
 		OperatorRole: userRole,
 		Remark:       req.CorrectionNote,
-		FromStatus:   string(fromStatus),
-		ToStatus:     string(assessment.Status),
+		FromStatus:   string(fromStatus) + "/" + string(fromSignStatus),
+		ToStatus:     string(assessment.Status) + "/" + string(assessment.SignStatus),
 		CreatedAt:    time.Now(),
 	}
 	utils.DB.Create(&track)
@@ -272,7 +312,7 @@ func HandleAssessment(c *gin.Context) {
 
 	var assessment models.Assessment
 	if err := utils.DB.First(&assessment, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Assessment not found"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "记录不存在", "error_code": ErrCodeNotFound})
 		return
 	}
 
@@ -289,21 +329,65 @@ func HandleAssessment(c *gin.Context) {
 	case "approve":
 		if userRole == string(models.RoleHomeroom) {
 			if assessment.Status == models.StatusOverdue {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "逾期单据不能直接处理，请先联系教务老师"})
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "逾期单据不能直接处理，请先联系教务老师补正",
+					"error_code": ErrCodeOverdueBlocked,
+				})
 				return
 			}
-			if assessment.Suggestion == "" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "学习建议不能为空"})
+			if assessment.Status == models.StatusCompleted {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "已处理的记录无需重复处理",
+					"error_code": ErrCodeAlreadyProcessed,
+				})
 				return
+			}
+			if assessment.SignStatus == models.GroupSigned {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "已复核签收的记录不能再处理",
+					"error_code": ErrCodeAlreadyReviewed,
+				})
+				return
+			}
+			if assessment.Score <= 0 {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "成绩未录入，不能处理通过",
+					"error_code": ErrCodeLackScore,
+				})
+				return
+			}
+			if req.Suggestion != "" {
+				assessment.Suggestion = req.Suggestion
+			}
+			if assessment.Suggestion == "" {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "学习建议不能为空",
+					"error_code": ErrCodeLackSuggestion,
+				})
+				return
+			}
+			if req.Score > 0 {
+				assessment.Score = req.Score
 			}
 			assessment.Status = models.StatusCompleted
 			assessment.HandlerID = userID.(uint)
 			assessment.HandlerName = userName.(string)
 			now := time.Now()
 			assessment.HandledAt = &now
+
 		} else if userRole == string(models.RolePrincipal) {
 			if assessment.Status != models.StatusCompleted {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "只有已完成的记录才能复核"})
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "只有班主任已完成的记录才能复核",
+					"error_code": ErrCodeInvalidStatus,
+				})
+				return
+			}
+			if assessment.SignStatus == models.GroupSigned {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "已复核的记录无需重复复核",
+					"error_code": ErrCodeAlreadyReviewed,
+				})
 				return
 			}
 			assessment.SignStatus = models.GroupSigned
@@ -311,37 +395,133 @@ func HandleAssessment(c *gin.Context) {
 			assessment.ReviewerName = userName.(string)
 			now := time.Now()
 			assessment.ReviewedAt = &now
+		} else {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":      "当前角色无审批权限",
+				"error_code": ErrCodePermission,
+			})
+			return
 		}
 
 	case "return":
 		if userRole == string(models.RoleHomeroom) {
+			if assessment.Status == models.StatusCompleted || assessment.Status == models.StatusReturned {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "已处理/已退回的记录不能再次退回",
+					"error_code": ErrCodeCannotReturn,
+				})
+				return
+			}
+			if assessment.SignStatus == models.GroupSigned {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "已复核签收的记录不能退回",
+					"error_code": ErrCodeCannotReturn,
+				})
+				return
+			}
+			if req.AbnormalReason == "" {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "退回必须填写异常原因",
+					"error_code": "REASON_REQUIRED",
+				})
+				return
+			}
 			assessment.Status = models.StatusReturned
 			assessment.SignStatus = models.GroupAbnormal
 			assessment.AbnormalReason = req.AbnormalReason
 			assessment.HandlerID = userID.(uint)
 			assessment.HandlerName = userName.(string)
 		} else if userRole == string(models.RolePrincipal) {
+			if assessment.SignStatus != models.GroupToSign || assessment.Status != models.StatusCompleted {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "只能退回班主任已处理待复核的记录",
+					"error_code": ErrCodeCannotReturn,
+				})
+				return
+			}
+			if req.AbnormalReason == "" {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":      "退回必须填写异常原因",
+					"error_code": "REASON_REQUIRED",
+				})
+				return
+			}
 			assessment.SignStatus = models.GroupAbnormal
+			assessment.Status = models.StatusReturned
 			assessment.AbnormalReason = req.AbnormalReason
+		} else {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":      "当前角色无退回权限",
+				"error_code": ErrCodePermission,
+			})
+			return
 		}
 
 	case "mark_lack":
+		if userRole != string(models.RoleHomeroom) && userRole != string(models.RoleAdmin) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":      "仅班主任可标记缺料",
+				"error_code": ErrCodePermission,
+			})
+			return
+		}
+		if assessment.SignStatus == models.GroupSigned {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":      "已复核签收的记录不能标记缺料",
+				"error_code": ErrCodeCannotReturn,
+			})
+			return
+		}
+		if req.AbnormalReason == "" {
+			req.AbnormalReason = "缺少必要附件或资料"
+		}
 		assessment.Status = models.StatusLackMaterial
 		assessment.SignStatus = models.GroupAbnormal
 		assessment.AbnormalReason = req.AbnormalReason
+		assessment.HandlerID = userID.(uint)
+		assessment.HandlerName = userName.(string)
 
 	case "mark_overdue":
+		if userRole != string(models.RoleHomeroom) && userRole != string(models.RoleAdmin) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":      "仅班主任可标记逾期",
+				"error_code": ErrCodePermission,
+			})
+			return
+		}
+		if assessment.SignStatus == models.GroupSigned {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":      "已复核签收的记录不能标记逾期",
+				"error_code": ErrCodeCannotReturn,
+			})
+			return
+		}
+		if assessment.Status == models.StatusCompleted {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":      "已处理的记录不能标记逾期",
+				"error_code": ErrCodeCannotReturn,
+			})
+			return
+		}
+		if req.AbnormalReason == "" {
+			req.AbnormalReason = "超过处理截止日期未完成办理"
+		}
 		assessment.Status = models.StatusOverdue
 		assessment.SignStatus = models.GroupAbnormal
 		assessment.AbnormalReason = req.AbnormalReason
+		assessment.HandlerID = userID.(uint)
+		assessment.HandlerName = userName.(string)
 
 	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid action"})
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":      fmt.Sprintf("不支持的动作: %s", req.Action),
+			"error_code": ErrCodeInvalidAction,
+		})
 		return
 	}
 
 	if err := utils.DB.Save(&assessment).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to handle assessment"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存失败: " + err.Error()})
 		return
 	}
 
@@ -396,21 +576,32 @@ func BatchHandleAssessments(c *gin.Context) {
 	}
 
 	if len(req.IDs) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "No IDs provided"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择要处理的记录", "error_code": "EMPTY_BATCH"})
 		return
 	}
 
 	results := make([]models.BatchResult, 0, len(req.IDs))
 
 	for _, id := range req.IDs {
-		result := models.BatchResult{ID: id, Success: false}
+		result := models.BatchResult{
+			ID:         id,
+			Success:    false,
+			FromStatus: "",
+		}
 
 		var assessment models.Assessment
 		if err := utils.DB.First(&assessment, id).Error; err != nil {
+			result.ErrorCode = ErrCodeNotFound
 			result.Message = "记录不存在"
+			result.Detail = "ID=" + fmt.Sprintf("%d", id) + " 的测评记录在数据库中找不到"
 			results = append(results, result)
 			continue
 		}
+
+		result.StudentName = assessment.StudentName
+		result.StudentID = assessment.StudentID
+		result.Assessment = assessment.AssessmentName
+		result.FromStatus = string(assessment.Status) + "/" + string(assessment.SignStatus)
 
 		fromStatus := assessment.Status
 		fromSignStatus := assessment.SignStatus
@@ -419,17 +610,35 @@ func BatchHandleAssessments(c *gin.Context) {
 		case "approve":
 			if userRole == string(models.RoleHomeroom) {
 				if assessment.Status == models.StatusOverdue {
+					result.ErrorCode = ErrCodeOverdueBlocked
 					result.Message = "逾期单据不能批量放行"
-					results = append(results, result)
-					continue
-				}
-				if assessment.Suggestion == "" {
-					result.Message = "学习建议不能为空"
+					result.Detail = "请先联系教务老师补正后再处理"
 					results = append(results, result)
 					continue
 				}
 				if assessment.Status == models.StatusCompleted {
+					result.ErrorCode = ErrCodeAlreadyProcessed
 					result.Message = "已处理的记录无需重复处理"
+					results = append(results, result)
+					continue
+				}
+				if assessment.SignStatus == models.GroupSigned {
+					result.ErrorCode = ErrCodeAlreadyReviewed
+					result.Message = "已复核签收的记录不能再处理"
+					results = append(results, result)
+					continue
+				}
+				if assessment.Score <= 0 {
+					result.ErrorCode = ErrCodeLackScore
+					result.Message = "成绩未录入，不能处理通过"
+					result.Detail = "请先录入测评成绩"
+					results = append(results, result)
+					continue
+				}
+				if assessment.Suggestion == "" {
+					result.ErrorCode = ErrCodeLackSuggestion
+					result.Message = "学习建议不能为空"
+					result.Detail = "班主任处理前需要填写学习建议"
 					results = append(results, result)
 					continue
 				}
@@ -438,15 +647,19 @@ func BatchHandleAssessments(c *gin.Context) {
 				assessment.HandlerName = userName.(string)
 				now := time.Now()
 				assessment.HandledAt = &now
+				result.ToStatus = string(assessment.Status) + "/" + string(assessment.SignStatus)
 				result.Success = true
-				result.Message = "处理成功"
+				result.Message = "处理成功，成绩与建议完整"
 			} else if userRole == string(models.RolePrincipal) {
 				if assessment.Status != models.StatusCompleted {
-					result.Message = "只有已完成的记录才能复核"
+					result.ErrorCode = ErrCodeInvalidStatus
+					result.Message = "只有班主任已完成的记录才能复核"
+					result.Detail = "当前状态=" + string(assessment.Status)
 					results = append(results, result)
 					continue
 				}
 				if assessment.SignStatus == models.GroupSigned {
+					result.ErrorCode = ErrCodeAlreadyReviewed
 					result.Message = "已复核的记录无需重复复核"
 					results = append(results, result)
 					continue
@@ -456,48 +669,71 @@ func BatchHandleAssessments(c *gin.Context) {
 				assessment.ReviewerName = userName.(string)
 				now := time.Now()
 				assessment.ReviewedAt = &now
+				result.ToStatus = string(assessment.Status) + "/" + string(assessment.SignStatus)
 				result.Success = true
-				result.Message = "复核成功"
+				result.Message = "复核成功，已归档签收"
 			} else {
-				result.Message = "权限不足"
+				result.ErrorCode = ErrCodePermission
+				result.Message = "当前角色无审批权限"
 			}
 
 		case "return":
 			if userRole == string(models.RoleHomeroom) {
 				if assessment.Status == models.StatusCompleted || assessment.Status == models.StatusReturned {
-					result.Message = "当前状态不支持退回"
+					result.ErrorCode = ErrCodeCannotReturn
+					result.Message = "已处理/已退回的记录不能再次退回"
 					results = append(results, result)
 					continue
+				}
+				if assessment.SignStatus == models.GroupSigned {
+					result.ErrorCode = ErrCodeCannotReturn
+					result.Message = "已复核签收的记录不能退回"
+					results = append(results, result)
+					continue
+				}
+				if req.Remark == "" {
+					req.Remark = "批量退回：资料不完整"
 				}
 				assessment.Status = models.StatusReturned
 				assessment.SignStatus = models.GroupAbnormal
 				assessment.AbnormalReason = req.Remark
 				assessment.HandlerID = userID.(uint)
 				assessment.HandlerName = userName.(string)
+				result.ToStatus = string(assessment.Status) + "/" + string(assessment.SignStatus)
 				result.Success = true
-				result.Message = "退回成功"
+				result.Message = "退回成功，已通知教务老师补正"
 			} else if userRole == string(models.RolePrincipal) {
-				if assessment.SignStatus != models.GroupToSign {
-					result.Message = "当前状态不支持退回"
+				if assessment.SignStatus != models.GroupToSign || assessment.Status != models.StatusCompleted {
+					result.ErrorCode = ErrCodeCannotReturn
+					result.Message = "只能退回班主任已处理待复核的记录"
 					results = append(results, result)
 					continue
 				}
+				if req.Remark == "" {
+					req.Remark = "批量复核退回：需要再次核对"
+				}
 				assessment.SignStatus = models.GroupAbnormal
+				assessment.Status = models.StatusReturned
 				assessment.AbnormalReason = req.Remark
+				result.ToStatus = string(assessment.Status) + "/" + string(assessment.SignStatus)
 				result.Success = true
-				result.Message = "退回成功"
+				result.Message = "复核退回成功"
 			} else {
-				result.Message = "权限不足"
+				result.ErrorCode = ErrCodePermission
+				result.Message = "当前角色无退回权限"
 			}
 
 		default:
+			result.ErrorCode = ErrCodeInvalidAction
 			result.Message = fmt.Sprintf("不支持的动作: %s", req.Action)
 		}
 
 		if result.Success {
 			if err := utils.DB.Save(&assessment).Error; err != nil {
 				result.Success = false
-				result.Message = "保存失败: " + err.Error()
+				result.ErrorCode = "DB_SAVE_ERROR"
+				result.Message = "保存失败"
+				result.Detail = err.Error()
 			} else {
 				actionName := getActionName(req.Action, userRole)
 				track := models.ProcessTrack{
@@ -519,9 +755,12 @@ func BatchHandleAssessments(c *gin.Context) {
 	}
 
 	successCount := 0
+	failCount := 0
 	for _, r := range results {
 		if r.Success {
 			successCount++
+		} else {
+			failCount++
 		}
 	}
 
@@ -529,7 +768,8 @@ func BatchHandleAssessments(c *gin.Context) {
 		"results":       results,
 		"total":         len(results),
 		"success_count": successCount,
-		"fail_count":    len(results) - successCount,
+		"fail_count":    failCount,
+		"action":        req.Action,
 	})
 }
 
