@@ -1,4 +1,4 @@
-import { component$, useClientEffect$, useStore } from '@builder.io/qwik';
+import { component$, useVisibleTask$, useStore } from '@builder.io/qwik';
 import { Link, useNavigate } from '@builder.io/qwik-city';
 import {
   api,
@@ -38,7 +38,7 @@ export default component$(() => {
     loading: true,
   });
 
-  useClientEffect$(async () => {
+  useVisibleTask$(async () => {
     if (!api.auth.getToken()) {
       nav('/login');
       return;

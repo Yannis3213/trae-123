@@ -194,9 +194,12 @@ pub fn get_preoperative_detail(
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, task_id, visual_acuity, intraocular_pressure, corneal_thickness,
-                    fundus_examination, assessment_result, assessed_by, assessed_at
-             FROM preoperative_assessments WHERE id = ?1",
+            "SELECT pa.id, pa.task_id, ft.task_no, ft.patient_name,
+                    pa.visual_acuity, pa.intraocular_pressure, pa.corneal_thickness,
+                    pa.fundus_examination, pa.assessment_result, pa.assessed_by, pa.assessed_at
+             FROM preoperative_assessments pa
+             JOIN followup_tasks ft ON pa.task_id = ft.id
+             WHERE pa.id = ?1",
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -204,13 +207,15 @@ pub fn get_preoperative_detail(
         Ok(PreoperativeAssessment {
             id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
             task_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap(),
-            visual_acuity: row.get(2)?,
-            intraocular_pressure: row.get(3)?,
-            corneal_thickness: row.get(4)?,
-            fundus_examination: row.get(5)?,
-            assessment_result: row.get(6)?,
-            assessed_by: Uuid::parse_str(&row.get::<_, String>(7)?).unwrap(),
-            assessed_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(8)?)
+            task_no: Some(row.get(2)?),
+            patient_name: Some(row.get(3)?),
+            visual_acuity: row.get(4)?,
+            intraocular_pressure: row.get(5)?,
+            corneal_thickness: row.get(6)?,
+            fundus_examination: row.get(7)?,
+            assessment_result: row.get(8)?,
+            assessed_by: Uuid::parse_str(&row.get::<_, String>(9)?).unwrap(),
+            assessed_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(10)?)
                 .unwrap()
                 .with_timezone(&chrono::Utc),
         })
@@ -232,9 +237,12 @@ pub fn get_surgery_detail(
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, task_id, scheduled_date, operating_room, chief_surgeon,
-                    assistant, anesthesia_type, instruments_prepared, created_at
-             FROM surgery_schedules WHERE id = ?1",
+            "SELECT ss.id, ss.task_id, ft.task_no, ft.patient_name,
+                    ss.scheduled_date, ss.operating_room, ss.chief_surgeon,
+                    ss.assistant, ss.anesthesia_type, ss.instruments_prepared, ss.created_at
+             FROM surgery_schedules ss
+             JOIN followup_tasks ft ON ss.task_id = ft.id
+             WHERE ss.id = ?1",
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -242,15 +250,17 @@ pub fn get_surgery_detail(
         Ok(SurgerySchedule {
             id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
             task_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap(),
-            scheduled_date: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(2)?)
+            task_no: Some(row.get(2)?),
+            patient_name: Some(row.get(3)?),
+            scheduled_date: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(4)?)
                 .unwrap()
                 .with_timezone(&chrono::Utc),
-            operating_room: row.get(3)?,
-            chief_surgeon: row.get(4)?,
-            assistant: row.get(5)?,
-            anesthesia_type: row.get(6)?,
-            instruments_prepared: row.get::<_, i32>(7)? != 0,
-            created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(8)?)
+            operating_room: row.get(5)?,
+            chief_surgeon: row.get(6)?,
+            assistant: row.get(7)?,
+            anesthesia_type: row.get(8)?,
+            instruments_prepared: row.get::<_, i32>(9)? != 0,
+            created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(10)?)
                 .unwrap()
                 .with_timezone(&chrono::Utc),
         })
@@ -272,9 +282,13 @@ pub fn get_postoperative_detail(
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, task_id, followup_date, visual_acuity_postop, intraocular_pressure_postop,
-                    wound_healing, complications, medication, next_followup, followup_by, created_at
-             FROM postoperative_followups WHERE id = ?1",
+            "SELECT pf.id, pf.task_id, ft.task_no, ft.patient_name,
+                    pf.followup_date, pf.visual_acuity_postop, pf.intraocular_pressure_postop,
+                    pf.wound_healing, pf.complications, pf.medication, pf.next_followup,
+                    pf.followup_by, pf.created_at
+             FROM postoperative_followups pf
+             JOIN followup_tasks ft ON pf.task_id = ft.id
+             WHERE pf.id = ?1",
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -282,19 +296,21 @@ pub fn get_postoperative_detail(
         Ok(PostoperativeFollowup {
             id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
             task_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap(),
-            followup_date: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(2)?)
+            task_no: Some(row.get(2)?),
+            patient_name: Some(row.get(3)?),
+            followup_date: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(4)?)
                 .unwrap()
                 .with_timezone(&chrono::Utc),
-            visual_acuity_postop: row.get(3)?,
-            intraocular_pressure_postop: row.get(4)?,
-            wound_healing: row.get(5)?,
-            complications: row.get(6)?,
-            medication: row.get(7)?,
-            next_followup: row.get::<_, Option<String>>(8)?.map(|s| {
+            visual_acuity_postop: row.get(5)?,
+            intraocular_pressure_postop: row.get(6)?,
+            wound_healing: row.get(7)?,
+            complications: row.get(8)?,
+            medication: row.get(9)?,
+            next_followup: row.get::<_, Option<String>>(10)?.map(|s| {
                 chrono::DateTime::parse_from_rfc3339(&s).unwrap().with_timezone(&chrono::Utc)
             }),
-            followup_by: Uuid::parse_str(&row.get::<_, String>(9)?).unwrap(),
-            created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(10)?)
+            followup_by: Uuid::parse_str(&row.get::<_, String>(11)?).unwrap(),
+            created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(12)?)
                 .unwrap()
                 .with_timezone(&chrono::Utc),
         })

@@ -106,13 +106,14 @@ fn insert_processing_log(
     old_sub_status: Option<TaskSubStatus>,
     new_sub_status: Option<TaskSubStatus>,
     remark: Option<String>,
+    version: Option<i32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let log_id = Uuid::new_v4();
     conn.execute(
         "INSERT INTO processing_logs (
             id, task_id, operator_id, operator_name, operator_role,
-            action, old_status, new_status, old_sub_status, new_sub_status, remark, created_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            action, old_status, new_status, old_sub_status, new_sub_status, remark, version, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             log_id.to_string(),
             task_id.to_string(),
@@ -125,6 +126,7 @@ fn insert_processing_log(
             old_sub_status.map(|s| s.to_string()),
             new_sub_status.map(|s| s.to_string()),
             remark,
+            version,
             Utc::now().to_rfc3339(),
         ],
     )?;
@@ -136,18 +138,23 @@ fn insert_anomaly_cause(
     task_id: Uuid,
     cause_type: AnomalyType,
     cause_detail: &str,
-    operator_id: Uuid,
+    operator: &UserInfo,
+    version: Option<i32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let anomaly_id = Uuid::new_v4();
     conn.execute(
-        "INSERT INTO anomaly_causes (id, task_id, cause_type, cause_detail, reported_by, reported_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO anomaly_causes (
+            id, task_id, cause_type, cause_detail,
+            reported_by, reported_by_name, version, reported_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             anomaly_id.to_string(),
             task_id.to_string(),
             cause_type.to_string(),
             cause_detail,
-            operator_id.to_string(),
+            operator.id.to_string(),
+            operator.real_name.clone(),
+            version,
             Utc::now().to_rfc3339(),
         ],
     )?;
@@ -397,7 +404,7 @@ pub fn get_task_detail(
         .prepare(
             "SELECT id, task_id, operator_id, operator_name, operator_role,
                     action, old_status, new_status, old_sub_status, new_sub_status,
-                    remark, created_at
+                    remark, version, created_at
              FROM processing_logs WHERE task_id = ?1 ORDER BY created_at DESC",
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
@@ -416,7 +423,8 @@ pub fn get_task_detail(
                 old_sub_status: row.get(8)?,
                 new_sub_status: row.get(9)?,
                 remark: row.get(10)?,
-                created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(11)?)
+                version: row.get(11)?,
+                created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(12)?)
                     .unwrap()
                     .with_timezone(&Utc),
             })
@@ -427,7 +435,8 @@ pub fn get_task_detail(
 
     let mut stmt_anomaly = conn
         .prepare(
-            "SELECT id, task_id, cause_type, cause_detail, reported_by, reported_at
+            "SELECT id, task_id, cause_type, cause_detail, reported_by, reported_by_name,
+                    processed_by, processed_by_name, resolution, version, reported_at
              FROM anomaly_causes WHERE task_id = ?1 ORDER BY reported_at DESC",
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
@@ -449,7 +458,12 @@ pub fn get_task_detail(
                 cause_type,
                 cause_detail: row.get(3)?,
                 reported_by: Uuid::parse_str(&row.get::<_, String>(4)?).unwrap(),
-                reported_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?)
+                reported_by_name: row.get(5)?,
+                processed_by: row.get::<_, Option<String>>(6)?.map(|s| Uuid::parse_str(&s).unwrap()),
+                processed_by_name: row.get(7)?,
+                resolution: row.get(8)?,
+                version: row.get(9)?,
+                reported_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(10)?)
                     .unwrap()
                     .with_timezone(&Utc),
             })
@@ -543,6 +557,7 @@ pub fn create_task(
         None,
         Some(sub_status),
         Some("创建随访任务".to_string()),
+        Some(1),
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -552,7 +567,8 @@ pub fn create_task(
             task_id,
             AnomalyType::MissingMaterials,
             &format!("缺少材料：{}", missing.join("、")),
-            auth.user.id,
+            &auth.user,
+            Some(1),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
     }
@@ -584,7 +600,8 @@ pub fn update_evidence(
             task_id,
             AnomalyType::StatusConflict,
             "数据版本冲突，乐观锁检测到并发修改",
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(conflict_response("数据版本冲突，请刷新后重试"));
@@ -625,6 +642,7 @@ pub fn update_evidence(
         Some(old_sub_status),
         Some(new_sub_status),
         Some("补正材料".to_string()),
+        Some(task.version),
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -655,7 +673,8 @@ pub fn process_task(
             task_id,
             AnomalyType::StatusConflict,
             "数据版本冲突，乐观锁检测到并发修改",
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(conflict_response("数据版本冲突，请刷新后重试"));
@@ -667,7 +686,8 @@ pub fn process_task(
             task_id,
             AnomalyType::StatusMismatch,
             &format!("当前状态为{}，无法办理核验", task.status),
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(bad_request_response(&format!(
@@ -683,7 +703,8 @@ pub fn process_task(
             task_id,
             AnomalyType::MissingMaterials,
             &format!("缺少材料：{}", missing.join("、")),
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(bad_request_response(&format!(
@@ -698,7 +719,8 @@ pub fn process_task(
             task_id,
             AnomalyType::Overdue,
             "逾期单据不能办理核验，需特殊处理",
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(bad_request_response("逾期单据不能办理核验，需特殊处理"));
@@ -710,7 +732,8 @@ pub fn process_task(
             task_id,
             AnomalyType::StatusConflict,
             "数据存在状态冲突，需先刷新确认",
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(bad_request_response("数据存在状态冲突，需先刷新确认"));
@@ -745,6 +768,7 @@ pub fn process_task(
         Some(old_sub_status),
         Some(TaskSubStatus::Normal),
         req.remark.clone(),
+        Some(task.version),
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -775,7 +799,8 @@ pub fn verify_task(
             task_id,
             AnomalyType::StatusConflict,
             "数据版本冲突，乐观锁检测到并发修改",
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(conflict_response("数据版本冲突，请刷新后重试"));
@@ -787,7 +812,8 @@ pub fn verify_task(
             task_id,
             AnomalyType::StatusMismatch,
             &format!("当前状态为{}，无法复核收口", task.status),
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(bad_request_response(&format!(
@@ -809,7 +835,8 @@ pub fn verify_task(
             task_id,
             AnomalyType::Overdue,
             "逾期单据不能复核收口，需特殊处理",
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(bad_request_response("逾期单据不能复核收口，需特殊处理"));
@@ -844,6 +871,7 @@ pub fn verify_task(
         Some(old_sub_status),
         Some(TaskSubStatus::Normal),
         req.remark.clone(),
+        Some(task.version),
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -874,7 +902,8 @@ pub fn reject_task(
             task_id,
             AnomalyType::StatusConflict,
             "数据版本冲突，乐观锁检测到并发修改",
-            auth.user.id,
+            &auth.user,
+            Some(task.version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
         return Err(conflict_response("数据版本冲突，请刷新后重试"));
@@ -913,6 +942,7 @@ pub fn reject_task(
         Some(old_sub_status),
         Some(new_sub_status),
         Some(req.reason.clone()),
+        Some(task.version),
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -921,7 +951,8 @@ pub fn reject_task(
         task_id,
         AnomalyType::ReturnedForCorrection,
         &req.reason,
-        auth.user.id,
+        &auth.user,
+        Some(task.version),
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -948,12 +979,35 @@ pub fn batch_process(
     let mut successes: Vec<BatchSuccessItem> = Vec::new();
     let mut failures: Vec<BatchFailureItem> = Vec::new();
 
-    for item in &req.items {
-        let task_result = get_task_by_id(&conn, item.id);
+    let batch_items: Vec<(Uuid, i32)> = if !req.items.is_empty() {
+        req.items.iter().map(|i| (i.id, i.version)).collect()
+    } else if !req.task_ids.is_empty() {
+        let mut items = Vec::new();
+        for task_id in &req.task_ids {
+            if let Ok(task) = get_task_by_id(&conn, *task_id) {
+                items.push((task.id, task.version));
+            } else {
+                failures.push(BatchFailureItem {
+                    id: *task_id,
+                    task_no: "未知".to_string(),
+                    patient_name: "未知".to_string(),
+                    cause_type: "status_mismatch".to_string(),
+                    cause_detail: "随访任务不存在".to_string(),
+                });
+            }
+        }
+        items
+    } else {
+        return Err(bad_request_response("请提供要处理的任务"));
+    };
+
+    for (task_id, item_version) in &batch_items {
+        let task_result = get_task_by_id(&conn, *task_id);
         if task_result.is_err() {
             failures.push(BatchFailureItem {
-                id: item.id,
+                id: *task_id,
                 task_no: "未知".to_string(),
+                patient_name: "未知".to_string(),
                 cause_type: "status_mismatch".to_string(),
                 cause_detail: "随访任务不存在".to_string(),
             });
@@ -962,13 +1016,14 @@ pub fn batch_process(
 
         let task = task_result.unwrap();
 
-        if task.version != item.version {
+        if task.version != *item_version {
             insert_anomaly_cause(
                 &conn,
                 task.id,
                 AnomalyType::StatusConflict,
                 "数据版本冲突，乐观锁检测到并发修改",
-                auth.user.id,
+                &auth.user,
+                Some(task.version),
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -982,12 +1037,14 @@ pub fn batch_process(
                 Some(task.sub_status),
                 Some(TaskSubStatus::StatusConflict),
                 Some("数据版本冲突".to_string()),
+                Some(task.version),
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
             failures.push(BatchFailureItem {
                 id: task.id,
                 task_no: task.task_no.clone(),
+                patient_name: task.patient_name.clone(),
                 cause_type: "status_conflict".to_string(),
                 cause_detail: "数据版本冲突，请刷新后重试".to_string(),
             });
@@ -1000,7 +1057,8 @@ pub fn batch_process(
                 task.id,
                 AnomalyType::Overdue,
                 "逾期单据不能整批放行，需单独处理",
-                auth.user.id,
+                &auth.user,
+                Some(task.version),
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -1014,12 +1072,14 @@ pub fn batch_process(
                 Some(task.sub_status),
                 Some(task.sub_status),
                 Some("逾期单据不能整批放行".to_string()),
+                Some(task.version),
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
             failures.push(BatchFailureItem {
                 id: task.id,
                 task_no: task.task_no.clone(),
+                patient_name: task.patient_name.clone(),
                 cause_type: "overdue".to_string(),
                 cause_detail: "逾期单据不能整批放行，需单独处理".to_string(),
             });
@@ -1033,7 +1093,8 @@ pub fn batch_process(
                 task.id,
                 AnomalyType::MissingMaterials,
                 &format!("材料不完整，缺少：{}", missing.join("、")),
-                auth.user.id,
+                &auth.user,
+                Some(task.version),
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
@@ -1047,12 +1108,14 @@ pub fn batch_process(
                 Some(task.sub_status),
                 Some(task.sub_status),
                 Some("材料不完整".to_string()),
+                Some(task.version),
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
             failures.push(BatchFailureItem {
                 id: task.id,
                 task_no: task.task_no.clone(),
+                patient_name: task.patient_name.clone(),
                 cause_type: "missing_materials".to_string(),
                 cause_detail: format!("材料不完整，缺少：{}", missing.join("、")),
             });
@@ -1070,12 +1133,14 @@ pub fn batch_process(
                 Some(task.sub_status),
                 Some(task.sub_status),
                 Some("状态冲突，批量自动跳过".to_string()),
+                Some(task.version),
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
             failures.push(BatchFailureItem {
                 id: task.id,
                 task_no: task.task_no.clone(),
+                patient_name: task.patient_name.clone(),
                 cause_type: "status_conflict".to_string(),
                 cause_detail: "状态冲突，批量自动跳过，请单独处理".to_string(),
             });
@@ -1088,13 +1153,15 @@ pub fn batch_process(
                 task.id,
                 AnomalyType::StatusMismatch,
                 &format!("当前状态为{}，无法复核收口", task.status),
-                auth.user.id,
+                &auth.user,
+                Some(task.version),
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
             failures.push(BatchFailureItem {
                 id: task.id,
                 task_no: task.task_no.clone(),
+                patient_name: task.patient_name.clone(),
                 cause_type: "status_mismatch".to_string(),
                 cause_detail: format!("当前状态为{}，无法复核收口", task.status),
             });
@@ -1112,12 +1179,14 @@ pub fn batch_process(
                 Some(task.sub_status),
                 Some(task.sub_status),
                 Some("退回补正中，无法批量处理".to_string()),
+                Some(task.version),
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
             failures.push(BatchFailureItem {
                 id: task.id,
                 task_no: task.task_no.clone(),
+                patient_name: task.patient_name.clone(),
                 cause_type: "returned_for_correction".to_string(),
                 cause_detail: "退回补正中，无法批量处理".to_string(),
             });
@@ -1131,6 +1200,7 @@ pub fn batch_process(
             failures.push(BatchFailureItem {
                 id: task.id,
                 task_no: task.task_no.clone(),
+                patient_name: task.patient_name.clone(),
                 cause_type: "status_mismatch".to_string(),
                 cause_detail: "眼科医生尚未处理完成，无法复核收口".to_string(),
             });
@@ -1140,6 +1210,7 @@ pub fn batch_process(
         let old_status = task.status;
         let old_sub_status = task.sub_status;
         let new_status = TaskStatus::VerificationCompleted;
+        let remark = req.remark.clone().unwrap_or_else(|| "月底批量处理".to_string());
 
         let update_result = conn.execute(
             "UPDATE followup_tasks SET status = ?1, current_handler_id = ?2,
@@ -1151,7 +1222,7 @@ pub fn batch_process(
                 auth.user.real_name.clone(),
                 Utc::now().to_rfc3339(),
                 task.id.to_string(),
-                item.version,
+                *item_version,
             ],
         );
 
@@ -1159,6 +1230,7 @@ pub fn batch_process(
             failures.push(BatchFailureItem {
                 id: task.id,
                 task_no: task.task_no.clone(),
+                patient_name: task.patient_name.clone(),
                 cause_type: "status_mismatch".to_string(),
                 cause_detail: "更新失败，请重试".to_string(),
             });
@@ -1174,13 +1246,15 @@ pub fn batch_process(
             Some(new_status),
             Some(old_sub_status),
             Some(TaskSubStatus::Normal),
-            Some("月底批量处理".to_string()),
+            Some(remark.clone()),
+            Some(*item_version),
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
 
         successes.push(BatchSuccessItem {
             id: task.id,
             task_no: task.task_no.clone(),
+            patient_name: task.patient_name.clone(),
             new_status: new_status.to_string(),
         });
     }
@@ -1293,7 +1367,7 @@ pub fn get_logs(
         .prepare(
             "SELECT id, task_id, operator_id, operator_name, operator_role,
                     action, old_status, new_status, old_sub_status, new_sub_status,
-                    remark, created_at
+                    remark, version, created_at
              FROM processing_logs WHERE task_id = ?1 ORDER BY created_at DESC",
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
@@ -1312,7 +1386,8 @@ pub fn get_logs(
                 old_sub_status: row.get(8)?,
                 new_sub_status: row.get(9)?,
                 remark: row.get(10)?,
-                created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(11)?)
+                version: row.get(11)?,
+                created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(12)?)
                     .unwrap()
                     .with_timezone(&Utc),
             })
@@ -1334,7 +1409,8 @@ pub fn get_anomaly_causes(
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, task_id, cause_type, cause_detail, reported_by, reported_at
+            "SELECT id, task_id, cause_type, cause_detail, reported_by, reported_by_name,
+                    processed_by, processed_by_name, resolution, version, reported_at
              FROM anomaly_causes WHERE task_id = ?1 ORDER BY reported_at DESC",
         )
         .map_err(|e| bad_request_response(&e.to_string()))?;
@@ -1356,7 +1432,12 @@ pub fn get_anomaly_causes(
                 cause_type,
                 cause_detail: row.get(3)?,
                 reported_by: Uuid::parse_str(&row.get::<_, String>(4)?).unwrap(),
-                reported_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?)
+                reported_by_name: row.get(5)?,
+                processed_by: row.get::<_, Option<String>>(6)?.map(|s| Uuid::parse_str(&s).unwrap()),
+                processed_by_name: row.get(7)?,
+                resolution: row.get(8)?,
+                version: row.get(9)?,
+                reported_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(10)?)
                     .unwrap()
                     .with_timezone(&Utc),
             })

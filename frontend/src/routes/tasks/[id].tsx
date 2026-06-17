@@ -1,4 +1,4 @@
-import { component$, useClientEffect$, useStore } from '@builder.io/qwik';
+import { component$, useVisibleTask$, useStore } from '@builder.io/qwik';
 import { useLocation, useNavigate } from '@builder.io/qwik-city';
 import {
   api,
@@ -8,6 +8,7 @@ import {
   warningLevelColors,
   evidenceLabels,
   anomalyTypeLabels,
+  roleLabels,
 } from '~/lib/api';
 import { Layout } from '~/components/Layout';
 
@@ -53,25 +54,14 @@ export default component$(() => {
   const loadTask = async () => {
     store.loading = true;
     try {
-      const [taskRes, attachmentsRes, logsRes, anomaliesRes] = await Promise.all([
-        api.tasks.get(taskId),
-        api.tasks.attachments(taskId),
-        api.tasks.logs(taskId),
-        api.tasks.anomalies(taskId),
-      ]);
+      const taskRes = await api.tasks.get(taskId);
 
       if (taskRes.code === 0 && taskRes.data) {
-        store.task = taskRes.data;
-        store.evidenceForm = { ...taskRes.data.evidence_json };
-      }
-      if (attachmentsRes.code === 0 && attachmentsRes.data) {
-        store.attachments = attachmentsRes.data;
-      }
-      if (logsRes.code === 0 && logsRes.data) {
-        store.logs = logsRes.data;
-      }
-      if (anomaliesRes.code === 0 && anomaliesRes.data) {
-        store.anomalies = anomaliesRes.data;
+        store.task = taskRes.data.task;
+        store.evidenceForm = { ...taskRes.data.task.evidence_json };
+        store.attachments = taskRes.data.attachments;
+        store.logs = taskRes.data.logs;
+        store.anomalies = taskRes.data.anomaly_causes;
       }
     } catch (e) {
       console.error('Failed to load task:', e);
@@ -80,7 +70,7 @@ export default component$(() => {
     }
   };
 
-  useClientEffect$(() => {
+  useVisibleTask$(() => {
     if (!api.auth.getToken()) {
       nav('/login');
       return;
@@ -246,7 +236,7 @@ export default component$(() => {
                 办理
               </button>
             )}
-            {canVerify && task.status === 'pending_verification' && task.sub_status === 'normal' && task.current_handler && (
+            {canVerify && task.status === 'pending_verification' && task.sub_status === 'normal' && task.current_handler_name && (
               <button class="btn btn-primary" onClick$={() => (store.showVerifyModal = true)}>
                 复核通过
               </button>
@@ -425,9 +415,9 @@ export default component$(() => {
                               {subStatusLabels[log.new_sub_status as keyof typeof subStatusLabels] || log.new_sub_status}
                             </span>
                             <span class="mx-2">→</span>
-                            版本 {log.version}
+                            {log.version && <span>版本 {log.version}</span>}
                           </div>
-                          <div class="text-sm text-gray-600">{log.action_type}</div>
+                          <div class="text-sm text-gray-600">{log.action}</div>
                           {log.remark && (
                             <div class="text-sm text-gray-500 mt-2 bg-gray-50 p-2 rounded">
                               备注：{log.remark}
@@ -452,16 +442,18 @@ export default component$(() => {
                         <div class="flex justify-between items-start mb-2">
                           <div>
                             <span class="badge" style="background:#ef4444;color:white">
-                              {anomalyTypeLabels[anomaly.anomaly_type as keyof typeof anomalyTypeLabels] || anomaly.anomaly_type}
+                              {anomalyTypeLabels[anomaly.cause_type as keyof typeof anomalyTypeLabels] || anomaly.cause_type}
                             </span>
-                            <span class="ml-2 text-gray-600">版本 {anomaly.version}</span>
+                            {anomaly.version && (
+                              <span class="ml-2 text-gray-600">版本 {anomaly.version}</span>
+                            )}
                           </div>
-                          <div class="text-sm text-gray-500">{formatDate(anomaly.created_at)}</div>
+                          <div class="text-sm text-gray-500">{formatDate(anomaly.reported_at)}</div>
                         </div>
-                        <div class="font-medium mb-1">{anomaly.title}</div>
-                        <div class="text-sm text-gray-600 mb-2">{anomaly.description}</div>
+                        <div class="font-medium mb-1">{anomalyTypeLabels[anomaly.cause_type as keyof typeof anomalyTypeLabels] || anomaly.cause_type}</div>
+                        <div class="text-sm text-gray-600 mb-2">{anomaly.cause_detail}</div>
                         <div class="text-sm text-gray-500">
-                          记录人：{anomaly.recorded_by_name}
+                          记录人：{anomaly.reported_by_name || '未知'}
                           {anomaly.processed_by_name && (
                             <span class="ml-4">处理人：{anomaly.processed_by_name}</span>
                           )}

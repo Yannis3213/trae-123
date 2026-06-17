@@ -1,7 +1,7 @@
 use crate::models::*;
-use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header as JwtHeader, Validation};
 use rocket::fairing::{Fairing, Info, Kind};
-use rocket::http::Header;
+use rocket::http::Header as RocketHeader;
 use rocket::http::Status;
 use rocket::request::{FromRequest, Outcome, Request};
 use rocket::{serde::json::Json, Response};
@@ -23,7 +23,7 @@ pub fn create_jwt(user: &UserInfo) -> Result<String, jsonwebtoken::errors::Error
     };
 
     encode(
-        &Header::default(),
+        &JwtHeader::default(),
         &claims,
         &EncodingKey::from_secret(JWT_SECRET.as_ref()),
     )
@@ -127,16 +127,16 @@ impl Fairing for CORS {
     }
 
     async fn on_response<'r>(&self, _request: &'r Request<'_>, response: &mut Response<'r>) {
-        response.set_header(Header::new("Access-Control-Allow-Origin", "http://localhost:3007"));
-        response.set_header(Header::new(
+        response.set_header(RocketHeader::new("Access-Control-Allow-Origin", "http://localhost:3007"));
+        response.set_header(RocketHeader::new(
             "Access-Control-Allow-Methods",
             "POST, GET, PUT, DELETE, OPTIONS",
         ));
-        response.set_header(Header::new(
+        response.set_header(RocketHeader::new(
             "Access-Control-Allow-Headers",
             "Content-Type, Authorization",
         ));
-        response.set_header(Header::new("Access-Control-Allow-Credentials", "true"));
+        response.set_header(RocketHeader::new("Access-Control-Allow-Credentials", "true"));
     }
 }
 

@@ -114,6 +114,7 @@ pub struct ProcessingLog {
     pub old_sub_status: Option<String>,
     pub new_sub_status: Option<String>,
     pub remark: Option<String>,
+    pub version: Option<i32>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -124,6 +125,11 @@ pub struct AnomalyCause {
     pub cause_type: AnomalyType,
     pub cause_detail: String,
     pub reported_by: Uuid,
+    pub reported_by_name: Option<String>,
+    pub processed_by: Option<Uuid>,
+    pub processed_by_name: Option<String>,
+    pub resolution: Option<String>,
+    pub version: Option<i32>,
     pub reported_at: DateTime<Utc>,
 }
 
@@ -153,6 +159,8 @@ impl std::fmt::Display for AnomalyType {
 pub struct PreoperativeAssessment {
     pub id: Uuid,
     pub task_id: Uuid,
+    pub task_no: Option<String>,
+    pub patient_name: Option<String>,
     pub visual_acuity: String,
     pub intraocular_pressure: String,
     pub corneal_thickness: String,
@@ -166,6 +174,8 @@ pub struct PreoperativeAssessment {
 pub struct SurgerySchedule {
     pub id: Uuid,
     pub task_id: Uuid,
+    pub task_no: Option<String>,
+    pub patient_name: Option<String>,
     pub scheduled_date: DateTime<Utc>,
     pub operating_room: String,
     pub chief_surgeon: String,
@@ -179,6 +189,8 @@ pub struct SurgerySchedule {
 pub struct PostoperativeFollowup {
     pub id: Uuid,
     pub task_id: Uuid,
+    pub task_no: Option<String>,
+    pub patient_name: Option<String>,
     pub followup_date: DateTime<Utc>,
     pub visual_acuity_postop: String,
     pub intraocular_pressure_postop: String,
@@ -280,21 +292,29 @@ pub struct BatchItem {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BatchProcessRequest {
+    #[serde(default)]
     pub items: Vec<BatchItem>,
+    #[serde(default)]
+    pub task_ids: Vec<Uuid>,
+    #[serde(default)]
     pub action: String,
+    #[serde(default)]
+    pub remark: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchSuccessItem {
     pub id: Uuid,
     pub task_no: String,
+    pub patient_name: String,
     pub new_status: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchFailureItem {
     pub id: Uuid,
     pub task_no: String,
+    pub patient_name: String,
     pub cause_type: String,
     pub cause_detail: String,
 }

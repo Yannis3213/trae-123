@@ -86,6 +86,7 @@ fn create_tables(conn: &Connection) -> Result<(), rusqlite::Error> {
             old_sub_status TEXT,
             new_sub_status TEXT,
             remark TEXT,
+            version INTEGER,
             created_at TEXT NOT NULL,
             FOREIGN KEY (task_id) REFERENCES followup_tasks(id)
         )",
@@ -99,6 +100,11 @@ fn create_tables(conn: &Connection) -> Result<(), rusqlite::Error> {
             cause_type TEXT NOT NULL,
             cause_detail TEXT NOT NULL,
             reported_by TEXT NOT NULL,
+            reported_by_name TEXT,
+            processed_by TEXT,
+            processed_by_name TEXT,
+            resolution TEXT,
+            version INTEGER,
             reported_at TEXT NOT NULL,
             FOREIGN KEY (task_id) REFERENCES followup_tasks(id)
         )",

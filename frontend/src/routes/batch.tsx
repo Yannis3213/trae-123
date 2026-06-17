@@ -1,4 +1,4 @@
-import { component$, useClientEffect$, useStore } from '@builder.io/qwik';
+import { component$, useVisibleTask$, useStore } from '@builder.io/qwik';
 import { Link, useNavigate } from '@builder.io/qwik-city';
 import {
   api,
@@ -56,7 +56,7 @@ export default component$(() => {
     }
   };
 
-  useClientEffect$(() => {
+  useVisibleTask$(() => {
     if (!api.auth.getToken()) {
       nav('/login');
       return;
@@ -141,7 +141,7 @@ export default component$(() => {
 
   const failureGroups = store.result
     ? store.result.failures.reduce((groups: Record<string, any[]>, failure) => {
-        const key = failure.reason_type;
+        const key = failure.cause_type;
         if (!groups[key]) groups[key] = [];
         groups[key].push(failure);
         return groups;
@@ -173,14 +173,14 @@ export default component$(() => {
                   </div>
                   <div class="space-y-1">
                     {failures.map((failure: any) => (
-                      <div key={failure.task_id} class="flex items-center gap-2 p-2 bg-red-50 rounded">
-                        <Link href={`/tasks/${failure.task_id}`} class="text-blue-600 hover:underline">
+                      <div key={failure.id} class="flex items-center gap-2 p-2 bg-red-50 rounded">
+                        <Link href={`/tasks/${failure.id}`} class="text-blue-600 hover:underline">
                           {failure.task_no}
                         </Link>
                         <span class="text-gray-500">·</span>
                         <span class="text-gray-600">{failure.patient_name}</span>
                         <span class="text-gray-500">·</span>
-                        <span class="text-red-600">{failure.message}</span>
+                        <span class="text-red-600">{failure.cause_detail}</span>
                       </div>
                     ))}
                   </div>

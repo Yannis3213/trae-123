@@ -78,6 +78,7 @@ export interface ProcessingLog {
   old_sub_status?: string;
   new_sub_status?: string;
   remark?: string;
+  version?: number;
   created_at: string;
 }
 
@@ -87,6 +88,11 @@ export interface AnomalyCause {
   cause_type: string;
   cause_detail: string;
   reported_by: string;
+  reported_by_name?: string;
+  processed_by?: string;
+  processed_by_name?: string;
+  resolution?: string;
+  version?: number;
   reported_at: string;
 }
 
@@ -131,6 +137,8 @@ export interface SummaryCard {
 export interface PreoperativeAssessment {
   id: string;
   task_id: string;
+  task_no?: string;
+  patient_name?: string;
   visual_acuity: string;
   intraocular_pressure: string;
   corneal_thickness: string;
@@ -143,6 +151,8 @@ export interface PreoperativeAssessment {
 export interface SurgerySchedule {
   id: string;
   task_id: string;
+  task_no?: string;
+  patient_name?: string;
   scheduled_date: string;
   operating_room: string;
   chief_surgeon: string;
@@ -155,6 +165,8 @@ export interface SurgerySchedule {
 export interface PostoperativeFollowup {
   id: string;
   task_id: string;
+  task_no?: string;
+  patient_name?: string;
   followup_date: string;
   visual_acuity_postop: string;
   intraocular_pressure_postop: string;
@@ -175,12 +187,14 @@ export interface ApiResponse<T> {
 export interface BatchSuccessItem {
   id: string;
   task_no: string;
+  patient_name: string;
   new_status: string;
 }
 
 export interface BatchFailureItem {
   id: string;
   task_no: string;
+  patient_name: string;
   cause_type: string;
   cause_detail: string;
 }
@@ -284,7 +298,7 @@ export const api = {
       return request<TaskListItem[]>('/tasks/queue');
     },
 
-    async detail(id: string): Promise<ApiResponse<TaskDetail>> {
+    async get(id: string): Promise<ApiResponse<TaskDetail>> {
       return request<TaskDetail>(`/tasks/${id}`);
     },
 
@@ -305,7 +319,7 @@ export const api = {
 
     async updateEvidence(
       id: string,
-      data: { evidence_json: Record<string, boolean>; version: number }
+      data: { evidence_json: Record<string, boolean>; version: number; remark?: string }
     ): Promise<ApiResponse<FollowupTask>> {
       return request<FollowupTask>(`/tasks/${id}/evidence`, {
         method: 'PUT',
@@ -343,9 +357,9 @@ export const api = {
       });
     },
 
-    async batch(data: {
-      items: { id: string; version: number }[];
-      action: string;
+    async batchProcess(data: {
+      task_ids: string[];
+      remark?: string;
     }): Promise<ApiResponse<BatchProcessResponse>> {
       return request<BatchProcessResponse>('/tasks/batch', {
         method: 'POST',
@@ -371,7 +385,7 @@ export const api = {
       return request<ProcessingLog[]>(`/tasks/${id}/logs`);
     },
 
-    async anomalyCauses(id: string): Promise<ApiResponse<AnomalyCause[]>> {
+    async anomalies(id: string): Promise<ApiResponse<AnomalyCause[]>> {
       return request<AnomalyCause[]>(`/tasks/${id}/anomaly-causes`);
     },
   },
@@ -393,6 +407,18 @@ export const api = {
 
     async postoperative(): Promise<ApiResponse<SummaryCard[]>> {
       return request<SummaryCard[]>('/summaries/postoperative');
+    },
+
+    async preoperativeDetail(id: string): Promise<ApiResponse<PreoperativeAssessment>> {
+      return request<PreoperativeAssessment>(`/preoperative/${id}`);
+    },
+
+    async surgeryDetail(id: string): Promise<ApiResponse<SurgerySchedule>> {
+      return request<SurgerySchedule>(`/surgery/${id}`);
+    },
+
+    async postoperativeDetail(id: string): Promise<ApiResponse<PostoperativeFollowup>> {
+      return request<PostoperativeFollowup>(`/postoperative/${id}`);
     },
   },
 

@@ -1,19 +1,15 @@
-import { component$, useClientEffect$, useStore } from '@builder.io/qwik';
+import { component$, Slot, useVisibleTask$, useStore } from '@builder.io/qwik';
 import { Link, useLocation, useNavigate } from '@builder.io/qwik-city';
 import { api, roleLabels } from '~/lib/api';
 
-interface LayoutProps {
-  children: any;
-}
-
-export const Layout = component$<LayoutProps>((props) => {
+export const Layout = component$(() => {
   const location = useLocation();
   const nav = useNavigate();
   const store = useStore({
     user: api.auth.getCurrentUser(),
   });
 
-  useClientEffect$(() => {
+  useVisibleTask$(() => {
     const token = api.auth.getToken();
     if (!token) {
       nav('/login');
@@ -49,7 +45,7 @@ export const Layout = component$<LayoutProps>((props) => {
   };
 
   if (!store.user) {
-    return <>{props.children}</>;
+    return <Slot />;
   }
 
   return (
@@ -91,7 +87,7 @@ export const Layout = component$<LayoutProps>((props) => {
             </button>
           </div>
         </header>
-        <main class="layout-content">{props.children}</main>
+        <main class="layout-content"><Slot /></main>
       </div>
     </div>
   );
