@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
 import { TanStackRouterVite } from '@tanstack/router-plugin/vite'
+import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 
 export default defineConfig({
   plugins: [
@@ -9,15 +9,17 @@ export default defineConfig({
       generatedRouteTree: 'app/routeTree.gen.ts',
       rootRouteFile: '__root.tsx',
     }),
-    react(),
+    tanstackStart(),
   ],
   server: {
     port: 3006,
     host: '0.0.0.0',
+    strictPort: true,
     proxy: {
       '/api': {
         target: 'http://localhost:8006',
         changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, ''),
       },
       '/health': {
         target: 'http://localhost:8006',

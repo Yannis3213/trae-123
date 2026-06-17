@@ -18,7 +18,7 @@ function VisaDetailPage() {
   const [activeTab, setActiveTab] = useState<DetailTab>('info');
   const [verifyResult, setVerifyResult] = useState<'pass' | 'fail'>('pass');
   const [verifyRemark, setVerifyRemark] = useState('');
-  const [correctionForm, setCorrectionForm] = useState({ field_name: '', reason: '' });
+  const [correctionForm, setCorrectionForm] = useState({ field_name: '', new_value: '', reason: '' });
   const [showCorrectionForm, setShowCorrectionForm] = useState(false);
   const [selectedCorrectionId, setSelectedCorrectionId] = useState<string | null>(null);
   const [correctionHandleResult, setCorrectionHandleResult] = useState<'completed' | 'rejected'>('completed');
@@ -112,15 +112,30 @@ function VisaDetailPage() {
   });
 
   const createCorrectionMutation = useMutation({
-    mutationFn: () => visaApi.createCorrection(params.id, {
-      field_name: correctionForm.field_name,
-      reason: correctionForm.reason,
-    }),
+    mutationFn: () => {
+      const getOldValue = () => {
+        if (!visa) return '';
+        switch (correctionForm.field_name) {
+          case 'description': return visa.description;
+          case 'amount': return String(visa.amount);
+          case 'project_name': return visa.project_name;
+          case 'visa_type': return visa.visa_type;
+          case 'evidence_count': return String(visa.evidence_count ?? 0);
+          default: return '';
+        }
+      };
+      return visaApi.createCorrection(params.id, {
+        field_name: correctionForm.field_name,
+        old_value: getOldValue() || undefined,
+        new_value: correctionForm.new_value || undefined,
+        reason: correctionForm.reason,
+      });
+    },
     onSuccess: () => {
       refetchCorrections();
       refetchVisa();
       setShowCorrectionForm(false);
-      setCorrectionForm({ field_name: '', reason: '' });
+      setCorrectionForm({ field_name: '', new_value: '', reason: '' });
       showNotice('success', '补正请求已发起');
     },
     onError: (e: Error) => showNotice('error', e.message),
@@ -728,17 +743,73 @@ function VisaDetailPage() {
                 <select
                   className="form-select"
                   value={correctionForm.field_name}
-                  onChange={(e) => setCorrectionForm({ ...correctionForm, field_name: e.target.value })}
+                  onChange={(e) => setCorrectionForm({ ...correctionForm, field_name: e.target.value, new_value: '' })}
                 >
                   <option value="">请选择需要补正的字段</option>
                   <option value="description">签证内容描述</option>
                   <option value="amount">签证金额</option>
                   <option value="project_name">项目名称</option>
                   <option value="visa_type">签证类型</option>
+                  <option value="evidence_count">证据数量</option>
                   <option value="evidence">证据材料</option>
                   <option value="all">全部信息</option>
                 </select>
               </div>
+              {correctionForm.field_name && visa && (
+                <>
+                  <div style={{ marginBottom: '16px' }}>
+                    <div className="form-label">当前原值</div>
+                    <div style={{
+                      padding: '8px 12px',
+                      background: '#fff1f0',
+                      borderRadius: '4px',
+                      fontSize: '13px',
+                      color: '#cf1322',
+                      border: '1px solid #ffa39e',
+                    }}>
+                      {(() => {
+                        switch (correctionForm.field_name) {
+                          case 'description': return visa.description;
+                          case 'amount': return `¥${visa.amount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}`;
+                          case 'project_name': return visa.project_name;
+                          case 'visa_type': return visa.visa_type;
+                          case 'evidence_count': return visa.evidence_count ?? 0;
+                          default: return '-';
+                        }
+                      })()}
+                    </div>
+                  </div>
+                  {correctionForm.field_name !== 'evidence' && correctionForm.field_name !== 'all' && (
+                    <div style={{ marginBottom: '16px' }}>
+                      <div className="form-label">目标值 *</div>
+                      {correctionForm.field_name === 'amount' || correctionForm.field_name === 'evidence_count' ? (
+                        <input
+                          type="number"
+                          className="form-input"
+                          value={correctionForm.new_value}
+                          onChange={(e) => setCorrectionForm({ ...correctionForm, new_value: e.target.value })}
+                          placeholder={correctionForm.field_name === 'amount' ? '请输入目标金额，如 85000' : '请输入证据数量'}
+                        />
+                      ) : correctionForm.field_name === 'description' ? (
+                        <textarea
+                          className="form-textarea"
+                          value={correctionForm.new_value}
+                          onChange={(e) => setCorrectionForm({ ...correctionForm, new_value: e.target.value })}
+                          placeholder="请输入修正后的描述内容..."
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          className="form-input"
+                          value={correctionForm.new_value}
+                          onChange={(e) => setCorrectionForm({ ...correctionForm, new_value: e.target.value })}
+                          placeholder="请输入目标值"
+                        />
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
               <div>
                 <div className="form-label">补正原因 *</div>
                 <textarea

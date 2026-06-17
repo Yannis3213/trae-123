@@ -877,7 +877,7 @@ pub async fn handle_correction(
         return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
     }
 
-    let (visa_id, correction_id) = path.into_inner();
+    let (visa_id_from_path, correction_id) = path.into_inner();
 
     let correction = match sqlx::query_as::<_, VisaCorrection>(
         "SELECT * FROM visa_corrections WHERE id = ?"
@@ -888,6 +888,12 @@ pub async fn handle_correction(
         Ok(c) => c,
         Err(_) => return HttpResponse::NotFound().json(ApiResponse::<()>::error("补正记录不存在")),
     };
+
+    if visa_id_from_path != correction.visa_id {
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+            &format!("路径签证单ID({})与补正单所属签证单ID({})不一致", visa_id_from_path, correction.visa_id)
+        ));
+    }
 
     if correction.status != "pending" {
         return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
@@ -906,6 +912,7 @@ pub async fn handle_correction(
     .unwrap()
     .unwrap_or_else(|| "construction_manager".to_string());
 
+    let visa_id = correction.visa_id.clone();
     let mut tx = pool.begin().await.unwrap();
 
     sqlx::query(
@@ -941,29 +948,90 @@ pub async fn handle_correction(
     let old_status = old_visa.clone().map(|v| v.status).unwrap_or_default();
     let old_stage = old_visa.clone().map(|v| v.current_stage).unwrap_or_default();
 
-    sqlx::query(
-        r#"UPDATE visa_applications 
-           SET status = ?,
-               current_stage = ?,
-               fail_reason = ?,
-               last_correction_at = CURRENT_TIMESTAMP,
-               updated_at = CURRENT_TIMESTAMP
-           WHERE id = ?"#
-    )
-    .bind(new_status)
-    .bind(new_stage)
-    .bind(&new_fail_reason)
-    .bind(&visa_id)
-    .execute(&mut *tx)
-    .await
-    .unwrap();
+    let mut field_updates: Vec<String> = Vec::new();
+    let mut sql_set_clauses: Vec<String> = vec![
+        "status = ?".to_string(),
+        "current_stage = ?".to_string(),
+        "fail_reason = ?".to_string(),
+        "last_correction_at = CURRENT_TIMESTAMP".to_string(),
+        "updated_at = CURRENT_TIMESTAMP".to_string(),
+    ];
+
+    if handle_result == "completed" {
+        if let Some(visa) = old_visa.as_ref() {
+            let field = correction.field_name.as_str();
+            let new_val = correction.new_value.clone().unwrap_or_default();
+            match field {
+                "description" => {
+                    sql_set_clauses.push("description = ?".to_string());
+                    let old_desc = visa.description.clone().unwrap_or_default();
+                    field_updates.push(format!("描述: '{}' → '{}'", old_desc.chars().take(20).collect::<String>(), new_val.chars().take(20).collect::<String>()));
+                }
+                "amount" => {
+                    if let Ok(amount) = new_val.parse::<f64>() {
+                        sql_set_clauses.push("amount = ?".to_string());
+                        field_updates.push(format!("金额: {} → {}", visa.amount.unwrap_or(0.0), amount));
+                    }
+                }
+                "project_name" => {
+                    sql_set_clauses.push("project_name = ?".to_string());
+                    field_updates.push(format!("项目名称: '{}' → '{}'", visa.project_name, new_val));
+                }
+                "visa_type" => {
+                    sql_set_clauses.push("visa_type = ?".to_string());
+                    field_updates.push(format!("签证类型: '{}' → '{}'", visa.visa_type, new_val));
+                }
+                "evidence_count" => {
+                    if let Ok(count) = new_val.parse::<i32>() {
+                        sql_set_clauses.push("evidence_count = ?".to_string());
+                        field_updates.push(format!("证据数量: {} → {}", visa.evidence_count.unwrap_or(0), count));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let update_sql = format!(
+        "UPDATE visa_applications SET {} WHERE id = ?",
+        sql_set_clauses.join(", ")
+    );
+
+    let mut query = sqlx::query(&update_sql);
+    query = query.bind(new_status).bind(new_stage).bind(&new_fail_reason);
+
+    if handle_result == "completed" {
+        let field = correction.field_name.as_str();
+        let new_val = correction.new_value.clone().unwrap_or_default();
+        match field {
+            "description" => { query = query.bind(new_val); }
+            "amount" => {
+                if let Ok(amount) = new_val.parse::<f64>() {
+                    query = query.bind(amount);
+                }
+            }
+            "project_name" => { query = query.bind(new_val); }
+            "visa_type" => { query = query.bind(new_val); }
+            "evidence_count" => {
+                if let Ok(count) = new_val.parse::<i32>() {
+                    query = query.bind(count);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    query = query.bind(&visa_id);
+    query.execute(&mut *tx).await.unwrap();
 
     let log_id = Uuid::new_v4().to_string();
+    let field_changes = if field_updates.is_empty() { String::new() } else { format!("; 字段同步: {}", field_updates.join(", ")) };
     let log_remark = format!(
-        "补正单 {} 处理结果: {}, 备注: {}; 阶段: {} -> {}, 状态: {} -> {}",
+        "补正单 {} 处理结果: {}, 备注: {}{}; 阶段: {} -> {}, 状态: {} -> {}",
         correction.correction_no,
         handle_result,
         body.remark.clone().unwrap_or_default(),
+        field_changes,
         old_stage, new_stage,
         old_status, new_status
     );

@@ -32,14 +32,27 @@ const demoUsers: Record<UserRole, User> = {
   },
 };
 
+const safeLocalStorage = {
+  getItem: (key: string) => {
+    if (typeof localStorage !== 'undefined') return localStorage.getItem(key);
+    return null;
+  },
+  setItem: (key: string, value: string) => {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+  },
+  removeItem: (key: string) => {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+  },
+};
+
 export const useAuthStore = create<AuthState>((set) => {
-  const savedRole = (localStorage.getItem('currentRole') as UserRole) || 'data_officer';
-  const savedUser = localStorage.getItem('currentUser');
+  const savedRole = (safeLocalStorage.getItem('currentRole') as UserRole) || 'data_officer';
+  const savedUser = safeLocalStorage.getItem('currentUser');
   
   const initialUser = savedUser ? JSON.parse(savedUser) : demoUsers[savedRole];
   if (!savedUser) {
-    localStorage.setItem('currentUser', JSON.stringify(initialUser));
-    localStorage.setItem('currentRole', savedRole);
+    safeLocalStorage.setItem('currentUser', JSON.stringify(initialUser));
+    safeLocalStorage.setItem('currentRole', savedRole);
   }
 
   return {
@@ -47,19 +60,19 @@ export const useAuthStore = create<AuthState>((set) => {
     role: savedRole,
     setUser: (user) => {
       set({ user });
-      localStorage.setItem('currentUser', JSON.stringify(user));
-      localStorage.setItem('currentRole', user.role);
+      safeLocalStorage.setItem('currentUser', JSON.stringify(user));
+      safeLocalStorage.setItem('currentRole', user.role);
     },
     setRole: (role) => set({ role }),
     logout: () => {
       set({ user: null });
-      localStorage.removeItem('currentUser');
+      safeLocalStorage.removeItem('currentUser');
     },
     switchRole: (role) => {
       const user = demoUsers[role];
       set({ user, role });
-      localStorage.setItem('currentUser', JSON.stringify(user));
-      localStorage.setItem('currentRole', role);
+      safeLocalStorage.setItem('currentUser', JSON.stringify(user));
+      safeLocalStorage.setItem('currentRole', role);
     },
   };
 });
