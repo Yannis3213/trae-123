@@ -116,13 +116,35 @@ class ActionRequest(BaseModel):
     version: Optional[int] = None
 
 
+class BatchActionItem(BaseModel):
+    id: int
+    version: Optional[int] = None
+
+
 class BatchActionRequest(BaseModel):
-    ids: List[int]
+    ids: Optional[List[int]] = None
+    items: Optional[List[BatchActionItem]] = None
     remark: str = ""
     missing_reason: str = ""
+
+    def get_items(self) -> List[BatchActionItem]:
+        if self.items:
+            return self.items
+        if self.ids:
+            return [BatchActionItem(id=id) for id in self.ids]
+        return []
+
+
+class BatchResultItem(BaseModel):
+    id: int
+    success: bool = False
+    error_type: Optional[str] = None
+    error_message: Optional[str] = None
+    order_no: Optional[str] = None
 
 
 class BatchResult(BaseModel):
     success_ids: List[int] = []
     failed_ids: List[int] = []
     errors: List[dict] = []
+    details: List[BatchResultItem] = []

@@ -4,7 +4,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AfterSaleService } from '../../services/after-sale.service';
 import { AuthService } from '../../services/auth.service';
-import { AfterSaleOrder, UserRole } from '../../models/order';
+import { AfterSaleOrder, UserRole, BatchResultItem } from '../../models/order';
 
 @Component({
   selector: 'app-order-list',
@@ -218,6 +218,42 @@ import { AfterSaleOrder, UserRole } from '../../models/order';
           </div>
         </div>
       </div>
+
+      <div class="dialog-mask" *ngIf="showResultDialog" (click)="showResultDialog = false">
+        <div class="dialog result-dialog" (click)="$event.stopPropagation()">
+          <h3>批量操作结果</h3>
+          <div class="result-summary">
+            <div class="summary-item success">
+              <span class="summary-label">成功</span>
+              <span class="summary-value">{{ resultSuccessCount }}</span>
+            </div>
+            <div class="summary-item failed">
+              <span class="summary-label">失败</span>
+              <span class="summary-value">{{ resultFailedCount }}</span>
+            </div>
+            <div class="summary-item conflict">
+              <span class="summary-label">并发冲突</span>
+              <span class="summary-value">{{ resultConflictCount }}</span>
+            </div>
+          </div>
+          <div class="dialog-body result-body">
+            <div class="result-item" *ngFor="let item of batchResultDetails">
+              <div class="result-item-header">
+                <span class="result-order-no">{{ item.order_no || ('#' + item.id) }}</span>
+                <span class="result-status" [ngClass]="item.success ? 'status-success' : (item.error_type === 'conflict' ? 'status-conflict' : 'status-failed')">
+                  {{ item.success ? '成功' : (item.error_type === 'conflict' ? '并发冲突' : '失败') }}
+                </span>
+              </div>
+              <div class="result-item-error" *ngIf="!item.success && item.error_message">
+                {{ item.error_message }}
+              </div>
+            </div>
+          </div>
+          <div class="dialog-footer">
+            <button class="btn btn-primary" (click)="closeResultDialog()">关闭</button>
+          </div>
+        </div>
+      </div>
     </div>
   `,
   styles: [
@@ -399,6 +435,63 @@ import { AfterSaleOrder, UserRole } from '../../models/order';
       justify-content: flex-end;
       gap: 10px;
     }
+
+    .result-dialog {
+      width: 520px;
+      max-height: 80vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .result-summary {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .summary-item {
+      flex: 1;
+      padding: 12px;
+      border-radius: 6px;
+      text-align: center;
+    }
+    .summary-item.success { background: #f0f9eb; }
+    .summary-item.success .summary-value { color: #67c23a; }
+    .summary-item.failed { background: #fef0f0; }
+    .summary-item.failed .summary-value { color: #f56c6c; }
+    .summary-item.conflict { background: #fdf6ec; }
+    .summary-item.conflict .summary-value { color: #e6a23c; }
+    .summary-label { display: block; font-size: 12px; color: #606266; margin-bottom: 4px; }
+    .summary-value { font-size: 22px; font-weight: bold; }
+    .result-body {
+      flex: 1;
+      overflow-y: auto;
+      max-height: 400px;
+    }
+    .result-item {
+      padding: 10px 12px;
+      border-bottom: 1px solid #ebeef5;
+    }
+    .result-item:last-child { border-bottom: none; }
+    .result-item-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .result-order-no { font-family: monospace; color: #409eff; font-size: 13px; }
+    .result-status {
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+    .status-success { background: #f0f9eb; color: #67c23a; }
+    .status-failed { background: #fef0f0; color: #f56c6c; }
+    .status-conflict { background: #fdf6ec; color: #e6a23c; }
+    .result-item-error {
+      margin-top: 6px;
+      font-size: 12px;
+      color: #909399;
+      padding-left: 8px;
+      border-left: 2px solid #ebeef5;
+    }
     `,
   ],
 })
@@ -420,6 +513,11 @@ export class OrderListComponent implements OnInit {
   selectedIds: number[] = [];
   showReturnDialog = false;
   returnReason = '';
+  showResultDialog = false;
+  batchResultDetails: BatchResultItem[] = [];
+  resultSuccessCount = 0;
+  resultFailedCount = 0;
+  resultConflictCount = 0;
 
   statusList: string[] = ['草稿', '待补正', '待办理', '待复核', '已归档', '已退回'];
   typeList: string[] = ['缺货替换', '退款申请', '客服回访'];
@@ -551,11 +649,34 @@ export class OrderListComponent implements OnInit {
     this.router.navigate(['/orders/create']);
   }
 
+  private getSelectedItems(): Array<{ id: number; version: number }> {
+    return this.selectedIds
+      .map((id) => {
+        const order = this.orders.find((o) => o.id === id);
+        return order ? { id: order.id, version: order.version } : null;
+      })
+      .filter((i): i is { id: number; version: number } => i !== null);
+  }
+
+  private showBatchResult(details: BatchResultItem[]): void {
+    this.batchResultDetails = details;
+    this.resultSuccessCount = details.filter((d) => d.success).length;
+    this.resultFailedCount = details.filter((d) => !d.success && d.error_type !== 'conflict').length;
+    this.resultConflictCount = details.filter((d) => d.error_type === 'conflict').length;
+    this.showResultDialog = true;
+  }
+
+  closeResultDialog(): void {
+    this.showResultDialog = false;
+    this.batchResultDetails = [];
+  }
+
   batchProcess(): void {
     if (this.selectedIds.length === 0) return;
-    this.afterSaleService.batchProcess({ ids: this.selectedIds }).subscribe({
+    const items = this.getSelectedItems();
+    this.afterSaleService.batchProcess(items).subscribe({
       next: (res) => {
-        alert(`批量办理完成：成功 ${res.success_ids.length} 条，失败 ${res.failed_ids.length} 条`);
+        this.showBatchResult(res.details);
         this.selectedIds = [];
         this.loadOrders();
       },
@@ -567,11 +688,12 @@ export class OrderListComponent implements OnInit {
 
   batchReturn(): void {
     if (this.selectedIds.length === 0) return;
+    const items = this.getSelectedItems();
     this.afterSaleService
-      .batchReturn({ ids: this.selectedIds, missing_reason: this.returnReason })
+      .batchReturn(items, { missing_reason: this.returnReason })
       .subscribe({
         next: (res) => {
-          alert(`批量退回完成：成功 ${res.success_ids.length} 条，失败 ${res.failed_ids.length} 条`);
+          this.showBatchResult(res.details);
           this.showReturnDialog = false;
           this.returnReason = '';
           this.selectedIds = [];

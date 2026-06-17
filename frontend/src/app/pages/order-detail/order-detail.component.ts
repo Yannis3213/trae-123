@@ -571,7 +571,11 @@ export class OrderDetailComponent implements OnInit {
   get canProcess(): boolean {
     if (!this.order) return false;
     if (this.userRole === '售后审核主管') {
-      return this.order.status === '待办理' && this.order.city_manager_confirmed;
+      return (
+        this.order.status === '待办理' &&
+        this.order.fulfillment_verified &&
+        this.order.city_manager_confirmed
+      );
     }
     if (this.userRole === '售后登记员') {
       return this.order.status === '待补正';
@@ -582,7 +586,11 @@ export class OrderDetailComponent implements OnInit {
   get canReturn(): boolean {
     if (!this.order) return false;
     if (this.userRole === '售后审核主管') {
-      return this.order.status === '待办理' && this.order.city_manager_confirmed;
+      return (
+        this.order.status === '待办理' &&
+        this.order.fulfillment_verified &&
+        this.order.city_manager_confirmed
+      );
     }
     if (this.userRole === '社区团购平台复核负责人') {
       return this.order.status === '待复核';
@@ -707,10 +715,9 @@ export class OrderDetailComponent implements OnInit {
       return;
     }
     this.afterSaleService
-      .returnOrder(this.orderId, {
+      .returnOrder(this.orderId, this.order?.version || 1, {
         missing_reason: this.returnReason,
         remark: this.returnRemark,
-        version: this.order?.version || 1,
       })
       .subscribe({
         next: () => {

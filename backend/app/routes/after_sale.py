@@ -29,6 +29,7 @@ from app.schemas import (
     ActionRequest,
     BatchActionRequest,
     BatchResult,
+    BatchResultItem,
 )
 from app.routes.auth import require_user
 
@@ -83,7 +84,11 @@ def can_edit_order(user: User, order: AfterSaleOrder) -> bool:
             OrderStatus.PENDING_CORRECTION,
         ]
     if user.role == UserRole.FULFILLMENT_SPECIALIST:
-        return order.status == OrderStatus.PENDING_PROCESS and not order.fulfillment_verified
+        return (
+            order.status == OrderStatus.PENDING_PROCESS
+            and not order.fulfillment_verified
+            and not order.city_manager_confirmed
+        )
     if user.role == UserRole.CITY_MANAGER:
         return (
             order.status == OrderStatus.PENDING_PROCESS
@@ -93,7 +98,36 @@ def can_edit_order(user: User, order: AfterSaleOrder) -> bool:
     if user.role == UserRole.AFTER_SALE_REGISTRAR:
         return order.status == OrderStatus.PENDING_CORRECTION
     if user.role == UserRole.AFTER_SALE_SUPERVISOR:
-        return order.status == OrderStatus.PENDING_PROCESS and order.city_manager_confirmed
+        return (
+            order.status == OrderStatus.PENDING_PROCESS
+            and order.fulfillment_verified
+            and order.city_manager_confirmed
+        )
+    if user.role == UserRole.PLATFORM_REVIEWER:
+        return order.status == OrderStatus.PENDING_REVIEW
+    return False
+
+
+def can_process_batch(user: User, order: AfterSaleOrder) -> bool:
+    if user.role == UserRole.AFTER_SALE_SUPERVISOR:
+        return (
+            order.status == OrderStatus.PENDING_PROCESS
+            and order.fulfillment_verified
+            and order.city_manager_confirmed
+            and order.has_customer_service_evidence
+        )
+    if user.role == UserRole.PLATFORM_REVIEWER:
+        return order.status == OrderStatus.PENDING_REVIEW
+    return False
+
+
+def can_return_batch(user: User, order: AfterSaleOrder) -> bool:
+    if user.role == UserRole.AFTER_SALE_SUPERVISOR:
+        return (
+            order.status == OrderStatus.PENDING_PROCESS
+            and order.fulfillment_verified
+            and order.city_manager_confirmed
+        )
     if user.role == UserRole.PLATFORM_REVIEWER:
         return order.status == OrderStatus.PENDING_REVIEW
     return False
@@ -157,12 +191,12 @@ async def update_status_and_audit(
 @get("/")
 async def list_orders(
     request: Request,
-    status: Optional[str] = Parameter(default=None),
-    type: Optional[str] = Parameter(default=None),
-    keyword: Optional[str] = Parameter(default=None),
-    exception: Optional[str] = Parameter(default=None),
-    page: int = Parameter(default=1),
-    page_size: int = Parameter(default=20),
+    status: Optional[str] = None,
+    type: Optional[str] = None,
+    keyword: Optional[str] = None,
+    exception: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 20,
 ) -> OrderListResponse:
     user = await require_user(request)
 
@@ -184,51 +218,66 @@ async def list_orders(
                 )
             )
 
-        if user.role == UserRole.HEAD_OF_OPERATIONS:
-            query = query.where(
-                or_(
+            if user.role == UserRole.HEAD_OF_OPERATIONS:
+                query = query.where(
                     AfterSaleOrder.created_by == user.name,
-                    AfterSaleOrder.status == OrderStatus.DRAFT,
+                    AfterSaleOrder.status.in_([
+                        OrderStatus.DRAFT,
+                        OrderStatus.RETURNED,
+                        OrderStatus.PENDING_CORRECTION,
+                    ])
                 )
+            elif user.role == UserRole.AFTER_SALE_REGISTRAR:
+                query = query.where(AfterSaleOrder.status == OrderStatus.PENDING_CORRECTION)
+            elif user.role == UserRole.AFTER_SALE_SUPERVISOR:
+                query = query.where(
+                    AfterSaleOrder.status == OrderStatus.PENDING_PROCESS,
+                    AfterSaleOrder.fulfillment_verified.is_(True),
+                    AfterSaleOrder.city_manager_confirmed.is_(True),
+                )
+            elif user.role == UserRole.PLATFORM_REVIEWER:
+                query = query.where(
+                    AfterSaleOrder.status.in_([OrderStatus.PENDING_REVIEW, OrderStatus.ARCHIVED])
+                )
+            elif user.role == UserRole.FULFILLMENT_SPECIALIST:
+                query = query.where(
+                    AfterSaleOrder.status == OrderStatus.PENDING_PROCESS,
+                    AfterSaleOrder.fulfillment_verified.is_(False),
+                    AfterSaleOrder.city_manager_confirmed.is_(False),
+                )
+            elif user.role == UserRole.CITY_MANAGER:
+                query = query.where(
+                    AfterSaleOrder.status == OrderStatus.PENDING_PROCESS,
+                    AfterSaleOrder.fulfillment_verified.is_(True),
+                    AfterSaleOrder.city_manager_confirmed.is_(False),
+                )
+
+            count_query = select(func.count()).select_from(query.subquery())
+            total_result = await session.execute(count_query)
+            total = total_result.scalar_one()
+            print(f"[DEBUG] total: {total}", file=sys.stderr)
+
+            query = query.order_by(AfterSaleOrder.created_at.desc())
+            query = query.offset((page - 1) * page_size).limit(page_size)
+
+            result = await session.execute(query)
+            orders = result.scalars().all()
+
+            enriched = [enrich_order(o) for o in orders]
+
+            if exception:
+                enriched = [o for o in enriched if exception in o.exception_types]
+                total = len(enriched)
+
+            overdue_count = sum(1 for o in enriched if o.is_overdue)
+            near_count = sum(1 for o in enriched if o.is_near_deadline)
+
+            return OrderListResponse(
+                items=enriched,
+                total=total,
+                overdue_count=overdue_count,
+                near_deadline_count=near_count,
             )
-        elif user.role == UserRole.AFTER_SALE_REGISTRAR:
-            query = query.where(AfterSaleOrder.status.in_([OrderStatus.PENDING_CORRECTION]))
-        elif user.role == UserRole.AFTER_SALE_SUPERVISOR:
-            query = query.where(AfterSaleOrder.status.in_([OrderStatus.PENDING_PROCESS]))
-        elif user.role == UserRole.PLATFORM_REVIEWER:
-            query = query.where(
-                AfterSaleOrder.status.in_([OrderStatus.PENDING_REVIEW, OrderStatus.ARCHIVED])
-            )
-        elif user.role == UserRole.FULFILLMENT_SPECIALIST:
-            query = query.where(AfterSaleOrder.status == OrderStatus.PENDING_PROCESS)
-        elif user.role == UserRole.CITY_MANAGER:
-            query = query.where(AfterSaleOrder.status == OrderStatus.PENDING_PROCESS)
-
-        count_query = select(func.count()).select_from(query.subquery())
-        total_result = await session.execute(count_query)
-        total = total_result.scalar_one()
-
-        query = query.order_by(AfterSaleOrder.created_at.desc())
-        query = query.offset((page - 1) * page_size).limit(page_size)
-
-        result = await session.execute(query)
-        orders = result.scalars().all()
-
-        enriched = [enrich_order(o) for o in orders]
-
-        if exception:
-            enriched = [o for o in enriched if exception in o.exception_types]
-            total = len(enriched)
-
-        overdue_count = sum(1 for o in enriched if o.is_overdue)
-        near_count = sum(1 for o in enriched if o.is_near_deadline)
-
-        return OrderListResponse(
-            items=enriched,
-            total=total,
-            overdue_count=overdue_count,
-            near_deadline_count=near_count,
-        )
 
 
 @get("/{order_id:int}")
@@ -632,32 +681,70 @@ async def archive_order(
 async def batch_process(request: Request, data: BatchActionRequest) -> BatchResult:
     user = await require_user(request)
     result = BatchResult()
+    items = data.get_items()
 
     async with async_session() as session:
-        for order_id in data.ids:
+        for item in items:
+            detail = BatchResultItem(id=item.id)
             try:
                 order_result = await session.execute(
-                    select(AfterSaleOrder).where(AfterSaleOrder.id == order_id)
+                    select(AfterSaleOrder).where(AfterSaleOrder.id == item.id)
                 )
                 order = order_result.scalar_one_or_none()
                 if not order:
-                    result.failed_ids.append(order_id)
-                    result.errors.append({"id": order_id, "error": "工单不存在"})
+                    detail.success = False
+                    detail.error_type = "not_found"
+                    detail.error_message = "工单不存在"
+                    result.failed_ids.append(item.id)
+                    result.errors.append({"id": item.id, "error": detail.error_message})
+                    result.details.append(detail)
+                    continue
+
+                detail.order_no = order.order_no
+
+                try:
+                    check_version(order, item.version)
+                except HTTPException as e:
+                    if e.status_code == 409:
+                        await add_audit_trail(
+                            session=session,
+                            order_id=order.id,
+                            action="批量办理-并发冲突",
+                            operator=user.name,
+                            operator_role=user.role,
+                            remark=f"版本号不匹配，期望 v{order.version}，传入 v{item.version}",
+                            from_status=order.status,
+                            to_status=order.status,
+                        )
+                        detail.success = False
+                        detail.error_type = "conflict"
+                        detail.error_message = "并发冲突：版本号不匹配"
+                        result.failed_ids.append(item.id)
+                        result.errors.append({"id": item.id, "error": detail.error_message})
+                        result.details.append(detail)
+                        continue
+                    raise
+
+                if not can_process_batch(user, order):
+                    await add_audit_trail(
+                        session=session,
+                        order_id=order.id,
+                        action="批量办理-失败",
+                        operator=user.name,
+                        operator_role=user.role,
+                        remark="状态或权限不满足办理条件",
+                        from_status=order.status,
+                        to_status=order.status,
+                    )
+                    detail.success = False
+                    detail.error_type = "permission"
+                    detail.error_message = "状态不支持办理或缺少材料"
+                    result.failed_ids.append(item.id)
+                    result.errors.append({"id": item.id, "error": detail.error_message})
+                    result.details.append(detail)
                     continue
 
                 if user.role == UserRole.AFTER_SALE_SUPERVISOR:
-                    if (
-                        order.status != OrderStatus.PENDING_PROCESS
-                        or not order.city_manager_confirmed
-                    ):
-                        result.failed_ids.append(order_id)
-                        result.errors.append({"id": order_id, "error": "状态不支持办理"})
-                        continue
-                    if not order.has_customer_service_evidence:
-                        result.failed_ids.append(order_id)
-                        result.errors.append({"id": order_id, "error": "缺少客服回访证据"})
-                        continue
-
                     await update_status_and_audit(
                         session,
                         order,
@@ -668,13 +755,9 @@ async def batch_process(request: Request, data: BatchActionRequest) -> BatchResu
                         user.role,
                         data.remark or "批量办理通过",
                     )
-                    result.success_ids.append(order_id)
+                    detail.success = True
+                    result.success_ids.append(item.id)
                 elif user.role == UserRole.PLATFORM_REVIEWER:
-                    if order.status != OrderStatus.PENDING_REVIEW:
-                        result.failed_ids.append(order_id)
-                        result.errors.append({"id": order_id, "error": "状态不支持归档"})
-                        continue
-
                     await update_status_and_audit(
                         session,
                         order,
@@ -685,13 +768,23 @@ async def batch_process(request: Request, data: BatchActionRequest) -> BatchResu
                         user.role,
                         data.remark or "批量归档",
                     )
-                    result.success_ids.append(order_id)
+                    detail.success = True
+                    result.success_ids.append(item.id)
                 else:
-                    result.failed_ids.append(order_id)
-                    result.errors.append({"id": order_id, "error": "无权限操作"})
+                    detail.success = False
+                    detail.error_type = "permission"
+                    detail.error_message = "无权限操作"
+                    result.failed_ids.append(item.id)
+                    result.errors.append({"id": item.id, "error": detail.error_message})
+
+                result.details.append(detail)
             except Exception as e:
-                result.failed_ids.append(order_id)
-                result.errors.append({"id": order_id, "error": str(e)})
+                detail.success = False
+                detail.error_type = "error"
+                detail.error_message = str(e)
+                result.failed_ids.append(item.id)
+                result.errors.append({"id": item.id, "error": str(e)})
+                result.details.append(detail)
 
         await session.commit()
 
@@ -702,29 +795,71 @@ async def batch_process(request: Request, data: BatchActionRequest) -> BatchResu
 async def batch_return(request: Request, data: BatchActionRequest) -> BatchResult:
     user = await require_user(request)
     result = BatchResult()
+    items = data.get_items()
 
     async with async_session() as session:
-        for order_id in data.ids:
+        for item in items:
+            detail = BatchResultItem(id=item.id)
             try:
                 order_result = await session.execute(
-                    select(AfterSaleOrder).where(AfterSaleOrder.id == order_id)
+                    select(AfterSaleOrder).where(AfterSaleOrder.id == item.id)
                 )
                 order = order_result.scalar_one_or_none()
                 if not order:
-                    result.failed_ids.append(order_id)
-                    result.errors.append({"id": order_id, "error": "工单不存在"})
+                    detail.success = False
+                    detail.error_type = "not_found"
+                    detail.error_message = "工单不存在"
+                    result.failed_ids.append(item.id)
+                    result.errors.append({"id": item.id, "error": detail.error_message})
+                    result.details.append(detail)
                     continue
 
-                if user.role == UserRole.AFTER_SALE_SUPERVISOR:
-                    if (
-                        order.status != OrderStatus.PENDING_PROCESS
-                        or not order.city_manager_confirmed
-                    ):
-                        result.failed_ids.append(order_id)
-                        result.errors.append({"id": order_id, "error": "状态不支持退回"})
-                        continue
+                detail.order_no = order.order_no
 
-                    missing_reason = data.missing_reason or "材料不完整"
+                try:
+                    check_version(order, item.version)
+                except HTTPException as e:
+                    if e.status_code == 409:
+                        await add_audit_trail(
+                            session=session,
+                            order_id=order.id,
+                            action="批量退回-并发冲突",
+                            operator=user.name,
+                            operator_role=user.role,
+                            remark=f"版本号不匹配，期望 v{order.version}，传入 v{item.version}",
+                            from_status=order.status,
+                            to_status=order.status,
+                        )
+                        detail.success = False
+                        detail.error_type = "conflict"
+                        detail.error_message = "并发冲突：版本号不匹配"
+                        result.failed_ids.append(item.id)
+                        result.errors.append({"id": item.id, "error": detail.error_message})
+                        result.details.append(detail)
+                        continue
+                    raise
+
+                if not can_return_batch(user, order):
+                    await add_audit_trail(
+                        session=session,
+                        order_id=order.id,
+                        action="批量退回-失败",
+                        operator=user.name,
+                        operator_role=user.role,
+                        remark="状态或权限不满足退回条件",
+                        from_status=order.status,
+                        to_status=order.status,
+                    )
+                    detail.success = False
+                    detail.error_type = "permission"
+                    detail.error_message = "状态不支持退回"
+                    result.failed_ids.append(item.id)
+                    result.errors.append({"id": item.id, "error": detail.error_message})
+                    result.details.append(detail)
+                    continue
+
+                missing_reason = data.missing_reason or "材料不完整"
+                if user.role == UserRole.AFTER_SALE_SUPERVISOR:
                     await update_status_and_audit(
                         session,
                         order,
@@ -736,13 +871,36 @@ async def batch_return(request: Request, data: BatchActionRequest) -> BatchResul
                         data.remark or missing_reason,
                         {"missing_materials_reason": missing_reason},
                     )
-                    result.success_ids.append(order_id)
+                    detail.success = True
+                    result.success_ids.append(item.id)
+                elif user.role == UserRole.PLATFORM_REVIEWER:
+                    await update_status_and_audit(
+                        session,
+                        order,
+                        OrderStatus.RETURNED,
+                        "团长运营",
+                        "批量复核退回",
+                        user.name,
+                        user.role,
+                        data.remark or "复核不通过，退回",
+                    )
+                    detail.success = True
+                    result.success_ids.append(item.id)
                 else:
-                    result.failed_ids.append(order_id)
-                    result.errors.append({"id": order_id, "error": "无权限操作"})
+                    detail.success = False
+                    detail.error_type = "permission"
+                    detail.error_message = "无权限操作"
+                    result.failed_ids.append(item.id)
+                    result.errors.append({"id": item.id, "error": detail.error_message})
+
+                result.details.append(detail)
             except Exception as e:
-                result.failed_ids.append(order_id)
-                result.errors.append({"id": order_id, "error": str(e)})
+                detail.success = False
+                detail.error_type = "error"
+                detail.error_message = str(e)
+                result.failed_ids.append(item.id)
+                result.errors.append({"id": item.id, "error": str(e)})
+                result.details.append(detail)
 
         await session.commit()
 

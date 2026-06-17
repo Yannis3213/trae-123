@@ -75,22 +75,37 @@ export interface OrderListResponse {
   near_deadline_count: number;
 }
 
+export interface BatchActionItem {
+  id: number;
+  version?: number;
+}
+
+export interface BatchActionRequest {
+  ids?: number[];
+  items?: BatchActionItem[];
+  remark?: string;
+  missing_reason?: string;
+}
+
+export interface BatchResultItem {
+  id: number;
+  success: boolean;
+  error_type?: string;
+  error_message?: string;
+  order_no?: string;
+}
+
 export interface BatchResult {
   success_ids: number[];
   failed_ids: number[];
   errors: Array<{ id: number; error: string }>;
+  details: BatchResultItem[];
 }
 
 export interface ActionRequest {
   remark?: string;
   missing_reason?: string;
   version?: number;
-}
-
-export interface BatchActionRequest {
-  ids: number[];
-  remark?: string;
-  missing_reason?: string;
 }
 
 export interface AfterSaleOrderCreate {

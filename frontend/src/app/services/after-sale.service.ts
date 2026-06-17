@@ -71,8 +71,9 @@ export class AfterSaleService {
     return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/process`, body);
   }
 
-  returnOrder(id: number, data: ActionRequest): Observable<AfterSaleOrder> {
-    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/return`, data);
+  returnOrder(id: number, version: number, data: ActionRequest): Observable<AfterSaleOrder> {
+    const body: ActionRequest = { ...data, version };
+    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/return`, body);
   }
 
   archiveOrder(id: number, version: number, remark?: string): Observable<AfterSaleOrder> {
@@ -81,11 +82,20 @@ export class AfterSaleService {
     return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/archive`, body);
   }
 
-  batchProcess(data: BatchActionRequest): Observable<BatchResult> {
+  batchProcess(items: Array<{ id: number; version: number }>, remark?: string): Observable<BatchResult> {
+    const data: BatchActionRequest = {
+      items: items.map((i) => ({ id: i.id, version: i.version })),
+      remark,
+    };
     return this.http.post<BatchResult>(`${this.baseUrl}/batch/process`, data);
   }
 
-  batchReturn(data: BatchActionRequest): Observable<BatchResult> {
-    return this.http.post<BatchResult>(`${this.baseUrl}/batch/return`, data);
+  batchReturn(items: Array<{ id: number; version: number }>, data: ActionRequest): Observable<BatchResult> {
+    const payload: BatchActionRequest = {
+      items: items.map((i) => ({ id: i.id, version: i.version })),
+      remark: data.remark,
+      missing_reason: data.missing_reason,
+    };
+    return this.http.post<BatchResult>(`${this.baseUrl}/batch/return`, payload);
   }
 }
