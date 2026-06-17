@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -54,7 +53,6 @@ func (h *ImportHandler) BatchImport(c *gin.Context) {
 	}
 
 	batchNo := fmt.Sprintf("BATCH%s", time.Now().Format("20060102150405"))
-	_ = uuid.New().String()
 
 	batch := models.ImportBatch{
 		BatchNo:        batchNo,
@@ -82,6 +80,7 @@ func (h *ImportHandler) BatchImport(c *gin.Context) {
 			ComplaintNo: item.ComplaintNo,
 			RowIndex:    idx + 1,
 			RawData:     string(rawData),
+			IsSuccess:   false,
 		}
 
 		var existing models.Complaint
@@ -97,6 +96,17 @@ func (h *ImportHandler) BatchImport(c *gin.Context) {
 			duplicateCount++
 			exceptionCount++
 
+			fromStatus := existing.Status
+			fromPhase := existing.CurrentPhase
+			originalSnapshot, _ := json.Marshal(map[string]interface{}{
+				"complaint_no": existing.ComplaintNo,
+				"guest_name":   existing.GuestName,
+				"room_no":      existing.RoomNo,
+				"complaint_content": existing.ComplaintContent,
+				"status":       existing.Status,
+				"current_phase": existing.CurrentPhase,
+			})
+
 			diffInfo := h.compareAndLogDiff(&existing, item, userID, userName, userRole)
 			if diffInfo != "" {
 				record.IsDiff = true
@@ -110,22 +120,32 @@ func (h *ImportHandler) BatchImport(c *gin.Context) {
 			existing.ExceptionReason = record.ExceptionReason
 			h.db.Save(&existing)
 
-			h.createImportLedger(&existing, "duplicate", existing.Status, models.StatusExceptionBack,
-				existing.CurrentPhase, existing.CurrentPhase,
-				"重复导入拦截", models.ExceptionTypeDuplicate, record.ExceptionReason,
-				userID, userName, userRole, string(rawData), diffInfo)
+			h.createImportLedger(&existing, "duplicate", fromStatus, models.StatusExceptionBack,
+				fromPhase, fromPhase,
+				"重复导入拦截（原状态："+fromStatus+"，原阶段："+fromPhase+"）",
+				models.ExceptionTypeDuplicate, record.ExceptionReason,
+				userID, userName, userRole, string(originalSnapshot), diffInfo)
 
 		} else if err != gorm.ErrRecordNotFound {
 			record.IsException = true
+			record.IsSuccess = false
 			record.ExceptionType = "system_error"
 			record.ExceptionReason = "系统错误：" + err.Error()
 			exceptionCount++
 		} else {
 			if item.ComplaintNo == "" || item.ComplaintContent == "" || item.Source == "" {
 				record.IsException = true
+				record.IsSuccess = false
 				record.ExceptionType = models.ExceptionTypeMissingMaterial
 				record.ExceptionReason = "缺少必填字段：投诉单号、来源或投诉内容"
 				exceptionCount++
+
+				h.createImportLedgerRaw(item.ComplaintNo, batchNo, req.Source,
+					"missing_field", "", models.StatusExceptionBack,
+					"", models.PhaseComplaint,
+					"导入缺字段拦截",
+					models.ExceptionTypeMissingMaterial, record.ExceptionReason,
+					userID, userName, userRole, string(rawData), "")
 			} else {
 				complaintTime := time.Now()
 				if item.ComplaintTime != "" {
@@ -145,42 +165,79 @@ func (h *ImportHandler) BatchImport(c *gin.Context) {
 					}
 				}
 
-				complaint := models.Complaint{
-					ComplaintNo:      item.ComplaintNo,
-					BatchNo:          batchNo,
-					Source:           item.Source,
-					GuestName:        item.GuestName,
-					RoomNo:           item.RoomNo,
-					HotelName:        item.HotelName,
-					ComplaintContent: item.ComplaintContent,
-					ComplaintTime:    complaintTime,
-					CurrentPhase:     models.PhaseComplaint,
-					Status:           models.StatusPendingSign,
-					RemedyDeadline:   remedyDeadline,
-					IsOverdue:        time.Now().After(remedyDeadline),
-				}
+				isOverdue := time.Now().After(remedyDeadline)
+				originalSnapshot, _ := json.Marshal(map[string]interface{}{
+					"complaint_no":      item.ComplaintNo,
+					"guest_name":        item.GuestName,
+					"room_no":           item.RoomNo,
+					"complaint_content": item.ComplaintContent,
+					"source":            item.Source,
+				})
 
-				if complaint.IsOverdue {
-					complaint.HasException = true
-					complaint.ExceptionType = models.ExceptionTypeTimeout
-					complaint.ExceptionReason = "导入时已超过补救截止日期"
+				if isOverdue {
+					complaint := models.Complaint{
+						ComplaintNo:      item.ComplaintNo,
+						BatchNo:          batchNo,
+						Source:           item.Source,
+						GuestName:        item.GuestName,
+						RoomNo:           item.RoomNo,
+						HotelName:        item.HotelName,
+						ComplaintContent: item.ComplaintContent,
+						ComplaintTime:    complaintTime,
+						CurrentPhase:     models.PhaseComplaint,
+						Status:           models.StatusExceptionBack,
+						RemedyDeadline:   remedyDeadline,
+						IsOverdue:        true,
+						HasException:     true,
+						ExceptionType:    models.ExceptionTypeTimeout,
+						ExceptionReason:  "导入时已超过补救截止日期，系统拦截并停回异常回传队列",
+					}
+
+					h.db.Create(&complaint)
+					record.ComplaintID = complaint.ID
+					record.ComplaintNo = complaint.ComplaintNo
 					record.IsException = true
+					record.IsSuccess = false
 					record.ExceptionType = models.ExceptionTypeTimeout
 					record.ExceptionReason = complaint.ExceptionReason
 					exceptionCount++
+
+					h.createImportLedger(&complaint, "import_timeout", "", models.StatusExceptionBack,
+						"", models.PhaseComplaint,
+						"批量导入创建（逾期拦截，停回异常回传队列）",
+						models.ExceptionTypeTimeout, complaint.ExceptionReason,
+						userID, userName, userRole, string(originalSnapshot), "")
+
+					createdComplaints = append(createdComplaints, complaint)
+				} else {
+					complaint := models.Complaint{
+						ComplaintNo:      item.ComplaintNo,
+						BatchNo:          batchNo,
+						Source:           item.Source,
+						GuestName:        item.GuestName,
+						RoomNo:           item.RoomNo,
+						HotelName:        item.HotelName,
+						ComplaintContent: item.ComplaintContent,
+						ComplaintTime:    complaintTime,
+						CurrentPhase:     models.PhaseComplaint,
+						Status:           models.StatusPendingSign,
+						RemedyDeadline:   remedyDeadline,
+						IsOverdue:        false,
+					}
+
+					h.db.Create(&complaint)
+					record.ComplaintID = complaint.ID
+					record.ComplaintNo = complaint.ComplaintNo
+					record.IsSuccess = true
+					successCount++
+
+					h.createImportLedger(&complaint, "import", "", models.StatusPendingSign,
+						"", models.PhaseComplaint,
+						"批量导入创建", "", "",
+						userID, userName, userRole, string(originalSnapshot), "")
+
+					createdComplaints = append(createdComplaints, complaint)
 				}
-
-				h.db.Create(&complaint)
-				record.IsSuccess = true
-				record.ComplaintID = complaint.ID
-				record.ComplaintNo = complaint.ComplaintNo
-				successCount++
-				createdComplaints = append(createdComplaints, complaint)
-
-				h.createImportLedger(&complaint, "import", "", models.StatusPendingSign,
-					"", models.PhaseComplaint,
-					"批量导入创建", "", "",
-					userID, userName, userRole, string(rawData), "")
 			}
 		}
 
@@ -236,6 +293,28 @@ func (h *ImportHandler) createImportLedger(complaint *models.Complaint, actionTy
 		ComplaintNo:     complaint.ComplaintNo,
 		BatchNo:         complaint.BatchNo,
 		Source:          complaint.Source,
+		ActionType:      actionType,
+		FromStatus:      fromStatus,
+		ToStatus:        toStatus,
+		FromPhase:       fromPhase,
+		ToPhase:         toPhase,
+		OperatorID:      operatorID,
+		OperatorName:    operatorName,
+		OperatorRole:    operatorRole,
+		Remark:          remark,
+		ExceptionType:   exType,
+		ExceptionReason: exReason,
+		OriginalData:    originalData,
+		DiffData:        diffData,
+	}
+	h.db.Create(&ledger)
+}
+
+func (h *ImportHandler) createImportLedgerRaw(complaintNo, batchNo, source, actionType, fromStatus, toStatus, fromPhase, toPhase, remark, exType, exReason string, operatorID uint, operatorName, operatorRole, originalData, diffData string) {
+	ledger := models.ComplaintLedger{
+		ComplaintNo:     complaintNo,
+		BatchNo:         batchNo,
+		Source:          source,
 		ActionType:      actionType,
 		FromStatus:      fromStatus,
 		ToStatus:        toStatus,

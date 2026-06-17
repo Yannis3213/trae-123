@@ -140,6 +140,15 @@ func Seed(db *gorm.DB) error {
 			IsOverdue: false, RemedyDeadline: future,
 			RegistrarID: &users[0].ID,
 		},
+		{
+			ComplaintNo: "CP20240008", BatchNo: "BATCH20240105", Source: "电话投诉",
+			GuestName: "郑先生", RoomNo: "9903", HotelName: "集团商务酒店",
+			ComplaintContent: "住客投诉电梯故障被困，紧急呼叫无人响应。",
+			ComplaintTime: now.AddDate(0, 0, -3), CurrentPhase: models.PhaseComplaint,
+			Status: models.StatusSigned, HasException: false,
+			IsOverdue: false, RemedyDeadline: future,
+			RegistrarID: &users[0].ID,
+		},
 	}
 	for _, c := range complaints {
 		if err := db.Create(&c).Error; err != nil {
@@ -168,6 +177,11 @@ func Seed(db *gorm.DB) error {
 			TotalCount: 1, SuccessCount: 0, ExceptionCount: 1, DuplicateCount: 1, DiffCount: 1,
 			ImportedBy: users[0].ID, ImportedByName: users[0].Name, Status: "completed",
 		},
+		{
+			BatchNo: "BATCH20240105", Source: "电话投诉", FileName: "投诉工单_补正演示.xlsx",
+			TotalCount: 1, SuccessCount: 1, ExceptionCount: 0, DuplicateCount: 0, DiffCount: 0,
+			ImportedBy: users[0].ID, ImportedByName: users[0].Name, Status: "completed",
+		},
 	}
 	for _, b := range batches {
 		if err := db.Create(&b).Error; err != nil {
@@ -184,6 +198,8 @@ func Seed(db *gorm.DB) error {
 		{ComplaintID: 6, FileName: "投诉记录登记表.pdf", FileType: "application/pdf", Phase: models.PhaseComplaint, UploadedBy: users[0].ID, FileSize: 51200},
 		{ComplaintID: 6, FileName: "健身房巡检记录.pdf", FileType: "application/pdf", Phase: models.PhaseRemedy, UploadedBy: users[1].ID, FileSize: 80000},
 		{ComplaintID: 6, FileName: "复盘报告_健身房.pdf", FileType: "application/pdf", Phase: models.PhaseReview, UploadedBy: users[2].ID, FileSize: 90000},
+		{ComplaintID: 8, FileName: "电梯故障报告.pdf", FileType: "application/pdf", Phase: models.PhaseComplaint, UploadedBy: users[0].ID, FileSize: 45000},
+		{ComplaintID: 8, FileName: "客人确认签字单.jpg", FileType: "image/jpeg", Phase: models.PhaseComplaint, UploadedBy: users[0].ID, FileSize: 68000},
 	}
 	for _, a := range attachments {
 		if err := db.Create(&a).Error; err != nil {
@@ -200,6 +216,11 @@ func Seed(db *gorm.DB) error {
 			ExceptionReason: "重复导入拦截：投诉单号 CP20240007 已存在（批次 BATCH20240103）",
 			RawData: `{"complaint_no":"CP20240007","guest_name":"吴女士(更新)","room_no":"7702","hotel_name":"集团度假酒店","complaint_content":"住客投诉房间Wi-Fi信号弱"}`,
 			DiffInfo:  `{"guest_name":{"old":"吴女士","new":"吴女士(更新)"},"complaint_content":{"old":"住客投诉房间 Wi-Fi 信号弱，无法正常办公。","new":"住客投诉房间Wi-Fi信号弱"}}`,
+		},
+		{
+			BatchID: 5, BatchNo: "BATCH20240105", ComplaintID: 8, ComplaintNo: "CP20240008",
+			RowIndex: 1, IsSuccess: true, IsException: false, IsDuplicate: false, IsDiff: false,
+			RawData: `{"complaint_no":"CP20240008","guest_name":"郑先生","room_no":"9903","hotel_name":"集团商务酒店","complaint_content":"住客投诉电梯故障被困，紧急呼叫无人响应。"}`,
 		},
 	}
 	for _, r := range importRecords {
@@ -388,6 +409,12 @@ func Seed(db *gorm.DB) error {
 
 		{
 			ComplaintID: 7, ComplaintNo: "CP20240007", BatchNo: "BATCH20240104", Source: "线上平台",
+			ActionType: "import", OperatorID: users[0].ID, OperatorName: users[0].Name, OperatorRole: users[0].Role,
+			Remark: "批量导入创建（首次）",
+			OriginalData: `{"complaint_no":"CP20240007","complaint_content":"住客投诉房间 Wi-Fi 信号弱，无法正常办公。"}`,
+		},
+		{
+			ComplaintID: 7, ComplaintNo: "CP20240007", BatchNo: "BATCH20240104", Source: "线上平台",
 			ActionType: "duplicate", FromStatus: models.StatusSigned, ToStatus: models.StatusExceptionBack,
 			FromPhase: models.PhaseComplaint, ToPhase: models.PhaseComplaint,
 			OperatorID: users[0].ID, OperatorName: users[0].Name, OperatorRole: users[0].Role,
@@ -397,6 +424,42 @@ func Seed(db *gorm.DB) error {
 			DuplicateOf: "CP20240007",
 			OriginalData: `{"complaint_no":"CP20240007","guest_name":"吴女士","complaint_content":"住客投诉房间 Wi-Fi 信号弱，无法正常办公。"}`,
 			DiffData:     `{"guest_name":{"old":"吴女士","new":"吴女士(更新)"},"complaint_content":{"old":"住客投诉房间 Wi-Fi 信号弱，无法正常办公。","new":"住客投诉房间Wi-Fi信号弱"}}`,
+		},
+
+		{
+			ComplaintID: 8, ComplaintNo: "CP20240008", BatchNo: "BATCH20240105", Source: "电话投诉",
+			ActionType: "import", OperatorID: users[0].ID, OperatorName: users[0].Name, OperatorRole: users[0].Role,
+			Remark: "批量导入创建",
+			OriginalData: `{"complaint_no":"CP20240008","complaint_content":"住客投诉电梯故障被困，紧急呼叫无人响应。"}`,
+		},
+		{
+			ComplaintID: 8, ComplaintNo: "CP20240008", BatchNo: "BATCH20240105", Source: "电话投诉",
+			ActionType: "sign", FromStatus: models.StatusPendingSign, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseComplaint, ToPhase: models.PhaseComplaint,
+			OperatorID: users[0].ID, OperatorName: users[0].Name, OperatorRole: users[0].Role,
+			Remark: "登记员签收完成",
+			OriginalData: toJSON(map[string]interface{}{"status": "pending_sign", "registrar_id": nil}),
+			DiffData:     toJSON(map[string]interface{}{"from_status": "pending_sign", "to_status": "signed", "registrar_id": users[0].ID}),
+		},
+		{
+			ComplaintID: 8, ComplaintNo: "CP20240008", BatchNo: "BATCH20240105", Source: "电话投诉",
+			ActionType: "handle", FromStatus: models.StatusSigned, ToStatus: models.StatusExceptionBack,
+			FromPhase: models.PhaseComplaint, ToPhase: models.PhaseComplaint,
+			OperatorID: users[1].ID, OperatorName: users[1].Name, OperatorRole: users[1].Role,
+			Remark: "拦截异常，停回异常回传队列（原状态：signed，原阶段：complaint）",
+			ExceptionType: models.ExceptionTypeMissingMaterial,
+			ExceptionReason: "缺少住客投诉阶段必要附件（投诉记录、客人信息确认材料）",
+			OriginalData: toJSON(map[string]interface{}{"status": "signed", "has_exception": false}),
+			DiffData:     toJSON(map[string]interface{}{"from_status": "signed", "to_status": "exception_back", "exception_type": "missing_material"}),
+		},
+		{
+			ComplaintID: 8, ComplaintNo: "CP20240008", BatchNo: "BATCH20240105", Source: "电话投诉",
+			ActionType: "correct", FromStatus: models.StatusExceptionBack, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseComplaint, ToPhase: models.PhaseComplaint,
+			OperatorID: users[0].ID, OperatorName: users[0].Name, OperatorRole: users[0].Role,
+			Remark: "登记员补正完成：补充投诉现场照片和客人书面确认材料",
+			OriginalData: toJSON(map[string]interface{}{"complaint_content": "住客投诉电梯故障被困，紧急呼叫无人响应。", "has_exception": true, "exception_type": "missing_material"}),
+			DiffData:     toJSON(map[string]interface{}{"from_status": "exception_back", "to_status": "signed", "has_exception": false, "exception_type": "", "remark": "补充投诉现场照片和客人书面确认材料"}),
 		},
 	}
 	for _, l := range ledgers {

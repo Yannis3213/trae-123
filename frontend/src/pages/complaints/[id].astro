@@ -3,18 +3,6 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import AppShell from '../../components/AppShell';
 import ComplaintDetail from '../../components/ComplaintDetail';
 
-export function getStaticPaths() {
-  return [
-    { params: { id: '1' } },
-    { params: { id: '2' } },
-    { params: { id: '3' } },
-    { params: { id: '4' } },
-    { params: { id: '5' } },
-    { params: { id: '6' } },
-    { params: { id: '7' } },
-  ];
-}
-
 const { id } = Astro.params;
 const complaintId = parseInt(id as string, 10);
 ---

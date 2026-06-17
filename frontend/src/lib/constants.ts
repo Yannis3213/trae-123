@@ -27,6 +27,8 @@ export const EXCEPTION_MAP: Record<string, string> = {
 
 export const ACTION_MAP: Record<string, string> = {
   import: '导入创建',
+  import_timeout: '导入(逾期拦截)',
+  missing_field: '导入(缺字段拦截)',
   sign: '签收',
   return: '退回补正',
   handle: '办理补救',
