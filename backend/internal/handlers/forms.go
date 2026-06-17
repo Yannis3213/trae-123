@@ -206,14 +206,16 @@ func GetDisposalForm(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"form":               f,
-		"clue":               clue,
-		"judgment":           judgment,
-		"audit_trails":       ifNil(trails),
-		"processing_records": ifNil(records),
-		"abnormal_reasons":   ifNil(abnormals),
-		"audit_remarks":      ifNil(remarks),
-		"attachments":        ifNil(attachments),
+		"data": gin.H{
+			"form":               f,
+			"clue":               clue,
+			"judgment":           judgment,
+			"audit_trails":       ifNil(trails),
+			"processing_records": ifNil(records),
+			"abnormal_reasons":   ifNil(abnormals),
+			"audit_remarks":      ifNil(remarks),
+			"attachments":        ifNil(attachments),
+		},
 	})
 }
 
@@ -274,6 +276,27 @@ func logProcessingRecord(formID int64, action, detail, fromStatus, toStatus stri
 		formID, action, detail, user.UserID, fromStatus, toStatus)
 }
 
+func handleFormError(c *gin.Context, httpStatus int, formID int, action, oldStatus, newStatus, failReason, auditRemark, sourcePage string, user *middleware.UserContext) {
+	ruleLabel := ""
+	if r, ok := actionRules[action]; ok {
+		ruleLabel = r.Label
+	}
+	c.JSON(httpStatus, gin.H{
+		"status":        "failed",
+		"form_id":       formID,
+		"new_status":    newStatus,
+		"old_status":    oldStatus,
+		"action":        action,
+		"label":         ruleLabel,
+		"source_page":   sourcePage,
+		"fail_reason":   failReason,
+		"audit_remark":  auditRemark,
+		"operator_name": user.RealName,
+		"operator_role": user.Role,
+		"message":       failReason,
+	})
+}
+
 var actionRules = map[string]struct {
 	AllowedRoles []string
 	AllowedFrom  []string
@@ -329,27 +352,32 @@ func ProcessDisposalForm(c *gin.Context) {
 		return
 	}
 
-	rule, ok := actionRules[req.Action]
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "未知操作类型: " + req.Action})
+	user := middleware.GetUser(c)
+
+	if req.Action == "" {
+		handleFormError(c, http.StatusBadRequest, req.FormID, "", "", "", "办理动作不能为空，请选择具体操作", req.Remark, req.SourcePage, user)
 		return
 	}
 
-	user := middleware.GetUser(c)
+	rule, ok := actionRules[req.Action]
+	if !ok {
+		handleFormError(c, http.StatusBadRequest, req.FormID, req.Action, "", "", "未知操作类型: "+req.Action, req.Remark, req.SourcePage, user)
+		return
+	}
 
 	var oldStatus string
 	err := database.DB.QueryRow("SELECT disposal_status FROM disposal_forms WHERE id = ?", req.FormID).Scan(&oldStatus)
 	if err != nil || oldStatus == "" {
-		c.JSON(http.StatusNotFound, gin.H{"error": "舆情处置单不存在"})
+		handleFormError(c, http.StatusNotFound, req.FormID, req.Action, "", "", "舆情处置单不存在", req.Remark, req.SourcePage, user)
 		return
 	}
 
 	if !checkRole(user.Role, rule.AllowedRoles) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "权限不足：该操作需要角色 " + strings.Join(rule.AllowedRoles, "/")})
+		handleFormError(c, http.StatusForbidden, req.FormID, req.Action, oldStatus, oldStatus, "权限不足：该操作需要角色 "+strings.Join(rule.AllowedRoles, "/"), req.Remark, req.SourcePage, user)
 		return
 	}
 	if !containsStr(oldStatus, rule.AllowedFrom) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("当前状态「%s」不允许执行「%s」操作", oldStatus, rule.Label)})
+		handleFormError(c, http.StatusBadRequest, req.FormID, req.Action, oldStatus, oldStatus, fmt.Sprintf("当前状态「%s」不允许执行「%s」操作", oldStatus, rule.Label), req.Remark, req.SourcePage, user)
 		return
 	}
 
@@ -362,7 +390,7 @@ func ProcessDisposalForm(c *gin.Context) {
 
 	case "supplement":
 		if req.DisposalResult == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请填写补正内容"})
+			handleFormError(c, http.StatusBadRequest, req.FormID, req.Action, oldStatus, oldStatus, "请填写补正内容", req.Remark, req.SourcePage, user)
 			return
 		}
 		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_plan = ?, disposal_status = ? WHERE id = ?",
@@ -374,7 +402,7 @@ func ProcessDisposalForm(c *gin.Context) {
 
 	case "request_supplement":
 		if req.Remark == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请填写补正要求备注"})
+			handleFormError(c, http.StatusBadRequest, req.FormID, req.Action, oldStatus, oldStatus, "请填写补正要求备注", req.Remark, req.SourcePage, user)
 			return
 		}
 		abnVal := req.Remark
@@ -386,7 +414,7 @@ func ProcessDisposalForm(c *gin.Context) {
 
 	case "abnormal":
 		if req.ReasonDetail == "" || req.ReasonType == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择异常类型并填写异常详情"})
+			handleFormError(c, http.StatusBadRequest, req.FormID, req.Action, oldStatus, oldStatus, "请选择异常类型并填写异常详情", req.Remark, req.SourcePage, user)
 			return
 		}
 		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, abnormal_reason = ? WHERE id = ?",
@@ -398,7 +426,7 @@ func ProcessDisposalForm(c *gin.Context) {
 
 	case "complete":
 		if req.DisposalResult == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请填写处置结果"})
+			handleFormError(c, http.StatusBadRequest, req.FormID, req.Action, oldStatus, oldStatus, "请填写处置结果", req.Remark, req.SourcePage, user)
 			return
 		}
 		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, disposal_result = ?, evidence_links = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -410,7 +438,7 @@ func ProcessDisposalForm(c *gin.Context) {
 	}
 
 	if execErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "处理失败: " + execErr.Error()})
+		handleFormError(c, http.StatusInternalServerError, req.FormID, req.Action, oldStatus, oldStatus, "处理失败: "+execErr.Error(), req.Remark, req.SourcePage, user)
 		return
 	}
 

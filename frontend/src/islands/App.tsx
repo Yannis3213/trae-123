@@ -30,6 +30,20 @@ const JUDGMENT_STATUS_TEXT = {
 
 const RISK_TEXT = { low: '低', medium: '中', high: '高', critical: '严重' };
 
+const ACTION_RULES: any = {
+  submit:             { role: 'registrar', from: ['draft'],                label: '提交处置单',       cls: 'btn-primary' },
+  supplement:         { role: 'registrar', from: ['supplementing'],        label: '提交补正内容',     cls: 'btn-warning' },
+  process:            { role: 'auditor',   from: ['submitted'],            label: '开始办理',         cls: 'btn-warning' },
+  request_supplement: { role: 'auditor',   from: ['processing'],           label: '退回补正',         cls: '' },
+  abnormal:           { role: 'auditor',   from: ['submitted','processing'], label: '标记异常',       cls: 'btn-danger' },
+  complete:           { role: 'auditor',   from: ['processing'],           label: '完成办理',         cls: 'btn-success' },
+  review:             { role: 'reviewer',  from: ['completed'],            label: '复核归档',         cls: 'btn-success' },
+};
+
+function getAvailableActions(role: string, status: string) {
+  return Object.entries(ACTION_RULES).filter(([_, r]: any) => r.role === role && r.from.includes(status)).map(([key, r]) => ({ key, ...r }));
+}
+
 function StatusBadge({ status, type = 'form' }) {
   const map = type === 'clue' ? CLUE_STATUS_TEXT : (type === 'judgment' ? JUDGMENT_STATUS_TEXT : STATUS_TEXT);
   return <span className={`badge badge-${type}-${status || 'draft'}`}>{map[status] || status}</span>;
@@ -1039,6 +1053,7 @@ function ProcessFormModal({ form, user, onClose, onSuccess, sourcePage = 'list' 
   };
 
   const submit = async () => {
+    if (!payload.action) return alert('请选择具体办理动作');
     if (payload.action === 'abnormal' && !payload.abnormal_reason && !payload.reason_detail) return alert('请填写异常原因');
     if (payload.action === 'complete' && !payload.disposal_result) return alert('请填写处置结果');
     if (payload.action === 'request_supplement' && !payload.remark) return alert('请填写补正要求备注');
@@ -1054,26 +1069,34 @@ function ProcessFormModal({ form, user, onClose, onSuccess, sourcePage = 'list' 
     <Modal title={titleMap[action] || `办理：${form.form_no}`} onClose={onClose} footer={
       <>
         <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn btn-primary" onClick={submit} disabled={loading}>{loading ? '处理中...' : '确认'}</button>
+        <button className="btn btn-primary" onClick={submit} disabled={loading || !payload.action}>{loading ? '处理中...' : '确认'}</button>
       </>
     }>
-      <div style={{ padding: 12, background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 6, marginBottom: 16 }}>
-        <div style={{ fontSize: 13 }}>
-          <strong>{form.title}</strong>
-          <span style={{ marginLeft: 12 }} className="badge badge-status-submitted">{form.form_no}</span>
+      {!payload.action ? (
+        <div style={{ padding: 20, textAlign: 'center', color: '#dc2626' }}>
+          <div style={{ fontSize: 40, marginBottom: 12 }}>⚠️</div>
+          <div><strong>缺少办理动作</strong></div>
+          <div style={{ fontSize: 12, marginTop: 6, color: '#6b7280' }}>请从卡片办理下拉菜单选择具体操作，或从详情页角色按钮发起办理</div>
         </div>
-        <div style={{ marginTop: 6, fontSize: 12, color: '#64748b' }}>
-          风险：<RiskBadge level={form.risk_level} /> · 当前：<StatusBadge status={form.disposal_status} /> · 责任人：{form.responsible_person}
-        </div>
-      </div>
+      ) : (
+        <>
+          <div style={{ padding: 12, background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 6, marginBottom: 16 }}>
+            <div style={{ fontSize: 13 }}>
+              <strong>{form.title}</strong>
+              <span style={{ marginLeft: 12 }} className="badge badge-status-submitted">{form.form_no}</span>
+            </div>
+            <div style={{ marginTop: 6, fontSize: 12, color: '#64748b' }}>
+              风险：<RiskBadge level={form.risk_level} /> · 当前：<StatusBadge status={form.disposal_status} /> · 责任人：{form.responsible_person}
+            </div>
+          </div>
 
-      {!['submit', 'process', 'review'].includes(action) && (
-        <div className="form-group">
-          <label>处置结果 / 补正内容 {action === 'complete' && '*'}{action === 'supplement' && '*'}</label>
-          <textarea value={payload.disposal_result} onChange={e => setPayload({ ...payload, disposal_result: e.target.value })}
-            placeholder={action === 'complete' ? '请详细说明处置结果' : '请输入补正或结果内容'} />
-        </div>
-      )}
+          {!['submit', 'process', 'review'].includes(action) && (
+            <div className="form-group">
+              <label>处置结果 / 补正内容 {action === 'complete' && '*'}{action === 'supplement' && '*'}</label>
+              <textarea value={payload.disposal_result} onChange={e => setPayload({ ...payload, disposal_result: e.target.value })}
+                placeholder={action === 'complete' ? '请详细说明处置结果' : '请输入补正或结果内容'} />
+            </div>
+          )}
 
       {['complete', 'abnormal'].includes(action) && (
         <div className="form-group">
@@ -1112,6 +1135,8 @@ function ProcessFormModal({ form, user, onClose, onSuccess, sourcePage = 'list' 
         <textarea value={payload.remark} onChange={e => setPayload({ ...payload, remark: e.target.value })}
           placeholder={action === 'request_supplement' ? '请详细说明需要补正的内容' : '操作备注（可选）'} />
       </div>
+        </>
+      )}
     </Modal>
   );
 }
@@ -1164,37 +1189,83 @@ function MonthEndQueue({ user, showToast }) {
             <div className="detail-section-title" style={{ border: 'none', display: 'flex', padding: 0, margin: 0 }}>{group.title}</div>
             <span className="badge badge-status-submitted">{group.items.length} 项</span>
           </div>
-          {group.items.map(i => (
-            <div key={i.form_id} className={`month-end-item ${i.is_overdue ? 'overdue' : ''}`}>
-              <div className="month-end-header">
-                <div>
-                  <code style={{ color: '#2563eb', fontSize: 12 }}>{i.form_no}</code>
-                  <span className="month-end-title" style={{ marginLeft: 8 }}>{i.title}</span>
+          {group.items.map(i => {
+            const actions = getAvailableActions(user.role, i.disposal_status);
+            return (
+              <div key={i.form_id} className={`month-end-item ${i.is_overdue ? 'overdue' : ''}`}>
+                <div className="month-end-header">
+                  <div>
+                    <code style={{ color: '#2563eb', fontSize: 12 }}>{i.form_no}</code>
+                    <span className="month-end-title" style={{ marginLeft: 8 }}>{i.title}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <RiskBadge level={i.risk_level} />
+                    <StatusBadge status={i.disposal_status} />
+                  </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <RiskBadge level={i.risk_level} />
-                  <StatusBadge status={i.disposal_status} />
+                <div className="month-end-meta">
+                  <span>👤 责任人：{i.responsible_person}</span>
+                  <span>⏱️ 截止：{formatDate(i.deadline)}</span>
+                  <span className={i.is_overdue ? 'overdue' : ''}>
+                    {i.is_overdue ? `已超期 ${-i.days_remaining} 天` : (i.days_remaining === 0 ? '今日截止' : `剩余 ${i.days_remaining} 天`)}
+                  </span>
+                  <span className="link-btn" onClick={() => api.getForm(i.form_id).then(setDetail)}>查看详情</span>
+                  {actions.length > 0 && (
+                    <>
+                      <span style={{ margin: '0 4px', color: '#d1d5db' }}>|</span>
+                      {actions.length === 1 ? (
+                        <span className="link-btn" onClick={() => setProcessModal({
+                          id: i.form_id,
+                          form_no: i.form_no,
+                          title: i.title,
+                          risk_level: i.risk_level,
+                          disposal_status: i.disposal_status,
+                          responsible_person: i.responsible_person,
+                          _action: actions[0].key,
+                        })}>{actions[0].label}</span>
+                      ) : (
+                        <span className="link-btn" onClick={(e) => {
+                          const menu = document.createElement('div');
+                          menu.style.cssText = 'position:absolute;z-index:1000;background:#fff;border:1px solid #e5e7eb;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.1);padding:4px;';
+                          actions.forEach(a => {
+                            const btn = document.createElement('div');
+                            btn.textContent = a.label;
+                            btn.style.cssText = 'padding:6px 12px;cursor:pointer;font-size:13px;border-radius:4px;';
+                            btn.onmouseenter = () => btn.style.background = '#f3f4f6';
+                            btn.onmouseleave = () => btn.style.background = 'transparent';
+                            btn.onclick = () => {
+                              document.body.removeChild(menu);
+                              setProcessModal({
+                                id: i.form_id,
+                                form_no: i.form_no,
+                                title: i.title,
+                                risk_level: i.risk_level,
+                                disposal_status: i.disposal_status,
+                                responsible_person: i.responsible_person,
+                                _action: a.key,
+                              });
+                            };
+                            menu.appendChild(btn);
+                          });
+                          const rect = (e.target as HTMLElement).getBoundingClientRect();
+                          menu.style.left = rect.left + 'px';
+                          menu.style.top = (rect.bottom + 4) + 'px';
+                          document.body.appendChild(menu);
+                          const close = (ev: MouseEvent) => {
+                            if (!menu.contains(ev.target as Node)) {
+                              document.body.removeChild(menu);
+                              document.removeEventListener('click', close);
+                            }
+                          };
+                          setTimeout(() => document.addEventListener('click', close), 0);
+                        }}>办理 ▾</span>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
-              <div className="month-end-meta">
-                <span>👤 责任人：{i.responsible_person}</span>
-                <span>⏱️ 截止：{formatDate(i.deadline)}</span>
-                <span className={i.is_overdue ? 'overdue' : ''}>
-                  {i.is_overdue ? `已超期 ${-i.days_remaining} 天` : (i.days_remaining === 0 ? '今日截止' : `剩余 ${i.days_remaining} 天`)}
-                </span>
-                <span className="link-btn" onClick={() => api.getForm(i.form_id).then(setDetail)}>查看详情</span>
-                <span style={{ margin: '0 4px', color: '#d1d5db' }}>|</span>
-                <span className="link-btn" onClick={() => setProcessModal({
-                  id: i.form_id,
-                  form_no: i.form_no,
-                  title: i.title,
-                  risk_level: i.risk_level,
-                  disposal_status: i.disposal_status,
-                  responsible_person: i.responsible_person,
-                })}>办理</span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ))}
 
@@ -1214,7 +1285,6 @@ function MonthEndQueue({ user, showToast }) {
           onClose={() => setDetail(null)}
           onAction={(action, payload) => {
             setProcessModal({ ...detail.form, _action: action, _payload: payload });
-            setDetail(null);
           }}
           onUpdate={() => { load(); api.getForm(detail.form.id).then(setDetail); }}
           showToast={showToast}
@@ -1230,6 +1300,9 @@ function MonthEndQueue({ user, showToast }) {
           onSuccess={() => {
             setProcessModal(null);
             load();
+            if (detail) {
+              api.getForm(detail.form.id).then(setDetail);
+            }
             showToast('操作成功');
           }}
         />

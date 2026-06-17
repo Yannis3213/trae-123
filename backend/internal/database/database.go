@@ -281,7 +281,7 @@ func seedDemoClues() error {
 		_ = clueID
 	}
 
-	for _, dc := range disposalCases {
+	for idx, dc := range disposalCases {
 		clueID := dc.clueIdx + 1
 		judgmentNo := fmt.Sprintf("RJ-2025-06-%03d", dc.judgeIdx+1)
 		_, err := DB.Exec(
@@ -322,7 +322,7 @@ func seedDemoClues() error {
 		DB.QueryRow("SELECT last_insert_rowid()").Scan(&formID)
 
 		if dc.status != "draft" {
-			seedDisposalHistory(formID, dc.status, dc.respPerson, dc.disposalResult, dc.abnormalReason, dc.riskLevel)
+			seedDisposalHistory(formID, dc.status, dc.respPerson, dc.disposalResult, dc.abnormalReason, dc.riskLevel, idx)
 		}
 	}
 
@@ -344,7 +344,7 @@ func getJudgmentOpinion(level string) string {
 	}
 }
 
-func seedDisposalHistory(formID int64, finalStatus, respPerson, result, abnormalReason, riskLevel string) {
+func seedDisposalHistory(formID int64, finalStatus, respPerson, result, abnormalReason, riskLevel string, idx int) {
 	actions := map[string][]string{
 		"draft":         {"创建处置单"},
 		"submitted":     {"提交处置单"},
@@ -381,37 +381,52 @@ func seedDisposalHistory(formID int64, finalStatus, respPerson, result, abnormal
 		operatorRole := "registrar"
 		sourcePage := "list"
 
+		// 根据处置单索引设置不同来源页面，增加多样性
+		sourcePages := [][]string{
+			{"list", "month_end_queue", "detail", "month_end_queue", "list"},            // idx 0
+			{"list", "month_end_queue", "detail", "month_end_queue", "list"},            // idx 1
+			{"month_end_queue", "list", "month_end_queue", "detail", "month_end_queue"}, // idx 2
+			{"detail", "month_end_queue", "list", "month_end_queue", "detail"},          // idx 3
+			{"list", "month_end_queue", "month_end_queue", "detail", "list"},            // idx 4
+			{"month_end_queue", "list", "detail", "month_end_queue", "month_end_queue"}, // idx 5
+			{"list", "detail", "month_end_queue", "list", "detail"},                     // idx 6
+		}
+		sourceIdx := i - 1
+		if idx < len(sourcePages) && sourceIdx < len(sourcePages[idx]) {
+			sourcePage = sourcePages[idx][sourceIdx]
+		}
+
 		switch to {
 		case "submitted":
 			operatorID = 1
 			operatorName = "张明-登记员"
 			operatorRole = "registrar"
-			sourcePage = "list"
+			// sourcePage already set above
 		case "processing":
 			operatorID = 2
 			operatorName = "李华-审核主管"
 			operatorRole = "auditor"
-			sourcePage = "month_end_queue"
+			// sourcePage already set above
 		case "supplementing":
 			operatorID = 2
 			operatorName = "李华-审核主管"
 			operatorRole = "auditor"
-			sourcePage = "detail"
+			// sourcePage already set above
 		case "completed":
 			operatorID = 2
 			operatorName = "李华-审核主管"
 			operatorRole = "auditor"
-			sourcePage = "month_end_queue"
+			// sourcePage already set above
 		case "archived":
 			operatorID = 3
 			operatorName = "王芳-复核负责人"
 			operatorRole = "reviewer"
-			sourcePage = "list"
+			// sourcePage already set above
 		case "abnormal":
 			operatorID = 2
 			operatorName = "李华-审核主管"
 			operatorRole = "auditor"
-			sourcePage = "detail"
+			// sourcePage already set above
 		}
 
 		DB.Exec(`INSERT INTO audit_trails
