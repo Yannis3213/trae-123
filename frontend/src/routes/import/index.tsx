@@ -70,7 +70,7 @@ export default component$(() => {
         method: 'POST',
         body: JSON.stringify({ mode: importMode.value, items }),
       });
-      uploadResult.value = `导入成功：批次 ${res.batch_no}，成功 ${res.success} 条，失败 ${res.fail} 条`;
+      uploadResult.value = `导入成功：批次 ${res.batch_no}，成功 ${res.success} 条，失败 ${res.fail} 条，跳过 ${res.skip} 条`;
       importItems.value = '';
       await loadImports();
     } catch (e: any) {
@@ -168,6 +168,7 @@ export default component$(() => {
               <th>总数</th>
               <th>成功</th>
               <th>失败</th>
+              <th>跳过</th>
               <th>状态</th>
               <th>时间</th>
               <th>操作</th>
@@ -182,6 +183,7 @@ export default component$(() => {
                   <td>{imp.total}</td>
                   <td style="color: #34a853;">{imp.success}</td>
                   <td style="color: #ea4335;">{imp.fail}</td>
+                  <td style="color: #fbab18;">{imp.skip}</td>
                   <td><span class={batchStatusBadge(imp.status)}>{batchStatusLabel(imp.status)}</span></td>
                   <td style="font-size: 12px; color: #888;">{imp.created_at}</td>
                   <td>
@@ -196,7 +198,7 @@ export default component$(() => {
                 </tr>
                 {selectedBatch.value === imp.id && (
                   <tr>
-                    <td colSpan={8} style="padding: 0;">
+                    <td colSpan={9} style="padding: 0;">
                       <div class="retry-panel">
                         <div style="margin-bottom: 12px;">
                           <button

@@ -55,6 +55,7 @@ export interface ImportBatch {
   total: number;
   success: number;
   fail: number;
+  skip: number;
   status: 'processing' | 'completed' | 'failed';
   created_at: string;
 }
@@ -104,6 +105,7 @@ export interface StationBreakdown {
 export interface SparePartApplication {
   id: number;
   station_id: number;
+  requisition_no: string;
   part_name: string;
   quantity: number;
   status: string;
@@ -113,6 +115,7 @@ export interface SparePartApplication {
 export interface MaintenanceUsage {
   id: number;
   station_id: number;
+  requisition_no: string;
   part_name: string;
   quantity: number;
   equipment: string;
@@ -122,6 +125,7 @@ export interface MaintenanceUsage {
 export interface InventoryWriteback {
   id: number;
   station_id: number;
+  requisition_no: string;
   part_name: string;
   quantity_change: number;
   reason: string;

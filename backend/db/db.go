@@ -78,6 +78,7 @@ func Migrate(db *sql.DB) error {
 		total_count INTEGER NOT NULL,
 		success_count INTEGER NOT NULL DEFAULT 0,
 		fail_count INTEGER NOT NULL DEFAULT 0,
+		skip_count INTEGER NOT NULL DEFAULT 0,
 		status TEXT DEFAULT 'processing' CHECK(status IN ('processing','completed','failed')),
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
@@ -106,6 +107,7 @@ func Migrate(db *sql.DB) error {
 	CREATE TABLE IF NOT EXISTS spare_part_applications (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		station_id INTEGER REFERENCES stations(id),
+		requisition_no TEXT,
 		part_name TEXT NOT NULL,
 		quantity INTEGER NOT NULL,
 		status TEXT DEFAULT 'pending',
@@ -115,6 +117,7 @@ func Migrate(db *sql.DB) error {
 	CREATE TABLE IF NOT EXISTS maintenance_usages (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		station_id INTEGER REFERENCES stations(id),
+		requisition_no TEXT,
 		part_name TEXT NOT NULL,
 		quantity INTEGER NOT NULL,
 		equipment TEXT,
@@ -124,6 +127,7 @@ func Migrate(db *sql.DB) error {
 	CREATE TABLE IF NOT EXISTS inventory_writebacks (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		station_id INTEGER REFERENCES stations(id),
+		requisition_no TEXT,
 		part_name TEXT NOT NULL,
 		quantity_change INTEGER NOT NULL,
 		reason TEXT,
@@ -263,21 +267,22 @@ func Seed(db *sql.DB) error {
 
 	applications := []struct {
 		stationID      int
+		requisitionNo  string
 		partName       string
 		quantity       int
 		status         string
 	}{
-		{1, "充电模块", 2, "completed"},
-		{1, "散热风扇", 5, "out_of_stock"},
-		{1, "电源线缆", 10, "completed"},
-		{1, "显示屏", 1, "pending"},
-		{2, "保险丝", 20, "approved"},
-		{2, "控制器", 1, "completed"},
+		{1, "REQ-2026-001", "充电模块", 2, "completed"},
+		{1, "REQ-2026-002", "散热风扇", 5, "out_of_stock"},
+		{1, "REQ-2026-003", "电源线缆", 10, "completed"},
+		{1, "REQ-2026-004", "显示屏", 1, "pending"},
+		{2, "REQ-2026-007", "保险丝", 20, "approved"},
+		{2, "REQ-2026-008", "控制器", 1, "completed"},
 	}
 	for _, a := range applications {
 		_, err := db.Exec(
-			`INSERT INTO spare_part_applications (station_id, part_name, quantity, status) VALUES (?, ?, ?, ?)`,
-			a.stationID, a.partName, a.quantity, a.status,
+			`INSERT INTO spare_part_applications (station_id, requisition_no, part_name, quantity, status) VALUES (?, ?, ?, ?, ?)`,
+			a.stationID, a.requisitionNo, a.partName, a.quantity, a.status,
 		)
 		if err != nil {
 			return fmt.Errorf("插入申领摘要数据失败: %w", err)
@@ -286,18 +291,19 @@ func Seed(db *sql.DB) error {
 
 	usages := []struct {
 		stationID           int
+		requisitionNo       string
 		partName, equipment string
 		quantity            int
 	}{
-		{1, "电源线缆", "充电桩A03", 3},
-		{1, "散热风扇", "充电桩B01", 2},
-		{1, "充电模块", "充电桩A01", 2},
-		{2, "控制器", "充电桩C05", 1},
+		{1, "REQ-2026-003", "电源线缆", "充电桩A03", 3},
+		{1, "REQ-2026-002", "散热风扇", "充电桩B01", 2},
+		{1, "REQ-2026-001", "充电模块", "充电桩A01", 2},
+		{2, "REQ-2026-008", "控制器", "充电桩C05", 1},
 	}
 	for _, u := range usages {
 		_, err := db.Exec(
-			`INSERT INTO maintenance_usages (station_id, part_name, quantity, equipment) VALUES (?, ?, ?, ?)`,
-			u.stationID, u.partName, u.quantity, u.equipment,
+			`INSERT INTO maintenance_usages (station_id, requisition_no, part_name, quantity, equipment) VALUES (?, ?, ?, ?, ?)`,
+			u.stationID, u.requisitionNo, u.partName, u.quantity, u.equipment,
 		)
 		if err != nil {
 			return fmt.Errorf("插入维修使用数据失败: %w", err)
@@ -306,18 +312,19 @@ func Seed(db *sql.DB) error {
 
 	writebacks := []struct {
 		stationID                   int
+		requisitionNo               string
 		partName, reason            string
 		quantityChange              int
 	}{
-		{1, "电源线缆", "维修更换消耗", -3},
-		{1, "散热风扇", "新件入库", 5},
-		{1, "充电模块", "维修消耗", -2},
-		{2, "控制器", "维修消耗", -1},
+		{1, "REQ-2026-003", "电源线缆", "维修更换消耗", -3},
+		{1, "", "散热风扇", "新件入库", 5},
+		{1, "REQ-2026-001", "充电模块", "维修消耗", -2},
+		{2, "REQ-2026-008", "控制器", "维修消耗", -1},
 	}
 	for _, w := range writebacks {
 		_, err := db.Exec(
-			`INSERT INTO inventory_writebacks (station_id, part_name, quantity_change, reason) VALUES (?, ?, ?, ?)`,
-			w.stationID, w.partName, w.quantityChange, w.reason,
+			`INSERT INTO inventory_writebacks (station_id, requisition_no, part_name, quantity_change, reason) VALUES (?, ?, ?, ?, ?)`,
+			w.stationID, w.requisitionNo, w.partName, w.quantityChange, w.reason,
 		)
 		if err != nil {
 			return fmt.Errorf("插入库存回写数据失败: %w", err)
@@ -325,8 +332,16 @@ func Seed(db *sql.DB) error {
 	}
 
 	_, err = db.Exec(
-		`INSERT INTO import_records (batch_no, mode, total_count, success_count, fail_count, status) VALUES (?, ?, ?, ?, ?, ?)`,
-		"BATCH-2026-001", "create", 3, 2, 1, "completed",
+		`INSERT INTO import_records (batch_no, mode, total_count, success_count, fail_count, skip_count, status) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		"BATCH-2026-001", "create", 3, 2, 1, 0, "completed",
+	)
+	if err != nil {
+		return fmt.Errorf("插入导入记录失败: %w", err)
+	}
+
+	_, err = db.Exec(
+		`INSERT INTO import_records (batch_no, mode, total_count, success_count, fail_count, skip_count, status) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		"BATCH-2026-002", "conflict", 5, 3, 0, 2, "completed",
 	)
 	if err != nil {
 		return fmt.Errorf("插入导入记录失败: %w", err)
@@ -335,6 +350,22 @@ func Seed(db *sql.DB) error {
 	_, err = db.Exec(
 		`INSERT INTO import_retry_records (import_record_id, row_data, error_message, retry_count, status) VALUES (?, ?, ?, ?, ?)`,
 		1, `{"requisition_no":"REQ-DUP-001","spare_part_name":"测试备件","spare_part_code":"TS-001","quantity":1}`, "领用单号 REQ-DUP-001 已存在，创建模式不允许重复", 1, "pending",
+	)
+	if err != nil {
+		return fmt.Errorf("插入重试记录失败: %w", err)
+	}
+
+	_, err = db.Exec(
+		`INSERT INTO import_retry_records (import_record_id, row_data, error_message, retry_count, status) VALUES (?, ?, ?, ?, ?)`,
+		1, `{"requisition_no":"REQ-ERR-002","spare_part_name":"异常测试件","spare_part_code":"ERR-002","quantity":0}`, "数量必须大于0", 3, "exhausted",
+	)
+	if err != nil {
+		return fmt.Errorf("插入重试记录失败: %w", err)
+	}
+
+	_, err = db.Exec(
+		`INSERT INTO import_retry_records (import_record_id, row_data, error_message, retry_count, status) VALUES (?, ?, ?, ?, ?)`,
+		1, `{"requisition_no":"REQ-OK-003","spare_part_name":"重试成功件","spare_part_code":"OK-003","quantity":5}`, "第一次导入失败数据库异常", 2, "success",
 	)
 	if err != nil {
 		return fmt.Errorf("插入重试记录失败: %w", err)
@@ -349,6 +380,11 @@ func Seed(db *sql.DB) error {
 		{1, 0, "REQ-NEW-001", "create", "新增领用单成功", 1},
 		{1, 0, "REQ-NEW-002", "create", "新增领用单成功", 1},
 		{1, 0, "REQ-DUP-001", "create_failed", "领用单号已存在，创建模式不允许重复", 1},
+		{2, 0, "REQ-2026-001", "conflict_skip", "领用单号已存在，冲突模式跳过", 1},
+		{2, 0, "REQ-2026-002", "conflict_skip", "领用单号已存在，冲突模式跳过", 1},
+		{2, 0, "REQ-CONF-001", "create", "新增领用单成功", 1},
+		{2, 0, "REQ-CONF-002", "create", "新增领用单成功", 1},
+		{2, 0, "REQ-CONF-003", "create", "新增领用单成功", 1},
 	}
 	for _, a := range auditLogs {
 		_, err := db.Exec(

@@ -64,6 +64,7 @@ type ImportRecord struct {
 	TotalCount   int       `json:"total"`
 	SuccessCount int       `json:"success"`
 	FailCount    int       `json:"fail"`
+	SkipCount    int       `json:"skip"`
 	Status       string    `json:"status"`
 	CreatedAt    time.Time `json:"created_at"`
 }
@@ -91,30 +92,33 @@ type ImportAuditLog struct {
 }
 
 type SparePartApplication struct {
-	ID        int       `json:"id"`
-	StationID int       `json:"station_id"`
-	PartName  string    `json:"part_name"`
-	Quantity  int       `json:"quantity"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
+	ID             int       `json:"id"`
+	StationID      int       `json:"station_id"`
+	RequisitionNo  string    `json:"requisition_no"`
+	PartName       string    `json:"part_name"`
+	Quantity       int       `json:"quantity"`
+	Status         string    `json:"status"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type MaintenanceUsage struct {
-	ID        int       `json:"id"`
-	StationID int       `json:"station_id"`
-	PartName  string    `json:"part_name"`
-	Quantity  int       `json:"quantity"`
-	Equipment string    `json:"equipment"`
-	CreatedAt time.Time `json:"created_at"`
+	ID             int       `json:"id"`
+	StationID      int       `json:"station_id"`
+	RequisitionNo  string    `json:"requisition_no"`
+	PartName       string    `json:"part_name"`
+	Quantity       int       `json:"quantity"`
+	Equipment      string    `json:"equipment"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type InventoryWriteback struct {
-	ID             int       `json:"id"`
-	StationID      int       `json:"station_id"`
-	PartName       string    `json:"part_name"`
-	QuantityChange int       `json:"quantity_change"`
-	Reason         string    `json:"reason"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID              int       `json:"id"`
+	StationID       int       `json:"station_id"`
+	RequisitionNo   string    `json:"requisition_no"`
+	PartName        string    `json:"part_name"`
+	QuantityChange  int       `json:"quantity_change"`
+	Reason          string    `json:"reason"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type LoginRequest struct {
@@ -164,6 +168,7 @@ type BatchImportResult struct {
 	TotalCount   int    `json:"total"`
 	SuccessCount int    `json:"success"`
 	FailCount    int    `json:"fail"`
+	SkipCount    int    `json:"skip"`
 }
 
 type StatsResponse struct {

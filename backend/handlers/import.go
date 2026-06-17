@@ -59,11 +59,13 @@ func (h *ImportHandler) BatchImport(w http.ResponseWriter, r *http.Request) {
 
 	successCount := 0
 	failCount := 0
+	skipCount := 0
 
 	for _, item := range req.Items {
 		rowData, _ := json.Marshal(item)
 		newID, skipped, importErr := h.processImportItem(importID, req.Mode, item, user.ID)
 		if skipped {
+			skipCount++
 			h.DB.Exec(
 				`INSERT INTO import_audit_logs (import_record_id, requisition_id, requisition_no, action, detail, actor_id) VALUES (?, 0, ?, 'conflict_skip', ?, ?)`,
 				importID, item.RequisitionNo, fmt.Sprintf("领用单号 %s 已存在，冲突模式跳过", item.RequisitionNo), user.ID,
@@ -98,8 +100,8 @@ func (h *ImportHandler) BatchImport(w http.ResponseWriter, r *http.Request) {
 		finalStatus = "failed"
 	}
 	h.DB.Exec(
-		`UPDATE import_records SET success_count = ?, fail_count = ?, status = ? WHERE id = ?`,
-		successCount, failCount, finalStatus, importID,
+		`UPDATE import_records SET success_count = ?, fail_count = ?, skip_count = ?, status = ? WHERE id = ?`,
+		successCount, failCount, skipCount, finalStatus, importID,
 	)
 
 	resp := models.BatchImportResult{
@@ -107,6 +109,7 @@ func (h *ImportHandler) BatchImport(w http.ResponseWriter, r *http.Request) {
 		TotalCount:   len(req.Items),
 		SuccessCount: successCount,
 		FailCount:    failCount,
+		SkipCount:    skipCount,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -219,7 +222,7 @@ func (h *ImportHandler) processImportItem(importID int64, mode string, item mode
 
 func (h *ImportHandler) ListImports(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(
-		`SELECT id, batch_no, mode, total_count, success_count, fail_count, status, created_at
+		`SELECT id, batch_no, mode, total_count, success_count, fail_count, skip_count, status, created_at
 		FROM import_records ORDER BY created_at DESC`,
 	)
 	if err != nil {
@@ -232,7 +235,7 @@ func (h *ImportHandler) ListImports(w http.ResponseWriter, r *http.Request) {
 	var records []models.ImportRecord
 	for rows.Next() {
 		var rec models.ImportRecord
-		err := rows.Scan(&rec.ID, &rec.BatchNo, &rec.Mode, &rec.TotalCount, &rec.SuccessCount, &rec.FailCount, &rec.Status, &rec.CreatedAt)
+		err := rows.Scan(&rec.ID, &rec.BatchNo, &rec.Mode, &rec.TotalCount, &rec.SuccessCount, &rec.FailCount, &rec.SkipCount, &rec.Status, &rec.CreatedAt)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]string{"error": "解析导入记录失败"})

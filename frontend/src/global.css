@@ -485,6 +485,11 @@ textarea.form-input {
   color: #1a73e8;
 }
 
+.summary-name {
+  flex: 1;
+  font-weight: 500;
+}
+
 .action-btn {
   padding: 4px 10px;
   border-radius: 4px;

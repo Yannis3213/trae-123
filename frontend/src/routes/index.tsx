@@ -214,13 +214,18 @@ export default component$(() => {
           </div>
         </div>
         <div class="home-side">
-          <div class="summary-card">
+          <div class="summary-card" id="applications-card">
             <h4>备件申领摘要</h4>
             <div class="count">{applications.value.length}</div>
             <div class="summary-detail">
               {applications.value.slice(0, 5).map((a) => (
-                <Link href={`/requisitions?scenario=${a.status === 'out_of_stock' ? 'out_of_stock' : 'normal'}`} class="summary-item summary-link" key={a.id}>
-                  <span>{a.part_name}</span>
+                <Link
+                  href={`/requisitions?status=${a.status === 'completed' ? 'completed' : a.status === 'out_of_stock' ? 'under_review' : 'pending_correction'}`}
+                  class="summary-item summary-link"
+                  key={a.id}
+                  title={`来源：${a.requisition_no || '—'}`}
+                >
+                  <span class="summary-name">{a.part_name}</span>
                   <span class="summary-qty">×{a.quantity}</span>
                   <span class={`badge ${a.status === 'completed' ? 'badge-green' : a.status === 'out_of_stock' ? 'badge-red' : 'badge-yellow'}`} style="font-size: 11px;">
                     {a.status === 'completed' ? '已完成' : a.status === 'out_of_stock' ? '缺料' : a.status === 'approved' ? '已批准' : '待处理'}
@@ -228,29 +233,39 @@ export default component$(() => {
                 </Link>
               ))}
             </div>
-            <Link href="/requisitions" class="link">查看领用单列表 →</Link>
+            <Link href="/stats#applications-detail" class="link">查看申领明细 →</Link>
           </div>
-          <div class="summary-card">
+          <div class="summary-card" id="maintenance-card">
             <h4>维修使用摘要</h4>
             <div class="count" style="color: #34a853;">{maintenance.value.length}</div>
             <div class="summary-detail">
               {maintenance.value.slice(0, 5).map((m) => (
-                <Link href="/stats" class="summary-item summary-link" key={m.id}>
-                  <span>{m.part_name}</span>
+                <Link
+                  href="/stats#maintenance-detail"
+                  class="summary-item summary-link"
+                  key={m.id}
+                  title={`来源：${m.requisition_no || '—'}`}
+                >
+                  <span class="summary-name">{m.part_name}</span>
                   <span class="summary-qty">×{m.quantity}</span>
                   <span style="font-size: 11px; color: #888;">{m.equipment}</span>
                 </Link>
               ))}
             </div>
-            <Link href="/stats" class="link">查看统计分布 →</Link>
+            <Link href="/stats#maintenance-detail" class="link">查看维修明细 →</Link>
           </div>
-          <div class="summary-card">
+          <div class="summary-card" id="inventory-card">
             <h4>库存回写摘要</h4>
             <div class="count" style="color: #fbab18;">{inventory.value.length}</div>
             <div class="summary-detail">
               {inventory.value.slice(0, 5).map((i) => (
-                <Link href="/stats" class="summary-item summary-link" key={i.id}>
-                  <span>{i.part_name}</span>
+                <Link
+                  href="/stats#inventory-detail"
+                  class="summary-item summary-link"
+                  key={i.id}
+                  title={`来源：${i.requisition_no || '—'}`}
+                >
+                  <span class="summary-name">{i.part_name}</span>
                   <span class="summary-qty" style={{ color: i.quantity_change > 0 ? '#34a853' : '#ea4335' }}>
                     {i.quantity_change > 0 ? '+' : ''}{i.quantity_change}
                   </span>
@@ -258,7 +273,7 @@ export default component$(() => {
                 </Link>
               ))}
             </div>
-            <Link href="/stats" class="link">查看统计分布 →</Link>
+            <Link href="/stats#inventory-detail" class="link">查看库存明细 →</Link>
           </div>
         </div>
       </div>

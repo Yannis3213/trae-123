@@ -14,7 +14,7 @@ type SummaryHandler struct {
 
 func (h *SummaryHandler) Applications(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(
-		`SELECT id, station_id, part_name, quantity, status, created_at FROM spare_part_applications ORDER BY created_at DESC`,
+		`SELECT id, station_id, requisition_no, part_name, quantity, status, created_at FROM spare_part_applications ORDER BY created_at DESC`,
 	)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -26,11 +26,15 @@ func (h *SummaryHandler) Applications(w http.ResponseWriter, r *http.Request) {
 	var items []models.SparePartApplication
 	for rows.Next() {
 		var item models.SparePartApplication
-		err := rows.Scan(&item.ID, &item.StationID, &item.PartName, &item.Quantity, &item.Status, &item.CreatedAt)
+		var reqNo sql.NullString
+		err := rows.Scan(&item.ID, &item.StationID, &reqNo, &item.PartName, &item.Quantity, &item.Status, &item.CreatedAt)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]string{"error": "解析申领摘要数据失败"})
 			return
+		}
+		if reqNo.Valid {
+			item.RequisitionNo = reqNo.String
 		}
 		items = append(items, item)
 	}
@@ -43,7 +47,7 @@ func (h *SummaryHandler) Applications(w http.ResponseWriter, r *http.Request) {
 
 func (h *SummaryHandler) Maintenance(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(
-		`SELECT id, station_id, part_name, quantity, equipment, created_at FROM maintenance_usages ORDER BY created_at DESC`,
+		`SELECT id, station_id, requisition_no, part_name, quantity, equipment, created_at FROM maintenance_usages ORDER BY created_at DESC`,
 	)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -55,12 +59,16 @@ func (h *SummaryHandler) Maintenance(w http.ResponseWriter, r *http.Request) {
 	var items []models.MaintenanceUsage
 	for rows.Next() {
 		var item models.MaintenanceUsage
+		var reqNo sql.NullString
 		var equipment sql.NullString
-		err := rows.Scan(&item.ID, &item.StationID, &item.PartName, &item.Quantity, &equipment, &item.CreatedAt)
+		err := rows.Scan(&item.ID, &item.StationID, &reqNo, &item.PartName, &item.Quantity, &equipment, &item.CreatedAt)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]string{"error": "解析维修使用数据失败"})
 			return
+		}
+		if reqNo.Valid {
+			item.RequisitionNo = reqNo.String
 		}
 		if equipment.Valid {
 			item.Equipment = equipment.String
@@ -76,7 +84,7 @@ func (h *SummaryHandler) Maintenance(w http.ResponseWriter, r *http.Request) {
 
 func (h *SummaryHandler) Inventory(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(
-		`SELECT id, station_id, part_name, quantity_change, reason, created_at FROM inventory_writebacks ORDER BY created_at DESC`,
+		`SELECT id, station_id, requisition_no, part_name, quantity_change, reason, created_at FROM inventory_writebacks ORDER BY created_at DESC`,
 	)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -88,12 +96,16 @@ func (h *SummaryHandler) Inventory(w http.ResponseWriter, r *http.Request) {
 	var items []models.InventoryWriteback
 	for rows.Next() {
 		var item models.InventoryWriteback
+		var reqNo sql.NullString
 		var reason sql.NullString
-		err := rows.Scan(&item.ID, &item.StationID, &item.PartName, &item.QuantityChange, &reason, &item.CreatedAt)
+		err := rows.Scan(&item.ID, &item.StationID, &reqNo, &item.PartName, &item.QuantityChange, &reason, &item.CreatedAt)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]string{"error": "解析库存回写数据失败"})
 			return
+		}
+		if reqNo.Valid {
+			item.RequisitionNo = reqNo.String
 		}
 		if reason.Valid {
 			item.Reason = reason.String
