@@ -9,6 +9,7 @@ import (
 
 	"sports-registration/models"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -626,9 +627,9 @@ func seedData() {
 		// 添加部分成功/失败的批量派发记录
 		var regsPartial []models.Registration
 		DB.Where("registration_no IN ?", []string{"BM202406001", "BM202406002", "BM202406004"}).Find(&regsPartial)
-		regPartialMap := make(map[string]models.Registration)
-		for _, r := range regsPartial {
-			regPartialMap[r.RegistrationNo] = r
+		regPartialMap := make(map[string]*models.Registration)
+		for i := range regsPartial {
+			regPartialMap[regsPartial[i].RegistrationNo] = &regsPartial[i]
 		}
 
 		if len(regsPartial) >= 2 {
@@ -683,6 +684,20 @@ func seedData() {
 					CreatedAt:        batchCreatedAt,
 				}
 				DB.Create(&auditLog1)
+
+				// 更新 BM202406001 的状态
+				reg.Status = models.StatusProcessing
+				reg.CurrentLine = models.LineVerification
+				reg.CurrentHandlerName = "李主管"
+				reg.CurrentHandlerID = uuid.MustParse("b2222222-2222-2222-2222-222222222222")
+				reg.HasException = false
+				reg.ExceptionReason = ""
+				reg.UpdatedAt = batchCreatedAt
+				reg.BatchProcessed = true
+				reg.BatchOperationID = batchOpPartial.ID
+				reg.EvidenceFiles = mergeEvidenceJSONDB(reg.EvidenceFiles, dispatchEvidence)
+				reg.EvidenceCount += 1
+				DB.Save(reg)
 			}
 
 			// BM202406004：成功
@@ -718,12 +733,13 @@ func seedData() {
 				reg.Status = models.StatusProcessing
 				reg.CurrentLine = models.LineVerification
 				reg.CurrentHandlerName = "李主管"
+				reg.CurrentHandlerID = uuid.MustParse("b2222222-2222-2222-2222-222222222222")
 				reg.UpdatedAt = batchCreatedAt
 				reg.BatchProcessed = true
 				reg.BatchOperationID = batchOpPartial.ID
 				reg.EvidenceFiles = mergeEvidenceJSONDB(reg.EvidenceFiles, dispatchEvidence)
 				reg.EvidenceCount += 1
-				DB.Save(&reg)
+				DB.Save(reg)
 			}
 
 			// BM202406002：失败（存在未解决补正）

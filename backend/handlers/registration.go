@@ -227,22 +227,93 @@ func GetRegistrations(c *fiber.Ctx) error {
 		})
 	}
 
-	type RegistrationWithUrgency struct {
-		models.Registration
-		UrgencyGroup models.UrgencyGroup `json:"urgency_group"`
+	// 收集所有 batch_operation_id
+	batchOpIDSet := make(map[uuid.UUID]bool)
+	batchResultMap := make(map[uuid.UUID][]models.BatchResult)
+	regIDToBatchResult := make(map[uuid.UUID]models.BatchResult)
+	regIDs := make([]uuid.UUID, len(registrations))
+	for i, reg := range registrations {
+		regIDs[i] = reg.ID
+		if reg.BatchOperationID != uuid.Nil {
+			batchOpIDSet[reg.BatchOperationID] = true
+		}
 	}
 
-	resultWithUrgency := make([]RegistrationWithUrgency, len(registrations))
+	// 查询所有关联的 BatchResult
+	if len(regIDs) > 0 {
+		var allBatchResults []models.BatchResult
+		database.DB.Where("registration_id IN ?", regIDs).Find(&allBatchResults)
+		for _, br := range allBatchResults {
+			regIDToBatchResult[br.RegistrationID] = br
+			batchOpIDSet[br.BatchOperationID] = true
+			batchResultMap[br.BatchOperationID] = append(batchResultMap[br.BatchOperationID], br)
+		}
+	}
+
+	// 查询 BatchOperation
+	batchOpMap := make(map[uuid.UUID]models.BatchOperation)
+	if len(batchOpIDSet) > 0 {
+		batchOpIDs := make([]uuid.UUID, 0, len(batchOpIDSet))
+		for id := range batchOpIDSet {
+			batchOpIDs = append(batchOpIDs, id)
+		}
+		var batchOps []models.BatchOperation
+		database.DB.Where("id IN ?", batchOpIDs).Find(&batchOps)
+		for _, op := range batchOps {
+			batchOpMap[op.ID] = op
+		}
+	}
+
+	type RegistrationWithBatch struct {
+		models.Registration
+		UrgencyGroup models.UrgencyGroup `json:"urgency_group"`
+		BatchInfo    *fiber.Map          `json:"batch_info"`
+	}
+
+	resultWithBatch := make([]RegistrationWithBatch, len(registrations))
 	for i, reg := range registrations {
-		resultWithUrgency[i] = RegistrationWithUrgency{
+		var batchInfo *fiber.Map
+		br, hasBR := regIDToBatchResult[reg.ID]
+		if hasBR {
+			if op, ok := batchOpMap[br.BatchOperationID]; ok {
+				batchStatus := ""
+				switch op.Status {
+				case models.BatchSuccess:
+					batchStatus = "成功"
+				case models.BatchPartial:
+					batchStatus = "部分成功"
+				case models.BatchFailed:
+					batchStatus = "失败"
+				default:
+					batchStatus = string(op.Status)
+				}
+				batchInfo = &fiber.Map{
+					"batch_no":           op.BatchNo,
+					"action":             op.Action,
+					"batch_status":       op.Status,
+					"batch_status_label": batchStatus,
+					"success_count":      op.SuccessCount,
+					"fail_count":         op.FailCount,
+					"total_count":        op.TotalCount,
+					"item_success":       br.Success,
+					"error_message":      br.ErrorMessage,
+					"exception_reason":   op.ExceptionReason,
+					"remark":             op.Remark,
+					"operator_name":      op.OperatorName,
+					"created_at":         br.CreatedAt,
+				}
+			}
+		}
+		resultWithBatch[i] = RegistrationWithBatch{
 			Registration: reg,
 			UrgencyGroup: reg.GetUrgencyGroup(),
+			BatchInfo:    batchInfo,
 		}
 	}
 
 	return c.JSON(fiber.Map{
-		"data":  resultWithUrgency,
-		"total": len(resultWithUrgency),
+		"data":  resultWithBatch,
+		"total": len(resultWithBatch),
 	})
 }
 
@@ -797,6 +868,8 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 				closeTime := time.Now()
 				reg.Status = models.StatusClosed
 				reg.ClosedAt = &closeTime
+				reg.CurrentHandlerID = uuid.MustParse(userID)
+				reg.CurrentHandlerName = userName
 				if len(req.EvidenceFiles) > 0 {
 					evRegJSON = evidenceFilesToJSON(req.EvidenceFiles)
 					reg.ArchivedEvidence = evRegJSON
@@ -848,10 +921,12 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 
 	batchOp.SuccessCount = successCount
 	batchOp.FailCount = failCount
-	if failCount == 0 {
+	if failCount == 0 && successCount > 0 {
 		batchOp.Status = models.BatchSuccess
 	} else if successCount == 0 {
 		batchOp.Status = models.BatchFailed
+	} else {
+		batchOp.Status = models.BatchPartial
 	}
 	finishedAt := time.Now()
 	batchOp.FinishedAt = &finishedAt

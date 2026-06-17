@@ -154,6 +154,7 @@ export const batchStatusLabels = {
 	pending: '待处理',
 	processing: '处理中',
 	success: '成功',
+	partial: '部分成功',
 	failed: '失败',
 	skipped: '已跳过'
 };

@@ -414,8 +414,21 @@
 							{#if item.has_correction}
 								<span class="correction-badge">补正中</span>
 							{/if}
-							{#if item.batch_processed}
+							{#if item.batch_info}
+								<span class="batch-badge batch-{item.batch_info.batch_status}" title="批次: {item.batch_info.batch_no} | {item.batch_info.batch_status_label} ({item.batch_info.success_count}成功/{item.batch_info.fail_count}失败)">
+									{#if item.batch_info.item_success === true}
+										✅ 批量{item.batch_info.batch_status_label}
+									{:else}
+										❌ 批量{item.batch_info.batch_status_label}
+									{/if}
+								</span>
+							{:else if item.batch_processed}
 								<span class="batch-badge">批量</span>
+							{/if}
+							{#if item.batch_info && item.batch_info.error_message}
+								<div class="batch-error-hint" title="失败原因: {item.batch_info.error_message}">
+									❌ {item.batch_info.error_message.slice(0, 15)}
+								</div>
 							{/if}
 						</div>
 						<div class="col-event">{item.event_name}</div>
@@ -1328,5 +1341,29 @@
 		padding: 2px 6px;
 		border-radius: 4px;
 		margin-left: 4px;
+	}
+
+	.batch-badge.batch-success {
+		background: #dcfce7;
+		color: #166534;
+	}
+
+	.batch-badge.batch-partial {
+		background: #fef3c7;
+		color: #92400e;
+	}
+
+	.batch-badge.batch-failed {
+		background: #fee2e2;
+		color: #991b1b;
+	}
+
+	.batch-error-hint {
+		color: #dc2626;
+		font-size: 11px;
+		margin-top: 4px;
+		padding-left: 2px;
+		line-height: 1.3;
+		cursor: help;
 	}
 </style>
