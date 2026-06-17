@@ -128,6 +128,7 @@ export interface BatchImportRow {
   priority: Priority;
   description: string;
   due_at: string;
+  assigned_to?: string;
   overwrite?: boolean;
 }
 

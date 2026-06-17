@@ -387,6 +387,7 @@ pub fn seed_data(conn: &Connection) -> anyhow::Result<()> {
         "priority": "low",
         "description": "季度网络设备巡检与维护。",
         "due_at": days_from_now(10),
+        "assigned_to": consultant.id.clone(),
         "overwrite": false
     })
     .to_string();
@@ -452,6 +453,7 @@ pub fn seed_data(conn: &Connection) -> anyhow::Result<()> {
         "priority": "medium",
         "description": "为学校教师提供系统使用培训。",
         "due_at": days_from_now(5),
+        "assigned_to": consultant.id.clone(),
         "overwrite": false
     })
     .to_string();
@@ -517,6 +519,7 @@ pub fn seed_data(conn: &Connection) -> anyhow::Result<()> {
         "priority": "high",
         "description": "完成客户ERP系统的部署与配置（更新版）。",
         "due_at": days_from_now(15),
+        "assigned_to": consultant.id.clone(),
         "overwrite": true
     })
     .to_string();

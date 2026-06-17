@@ -686,7 +686,7 @@ pub async fn batch_import(
                         status: "registered".to_string(),
                         evidence: None,
                         exception_reason: None,
-                        assigned_to: None,
+                        assigned_to: effective_row.assigned_to.clone(),
                         created_by: imported_by.clone(),
                         reviewed_by: None,
                         registered_at: ts.clone(),
@@ -700,6 +700,12 @@ pub async fn batch_import(
                     let ticket_id = ticket.id.clone();
                     insert_ticket(conn, &ticket)?;
 
+                    let assignee_name = get_user_name_or_unknown(conn, effective_row.assigned_to.as_deref());
+                    let remark = if effective_row.assigned_to.is_some() {
+                        format!("批量导入创建工单，指派给{}", assignee_name)
+                    } else {
+                        "批量导入创建工单".to_string()
+                    };
                     let audit = AuditTrail::new(
                         &ticket_id,
                         "import",
@@ -707,7 +713,7 @@ pub async fn batch_import(
                         Some("registered"),
                         imported_by.as_deref(),
                         &operator_name,
-                        Some("批量导入创建工单"),
+                        Some(&remark),
                         None,
                     );
                     insert_audit(conn, &audit)?;
@@ -739,16 +745,29 @@ pub async fn batch_import(
                         ticket.priority = effective_row.priority.clone();
                         ticket.description = effective_row.description.clone();
                         ticket.due_at = effective_row.due_at.clone();
+                        if effective_row.assigned_to.is_some() {
+                            ticket.assigned_to = effective_row.assigned_to.clone();
+                        }
+                        if ticket.status == "conflict" {
+                            ticket.status = "registered".to_string();
+                        }
 
                         conn.execute(
                             "UPDATE service_tickets SET customer_name = ?1, customer_contact = ?2,
-                             service_type = ?3, priority = ?4, description = ?5, due_at = ?6 WHERE id = ?7",
+                             service_type = ?3, priority = ?4, description = ?5, due_at = ?6,
+                             assigned_to = ?7, status = ?8 WHERE id = ?9",
                             rusqlite::params![
                                 ticket.customer_name, ticket.customer_contact, ticket.service_type,
-                                ticket.priority, ticket.description, ticket.due_at, ticket.id
+                                ticket.priority, ticket.description, ticket.due_at, ticket.assigned_to,
+                                ticket.status, ticket.id
                             ],
                         )?;
 
+                        let assignee_name = ticket.assigned_to.as_ref()
+                            .and_then(|id| get_user_by_id(conn, id).ok().flatten())
+                            .map(|u| u.display_name.clone())
+                            .unwrap_or_else(|| "未指定".to_string());
+                        let remark = format!("批量导入覆盖工单，指派给{}", assignee_name);
                         let audit = AuditTrail::new(
                             &ticket.id,
                             "import",
@@ -756,7 +775,7 @@ pub async fn batch_import(
                             None,
                             imported_by.as_deref(),
                             &operator_name,
-                            Some("批量导入覆盖工单"),
+                            Some(&remark),
                             None,
                         );
                         insert_audit(conn, &audit)?;
@@ -940,7 +959,7 @@ fn process_single_row(
                 status: "registered".to_string(),
                 evidence: None,
                 exception_reason: None,
-                assigned_to: None,
+                assigned_to: row.assigned_to.clone(),
                 created_by: operator_id.map(|s| s.to_string()),
                 reviewed_by: None,
                 registered_at: now(),
@@ -954,7 +973,8 @@ fn process_single_row(
             let ticket_id = ticket.id.clone();
             insert_ticket(conn, &ticket)?;
 
-            let remark = format!("重试批量导入创建工单（行号：{}）", item.row_index);
+            let assignee_name = get_user_name_or_unknown(conn, row.assigned_to.as_deref());
+            let remark = format!("重试批量导入创建工单（行号：{}），指派给{}", item.row_index, assignee_name);
             let audit = AuditTrail::new(
                 &ticket_id,
                 "import",
@@ -992,20 +1012,29 @@ fn process_single_row(
                 ticket.priority = row.priority.clone();
                 ticket.description = row.description.clone();
                 ticket.due_at = row.due_at.clone();
+                if row.assigned_to.is_some() {
+                    ticket.assigned_to = row.assigned_to.clone();
+                }
                 if ticket.status == "conflict" {
                     ticket.status = "registered".to_string();
                 }
 
                 conn.execute(
                     "UPDATE service_tickets SET customer_name = ?1, customer_contact = ?2,
-                     service_type = ?3, priority = ?4, description = ?5, due_at = ?6, status = ?7 WHERE id = ?8",
+                     service_type = ?3, priority = ?4, description = ?5, due_at = ?6,
+                     assigned_to = ?7, status = ?8 WHERE id = ?9",
                     rusqlite::params![
                         ticket.customer_name, ticket.customer_contact, ticket.service_type,
-                        ticket.priority, ticket.description, ticket.due_at, ticket.status, ticket.id
+                        ticket.priority, ticket.description, ticket.due_at, ticket.assigned_to,
+                        ticket.status, ticket.id
                     ],
                 )?;
 
-                let remark = format!("重试批量导入覆盖工单（行号：{}）", item.row_index);
+                let assignee_name = ticket.assigned_to.as_ref()
+                    .and_then(|id| get_user_by_id(conn, id).ok().flatten())
+                    .map(|u| u.display_name.clone())
+                    .unwrap_or_else(|| "未指定".to_string());
+                let remark = format!("重试批量导入覆盖工单（行号：{}），指派给{}", item.row_index, assignee_name);
                 let audit = AuditTrail::new(
                     &ticket.id,
                     "retry",

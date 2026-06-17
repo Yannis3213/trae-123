@@ -321,28 +321,38 @@ export class BatchImportComp extends LitElement {
   }
 
   fillSampleJSON() {
+    const consultants = this.allUsers.filter(u => u.role === 'consultant');
+    const defaultConsultant = consultants.length > 0 ? consultants[0].id : '';
+    const dueDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16);
     const sample = [
       {
+        ticket_no: 'SC100',
         customer_name: '张三',
         customer_contact: '13800138000',
         service_type: '咨询服务',
         priority: 'medium',
         description: '咨询产品功能使用方法',
+        due_at: dueDate,
+        assigned_to: defaultConsultant,
       },
       {
+        ticket_no: 'SC101',
         customer_name: '李四',
         customer_contact: '13900139000',
         service_type: '技术支持',
         priority: 'high',
         description: '系统无法登录，报500错误',
+        due_at: dueDate,
       },
       {
-        ticket_no: 'T001',
-        customer_name: '王五',
+        ticket_no: 'SC001',
+        customer_name: '王五（覆盖测试）',
         customer_contact: '13700137000',
         service_type: '投诉建议',
         priority: 'urgent',
         description: '强烈建议增加导出功能',
+        due_at: dueDate,
+        overwrite: true,
       },
     ];
     this.jsonInput = JSON.stringify(sample, null, 2);
@@ -369,14 +379,20 @@ export class BatchImportComp extends LitElement {
   }
 
   getValidRows(): ImportRow[] {
-    return this.rows.filter(r => r.customer_name.trim() && r.description.trim());
+    return this.rows.filter(r =>
+      r.ticket_no.trim() &&
+      r.customer_name.trim() &&
+      r.customer_contact.trim() &&
+      r.description.trim() &&
+      r.due_at.trim()
+    );
   }
 
   goToStep(step: 1 | 2 | 3) {
     if (step === 2) {
       const valid = this.getValidRows();
       if (valid.length === 0) {
-        this.importError = '请至少填写一行有效数据（客户名称 + 描述不能为空）';
+        this.importError = '请至少填写一行有效数据（工单号、客户名称、联系方式、截止时间、问题描述不能为空）';
         return;
       }
       this.rows = valid;
@@ -406,6 +422,7 @@ export class BatchImportComp extends LitElement {
         priority: r.priority,
         description: r.description,
         due_at: r.due_at,
+        assigned_to: r.assigned_to || undefined,
       }));
       const res = await apiClient.batchImport({
         file_name: `manual_import_${Date.now()}.json`,
@@ -592,13 +609,13 @@ export class BatchImportComp extends LitElement {
             <thead>
               <tr>
                 <th style="width: 36px;">#</th>
-                <th>工单号</th>
+                <th>工单号 *</th>
                 <th>客户名称 *</th>
-                <th>联系方式</th>
+                <th>联系方式 *</th>
                 <th>服务类型</th>
                 <th style="width: 80px;">优先级</th>
                 <th>问题描述 *</th>
-                <th>截止时间</th>
+                <th>截止时间 *</th>
                 <th>指派顾问</th>
                 <th style="width: 36px;"></th>
               </tr>
@@ -608,7 +625,7 @@ export class BatchImportComp extends LitElement {
                 <tr>
                   <td style="text-align: center; color: #94a3b8; font-weight: 600;">${index + 1}</td>
                   <td>
-                    <input class="preview-input" placeholder="可选" .value=${row.ticket_no}
+                    <input class="preview-input" placeholder="必填" .value=${row.ticket_no}
                       @input=${(e: Event) => this.updateRow(index, 'ticket_no', (e.target as HTMLInputElement).value)} />
                   </td>
                   <td>
@@ -616,7 +633,7 @@ export class BatchImportComp extends LitElement {
                       @input=${(e: Event) => this.updateRow(index, 'customer_name', (e.target as HTMLInputElement).value)} />
                   </td>
                   <td>
-                    <input class="preview-input" placeholder="可选" .value=${row.customer_contact}
+                    <input class="preview-input" placeholder="必填" .value=${row.customer_contact}
                       @input=${(e: Event) => this.updateRow(index, 'customer_contact', (e.target as HTMLInputElement).value)} />
                   </td>
                   <td>
@@ -705,6 +722,8 @@ export class BatchImportComp extends LitElement {
               <th style="width: 48px;">#</th>
               <th>工单号</th>
               <th>客户名称</th>
+              <th>联系方式</th>
+              <th>指派顾问</th>
               <th>服务类型</th>
               ${action === 'fail' ? html`<th style="width: 180px;">错误信息</th>` : nothing}
               ${action === 'fail' ? html`<th style="width: 80px;">操作</th>` : nothing}
@@ -718,6 +737,8 @@ export class BatchImportComp extends LitElement {
                 <td style="color: #94a3b8;">${item.row_index + 1}</td>
                 <td style="font-family: ui-monospace, monospace;">${item.ticket_no || (raw.ticket_no as string) || '-'}</td>
                 <td>${(raw.customer_name as string) || '-'}</td>
+                <td>${(raw.customer_contact as string) || '-'}</td>
+                <td>${raw.assigned_to ? (this.allUsers.find(u => u.id === raw.assigned_to)?.display_name || raw.assigned_to as string) : '-'}</td>
                 <td>${(raw.service_type as string) || '-'}</td>
                 ${action === 'fail' ? html`<td style="color: #991b1b;">${item.error_message || '未知错误'}</td>` : nothing}
                 ${action === 'fail'

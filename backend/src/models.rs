@@ -193,6 +193,7 @@ pub struct BatchImportRow {
     pub priority: String,
     pub description: String,
     pub due_at: String,
+    pub assigned_to: Option<String>,
     pub overwrite: Option<bool>,
 }
 
