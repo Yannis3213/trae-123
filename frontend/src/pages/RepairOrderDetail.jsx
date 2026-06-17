@@ -211,12 +211,12 @@ export default function RepairOrderDetail() {
       )}
 
       <div className="btn-group" style={{ marginTop: 16 }}>
-        {role === 'agent' && order.status === '待审核' && (
+        {role === 'agent' && (order.workflow_node === 'pending_dispatch' || order.workflow_node === 'dispatched') && (
           <>
             <button className="btn btn-primary" onClick={() => navigate(`/orders/${id}/edit`)}>
               编辑
             </button>
-            {!order.dispatch_time && (
+            {order.workflow_node === 'pending_dispatch' && (
               <button className="btn btn-secondary" onClick={() => setShowDispatch(true)}>
                 抢险派工
               </button>
@@ -228,7 +228,7 @@ export default function RepairOrderDetail() {
             )}
           </>
         )}
-        {role === 'agent' && order.status === '审核通过' && !order.callback_time && (
+        {role === 'agent' && order.can_callback && (
           <button className="btn btn-primary" onClick={() => setShowCallback(true)}>
             处置回访
           </button>

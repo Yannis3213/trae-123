@@ -4,6 +4,7 @@ import { getOrders, dispatchOrder, callbackOrder } from '../api';
 import ExportButton from '../components/ExportButton';
 import DispatchModal from '../components/DispatchModal';
 import CallbackModal from '../components/CallbackModal';
+import MiniWorkflow from '../components/MiniWorkflow';
 
 const STATUS_TABS = [
   { key: '待审核', label: '待审核' },
@@ -28,45 +29,6 @@ const URGENCY_LABEL = {
   urgent: '紧急',
   emergency: '特急',
 };
-
-const NODE_LABELS = {
-  report: '报修',
-  dispatch: '派工',
-  review: '审核',
-  callback: '回访',
-  sync: '同步',
-};
-
-function getNodeStatus(o) {
-  const nodes = ['report'];
-  if (o.dispatch_time) nodes.push('dispatch');
-  if (o.status === '审核通过' || o.status === '已同步') nodes.push('review');
-  if (o.callback_time) nodes.push('callback');
-  if (o.status === '已同步') nodes.push('sync');
-  return nodes;
-}
-
-function MiniWorkflow({ order }) {
-  const done = getNodeStatus(order);
-  const allSteps = ['report', 'dispatch', 'review', 'callback', 'sync'];
-  const hasConflict = order.exception_reason && order.exception_reason.includes('冲突');
-  const isVisitAvailable = !done.callback && done.review;
-  return (
-    <div className="mini-workflow">
-      {allSteps.map((s, i) => {
-        const isDone = done.includes(s);
-        const isAvailable = s === 'callback' && isVisitAvailable;
-        const isConflict = hasConflict && s === 'review';
-        return (
-          <span key={s} className={`mini-node ${isDone ? 'done' : ''} ${isAvailable ? 'available' : ''} ${isConflict ? 'conflict' : ''}`} title={isAvailable ? '可回访' : isConflict ? '状态冲突' : ''}>
-            {NODE_LABELS[s]}
-            {i < allSteps.length - 1 && <span className="mini-arrow">→</span>}
-          </span>
-        );
-      })}
-    </div>
-  );
-}
 
 export default function AgentView() {
   const [orders, setOrders] = useState([]);
@@ -185,16 +147,14 @@ export default function AgentView() {
                     <MiniWorkflow order={o} />
                   </td>
                   <td>
-                    {o.status === '待审核' && (
+                    {o.workflow_node === 'pending_dispatch' && (
                       <>
                         <button className="btn btn-sm btn-outline" onClick={() => navigate(`/orders/${o.id}/edit`)}>
                           编辑
                         </button>
-                        {!o.dispatch_time && (
-                          <button className="btn btn-sm btn-secondary" style={{ marginLeft: 4 }} onClick={() => setDispatchOrderObj(o)}>
-                            派工
-                          </button>
-                        )}
+                        <button className="btn btn-sm btn-secondary" style={{ marginLeft: 4 }} onClick={() => setDispatchOrderObj(o)}>
+                          派工
+                        </button>
                         {o.correction_reason && (
                           <button className="btn btn-sm btn-warning" style={{ marginLeft: 4 }} onClick={() => navigate(`/orders/${o.id}/correct`)}>
                             补正
@@ -202,12 +162,24 @@ export default function AgentView() {
                         )}
                       </>
                     )}
-                    {o.status === '审核通过' && !o.callback_time && (
-                      <button className="btn btn-sm btn-primary" style={{ marginLeft: 4 }} onClick={() => setCallbackOrderObj(o)}>
+                    {o.workflow_node === 'dispatched' && (
+                      <>
+                        <button className="btn btn-sm btn-outline" onClick={() => navigate(`/orders/${o.id}/edit`)}>
+                          编辑
+                        </button>
+                        {o.correction_reason && (
+                          <button className="btn btn-sm btn-warning" style={{ marginLeft: 4 }} onClick={() => navigate(`/orders/${o.id}/correct`)}>
+                            补正
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {o.can_callback && (
+                      <button className="btn btn-sm btn-primary" onClick={() => setCallbackOrderObj(o)}>
                         回访
                       </button>
                     )}
-                    {((o.status === '审核通过' && o.callback_time) || o.status === '已同步') && (
+                    {(o.workflow_node === 'callback_done' || o.workflow_node === 'synced' || o.workflow_node === 'conflict') && (
                       <button className="btn btn-sm btn-outline" onClick={() => navigate(`/orders/${o.id}`)}>
                         查看
                       </button>

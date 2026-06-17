@@ -6,61 +6,59 @@ const STEPS = [
   { key: 'sync', label: '已同步', icon: '🔄' },
 ];
 
-function getStepStatus(order) {
-  const statusMap = {};
-  statusMap.report = true;
-
-  if (order.dispatch_time) {
-    statusMap.dispatch = true;
-  }
-
-  if (order.status === '审核通过' || order.status === '已同步') {
-    statusMap.review = true;
-  }
-
-  if (order.callback_time) {
-    statusMap.callback = true;
-  }
-
-  if (order.status === '已同步') {
-    statusMap.sync = true;
-  }
-
-  return statusMap;
-}
-
-function hasConflict(order) {
-  return order.exception_reason && order.exception_reason.includes('冲突');
-}
-
 function getWorkflowState(order) {
-  const done = getStepStatus(order);
-  const state = { done, current: 1, callbackState: null, conflict: false };
+  const node = order.workflow_node || 'pending_dispatch';
+  const done = {};
+  let current = 1;
+  let callbackState = null;
+  let conflict = false;
 
-  state.conflict = hasConflict(order);
+  done.report = true;
 
-  if (done.sync) {
-    state.current = 5;
-    return state;
+  switch (node) {
+    case 'pending_dispatch':
+      current = 2;
+      break;
+    case 'dispatched':
+      done.dispatch = true;
+      current = 3;
+      break;
+    case 'callback_available':
+      done.dispatch = true;
+      done.review = true;
+      current = 4;
+      callbackState = 'visit_available';
+      break;
+    case 'callback_done':
+      done.dispatch = true;
+      done.review = true;
+      done.callback = true;
+      current = 4;
+      callbackState = 'visited';
+      break;
+    case 'synced':
+      done.dispatch = true;
+      done.review = true;
+      done.callback = true;
+      done.sync = true;
+      current = 5;
+      break;
+    case 'conflict':
+      done.dispatch = false;
+      done.review = false;
+      current = 3;
+      conflict = true;
+      break;
+    default:
+      current = 2;
   }
 
-  if (done.callback) {
-    state.callbackState = 'visited';
-    state.current = 4;
-  } else if (done.review) {
-    state.callbackState = 'visit_available';
-    state.current = 4;
-  } else if (done.dispatch) {
-    state.current = 3;
-  } else {
-    state.current = 2;
-  }
-
-  return state;
+  return { done, current, callbackState, conflict };
 }
 
 export default function WorkflowSteps({ order }) {
   const { done, current, callbackState, conflict } = getWorkflowState(order);
+  const hasDispatch = !!order.dispatch_time && !String(order.dispatch_time).startsWith('0001');
 
   return (
     <div className="workflow-wrapper">
@@ -87,7 +85,7 @@ export default function WorkflowSteps({ order }) {
             }
           }
 
-          if (conflict && step.key === 'review' && !order.dispatch_time) {
+          if (conflict && step.key === 'review' && !hasDispatch) {
             stepCls = 'step-conflict';
           }
 

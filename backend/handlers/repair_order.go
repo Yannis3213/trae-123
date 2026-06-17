@@ -18,6 +18,73 @@ type RepairOrderHandler struct {
 	DB *sql.DB
 }
 
+func enrichWorkflowNode(o *models.RepairOrder) {
+	hasDispatch := o.DispatchTime != "" && !strings.HasPrefix(o.DispatchTime, "0001")
+	hasCallback := o.CallbackTime != "" && !strings.HasPrefix(o.CallbackTime, "0001")
+	hasConflict := o.ExceptionReason != "" && strings.Contains(o.ExceptionReason, "冲突")
+
+	o.CanCallback = false
+	o.CanConfirm = false
+
+	if hasConflict {
+		o.WorkflowNode = models.NodeConflict
+		return
+	}
+
+	switch o.Status {
+	case "已同步":
+		o.WorkflowNode = models.NodeSynced
+	case "审核通过":
+		if hasCallback {
+			o.WorkflowNode = models.NodeCallbackDone
+			o.CanConfirm = true
+		} else {
+			o.WorkflowNode = models.NodeCallbackAvail
+			o.CanCallback = true
+		}
+	case "待审核":
+		if hasDispatch {
+			o.WorkflowNode = models.NodeDispatched
+		} else {
+			o.WorkflowNode = models.NodePendingDispatch
+		}
+	default:
+		o.WorkflowNode = models.NodePendingDispatch
+	}
+}
+
+func nodeLabel(node string) string {
+	switch node {
+	case models.NodePendingDispatch:
+		return "待派工"
+	case models.NodeDispatched:
+		return "已派工"
+	case models.NodeApproved:
+		return "审核通过"
+	case models.NodeCallbackAvail:
+		return "可回访"
+	case models.NodeCallbackDone:
+		return "已回访"
+	case models.NodeSynced:
+		return "已同步"
+	case models.NodeConflict:
+		return "状态冲突"
+	default:
+		return "未知节点"
+	}
+}
+
+func computeCurrentNode(status, dispatchTime, callbackTime, exceptionReason string) string {
+	o := &models.RepairOrder{
+		Status:          status,
+		DispatchTime:    dispatchTime,
+		CallbackTime:    callbackTime,
+		ExceptionReason: exceptionReason,
+	}
+	enrichWorkflowNode(o)
+	return o.WorkflowNode
+}
+
 func (h *RepairOrderHandler) List(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
@@ -104,6 +171,10 @@ func (h *RepairOrderHandler) List(w http.ResponseWriter, r *http.Request) {
 		orders = []models.RepairOrder{}
 	}
 
+	for i := range orders {
+		enrichWorkflowNode(&orders[i])
+	}
+
 	writeSuccess(w, models.OrderListResponse{
 		Orders: orders,
 		Total:  total,
@@ -174,6 +245,7 @@ func (h *RepairOrderHandler) Get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	enrichWorkflowNode(&resp.RepairOrder)
 	writeSuccess(w, resp)
 }
 
@@ -415,14 +487,19 @@ func (h *RepairOrderHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 
 	sErr := middleware.ValidateStatusFlow(currentStatus, "已同步")
 	if sErr != nil {
-		exceptionMsg := "确认失败：工单状态为" + currentStatus + "，仅审核通过状态可确认同步"
+		callbackTimeStr := ""
+		if currentCallbackTime.Valid {
+			callbackTimeStr = currentCallbackTime.String
+		}
+		curNode := computeCurrentNode(currentStatus, "", callbackTimeStr, "")
+		exceptionMsg := "确认失败：工单当前节点为「" + nodeLabel(curNode) + "」，仅已回访状态可确认同步"
 		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
 		middleware.WriteValidationError(w, sErr)
 		return
 	}
 
 	if !currentCallbackTime.Valid || currentCallbackTime.String == "" || strings.HasPrefix(currentCallbackTime.String, "0001") {
-		exceptionMsg := "确认失败：该工单尚未完成处置回访，请先完成回访后再确认同步"
+		exceptionMsg := "确认失败：工单当前节点为「可回访」，尚未完成处置回访，请先完成回访后再确认同步"
 		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
 		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_STATUS_TRANSITION")
 		return
@@ -542,21 +619,26 @@ func (h *RepairOrderHandler) Dispatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if currentStatus != "待审核" {
-		exceptionMsg := "派工失败：工单状态为" + currentStatus + "，仅待审核状态可派工"
+		dispatchTimeStr := ""
+		if currentDispatchTime.Valid {
+			dispatchTimeStr = currentDispatchTime.String
+		}
+		curNode := computeCurrentNode(currentStatus, dispatchTimeStr, "", "")
+		exceptionMsg := "派工失败：工单当前节点为「" + nodeLabel(curNode) + "」，仅待派工状态可派工"
 		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
 		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_STATUS_TRANSITION")
 		return
 	}
 
 	if currentDispatchTime.Valid && currentDispatchTime.String != "" && !strings.HasPrefix(currentDispatchTime.String, "0001") {
-		exceptionMsg := "派工失败：该工单已于 " + currentDispatchTime.String + " 完成派工，请勿重复派工"
+		exceptionMsg := "派工失败：该工单已于 " + currentDispatchTime.String + " 完成派工，当前节点「已派工」，请勿重复派工"
 		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
 		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "DUPLICATE_SUBMIT")
 		return
 	}
 
 	if vErr := middleware.ValidateVersion(h.DB, id, req.Version); vErr != nil {
-		h.DB.Exec("UPDATE repair_orders SET exception_reason='派工失败：数据已被其他用户修改', updated_at=datetime('now') WHERE id=?", id)
+		h.DB.Exec("UPDATE repair_orders SET exception_reason='派工失败：数据已被其他用户修改，当前节点已变化', updated_at=datetime('now') WHERE id=?", id)
 		middleware.WriteValidationError(w, vErr)
 		return
 	}
@@ -614,21 +696,26 @@ func (h *RepairOrderHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if currentStatus != "审核通过" {
-		exceptionMsg := "回访失败：工单状态为" + currentStatus + "，仅审核通过状态可回访"
+		callbackTimeStr := ""
+		if currentCallbackTime.Valid {
+			callbackTimeStr = currentCallbackTime.String
+		}
+		curNode := computeCurrentNode(currentStatus, "", callbackTimeStr, "")
+		exceptionMsg := "回访失败：工单当前节点为「" + nodeLabel(curNode) + "」，仅可回访状态可处置回访"
 		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
 		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_STATUS_TRANSITION")
 		return
 	}
 
 	if currentCallbackTime.Valid && currentCallbackTime.String != "" && !strings.HasPrefix(currentCallbackTime.String, "0001") {
-		exceptionMsg := "回访失败：该工单已于 " + currentCallbackTime.String + " 完成处置回访，请勿重复提交"
+		exceptionMsg := "回访失败：该工单已于 " + currentCallbackTime.String + " 完成处置回访，当前节点「已回访」，请勿重复提交"
 		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
 		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "DUPLICATE_SUBMIT")
 		return
 	}
 
 	if vErr := middleware.ValidateVersion(h.DB, id, req.Version); vErr != nil {
-		h.DB.Exec("UPDATE repair_orders SET exception_reason='回访失败：数据已被其他用户修改', updated_at=datetime('now') WHERE id=?", id)
+		h.DB.Exec("UPDATE repair_orders SET exception_reason='回访失败：数据已被其他用户修改，当前节点已变化', updated_at=datetime('now') WHERE id=?", id)
 		middleware.WriteValidationError(w, vErr)
 		return
 	}

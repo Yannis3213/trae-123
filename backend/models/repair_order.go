@@ -35,7 +35,20 @@ type RepairOrder struct {
 	Version             int       `json:"version"`
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
+	WorkflowNode        string    `json:"workflow_node"`
+	CanCallback         bool      `json:"can_callback"`
+	CanConfirm          bool      `json:"can_confirm"`
 }
+
+const (
+	NodePendingDispatch = "pending_dispatch"
+	NodeDispatched      = "dispatched"
+	NodeApproved        = "approved"
+	NodeCallbackAvail   = "callback_available"
+	NodeCallbackDone    = "callback_done"
+	NodeSynced          = "synced"
+	NodeConflict        = "conflict"
+)
 
 type RepairOrderResponse struct {
 	RepairOrder
