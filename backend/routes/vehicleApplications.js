@@ -46,14 +46,19 @@ router.get('/export', async (ctx) => {
 
 router.post('/batch/submit', async (ctx) => {
   try {
-    const { ids } = ctx.request.body
+    const { ids, expectedVersions = {}, remarks = {} } = ctx.request.body
     const operator = ctx.state.user
     if (operator.role !== config.roles.ADMIN_STAFF) {
       ctx.status = 403
       ctx.body = { success: false, error: '仅行政专员可以批量提交复核' }
       return
     }
-    const results = batchSubmitForReview(ids, operator)
+    if (!Array.isArray(ids) || ids.length === 0) {
+      ctx.status = 400
+      ctx.body = { success: false, error: '请选择要提交的用车申请单' }
+      return
+    }
+    const results = batchSubmitForReview(ids, operator, { expectedVersions, remarks })
     ctx.body = { success: true, data: results }
   } catch (err) {
     ctx.status = 400
@@ -63,14 +68,19 @@ router.post('/batch/submit', async (ctx) => {
 
 router.post('/batch/archive', async (ctx) => {
   try {
-    const { ids } = ctx.request.body
+    const { ids, expectedVersions = {}, remarks = {}, remark = '' } = ctx.request.body
     const operator = ctx.state.user
     if (operator.role !== config.roles.ADMIN_MANAGER) {
       ctx.status = 403
       ctx.body = { success: false, error: '仅行政经理可以批量归档' }
       return
     }
-    const results = batchArchive(ids, operator)
+    if (!Array.isArray(ids) || ids.length === 0) {
+      ctx.status = 400
+      ctx.body = { success: false, error: '请选择要归档的用车申请单' }
+      return
+    }
+    const results = batchArchive(ids, operator, { expectedVersions, remarks, remark })
     ctx.body = { success: true, data: results }
   } catch (err) {
     ctx.status = 400
@@ -196,6 +206,17 @@ router.post('/:id/forward', async (ctx) => {
       return
     }
     const { remark, expectedVersion } = ctx.request.body
+
+    if (expectedVersion !== undefined && expectedVersion !== null) {
+      const { checkConflict } = require('../services/validationService')
+      const conflict = checkConflict(existing.version, expectedVersion)
+      if (conflict.hasConflict) {
+        ctx.status = 409
+        ctx.body = { success: false, error: conflict.message }
+        return
+      }
+    }
+
     const db = require('../db').getDb()
     const newVersion = existing.version + 1
     db.prepare(`
@@ -218,6 +239,8 @@ router.post('/:id/forward', async (ctx) => {
       dataSnapshot: updated,
       statusBefore: existing.status,
       statusAfter: existing.status,
+      handlerBefore: existing.current_handler_name || existing.current_handler,
+      handlerAfter: '王经理',
       operator: operator.username,
       operatorName: operator.name,
       operationRemark: remark || '后勤主管核对完成，送审给行政经理'
@@ -231,6 +254,8 @@ router.post('/:id/forward', async (ctx) => {
       module: config.modules.VEHICLE_DISPATCH,
       statusBefore: existing.status,
       statusAfter: existing.status,
+      handlerBefore: existing.current_handler_name,
+      handlerAfter: '王经理',
       operator: operator.username,
       operatorName: operator.name,
       operatorRole: operator.role,

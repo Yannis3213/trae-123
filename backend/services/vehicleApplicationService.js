@@ -493,6 +493,8 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
     dataSnapshot: updated,
     statusBefore: existing.status,
     statusAfter: targetStatus,
+    handlerBefore: existing.current_handler_name || existing.current_handler,
+    handlerAfter: currentHandlerName || null,
     operator: operator.username,
     operatorName: operator.name,
     operationRemark: versionRemark
@@ -505,6 +507,8 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
     module,
     statusBefore: existing.status,
     statusAfter: targetStatus,
+    handlerBefore: existing.current_handler_name || existing.current_handler,
+    handlerAfter: currentHandlerName || null,
     operator: operator.username,
     operatorName: operator.name,
     operatorRole: operator.role,
@@ -514,18 +518,62 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
   return updated
 }
 
-function batchSubmitForReview(ids, operator) {
+function batchSubmitForReview(ids, operator, options = {}) {
   const db = getDb()
   const results = []
+  const { createVersion } = require('./versionService')
+  const { createAuditLog } = require('./auditService')
 
   const tx = db.transaction(() => {
     for (const id of ids) {
       try {
-        const app = updateStatus(id, config.status.PENDING_REVIEW, operator)
-        results.push({ id, success: true, applicationNo: app.application_no })
+        const existing = getApplicationById(id)
+        if (!existing) {
+          throw new Error('用车申请单不存在')
+        }
+
+        if (operator.role !== config.roles.ADMIN_STAFF) {
+          throw new Error('仅行政专员可以提交复核')
+        }
+        if (existing.current_handler !== operator.username) {
+          throw new Error('仅当前处理人（行政专员）可以操作')
+        }
+        if (existing.status !== config.status.DRAFT) {
+          throw new Error(`状态不允许：当前「${existing.status}」，仅草稿可以提交复核`)
+        }
+
+        const app = updateStatus(id, config.status.PENDING_REVIEW, operator, {
+          expectedVersion: options.expectedVersions?.[id] ?? null
+        })
+        results.push({ id, success: true, applicationNo: app.application_no, statusAfter: app.status })
       } catch (err) {
         const existing = getApplicationById(id)
-        results.push({ id, success: false, error: err.message, applicationNo: existing?.application_no })
+        const failureReason = err.message
+        results.push({
+          id,
+          success: false,
+          error: failureReason,
+          applicationNo: existing?.application_no,
+          statusBefore: existing?.status
+        })
+
+        if (existing) {
+          createVersion({
+            applicationId: id,
+            applicationNo: existing.application_no,
+            version: existing.version,
+            dataSnapshot: existing,
+            statusBefore: existing.status,
+            statusAfter: existing.status,
+            handlerBefore: existing.current_handler_name || existing.current_handler,
+            handlerAfter: existing.current_handler_name || existing.current_handler,
+            operator: operator.username,
+            operatorName: operator.name,
+            operationRemark: `批量提交复核失败：${failureReason}`,
+            failureReason
+          })
+        }
+
         createAuditLog({
           applicationId: id,
           applicationNo: existing?.application_no || null,
@@ -533,10 +581,13 @@ function batchSubmitForReview(ids, operator) {
           module: config.modules.VEHICLE_APPLICATION,
           statusBefore: existing?.status || null,
           statusAfter: existing?.status || null,
+          handlerBefore: existing?.current_handler_name || existing?.current_handler || null,
+          handlerAfter: existing?.current_handler_name || existing?.current_handler || null,
           operator: operator.username,
           operatorName: operator.name,
           operatorRole: operator.role,
-          failureReason: err.message
+          failureReason,
+          remark: failureReason
         })
       }
     }
@@ -546,18 +597,64 @@ function batchSubmitForReview(ids, operator) {
   return results
 }
 
-function batchArchive(ids, operator) {
+function batchArchive(ids, operator, options = {}) {
   const db = getDb()
   const results = []
+  const { createVersion } = require('./versionService')
+  const { createAuditLog } = require('./auditService')
 
   const tx = db.transaction(() => {
     for (const id of ids) {
       try {
-        const app = updateStatus(id, config.status.ARCHIVED, operator)
-        results.push({ id, success: true, applicationNo: app.application_no })
+        const existing = getApplicationById(id)
+        if (!existing) {
+          throw new Error('用车申请单不存在')
+        }
+
+        if (operator.role !== config.roles.ADMIN_MANAGER) {
+          throw new Error('仅行政经理可以归档')
+        }
+        if (existing.current_handler !== operator.username) {
+          throw new Error('仅当前处理人（行政经理）可以归档，请先由后勤主管送审后再操作')
+        }
+        if (existing.status !== config.status.PENDING_REVIEW) {
+          throw new Error(`状态不允许：当前「${existing.status}」，仅待复核可以归档`)
+        }
+
+        const app = updateStatus(id, config.status.ARCHIVED, operator, {
+          remark: options.remarks?.[id] || options.remark || '',
+          expectedVersion: options.expectedVersions?.[id] ?? null
+        })
+        results.push({ id, success: true, applicationNo: app.application_no, statusAfter: app.status })
       } catch (err) {
         const existing = getApplicationById(id)
-        results.push({ id, success: false, error: err.message, applicationNo: existing?.application_no })
+        const failureReason = err.message
+        results.push({
+          id,
+          success: false,
+          error: failureReason,
+          applicationNo: existing?.application_no,
+          statusBefore: existing?.status,
+          currentHandler: existing?.current_handler_name
+        })
+
+        if (existing) {
+          createVersion({
+            applicationId: id,
+            applicationNo: existing.application_no,
+            version: existing.version,
+            dataSnapshot: existing,
+            statusBefore: existing.status,
+            statusAfter: existing.status,
+            handlerBefore: existing.current_handler_name || existing.current_handler,
+            handlerAfter: existing.current_handler_name || existing.current_handler,
+            operator: operator.username,
+            operatorName: operator.name,
+            operationRemark: `批量归档失败：${failureReason}`,
+            failureReason
+          })
+        }
+
         createAuditLog({
           applicationId: id,
           applicationNo: existing?.application_no || null,
@@ -565,10 +662,13 @@ function batchArchive(ids, operator) {
           module: config.modules.MILEAGE_WRITEBACK,
           statusBefore: existing?.status || null,
           statusAfter: existing?.status || null,
+          handlerBefore: existing?.current_handler_name || existing?.current_handler || null,
+          handlerAfter: existing?.current_handler_name || existing?.current_handler || null,
           operator: operator.username,
           operatorName: operator.name,
           operatorRole: operator.role,
-          failureReason: err.message
+          failureReason,
+          remark: failureReason
         })
       }
     }

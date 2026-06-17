@@ -69,9 +69,12 @@ function initDatabase() {
         changed_fields TEXT,
         status_before TEXT,
         status_after TEXT,
+        handler_before TEXT,
+        handler_after TEXT,
         operator TEXT NOT NULL,
         operator_name TEXT NOT NULL,
         operation_remark TEXT,
+        failure_reason TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (application_id) REFERENCES vehicle_applications(id)
       );
@@ -84,6 +87,8 @@ function initDatabase() {
         module TEXT NOT NULL,
         status_before TEXT,
         status_after TEXT,
+        handler_before TEXT,
+        handler_after TEXT,
         operator TEXT NOT NULL,
         operator_name TEXT NOT NULL,
         operator_role TEXT NOT NULL,

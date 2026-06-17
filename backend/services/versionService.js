@@ -8,17 +8,21 @@ function createVersion({
   changedFields,
   statusBefore,
   statusAfter,
+  handlerBefore,
+  handlerAfter,
   operator,
   operatorName,
-  operationRemark
+  operationRemark,
+  failureReason
 }) {
   const db = getDb()
   const stmt = db.prepare(`
     INSERT INTO vehicle_application_versions (
       application_id, application_no, version, data_snapshot,
-      changed_fields, status_before, status_after, operator,
-      operator_name, operation_remark
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      changed_fields, status_before, status_after,
+      handler_before, handler_after,
+      operator, operator_name, operation_remark, failure_reason
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const result = stmt.run(
     applicationId,
@@ -28,9 +32,12 @@ function createVersion({
     changedFields ? JSON.stringify(changedFields) : null,
     statusBefore,
     statusAfter,
+    handlerBefore || null,
+    handlerAfter || null,
     operator,
     operatorName,
-    operationRemark
+    operationRemark,
+    failureReason || null
   )
   return result.lastInsertRowid
 }

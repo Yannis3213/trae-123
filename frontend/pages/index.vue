@@ -7,6 +7,8 @@ const pageData = ref<any>({ list: [], total: 0, page: 1, pageSize: 10 })
 const loading = ref(false)
 const selectedIds = ref<number[]>([])
 const config = ref<any>({ status: {}, exceptionTypes: {} })
+const showBatchResult = ref(false)
+const batchResultData = ref<any>({ type: '', results: [], successCount: 0, failCount: 0 })
 
 const filters = ref({
   applicationNo: '',
@@ -107,20 +109,23 @@ const handleExport = async () => {
   }
 }
 
-const toggleSelect = (id: number) => {
-  const index = selectedIds.value.indexOf(id)
+const toggleSelect = (item: any) => {
+  if (!isSelectableForBatch(item)) return
+  const index = selectedIds.value.indexOf(item.id)
   if (index > -1) {
     selectedIds.value.splice(index, 1)
   } else {
-    selectedIds.value.push(id)
+    selectedIds.value.push(item.id)
   }
 }
 
 const toggleSelectAll = () => {
-  if (selectedIds.value.length === pageData.value.list.length) {
+  const selectable = pageData.value.list.filter((item: any) => isSelectableForBatch(item))
+  const allSelected = selectable.length > 0 && selectable.every((item: any) => selectedIds.value.includes(item.id))
+  if (allSelected) {
     selectedIds.value = []
   } else {
-    selectedIds.value = pageData.value.list.map((item: any) => item.id)
+    selectedIds.value = selectable.map((item: any) => item.id)
   }
 }
 
@@ -133,12 +138,24 @@ const canReview = (item: any) => {
 }
 
 const canArchive = (item: any) => {
-  return currentUser.value?.role === 'admin_manager' && item.status === '待复核'
+  return currentUser.value?.role === 'admin_manager'
+    && item.status === '待复核'
+    && item.current_handler === currentUser.value?.username
+}
+
+const isSelectableForBatch = (item: any) => {
+  if (currentUser.value?.role === 'admin_staff') {
+    return item.status === '草稿' && item.current_handler === currentUser.value?.username
+  }
+  if (currentUser.value?.role === 'admin_manager') {
+    return item.status === '待复核' && item.current_handler === currentUser.value?.username
+  }
+  return false
 }
 
 const handleBatchSubmit = async () => {
   if (selectedIds.value.length === 0) {
-    alert('请选择要提交的用车申请单')
+    alert('请选择要提交的用车申请单（仅草稿状态且当前处理人为自己的申请单）')
     return
   }
   if (!confirm(`确定要提交选中的 ${selectedIds.value.length} 条用车申请单吗？`)) return
@@ -146,14 +163,13 @@ const handleBatchSubmit = async () => {
     const res = await post('/vehicle-applications/batch/submit', { ids: selectedIds.value })
     const successCount = res.data.filter((r: any) => r.success).length
     const failCount = res.data.filter((r: any) => !r.success).length
-    let msg = `批量提交完成：成功 ${successCount} 条`
-    if (failCount > 0) {
-      msg += `，失败 ${failCount} 条\n`
-      res.data.filter((r: any) => !r.success).forEach((r: any) => {
-        msg += `  - ID ${r.id}: ${r.error}\n`
-      })
+    batchResultData.value = {
+      type: '提交复核',
+      results: res.data,
+      successCount,
+      failCount
     }
-    alert(msg)
+    showBatchResult.value = true
     loadData()
   } catch (err: any) {
     alert(err.message)
@@ -162,7 +178,7 @@ const handleBatchSubmit = async () => {
 
 const handleBatchArchive = async () => {
   if (selectedIds.value.length === 0) {
-    alert('请选择要归档的用车申请单')
+    alert('请选择要归档的用车申请单（仅待复核状态且当前处理人为自己的申请单）')
     return
   }
   if (!confirm(`确定要归档选中的 ${selectedIds.value.length} 条用车申请单吗？`)) return
@@ -170,14 +186,13 @@ const handleBatchArchive = async () => {
     const res = await post('/vehicle-applications/batch/archive', { ids: selectedIds.value })
     const successCount = res.data.filter((r: any) => r.success).length
     const failCount = res.data.filter((r: any) => !r.success).length
-    let msg = `批量归档完成：成功 ${successCount} 条`
-    if (failCount > 0) {
-      msg += `，失败 ${failCount} 条\n`
-      res.data.filter((r: any) => !r.success).forEach((r: any) => {
-        msg += `  - ID ${r.id}: ${r.error}\n`
-      })
+    batchResultData.value = {
+      type: '归档',
+      results: res.data,
+      successCount,
+      failCount
     }
-    alert(msg)
+    showBatchResult.value = true
     loadData()
   } catch (err: any) {
     alert(err.message)
@@ -305,7 +320,10 @@ onMounted(() => {
             <thead>
               <tr>
                 <th class="checkbox-cell">
-                  <input type="checkbox" :checked="selectedIds.length === pageData.list.length && pageData.list.length > 0" @change="toggleSelectAll" />
+                  <input type="checkbox"
+                    :checked="pageData.list.filter((i:any)=>isSelectableForBatch(i)).length>0 && pageData.list.filter((i:any)=>isSelectableForBatch(i)).every((i:any)=>selectedIds.includes(i.id))"
+                    :disabled="pageData.list.filter((i:any)=>isSelectableForBatch(i)).length===0"
+                    @change="toggleSelectAll" />
                 </th>
                 <th>申请单号</th>
                 <th>申请部门</th>
@@ -324,7 +342,10 @@ onMounted(() => {
             <tbody>
               <tr v-for="item in pageData.list" :key="item.id" :class="{ 'exception-highlight': item.exception_type }">
                 <td class="checkbox-cell">
-                  <input type="checkbox" :checked="selectedIds.includes(item.id)" @change="toggleSelect(item.id)" />
+                  <input type="checkbox"
+                    :checked="selectedIds.includes(item.id)"
+                    :disabled="!isSelectableForBatch(item)"
+                    @change="toggleSelect(item)" />
                 </td>
                 <td><strong>{{ item.application_no }}</strong></td>
                 <td>{{ item.applicant_dept }}</td>
@@ -374,6 +395,55 @@ onMounted(() => {
             </button>
             <button :disabled="pageData.page >= Math.ceil(pageData.total / pageData.pageSize)" @click="pageData.page++; loadData()">下一页</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showBatchResult" class="modal-overlay" @click.self="showBatchResult = false">
+      <div class="modal" style="max-width: 700px;">
+        <div class="modal-header">
+          <h3>📊 批量{{ batchResultData.type }}结果</h3>
+          <button class="btn btn-default btn-sm" @click="showBatchResult = false">×</button>
+        </div>
+        <div class="modal-body">
+          <div style="display: flex; gap: 16px; margin-bottom: 16px;">
+            <div style="flex: 1; padding: 12px; background: #ecfdf5; border-radius: 6px; text-align: center;">
+              <div style="font-size: 24px; font-weight: bold; color: #059669;">{{ batchResultData.successCount }}</div>
+              <div style="font-size: 12px; color: #047857;">✅ 成功</div>
+            </div>
+            <div style="flex: 1; padding: 12px; background: #fef2f2; border-radius: 6px; text-align: center;">
+              <div style="font-size: 24px; font-weight: bold; color: #dc2626;">{{ batchResultData.failCount }}</div>
+              <div style="font-size: 12px; color: #b91c1c;">❌ 失败</div>
+            </div>
+          </div>
+          <div v-if="batchResultData.results && batchResultData.results.length > 0">
+            <h4 style="margin-bottom: 8px;">📋 明细列表</h4>
+            <table class="table" style="font-size: 13px;">
+              <thead>
+                <tr>
+                  <th>申请单号</th>
+                  <th>状态</th>
+                  <th>说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in batchResultData.results" :key="r.id">
+                  <td><strong>{{ r.applicationNo || ('ID ' + r.id) }}</strong></td>
+                  <td>
+                    <span v-if="r.success" style="color: #059669; font-weight: 500;">成功</span>
+                    <span v-else style="color: #dc2626; font-weight: 500;">失败</span>
+                  </td>
+                  <td>
+                    <span v-if="r.success" style="color: #6b7280;">批量{{ batchResultData.type }}成功</span>
+                    <span v-else style="color: #dc2626;">{{ r.error }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-primary" @click="showBatchResult = false">关闭</button>
         </div>
       </div>
     </div>

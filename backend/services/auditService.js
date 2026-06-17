@@ -8,6 +8,8 @@ function createAuditLog({
   module,
   statusBefore,
   statusAfter,
+  handlerBefore,
+  handlerAfter,
   operator,
   operatorName,
   operatorRole,
@@ -19,9 +21,11 @@ function createAuditLog({
   const stmt = db.prepare(`
     INSERT INTO audit_logs (
       application_id, application_no, operation_type, module,
-      status_before, status_after, operator, operator_name,
+      status_before, status_after,
+      handler_before, handler_after,
+      operator, operator_name,
       operator_role, failure_reason, remark, ip_address
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const result = stmt.run(
     applicationId,
@@ -30,6 +34,8 @@ function createAuditLog({
     module,
     statusBefore,
     statusAfter,
+    handlerBefore || null,
+    handlerAfter || null,
     operator,
     operatorName,
     operatorRole,
