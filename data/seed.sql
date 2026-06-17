@@ -103,6 +103,20 @@ INSERT OR IGNORE INTO promotion_tasks (
  '2024-06-20', '2024-06-30', '2024-06-29', 68000.00, 62500.00, 'completed', 'buyer',
  1, 3, 6, 1,
  '2024-06-21 09:00:00', '2024-06-24 18:00:00', '2024-06-27 18:00:00', 0, 'normal', '过程核验证据不足，已补正', NULL,
+ 0, 0, NULL, NULL, NULL, NULL, NULL, NULL),
+
+-- 13. 待归档 - 批量归档样例
+(13, 'CX202406013', '7月初蔬菜促销-海淀店', '批量归档演示任务', '蔬菜', '限时折扣', '海淀门店',
+ '2024-07-01', '2024-07-07', '2024-07-10', 55000.00, 51000.00, 'reviewed', 'buyer',
+ 2, 4, 6, 1,
+ '2024-06-28 10:00:00', '2024-07-02 18:00:00', '2024-07-05 18:00:00', 0, 'normal', NULL, NULL,
+ 0, 0, NULL, NULL, NULL, NULL, NULL, NULL),
+
+-- 14. 办理中 - 批量提交复核样例
+(14, 'CX202406014', '7月初奶制品促销-朝阳店', '批量提交复核演示任务', '奶制品', '买赠活动', '朝阳门店',
+ '2024-07-01', '2024-07-07', '2024-07-10', 42000.00, 0, 'in_progress', 'store_manager',
+ 1, 3, 6, 1,
+ '2024-06-28 10:00:00', '2024-07-03 18:00:00', '2024-07-08 18:00:00', 0, 'normal', NULL, NULL,
  0, 0, NULL, NULL, NULL, NULL, NULL, NULL);
 
 -- 证据表
@@ -167,7 +181,17 @@ INSERT OR IGNORE INTO task_evidences (
 (27, 12, 51, 6, '陈督导', 'review',
  '复核确认报告', '区域督导复核确认报告（补正后通过）', '/evidence/task12-review.pdf', 'task12-review.pdf', 480000),
 (28, 12, 52, 1, '张采购', 'archive',
- '最终归档凭证', '促销任务最终归档凭证（含全流程证据清单）', '/evidence/task12-archive.pdf', 'task12-archive.pdf', 320000);
+ '最终归档凭证', '促销任务最终归档凭证（含全流程证据清单）', '/evidence/task12-archive.pdf', 'task12-archive.pdf', 320000),
+
+-- 任务13 - 批量归档样例（reviewed状态，带复核证据）
+(29, 13, 59, 4, '赵主管', 'process',
+ '蔬菜促销现场照片', '海淀店蔬菜促销活动现场照片', '/evidence/task13-process.jpg', 'task13-process.jpg', 1792000),
+(30, 13, 60, 6, '陈督导', 'review',
+ '批量复核确认报告', '区域督导批量复核确认报告', '/evidence/task13-review.pdf', 'task13-review.pdf', 448000),
+
+-- 任务14 - 批量提交复核样例（in_progress状态，带过程证据）
+(31, 14, 63, 3, '王主管', 'process',
+ '奶制品促销现场照片', '朝阳店奶制品促销现场', '/evidence/task14-process.jpg', 'task14-process.jpg', 2048000);
 
 -- 审计日志（带 task_no 和 evidence_id 关联）
 INSERT OR IGNORE INTO task_audit_logs (
@@ -308,4 +332,26 @@ INSERT OR IGNORE INTO task_audit_logs (
 
 -- 补充：任务6 额外补充证据（顾客反馈）
 (54, 6, 'CX202406006', 3, '王主管', 'store_manager',
- 'evidence', 'in_progress', 'in_progress', '补充顾客反馈记录证据', '/evidence/task6-feedback.xlsx', 5, '2024-06-20 11:00:00');
+ 'evidence', 'in_progress', 'in_progress', '补充顾客反馈记录证据', '/evidence/task6-feedback.xlsx', 5, '2024-06-20 11:00:00'),
+
+-- 任务13 - 批量归档样例（已复核，待归档）
+(55, 13, 'CX202406013', 2, '李采购', 'buyer',
+ 'create', NULL, 'pending_assign', '创建促销任务', NULL, NULL, '2024-06-28 10:00:00'),
+(56, 13, 'CX202406013', 2, '李采购', 'buyer',
+ 'assign', 'pending_assign', 'assigned', '分派给海淀店赵主管处理', NULL, NULL, '2024-06-28 14:00:00'),
+(57, 13, 'CX202406013', 4, '赵主管', 'store_manager',
+ 'process', 'assigned', 'in_progress', '开始执行蔬菜促销活动', NULL, NULL, '2024-07-01 09:00:00'),
+(58, 13, 'CX202406013', 4, '赵主管', 'store_manager',
+ 'submit', 'in_progress', 'pending_review', '提交过程核验，申请复核', NULL, NULL, '2024-07-03 18:00:00'),
+(59, 13, 'CX202406013', 4, '赵主管', 'store_manager',
+ 'evidence', 'pending_review', 'pending_review', '补充蔬菜促销现场照片证据', '/evidence/task13-process.jpg', 29, '2024-07-01 10:00:00'),
+(60, 13, 'CX202406013', 6, '陈督导', 'area_supervisor',
+ 'review', 'pending_review', 'reviewed', '批量复核通过，销售数据达标', '/evidence/task13-review.pdf', 30, '2024-07-05 14:00:00'),
+
+-- 任务14 - 批量提交复核样例（办理中）
+(61, 14, 'CX202406014', 1, '张采购', 'buyer',
+ 'create', NULL, 'pending_assign', '创建促销任务', NULL, NULL, '2024-06-28 10:00:00'),
+(62, 14, 'CX202406014', 1, '张采购', 'buyer',
+ 'assign', 'pending_assign', 'assigned', '分派给朝阳店王主管处理', NULL, NULL, '2024-06-28 14:00:00'),
+(63, 14, 'CX202406014', 3, '王主管', 'store_manager',
+ 'process', 'assigned', 'in_progress', '开始执行奶制品促销活动', '/evidence/task14-process.jpg', 31, '2024-07-01 09:00:00');

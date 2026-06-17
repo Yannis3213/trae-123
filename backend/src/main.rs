@@ -163,8 +163,10 @@ struct BatchOperationRequest {
     process_deadline: Option<String>,
     area_supervisor_id: Option<i64>,
     review_deadline: Option<String>,
+    actual_cost: Option<f64>,
     return_reason: Option<String>,
     remark: Option<String>,
+    evidence: Option<EvidenceInline>,
 }
 
 #[derive(Debug, Serialize)]
@@ -178,6 +180,8 @@ struct BatchOperationResult {
 struct BatchFailedDetail {
     task_id: i64,
     task_no: Option<String>,
+    from_status: Option<String>,
+    to_status: Option<String>,
     reason: String,
 }
 
@@ -816,7 +820,29 @@ async fn batch_operation_handler(
     let mut failed_count = 0i64;
     let mut failed_details = Vec::new();
 
+    if body.evidence.is_none() {
+        return Json(ApiResponse::error("批量操作必须提供证据材料"));
+    }
+    let ev = body.evidence.as_ref().unwrap();
+    let etype = ev.evidence_type.as_deref().unwrap_or("");
+    let etitle = ev.title.as_deref().unwrap_or("");
+    let eurl = ev.file_url.as_deref().unwrap_or("");
+    if etype.is_empty() || etitle.is_empty() || eurl.is_empty() {
+        return Json(ApiResponse::error("批量操作证据类型、标题、文件链接为必填项"));
+    }
+
     let db = state.db.lock().await;
+
+    let action_map: [(&str, &str, &str); 4] = [
+        ("assign", "assign", "assigned"),
+        ("submit-review", "submit", "pending_review"),
+        ("review", "review", "reviewed"),
+        ("archive", "archive", "completed"),
+    ];
+    let (action, to_status) = match action_map.iter().find(|&&(a, _, _)| a == body.action) {
+        Some(&(_, a, t)) => (a, t),
+        None => return Json(ApiResponse::error("不支持的批量操作")),
+    };
 
     for &task_id in &body.task_ids {
         let task = match get_task_by_id(&db.conn, task_id) {
@@ -826,6 +852,8 @@ async fn batch_operation_handler(
                 failed_details.push(BatchFailedDetail {
                     task_id,
                     task_no: None,
+                    from_status: None,
+                    to_status: None,
                     reason: "任务不存在".to_string(),
                 });
                 continue;
@@ -835,87 +863,167 @@ async fn batch_operation_handler(
                 failed_details.push(BatchFailedDetail {
                     task_id,
                     task_no: None,
+                    from_status: None,
+                    to_status: None,
                     reason: format!("获取任务失败: {}", e),
                 });
                 continue;
             }
         };
 
-        let result = match body.action.as_str() {
-            "assign" => {
-                if task.status != "pending_assign" && task.status != "returned" {
-                    Err("当前状态不支持分派".to_string())
-                } else {
-                    let store_manager_id = body.store_manager_id.unwrap_or(0);
-                    let process_deadline = body.process_deadline.clone().unwrap_or_default();
-                    assign_task(&db.conn, task_id, store_manager_id, &process_deadline)
-                        .map_err(|e| e.to_string())
-                }
-            }
-            "submit-review" => {
-                if task.status != "in_progress" {
-                    Err("当前状态不支持提交复核".to_string())
-                } else {
-                    let area_supervisor_id = body.area_supervisor_id.unwrap_or(0);
-                    let review_deadline = body.review_deadline.clone().unwrap_or_default();
-                    submit_task_review(&db.conn, task_id, area_supervisor_id, 0.0, &review_deadline)
-                        .map_err(|e| e.to_string())
-                }
-            }
-            "review" => {
-                if task.status != "pending_review" {
-                    Err("当前状态不支持复核".to_string())
-                } else {
-                    review_task(&db.conn, task_id).map_err(|e| e.to_string())
-                }
-            }
-            "archive" => {
-                if task.status != "reviewed" {
-                    Err("当前状态不支持归档".to_string())
-                } else {
-                    archive_task(&db.conn, task_id).map_err(|e| e.to_string())
-                }
-            }
-            _ => Err("不支持的批量操作".to_string()),
+        let status_check = match body.action.as_str() {
+            "assign" => task.status == "pending_assign",
+            "submit-review" => task.status == "in_progress",
+            "review" => task.status == "pending_review",
+            "archive" => task.status == "reviewed",
+            _ => false,
         };
 
-        match result {
-            Ok(_) => {
-                success_count += 1;
-                let action_map = [
-                    ("assign", "assign", "assigned"),
-                    ("submit-review", "submit", "pending_review"),
-                    ("review", "review", "reviewed"),
-                    ("archive", "archive", "completed"),
-                ];
-                if let Some(&(_, action, to_status)) =
-                    action_map.iter().find(|&&(a, _, _)| a == body.action)
-                {
-                    let _ = add_audit_log(
-                        &db.conn,
-                        task_id,
-                        Some(&task.task_no),
-                        body.operator_id,
-                        &body.operator_name,
-                        &body.operator_role,
-                        action,
-                        Some(&task.status),
-                        to_status,
-                        body.remark.as_deref(),
-                        None,
-                        None,
-                    );
-                }
-            }
-            Err(reason) => {
+        if !status_check {
+            failed_count += 1;
+            failed_details.push(BatchFailedDetail {
+                task_id,
+                task_no: Some(task.task_no.clone()),
+                from_status: Some(task.status.clone()),
+                to_status: Some(to_status.to_string()),
+                reason: format!("当前状态[{}]不支持{}操作", task.status, match body.action.as_str() {
+                    "assign" => "分派",
+                    "submit-review" => "提交复核",
+                    "review" => "复核",
+                    "archive" => "归档",
+                    _ => "",
+                }),
+            });
+            continue;
+        }
+
+        let tx = match db.conn.unchecked_transaction() {
+            Ok(tx) => tx,
+            Err(e) => {
                 failed_count += 1;
                 failed_details.push(BatchFailedDetail {
                     task_id,
                     task_no: Some(task.task_no.clone()),
-                    reason,
+                    from_status: Some(task.status.clone()),
+                    to_status: Some(to_status.to_string()),
+                    reason: format!("开启事务失败: {}", e),
                 });
+                continue;
             }
+        };
+
+        let update_result = match body.action.as_str() {
+            "assign" => {
+                let sm_id = body.store_manager_id.unwrap_or(0);
+                if sm_id == 0 {
+                    failed_count += 1;
+                    failed_details.push(BatchFailedDetail {
+                        task_id,
+                        task_no: Some(task.task_no.clone()),
+                        from_status: Some(task.status.clone()),
+                        to_status: Some(to_status.to_string()),
+                        reason: "批量分派需指定门店主管".to_string(),
+                    });
+                    continue;
+                }
+                let dl = body.process_deadline.clone().unwrap_or_default();
+                let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                tx.execute(
+                    "UPDATE promotion_tasks SET store_manager_id=?1, status='assigned', current_role='store_manager', process_deadline=?2, updated_at=?3 WHERE id=?4",
+                    params![sm_id, dl, now, task_id],
+                )
+            }
+            "submit-review" => {
+                let as_id = body.area_supervisor_id.unwrap_or(0);
+                if as_id == 0 {
+                    failed_count += 1;
+                    failed_details.push(BatchFailedDetail {
+                        task_id,
+                        task_no: Some(task.task_no.clone()),
+                        from_status: Some(task.status.clone()),
+                        to_status: Some(to_status.to_string()),
+                        reason: "批量提交复核需指定区域督导".to_string(),
+                    });
+                    continue;
+                }
+                let ac = body.actual_cost.unwrap_or(0.0);
+                let rdl = body.review_deadline.clone().unwrap_or_default();
+                let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                tx.execute(
+                    "UPDATE promotion_tasks SET area_supervisor_id=?1, actual_cost=?2, status='pending_review', current_role='area_supervisor', review_deadline=?3, updated_at=?4 WHERE id=?5",
+                    params![as_id, ac, rdl, now, task_id],
+                )
+            }
+            "review" => {
+                let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                tx.execute(
+                    "UPDATE promotion_tasks SET status='reviewed', current_role='buyer', return_reason=NULL, updated_at=?1 WHERE id=?2",
+                    params![now, task_id],
+                )
+            }
+            "archive" => {
+                let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                tx.execute(
+                    "UPDATE promotion_tasks SET status='completed', current_role='buyer', updated_at=?1 WHERE id=?2",
+                    params![now, task_id],
+                )
+            }
+            _ => Err(rusqlite::Error::InvalidParameterName("不支持的批量操作".to_string())),
+        };
+
+        if let Err(e) = update_result {
+            let _ = tx.rollback();
+            failed_count += 1;
+            failed_details.push(BatchFailedDetail {
+                task_id,
+                task_no: Some(task.task_no.clone()),
+                from_status: Some(task.status.clone()),
+                to_status: Some(to_status.to_string()),
+                reason: format!("状态更新失败: {}", e),
+            });
+            continue;
         }
+
+        let evidence_clone = body.evidence.clone();
+        if let Err(e) = build_evidence_and_audit(
+            &tx,
+            task_id,
+            &task.task_no,
+            body.operator_id,
+            &body.operator_name,
+            &body.operator_role,
+            action,
+            Some(&task.status),
+            to_status,
+            body.remark.as_deref(),
+            None,
+            evidence_clone,
+        ) {
+            let _ = tx.rollback();
+            failed_count += 1;
+            failed_details.push(BatchFailedDetail {
+                task_id,
+                task_no: Some(task.task_no.clone()),
+                from_status: Some(task.status.clone()),
+                to_status: Some(to_status.to_string()),
+                reason: format!("证据/审计写入失败，操作已回滚: {}", e),
+            });
+            continue;
+        }
+
+        if let Err(e) = tx.commit() {
+            failed_count += 1;
+            failed_details.push(BatchFailedDetail {
+                task_id,
+                task_no: Some(task.task_no.clone()),
+                from_status: Some(task.status.clone()),
+                to_status: Some(to_status.to_string()),
+                reason: format!("提交事务失败: {}", e),
+            });
+            continue;
+        }
+
+        success_count += 1;
     }
 
     Json(ApiResponse::success(BatchOperationResult {
