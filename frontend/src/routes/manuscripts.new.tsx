@@ -56,6 +56,10 @@ function NewManuscriptPage() {
       setError("字数不能为负数");
       return;
     }
+    if (isOverdue && !form.exception_reason.trim()) {
+      setError("截止日期已过，逾期稿件登记必须填写逾期异常原因说明");
+      return;
+    }
     setLoading(true);
     try {
       const res = await api.createManuscript({
@@ -171,14 +175,14 @@ function NewManuscriptPage() {
           </div>
 
           {isOverdue && (
-            <div className="bg-orange-50 border border-orange-200 text-orange-800 text-sm px-4 py-3 rounded-lg space-y-2">
+            <div className="bg-rose-50 border border-rose-200 text-rose-800 text-sm px-4 py-3 rounded-lg space-y-2">
               <div className="flex items-center gap-2 font-medium">
                 <span>⚠️</span>
                 <span>截止日期已过，登记即视为逾期稿件</span>
               </div>
-              <p className="text-orange-700 text-xs">
-                建议填写逾期原因说明，便于后续审核和复核环节了解背景。
-                月底集中处理时，逾期稿件不能整批放行，需单独审批。
+              <p className="text-rose-700 text-xs">
+                <strong className="text-rose-800">必须填写逾期原因说明</strong>，
+                月底集中处理时逾期稿件不能整批放行，需单独审批并说明原因。
               </p>
             </div>
           )}
@@ -186,10 +190,7 @@ function NewManuscriptPage() {
           {isOverdue && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                逾期原因说明
-                <span className="text-gray-400 text-xs ml-1">
-                  （建议填写，便于后续审核）
-                </span>
+                逾期原因说明 <span className="text-rose-500">*</span>
               </label>
               <textarea
                 value={form.exception_reason}
@@ -197,8 +198,9 @@ function NewManuscriptPage() {
                   setForm({ ...form, exception_reason: e.target.value })
                 }
                 rows={3}
-                className="w-full px-4 py-2.5 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                placeholder="请简要说明稿件逾期的原因，如采访延期、数据等待等"
+                required
+                className="w-full px-4 py-2.5 rounded-lg border border-rose-300 bg-rose-50/40 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                placeholder="请详细说明稿件逾期的原因（必填），如：采访对象临时无法配合、补充重大主题材料等"
               />
             </div>
           )}

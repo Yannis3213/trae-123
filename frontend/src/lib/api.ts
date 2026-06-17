@@ -180,6 +180,7 @@ export const api = {
     word_count: number;
     deadline?: string;
     submission_date?: string;
+    exception_reason?: string;
   }) =>
     request("/api/manuscripts", {
       method: "POST",

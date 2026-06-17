@@ -366,16 +366,22 @@ async def _seed_demo_operations(db: aiosqlite.Connection, user_ids: dict) -> Non
         order = 0
 
         order += 1
+        create_action_name = "创建登记（逾期登记）" if is_overdue else "创建登记"
+        create_exc_reason = (
+            "因重大选题补充采访及审批流程耗时，经部门主任同意逾期提交登记"
+            if is_overdue
+            else None
+        )
         ops.append({
             "manuscript_id": ms_id,
             "operator_id": user_ids["registrar01"],
             "operator_role": "registrar",
             "action_type": "create",
-            "action_name": "创建登记",
+            "action_name": create_action_name,
             "prev_status": None,
             "new_status": "pending_review",
             "evidence": f"稿件《{ms_no}》基础信息录入，采编助理完成初始登记",
-            "exception_reason": None,
+            "exception_reason": create_exc_reason,
             "remark": "月底集中处理批次",
             "operation_order": order,
             "created_at": submission.strftime("%Y-%m-%d %H:%M:%S"),

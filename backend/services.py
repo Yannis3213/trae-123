@@ -103,6 +103,17 @@ async def create_manuscript(
                 deadline = parsed.strftime("%Y-%m-%d %H:%M:%S")
         is_overdue = 1 if check_overdue(deadline) else 0
 
+        if is_overdue and not (data.get("exception_reason") and str(data["exception_reason"]).strip()):
+            return (
+                False,
+                {
+                    "is_overdue": True,
+                    "required_fields": ["exception_reason"],
+                },
+                "MISSING_EVIDENCE",
+                "逾期稿件登记必须填写逾期异常原因说明",
+            )
+
         cursor = await db.execute(
             """
             INSERT INTO manuscripts (
@@ -128,7 +139,7 @@ async def create_manuscript(
         order = await get_next_operation_order(db, manuscript_id)
         exc_reason = data.get("exception_reason") or None
         action_name = ACTION_NAMES["create"]
-        if is_overdue and exc_reason:
+        if is_overdue:
             action_name += "（逾期登记）"
         await db.execute(
             """
