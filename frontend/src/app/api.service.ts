@@ -115,7 +115,7 @@ export class ApiService {
       .pipe(catchError(this.handleError));
   }
 
-  getFormDetail(id: number): Observable<ResignFormDetail> {
+  getFormDetail(id: number | string): Observable<ResignFormDetail> {
     return this.http
       .get<ResignFormDetail>(`${API_BASE}/forms/${id}`, {
         headers: this.authHeaders(),

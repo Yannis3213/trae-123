@@ -346,7 +346,7 @@ export class FormDetailComponent implements OnInit {
   ngOnInit() {
     this.api.currentUser$.subscribe((u) => (this.user = u));
     this.route.params.subscribe((p) => {
-      if (p['id']) this.loadDetail(+p['id']);
+      if (p['id']) this.loadDetail(p['id']);
     });
   }
 
@@ -354,7 +354,7 @@ export class FormDetailComponent implements OnInit {
     return this.detail?.exceptions.filter((e) => !e.resolved) || [];
   }
 
-  loadDetail(id: number) {
+  loadDetail(id: number | string) {
     this.loading = true;
     this.error = '';
     this.api.getFormDetail(id).subscribe({
