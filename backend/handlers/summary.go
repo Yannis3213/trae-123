@@ -109,11 +109,17 @@ func (h *SummaryHandler) Inventory(w http.ResponseWriter, r *http.Request) {
 
 func (h *SummaryHandler) Stats(w http.ResponseWriter, r *http.Request) {
 	var total, pendingCorrection, underReview, completed, rejected int
+	var normal, outOfStock, timeout, returned, conflict int
 	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions").Scan(&total)
 	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions WHERE status = 'pending_correction'").Scan(&pendingCorrection)
 	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions WHERE status = 'under_review'").Scan(&underReview)
 	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions WHERE status = 'completed'").Scan(&completed)
 	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions WHERE status = 'rejected'").Scan(&rejected)
+	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions WHERE scenario = 'normal'").Scan(&normal)
+	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions WHERE scenario = 'out_of_stock'").Scan(&outOfStock)
+	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions WHERE scenario = 'timeout'").Scan(&timeout)
+	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions WHERE scenario = 'returned'").Scan(&returned)
+	h.DB.QueryRow("SELECT COUNT(*) FROM spare_part_requisitions WHERE scenario = 'conflict'").Scan(&conflict)
 
 	resp := models.StatsResponse{
 		Total:             total,
@@ -121,6 +127,11 @@ func (h *SummaryHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		UnderReview:       underReview,
 		Completed:         completed,
 		Rejected:          rejected,
+		Normal:            normal,
+		OutOfStock:        outOfStock,
+		Timeout:           timeout,
+		Returned:          returned,
+		Conflict:          conflict,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)

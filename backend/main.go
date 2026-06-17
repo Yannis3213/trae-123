@@ -53,6 +53,7 @@ func main() {
 			r.Get("/requisitions/{id}", requisitionHandler.Get)
 			r.Post("/requisitions", requisitionHandler.Create)
 			r.Put("/requisitions/{id}", requisitionHandler.Update)
+			r.Put("/requisitions/{id}/correct", requisitionHandler.Correct)
 			r.Post("/requisitions/{id}/action", requisitionHandler.Action)
 
 			r.Post("/requisitions/{id}/attachments", attachmentHandler.Upload)
@@ -61,6 +62,7 @@ func main() {
 			r.Post("/imports", importHandler.BatchImport)
 			r.Get("/imports", importHandler.ListImports)
 			r.Get("/imports/{id}/retries", importHandler.GetRetries)
+			r.Get("/imports/{id}/audit", importHandler.GetAuditLogs)
 			r.Post("/imports/{id}/retries/{rid}/retry", importHandler.RetryRecord)
 
 			r.Get("/summaries/applications", summaryHandler.Applications)

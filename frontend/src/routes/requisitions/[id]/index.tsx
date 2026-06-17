@@ -37,6 +37,28 @@ function actionLabel(action: string): string {
   return map[action] || action;
 }
 
+function scenarioLabel(s: string): string {
+  const map: Record<string, string> = {
+    normal: '顺利',
+    out_of_stock: '缺料',
+    timeout: '超时',
+    returned: '退回补正',
+    conflict: '状态冲突',
+  };
+  return map[s] || s;
+}
+
+function scenarioBadgeClass(s: string): string {
+  const map: Record<string, string> = {
+    normal: 'badge badge-green',
+    out_of_stock: 'badge badge-red',
+    timeout: 'badge badge-yellow',
+    returned: 'badge badge-yellow',
+    conflict: 'badge badge-red',
+  };
+  return map[s] || 'badge';
+}
+
 export default component$(() => {
   const auth = useContext(AuthContextId);
   const location = useLocation();
@@ -46,6 +68,9 @@ export default component$(() => {
   const loading = useSignal(true);
   const actionRemark = useSignal('');
   const correctQty = useSignal('');
+  const correctPurpose = useSignal('');
+  const correctUrgency = useSignal('normal');
+  const correctScenario = useSignal('normal');
   const correctRemark = useSignal('');
   const uploadFile = useSignal<File | null>(null);
 
@@ -54,9 +79,11 @@ export default component$(() => {
       const data = await apiFetch<RequisitionDetail>(`/requisitions/${id}`);
       detail.value = data;
       correctQty.value = String(data.quantity);
-      correctRemark.value = data.remark || '';
+      correctPurpose.value = data.purpose || '';
+      correctUrgency.value = data.urgency || 'normal';
+      correctScenario.value = data.scenario || 'normal';
+      correctRemark.value = '';
     } catch {
-      // handled by api
     } finally {
       loading.value = false;
     }
@@ -80,13 +107,17 @@ export default component$(() => {
   const doCorrect = $(async () => {
     if (!detail.value) return;
     try {
-      await apiFetch(`/requisitions/${detail.value.id}`, {
+      await apiFetch(`/requisitions/${detail.value.id}/correct`, {
         method: 'PUT',
         body: JSON.stringify({
           quantity: Number(correctQty.value),
+          purpose: correctPurpose.value,
+          urgency: correctUrgency.value,
+          scenario: correctScenario.value,
           remark: correctRemark.value,
         }),
       });
+      correctRemark.value = '';
       const data = await apiFetch<RequisitionDetail>(`/requisitions/${id}`);
       detail.value = data;
     } catch (e: any) {
@@ -140,6 +171,7 @@ export default component$(() => {
           </div>
           <div>
             <div class="info-row"><span class="info-label">状态</span><span class={statusBadgeClass(d.status)} style="padding: 2px 10px; border-radius: 12px;">{statusLabel(d.status)}</span></div>
+            <div class="info-row"><span class="info-label">场景</span><span class={scenarioBadgeClass(d.scenario)} style="padding: 2px 10px; border-radius: 12px;">{scenarioLabel(d.scenario)}</span></div>
             <div class="info-row"><span class="info-label">充电站</span><span class="info-value">{d.station}</span></div>
             <div class="info-row"><span class="info-label">申请人</span><span class="info-value">{d.applicant}</span></div>
             <div class="info-row"><span class="info-label">备注</span><span class="info-value">{d.remark || '—'}</span></div>
@@ -155,8 +187,30 @@ export default component$(() => {
               <input class="form-input" type="number" style="width: 200px;" value={correctQty.value} onInput$={(e) => (correctQty.value = (e.target as HTMLInputElement).value)} />
             </div>
             <div class="form-group">
-              <label class="form-label">修改备注</label>
-              <textarea class="form-input" value={correctRemark.value} onInput$={(e) => (correctRemark.value = (e.target as HTMLTextAreaElement).value)} />
+              <label class="form-label">修改用途</label>
+              <input class="form-input" value={correctPurpose.value} onInput$={(e) => (correctPurpose.value = (e.target as HTMLInputElement).value)} />
+            </div>
+            <div class="form-group">
+              <label class="form-label">紧急度</label>
+              <select class="form-input" style="width: 200px;" value={correctUrgency.value} onChange$={(e) => (correctUrgency.value = (e.target as HTMLSelectElement).value)}>
+                <option value="normal">普通</option>
+                <option value="urgent">紧急</option>
+                <option value="critical">特急</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">场景</label>
+              <select class="form-input" style="width: 200px;" value={correctScenario.value} onChange$={(e) => (correctScenario.value = (e.target as HTMLSelectElement).value)}>
+                <option value="normal">顺利</option>
+                <option value="out_of_stock">缺料</option>
+                <option value="timeout">超时</option>
+                <option value="returned">退回补正</option>
+                <option value="conflict">状态冲突</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">补正备注</label>
+              <textarea class="form-input" value={correctRemark.value} onInput$={(e) => (correctRemark.value = (e.target as HTMLTextAreaElement).value)} placeholder="填写补正说明" />
             </div>
             <div class="action-buttons">
               <button class="btn btn-primary" onClick$={doCorrect}>保存补正</button>
@@ -200,8 +254,8 @@ export default component$(() => {
           <h3 class="section-title">附件</h3>
           {(d.attachments || []).map((att: Attachment) => (
             <div class="attachment-item" key={att.id}>
-              <span>{att.filename}</span>
-              <span style="font-size: 12px; color: #999;">{att.uploaded_by} · {att.created_at}</span>
+              <span>📎 {att.filename}</span>
+              <span style="font-size: 12px; color: #999;">{att.uploaded_at}</span>
             </div>
           ))}
           {(!d.attachments || d.attachments.length === 0) && (
@@ -221,12 +275,12 @@ export default component$(() => {
           </div>
         </div>
         <div class="card">
-          <h3 class="section-title">操作记录</h3>
+          <h3 class="section-title">处理轨迹</h3>
           <div class="timeline">
             {(d.tracks || []).map((t: Track) => (
               <div class="timeline-item" key={t.id}>
                 <div class="timeline-action">{actionLabel(t.action)}</div>
-                <div class="timeline-meta">{t.operator} · {t.created_at}</div>
+                <div class="timeline-meta">{t.operator} · {t.actor_role === 'site_duty_officer' ? '值班员' : t.actor_role === 'ops_engineer' ? '运维工程师' : '运营经理'} · {t.created_at}</div>
                 {t.remark && <div class="timeline-remark">{t.remark}</div>}
               </div>
             ))}

@@ -28,6 +28,7 @@ type SparePartRequisition struct {
 	Quantity      int       `json:"quantity"`
 	Purpose       string    `json:"purpose"`
 	Urgency       string    `json:"urgency"`
+	Scenario      string    `json:"scenario"`
 	Remark        string    `json:"remark,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
@@ -57,25 +58,36 @@ type RequisitionTrack struct {
 }
 
 type ImportRecord struct {
-	ID          int       `json:"id"`
-	BatchNo     string    `json:"batch_no"`
-	Mode        string    `json:"mode"`
-	TotalCount  int       `json:"total"`
-	SuccessCount int      `json:"success"`
-	FailCount   int       `json:"fail"`
-	Status      string    `json:"status"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID           int       `json:"id"`
+	BatchNo      string    `json:"batch_no"`
+	Mode         string    `json:"mode"`
+	TotalCount   int       `json:"total"`
+	SuccessCount int       `json:"success"`
+	FailCount    int       `json:"fail"`
+	Status       string    `json:"status"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type ImportRetryRecord struct {
-	ID            int       `json:"id"`
-	ImportRecordID int      `json:"import_id"`
-	RowData       string    `json:"data"`
-	ErrorMessage  string    `json:"error"`
-	RetryCount    int       `json:"retry_count"`
-	LastRetryAt   *time.Time `json:"last_retry_at"`
-	Status        string    `json:"status"`
-	Retried       bool      `json:"retried"`
+	ID             int        `json:"id"`
+	ImportRecordID int        `json:"import_id"`
+	RowData        string     `json:"data"`
+	ErrorMessage   string     `json:"error"`
+	RetryCount     int        `json:"retry_count"`
+	LastRetryAt    *time.Time `json:"last_retry_at"`
+	Status         string     `json:"status"`
+	Retried        bool       `json:"retried"`
+}
+
+type ImportAuditLog struct {
+	ID             int       `json:"id"`
+	ImportRecordID int       `json:"import_id"`
+	RequisitionID  int       `json:"requisition_id"`
+	RequisitionNo  string    `json:"requisition_no"`
+	Action         string    `json:"action"`
+	Detail         string    `json:"detail"`
+	ActorID        int       `json:"actor_id"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type SparePartApplication struct {
@@ -97,12 +109,12 @@ type MaintenanceUsage struct {
 }
 
 type InventoryWriteback struct {
-	ID            int       `json:"id"`
-	StationID     int       `json:"station_id"`
-	PartName      string    `json:"part_name"`
-	QuantityChange int      `json:"quantity_change"`
-	Reason        string    `json:"reason"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID             int       `json:"id"`
+	StationID      int       `json:"station_id"`
+	PartName       string    `json:"part_name"`
+	QuantityChange int       `json:"quantity_change"`
+	Reason         string    `json:"reason"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type LoginRequest struct {
@@ -120,8 +132,18 @@ type ActionRequest struct {
 	Remark string `json:"remark"`
 }
 
+type CorrectionRequest struct {
+	SparePartName string `json:"spare_part_name"`
+	SparePartCode string `json:"spare_part_code"`
+	Quantity      int    `json:"quantity"`
+	Purpose       string `json:"purpose"`
+	Urgency       string `json:"urgency"`
+	Scenario      string `json:"scenario"`
+	Remark        string `json:"remark"`
+}
+
 type BatchImportRequest struct {
-	Mode  string                   `json:"mode"`
+	Mode  string                     `json:"mode"`
 	Items []SparePartRequisitionInput `json:"items"`
 }
 
@@ -134,6 +156,7 @@ type SparePartRequisitionInput struct {
 	Quantity      int    `json:"quantity"`
 	Purpose       string `json:"purpose"`
 	Urgency       string `json:"urgency"`
+	Scenario      string `json:"scenario"`
 }
 
 type BatchImportResult struct {
@@ -149,14 +172,19 @@ type StatsResponse struct {
 	UnderReview       int `json:"under_review"`
 	Completed         int `json:"completed"`
 	Rejected          int `json:"rejected"`
+	Normal            int `json:"normal"`
+	OutOfStock        int `json:"out_of_stock"`
+	Timeout           int `json:"timeout"`
+	Returned          int `json:"returned"`
+	Conflict          int `json:"conflict"`
 }
 
 type StatsBreakdown struct {
-	Station string `json:"station"`
-	Normal  int    `json:"normal"`
-	Urgent  int    `json:"urgent"`
-	Critical int   `json:"critical"`
-	Total   int    `json:"total"`
+	Station  string `json:"station"`
+	Normal   int    `json:"normal"`
+	Urgent   int    `json:"urgent"`
+	Critical int    `json:"critical"`
+	Total    int    `json:"total"`
 }
 
 func ComputeCanAction(status string, role string) []string {

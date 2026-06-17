@@ -14,6 +14,7 @@ export interface Requisition {
   quantity: number;
   urgency: 'normal' | 'urgent' | 'critical';
   status: 'pending_correction' | 'under_review' | 'completed' | 'rejected';
+  scenario: 'normal' | 'out_of_stock' | 'timeout' | 'returned' | 'conflict';
   station: string;
   applicant: string;
   purpose: string;
@@ -65,7 +66,18 @@ export interface ImportRetry {
   error: string;
   retry_count: number;
   retried: boolean;
-  status: string;
+  status: 'pending' | 'success' | 'exhausted';
+}
+
+export interface ImportAuditLog {
+  id: number;
+  import_id: number;
+  requisition_id: number;
+  requisition_no: string;
+  action: string;
+  detail: string;
+  actor_id: number;
+  created_at: string;
 }
 
 export interface StatsSummary {
@@ -74,6 +86,11 @@ export interface StatsSummary {
   under_review: number;
   completed: number;
   rejected: number;
+  normal: number;
+  out_of_stock: number;
+  timeout: number;
+  returned: number;
+  conflict: number;
 }
 
 export interface StationBreakdown {
@@ -82,4 +99,31 @@ export interface StationBreakdown {
   urgent: number;
   critical: number;
   total: number;
+}
+
+export interface SparePartApplication {
+  id: number;
+  station_id: number;
+  part_name: string;
+  quantity: number;
+  status: string;
+  created_at: string;
+}
+
+export interface MaintenanceUsage {
+  id: number;
+  station_id: number;
+  part_name: string;
+  quantity: number;
+  equipment: string;
+  created_at: string;
+}
+
+export interface InventoryWriteback {
+  id: number;
+  station_id: number;
+  part_name: string;
+  quantity_change: number;
+  reason: string;
+  created_at: string;
 }

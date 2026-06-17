@@ -20,9 +20,10 @@ type RequisitionHandler struct {
 func (h *RequisitionHandler) List(w http.ResponseWriter, r *http.Request) {
 	user := middleware.GetUserFromContext(r)
 	statusFilter := r.URL.Query().Get("status")
+	scenarioFilter := r.URL.Query().Get("scenario")
 
 	query := `SELECT r.id, r.requisition_no, r.station_id, r.applicant_id, r.status,
-		r.spare_part_name, r.spare_part_code, r.quantity, r.purpose, r.urgency,
+		r.spare_part_name, r.spare_part_code, r.quantity, r.purpose, r.urgency, r.scenario,
 		r.created_at, r.updated_at, u.name as applicant_name, s.name as station_name,
 		COALESCE((SELECT remark FROM requisition_tracks t2 WHERE t2.requisition_id = r.id ORDER BY t2.created_at DESC LIMIT 1), '') as remark
 		FROM spare_part_requisitions r
@@ -30,11 +31,20 @@ func (h *RequisitionHandler) List(w http.ResponseWriter, r *http.Request) {
 		JOIN stations s ON r.station_id = s.id`
 	args := []interface{}{}
 
+	where := ""
 	if statusFilter != "" {
-		query += " WHERE r.status = ?"
+		where += " WHERE r.status = ?"
 		args = append(args, statusFilter)
 	}
-	query += " ORDER BY r.created_at DESC"
+	if scenarioFilter != "" {
+		if where == "" {
+			where += " WHERE r.scenario = ?"
+		} else {
+			where += " AND r.scenario = ?"
+		}
+		args = append(args, scenarioFilter)
+	}
+	query += where + " ORDER BY r.created_at DESC"
 
 	rows, err := h.DB.Query(query, args...)
 	if err != nil {
@@ -49,7 +59,7 @@ func (h *RequisitionHandler) List(w http.ResponseWriter, r *http.Request) {
 		var req models.SparePartRequisition
 		err := rows.Scan(
 			&req.ID, &req.RequisitionNo, &req.StationID, &req.ApplicantID, &req.Status,
-			&req.SparePartName, &req.SparePartCode, &req.Quantity, &req.Purpose, &req.Urgency,
+			&req.SparePartName, &req.SparePartCode, &req.Quantity, &req.Purpose, &req.Urgency, &req.Scenario,
 			&req.CreatedAt, &req.UpdatedAt, &req.ApplicantName, &req.StationName, &req.Remark,
 		)
 		if err != nil {
@@ -76,7 +86,7 @@ func (h *RequisitionHandler) Get(w http.ResponseWriter, r *http.Request) {
 	var req models.SparePartRequisition
 	err := h.DB.QueryRow(
 		`SELECT r.id, r.requisition_no, r.station_id, r.applicant_id, r.status,
-		r.spare_part_name, r.spare_part_code, r.quantity, r.purpose, r.urgency,
+		r.spare_part_name, r.spare_part_code, r.quantity, r.purpose, r.urgency, r.scenario,
 		r.created_at, r.updated_at, u.name as applicant_name, s.name as station_name,
 		COALESCE((SELECT remark FROM requisition_tracks t2 WHERE t2.requisition_id = r.id ORDER BY t2.created_at DESC LIMIT 1), '') as remark
 		FROM spare_part_requisitions r
@@ -85,7 +95,7 @@ func (h *RequisitionHandler) Get(w http.ResponseWriter, r *http.Request) {
 		WHERE r.id = ?`, id,
 	).Scan(
 		&req.ID, &req.RequisitionNo, &req.StationID, &req.ApplicantID, &req.Status,
-		&req.SparePartName, &req.SparePartCode, &req.Quantity, &req.Purpose, &req.Urgency,
+		&req.SparePartName, &req.SparePartCode, &req.Quantity, &req.Purpose, &req.Urgency, &req.Scenario,
 		&req.CreatedAt, &req.UpdatedAt, &req.ApplicantName, &req.StationName, &req.Remark,
 	)
 	if err != nil {
@@ -123,6 +133,7 @@ func (h *RequisitionHandler) Get(w http.ResponseWriter, r *http.Request) {
 		"quantity":        req.Quantity,
 		"purpose":         req.Purpose,
 		"urgency":         req.Urgency,
+		"scenario":        req.Scenario,
 		"remark":          req.Remark,
 		"created_at":      req.CreatedAt,
 		"updated_at":      req.UpdatedAt,
@@ -212,11 +223,14 @@ func (h *RequisitionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if input.Urgency == "" {
 		input.Urgency = "normal"
 	}
+	if input.Scenario == "" {
+		input.Scenario = "normal"
+	}
 
 	result, err := h.DB.Exec(
-		`INSERT INTO spare_part_requisitions (requisition_no, station_id, applicant_id, status, spare_part_name, spare_part_code, quantity, purpose, urgency)
-		VALUES (?, ?, ?, 'pending_correction', ?, ?, ?, ?, ?)`,
-		input.RequisitionNo, input.StationID, user.ID, input.SparePartName, input.SparePartCode, input.Quantity, input.Purpose, input.Urgency,
+		`INSERT INTO spare_part_requisitions (requisition_no, station_id, applicant_id, status, spare_part_name, spare_part_code, quantity, purpose, urgency, scenario)
+		VALUES (?, ?, ?, 'pending_correction', ?, ?, ?, ?, ?, ?)`,
+		input.RequisitionNo, input.StationID, user.ID, input.SparePartName, input.SparePartCode, input.Quantity, input.Purpose, input.Urgency, input.Scenario,
 	)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -259,7 +273,7 @@ func (h *RequisitionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if currentStatus != "pending_correction" {
 		w.WriteHeader(http.StatusConflict)
-		json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅待修正状态的领用单可以编辑"})
+		json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅待补正状态的领用单可以编辑"})
 		return
 	}
 
@@ -271,8 +285,8 @@ func (h *RequisitionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, err = h.DB.Exec(
-		`UPDATE spare_part_requisitions SET spare_part_name=?, spare_part_code=?, quantity=?, purpose=?, urgency=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
-		input.SparePartName, input.SparePartCode, input.Quantity, input.Purpose, input.Urgency, id,
+		`UPDATE spare_part_requisitions SET spare_part_name=?, spare_part_code=?, quantity=?, purpose=?, urgency=?, scenario=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+		input.SparePartName, input.SparePartCode, input.Quantity, input.Purpose, input.Urgency, input.Scenario, id,
 	)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -287,6 +301,93 @@ func (h *RequisitionHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"message": "更新成功"})
+}
+
+func (h *RequisitionHandler) Correct(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUserFromContext(r)
+	if user == nil {
+		w.WriteHeader(http.StatusUnauthorized)
+		json.NewEncoder(w).Encode(map[string]string{"error": "未认证"})
+		return
+	}
+	if user.Role != "site_duty_officer" {
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(map[string]string{"error": "权限不足：仅站点值班员可补正领用单"})
+		return
+	}
+
+	id := chi.URLParam(r, "id")
+
+	var currentStatus, currentName, currentCode, currentPurpose, currentUrgency, currentScenario string
+	var currentQty int
+	err := h.DB.QueryRow(
+		"SELECT status, spare_part_name, spare_part_code, quantity, purpose, urgency, scenario FROM spare_part_requisitions WHERE id = ?",
+		id,
+	).Scan(&currentStatus, &currentName, &currentCode, &currentQty, &currentPurpose, &currentUrgency, &currentScenario)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "领用单不存在"})
+		return
+	}
+	if currentStatus != "pending_correction" {
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅待补正状态的领用单可以补正"})
+		return
+	}
+
+	var input models.CorrectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "请求参数格式错误"})
+		return
+	}
+
+	newName := currentName
+	if input.SparePartName != "" {
+		newName = input.SparePartName
+	}
+	newCode := currentCode
+	if input.SparePartCode != "" {
+		newCode = input.SparePartCode
+	}
+	newQty := currentQty
+	if input.Quantity > 0 {
+		newQty = input.Quantity
+	}
+	newPurpose := currentPurpose
+	if input.Purpose != "" {
+		newPurpose = input.Purpose
+	}
+	newUrgency := currentUrgency
+	if input.Urgency != "" {
+		newUrgency = input.Urgency
+	}
+	newScenario := currentScenario
+	if input.Scenario != "" {
+		newScenario = input.Scenario
+	}
+
+	_, err = h.DB.Exec(
+		`UPDATE spare_part_requisitions SET spare_part_name=?, spare_part_code=?, quantity=?, purpose=?, urgency=?, scenario=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+		newName, newCode, newQty, newPurpose, newUrgency, newScenario, id,
+	)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "补正领用单失败"})
+		return
+	}
+
+	remark := input.Remark
+	if remark == "" {
+		remark = "补正领用单信息"
+	}
+	h.DB.Exec(
+		`INSERT INTO requisition_tracks (requisition_id, action, actor_id, actor_role, remark) VALUES (?, 'correct', ?, ?, ?)`,
+		id, user.ID, user.Role, remark,
+	)
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"message": "补正成功"})
 }
 
 func (h *RequisitionHandler) Action(w http.ResponseWriter, r *http.Request) {
@@ -325,7 +426,7 @@ func (h *RequisitionHandler) Action(w http.ResponseWriter, r *http.Request) {
 		}
 		if currentStatus != "pending_correction" {
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅待修正状态的领用单可以提交"})
+			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅待补正状态的领用单可以提交"})
 			return
 		}
 		newStatus = "under_review"
@@ -339,7 +440,7 @@ func (h *RequisitionHandler) Action(w http.ResponseWriter, r *http.Request) {
 		}
 		if currentStatus != "pending_correction" {
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅待修正状态的领用单可以修正"})
+			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅待补正状态的领用单可以修正"})
 			return
 		}
 		newStatus = "pending_correction"
@@ -353,7 +454,7 @@ func (h *RequisitionHandler) Action(w http.ResponseWriter, r *http.Request) {
 		}
 		if currentStatus != "under_review" {
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅审核中状态的领用单可以处理"})
+			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅复核中状态的领用单可以处理"})
 			return
 		}
 		newStatus = "completed"
@@ -363,13 +464,13 @@ func (h *RequisitionHandler) Action(w http.ResponseWriter, r *http.Request) {
 		if user.Role == "ops_engineer" {
 			if currentStatus != "under_review" {
 				w.WriteHeader(http.StatusConflict)
-				json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅审核中状态的领用单可以驳回"})
+				json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅复核中状态的领用单可以驳回"})
 				return
 			}
 		} else if user.Role == "ops_manager" {
 			if currentStatus != "completed" {
 				w.WriteHeader(http.StatusConflict)
-				json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅已完成状态的领用单可以驳回"})
+				json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅办结状态的领用单可以驳回"})
 				return
 			}
 		} else {
@@ -383,12 +484,12 @@ func (h *RequisitionHandler) Action(w http.ResponseWriter, r *http.Request) {
 	case "review":
 		if user.Role != "ops_manager" {
 			w.WriteHeader(http.StatusForbidden)
-			json.NewEncoder(w).Encode(map[string]string{"error": "权限不足：仅运维主管可审核领用单"})
+			json.NewEncoder(w).Encode(map[string]string{"error": "权限不足：仅运营经理可复核领用单"})
 			return
 		}
 		if currentStatus != "completed" {
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅已完成状态的领用单可以审核"})
+			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅办结状态的领用单可以复核"})
 			return
 		}
 		newStatus = "completed"
@@ -397,12 +498,12 @@ func (h *RequisitionHandler) Action(w http.ResponseWriter, r *http.Request) {
 	case "request_correction":
 		if user.Role != "ops_engineer" {
 			w.WriteHeader(http.StatusForbidden)
-			json.NewEncoder(w).Encode(map[string]string{"error": "权限不足：仅运维工程师可要求修正领用单"})
+			json.NewEncoder(w).Encode(map[string]string{"error": "权限不足：仅运维工程师可退回补正领用单"})
 			return
 		}
 		if currentStatus != "under_review" {
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅审核中状态的领用单可以要求修正"})
+			json.NewEncoder(w).Encode(map[string]string{"error": "状态冲突：仅复核中状态的领用单可以退回补正"})
 			return
 		}
 		newStatus = "pending_correction"
@@ -435,9 +536,9 @@ func (h *RequisitionHandler) Action(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
-		"message":     "操作成功",
-		"new_status":  newStatus,
-		"action":      trackAction,
+		"message":        "操作成功",
+		"new_status":     newStatus,
+		"action":         trackAction,
 		"requisition_id": id,
 	})
 }

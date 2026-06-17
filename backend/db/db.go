@@ -47,6 +47,7 @@ func Migrate(db *sql.DB) error {
 		quantity INTEGER NOT NULL,
 		purpose TEXT,
 		urgency TEXT DEFAULT 'normal' CHECK(urgency IN ('normal','urgent','critical')),
+		scenario TEXT DEFAULT 'normal' CHECK(scenario IN ('normal','out_of_stock','timeout','returned','conflict')),
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
@@ -89,6 +90,17 @@ func Migrate(db *sql.DB) error {
 		retry_count INTEGER NOT NULL DEFAULT 0,
 		last_retry_at DATETIME,
 		status TEXT DEFAULT 'pending' CHECK(status IN ('pending','success','exhausted'))
+	);
+
+	CREATE TABLE IF NOT EXISTS import_audit_logs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		import_record_id INTEGER REFERENCES import_records(id) ON DELETE CASCADE,
+		requisition_id INTEGER,
+		requisition_no TEXT NOT NULL,
+		action TEXT NOT NULL,
+		detail TEXT,
+		actor_id INTEGER REFERENCES users(id),
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 
 	CREATE TABLE IF NOT EXISTS spare_part_applications (
@@ -139,6 +151,10 @@ func Seed(db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("插入充电站数据失败: %w", err)
 	}
+	_, err = db.Exec(`INSERT INTO stations (id, name, code) VALUES (2, '海淀充电站', 'HD-002')`)
+	if err != nil {
+		return fmt.Errorf("插入充电站数据失败: %w", err)
+	}
 
 	users := []struct {
 		username, passwordHash, role, name string
@@ -159,20 +175,25 @@ func Seed(db *sql.DB) error {
 	}
 
 	requisitions := []struct {
-		no, sparePartName, sparePartCode, status, purpose, urgency string
-		stationID, applicantID, quantity                            int
+		no, sparePartName, sparePartCode, status, purpose, urgency, scenario string
+		stationID, applicantID, quantity                                     int
 	}{
-		{"REQ-2026-001", "充电模块", "CM-001", "pending_correction", "更换损坏充电模块", "urgent", 1, 1, 2},
-		{"REQ-2026-002", "散热风扇", "SF-002", "under_review", "散热风扇老化更换", "normal", 1, 1, 5},
-		{"REQ-2026-003", "电源线缆", "PC-003", "completed", "线缆磨损更换", "normal", 1, 1, 10},
-		{"REQ-2026-004", "显示屏", "DP-004", "pending_correction", "显示屏故障", "critical", 1, 1, 1},
-		{"REQ-2026-005", "计量表", "MT-005", "rejected", "计量精度偏差", "normal", 1, 1, 3},
+		{"REQ-2026-001", "充电模块", "CM-001", "completed", "更换损坏充电模块", "urgent", "normal", 1, 1, 2},
+		{"REQ-2026-002", "散热风扇", "SF-002", "under_review", "散热风扇老化更换", "normal", "out_of_stock", 1, 1, 5},
+		{"REQ-2026-003", "电源线缆", "PC-003", "completed", "线缆磨损更换", "normal", "normal", 1, 1, 10},
+		{"REQ-2026-004", "显示屏", "DP-004", "pending_correction", "显示屏故障", "critical", "timeout", 1, 1, 1},
+		{"REQ-2026-005", "计量表", "MT-005", "rejected", "计量精度偏差", "normal", "returned", 1, 1, 3},
+		{"REQ-2026-006", "继电器", "RL-006", "pending_correction", "继电器触点烧蚀", "urgent", "returned", 1, 1, 4},
+		{"REQ-2026-007", "保险丝", "FS-007", "under_review", "保险丝熔断更换", "normal", "normal", 2, 1, 20},
+		{"REQ-2026-008", "控制器", "CT-008", "completed", "主控板故障更换", "critical", "normal", 2, 1, 1},
+		{"REQ-2026-009", "连接器", "CN-009", "under_review", "充电枪连接器损坏", "urgent", "out_of_stock", 1, 1, 2},
+		{"REQ-2026-010", "温度传感器", "TS-010", "pending_correction", "温度采集异常", "normal", "conflict", 1, 1, 3},
 	}
 	for _, r := range requisitions {
 		_, err := db.Exec(
-			`INSERT INTO spare_part_requisitions (requisition_no, station_id, applicant_id, status, spare_part_name, spare_part_code, quantity, purpose, urgency)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			r.no, r.stationID, r.applicantID, r.status, r.sparePartName, r.sparePartCode, r.quantity, r.purpose, r.urgency,
+			`INSERT INTO spare_part_requisitions (requisition_no, station_id, applicant_id, status, spare_part_name, spare_part_code, quantity, purpose, urgency, scenario)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.no, r.stationID, r.applicantID, r.status, r.sparePartName, r.sparePartCode, r.quantity, r.purpose, r.urgency, r.scenario,
 		)
 		if err != nil {
 			return fmt.Errorf("插入领用单数据失败: %w", err)
@@ -180,19 +201,34 @@ func Seed(db *sql.DB) error {
 	}
 
 	tracks := []struct {
-		requisitionID           int
-		action, actorRole, remark string
-		actorID                 int
+		requisitionID                      int
+		action, actorRole, remark           string
+		actorID                            int
 	}{
-		{1, "submit", "site_duty_officer", "提交领用申请", 1},
+		{1, "submit", "site_duty_officer", "提交充电模块更换申请", 1},
+		{1, "correct", "site_duty_officer", "补充故障照片和检测报告", 1},
+		{1, "process", "ops_engineer", "已办理，更换充电模块2块", 2},
+		{1, "review", "ops_manager", "复核通过，确认安装到位", 3},
 		{2, "submit", "site_duty_officer", "提交散热风扇更换申请", 1},
-		{2, "correct", "site_duty_officer", "补充用途说明", 1},
+		{2, "process", "ops_engineer", "缺料，仓库暂无散热风扇库存", 2},
 		{3, "submit", "site_duty_officer", "提交线缆更换申请", 1},
 		{3, "process", "ops_engineer", "已处理完成", 2},
 		{3, "review", "ops_manager", "审核通过", 3},
 		{4, "submit", "site_duty_officer", "显示屏故障急需处理", 1},
+		{4, "request_correction", "ops_engineer", "超时未补正材料，请尽快补充故障检测单", 2},
 		{5, "submit", "site_duty_officer", "计量表偏差申请", 1},
-		{5, "reject", "ops_engineer", "暂不需要更换", 2},
+		{5, "request_correction", "ops_engineer", "需要补充校准证书", 2},
+		{5, "reject", "ops_engineer", "经核实不需要更换，偏差在允许范围内", 2},
+		{6, "submit", "site_duty_officer", "继电器触点烧蚀需更换", 1},
+		{6, "request_correction", "ops_engineer", "退回补正：需补充继电器型号和回路图", 2},
+		{7, "submit", "site_duty_officer", "保险丝熔断更换申请", 1},
+		{8, "submit", "site_duty_officer", "主控板故障需更换", 1},
+		{8, "process", "ops_engineer", "紧急更换主控板", 2},
+		{8, "review", "ops_manager", "复核确认，设备恢复正常", 3},
+		{9, "submit", "site_duty_officer", "充电枪连接器损坏", 1},
+		{9, "process", "ops_engineer", "缺料，需等待采购到货", 2},
+		{10, "submit", "site_duty_officer", "温度采集异常申请更换传感器", 1},
+		{10, "submit", "site_duty_officer", "重复提交导致状态冲突", 1},
 	}
 	for _, t := range tracks {
 		_, err := db.Exec(
@@ -210,7 +246,10 @@ func Seed(db *sql.DB) error {
 		uploadedBy           int
 	}{
 		{1, "充电模块故障照片.jpg", "./uploads/充电模块故障照片.jpg", 1},
+		{1, "充电模块检测报告.pdf", "./uploads/充电模块检测报告.pdf", 1},
 		{3, "线缆磨损检测报告.pdf", "./uploads/线缆磨损检测报告.pdf", 1},
+		{4, "显示屏故障视频.mp4", "./uploads/显示屏故障视频.mp4", 1},
+		{6, "继电器型号照片.jpg", "./uploads/继电器型号照片.jpg", 1},
 	}
 	for _, a := range attachments {
 		_, err := db.Exec(
@@ -228,9 +267,12 @@ func Seed(db *sql.DB) error {
 		quantity       int
 		status         string
 	}{
-		{1, "充电模块", 2, "pending"},
-		{1, "散热风扇", 5, "approved"},
+		{1, "充电模块", 2, "completed"},
+		{1, "散热风扇", 5, "out_of_stock"},
 		{1, "电源线缆", 10, "completed"},
+		{1, "显示屏", 1, "pending"},
+		{2, "保险丝", 20, "approved"},
+		{2, "控制器", 1, "completed"},
 	}
 	for _, a := range applications {
 		_, err := db.Exec(
@@ -249,6 +291,8 @@ func Seed(db *sql.DB) error {
 	}{
 		{1, "电源线缆", "充电桩A03", 3},
 		{1, "散热风扇", "充电桩B01", 2},
+		{1, "充电模块", "充电桩A01", 2},
+		{2, "控制器", "充电桩C05", 1},
 	}
 	for _, u := range usages {
 		_, err := db.Exec(
@@ -267,6 +311,8 @@ func Seed(db *sql.DB) error {
 	}{
 		{1, "电源线缆", "维修更换消耗", -3},
 		{1, "散热风扇", "新件入库", 5},
+		{1, "充电模块", "维修消耗", -2},
+		{2, "控制器", "维修消耗", -1},
 	}
 	for _, w := range writebacks {
 		_, err := db.Exec(
@@ -288,10 +334,30 @@ func Seed(db *sql.DB) error {
 
 	_, err = db.Exec(
 		`INSERT INTO import_retry_records (import_record_id, row_data, error_message, retry_count, status) VALUES (?, ?, ?, ?, ?)`,
-		1, `{"requisition_no":"REQ-DUP-001","spare_part_name":"测试备件","spare_part_code":"TS-001","quantity":1}`, "领用单号已存在", 0, "pending",
+		1, `{"requisition_no":"REQ-DUP-001","spare_part_name":"测试备件","spare_part_code":"TS-001","quantity":1}`, "领用单号 REQ-DUP-001 已存在，创建模式不允许重复", 1, "pending",
 	)
 	if err != nil {
 		return fmt.Errorf("插入重试记录失败: %w", err)
+	}
+
+	auditLogs := []struct {
+		importRecordID                      int
+		requisitionID                       int
+		requisitionNo, action, detail       string
+		actorID                             int
+	}{
+		{1, 0, "REQ-NEW-001", "create", "新增领用单成功", 1},
+		{1, 0, "REQ-NEW-002", "create", "新增领用单成功", 1},
+		{1, 0, "REQ-DUP-001", "create_failed", "领用单号已存在，创建模式不允许重复", 1},
+	}
+	for _, a := range auditLogs {
+		_, err := db.Exec(
+			`INSERT INTO import_audit_logs (import_record_id, requisition_id, requisition_no, action, detail, actor_id) VALUES (?, ?, ?, ?, ?, ?)`,
+			a.importRecordID, a.requisitionID, a.requisitionNo, a.action, a.detail, a.actorID,
+		)
+		if err != nil {
+			return fmt.Errorf("插入审计记录失败: %w", err)
+		}
 	}
 
 	return nil

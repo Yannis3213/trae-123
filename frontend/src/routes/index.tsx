@@ -2,7 +2,7 @@ import { component$, useSignal, $, useContext, useTask$ } from '@builder.io/qwik
 import { AuthContextId } from '../utils/auth';
 import { apiFetch } from '../utils/api';
 import { Link } from '@builder.io/qwik-city';
-import type { Requisition, StatsSummary } from '../types';
+import type { Requisition, StatsSummary, SparePartApplication, MaintenanceUsage, InventoryWriteback } from '../types';
 
 function statusBadgeClass(status: string): string {
   const map: Record<string, string> = {
@@ -29,36 +29,68 @@ function urgencyLabel(u: string): string {
   return map[u] || u;
 }
 
+function scenarioLabel(s: string): string {
+  const map: Record<string, string> = {
+    normal: '顺利',
+    out_of_stock: '缺料',
+    timeout: '超时',
+    returned: '退回补正',
+    conflict: '状态冲突',
+  };
+  return map[s] || s;
+}
+
+function scenarioBadgeClass(s: string): string {
+  const map: Record<string, string> = {
+    normal: 'badge badge-green',
+    out_of_stock: 'badge badge-red',
+    timeout: 'badge badge-yellow',
+    returned: 'badge badge-yellow',
+    conflict: 'badge badge-red',
+  };
+  return map[s] || 'badge';
+}
+
 export default component$(() => {
   const auth = useContext(AuthContextId);
   const requisitions = useSignal<Requisition[]>([]);
   const stats = useSignal<StatsSummary | null>(null);
+  const applications = useSignal<SparePartApplication[]>([]);
+  const maintenance = useSignal<MaintenanceUsage[]>([]);
+  const inventory = useSignal<InventoryWriteback[]>([]);
   const loading = useSignal(true);
 
   useTask$(async () => {
     if (!auth.user.value) return;
     try {
-      const [reqs, s] = await Promise.all([
+      const [reqs, s, apps, mnt, inv] = await Promise.all([
         apiFetch<Requisition[]>('/requisitions'),
         apiFetch<StatsSummary>('/summaries/stats'),
+        apiFetch<SparePartApplication[]>('/summaries/applications'),
+        apiFetch<MaintenanceUsage[]>('/summaries/maintenance'),
+        apiFetch<InventoryWriteback[]>('/summaries/inventory'),
       ]);
       requisitions.value = reqs;
       stats.value = s;
+      applications.value = apps;
+      maintenance.value = mnt;
+      inventory.value = inv;
     } catch {
-      // handled by api
     } finally {
       loading.value = false;
     }
   });
 
-  const handleAction = $(async (id: number, action: string) => {
+  const handleAction = $(async (id: number, action: string, remark?: string) => {
     try {
       await apiFetch(`/requisitions/${id}/action`, {
         method: 'POST',
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, remark: remark || '' }),
       });
       const updatedReqs = await apiFetch<Requisition[]>('/requisitions');
       requisitions.value = updatedReqs;
+      const s = await apiFetch<StatsSummary>('/summaries/stats');
+      stats.value = s;
     } catch (e: any) {
       alert(e.message || '操作失败');
     }
@@ -69,12 +101,80 @@ export default component$(() => {
   }
 
   const role = auth.user.value?.role;
+  const roleName = role === 'site_duty_officer' ? '站点值班员' : role === 'ops_engineer' ? '运维工程师' : '运营经理';
+
+  const filteredReqs = requisitions.value.filter((req) => {
+    if (role === 'site_duty_officer') return req.status === 'pending_correction' || req.status === 'rejected';
+    if (role === 'ops_engineer') return req.status === 'under_review';
+    if (role === 'ops_manager') return req.status === 'completed';
+    return true;
+  });
+
+  const otherReqs = requisitions.value.filter((req) => !filteredReqs.includes(req));
 
   return (
     <div>
-      <h1 class="page-title">领用单队列</h1>
+      <h1 class="page-title">领用单队列 · {roleName}视角</h1>
       <div class="home-layout">
         <div class="home-main">
+          {filteredReqs.length > 0 && (
+            <>
+              <h3 style="margin-bottom: 12px; color: #1a73e8;">待处理（{filteredReqs.length}）</h3>
+              <div class="card" style="padding: 0; overflow: hidden; margin-bottom: 20px;">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>领用单号</th>
+                      <th>备件名称</th>
+                      <th>数量</th>
+                      <th>紧急度</th>
+                      <th>场景</th>
+                      <th>状态</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredReqs.map((req) => (
+                      <tr key={req.id} style="background: #f0f6ff;">
+                        <td>
+                          <Link href={`/requisitions/${req.id}`} style="color: #1a73e8; font-weight: 600;">
+                            {req.requisition_no}
+                          </Link>
+                        </td>
+                        <td>{req.spare_part_name}</td>
+                        <td>{req.quantity}</td>
+                        <td class={`urgency-${req.urgency}`}>{urgencyLabel(req.urgency)}</td>
+                        <td><span class={scenarioBadgeClass(req.scenario)}>{scenarioLabel(req.scenario)}</span></td>
+                        <td><span class={statusBadgeClass(req.status)}>{statusLabel(req.status)}</span></td>
+                        <td>
+                          {role === 'site_duty_officer' && req.status === 'pending_correction' && (
+                            <>
+                              <Link href={`/requisitions/${req.id}`} class="action-btn btn btn-warning">补正</Link>
+                              <button class="action-btn btn btn-success" onClick$={() => handleAction(req.id, 'submit')}>提交</button>
+                            </>
+                          )}
+                          {role === 'ops_engineer' && req.status === 'under_review' && (
+                            <>
+                              <button class="action-btn btn btn-success" onClick$={() => handleAction(req.id, 'process')}>办理</button>
+                              <button class="action-btn btn btn-warning" onClick$={() => { const r = prompt('退回补正原因：'); if (r) handleAction(req.id, 'request_correction', r); }}>退回补正</button>
+                            </>
+                          )}
+                          {role === 'ops_manager' && req.status === 'completed' && (
+                            <>
+                              <button class="action-btn btn btn-success" onClick$={() => handleAction(req.id, 'review')}>复核通过</button>
+                              <button class="action-btn btn btn-danger" onClick$={() => { const r = prompt('驳回原因：'); if (r) handleAction(req.id, 'reject', r); }}>驳回</button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          <h3 style="margin-bottom: 12px; color: #888;">其他领用单（{otherReqs.length}）</h3>
           <div class="card" style="padding: 0; overflow: hidden;">
             <table>
               <thead>
@@ -83,12 +183,13 @@ export default component$(() => {
                   <th>备件名称</th>
                   <th>数量</th>
                   <th>紧急度</th>
+                  <th>场景</th>
                   <th>状态</th>
                   <th>操作</th>
                 </tr>
               </thead>
               <tbody>
-                {requisitions.value.map((req) => (
+                {otherReqs.map((req) => (
                   <tr key={req.id}>
                     <td>
                       <Link href={`/requisitions/${req.id}`} style="color: #1a73e8;">
@@ -98,38 +199,15 @@ export default component$(() => {
                     <td>{req.spare_part_name}</td>
                     <td>{req.quantity}</td>
                     <td class={`urgency-${req.urgency}`}>{urgencyLabel(req.urgency)}</td>
+                    <td><span class={scenarioBadgeClass(req.scenario)}>{scenarioLabel(req.scenario)}</span></td>
                     <td><span class={statusBadgeClass(req.status)}>{statusLabel(req.status)}</span></td>
                     <td>
-                      {role === 'site_duty_officer' && req.status === 'pending_correction' && (
-                        <>
-                          <button class="action-btn btn btn-warning" onClick$={() => handleAction(req.id, 'submit')}>提交</button>
-                          <Link href={`/requisitions/${req.id}`} class="action-btn btn btn-outline" style="padding: 4px 10px; font-size: 12px;">补正</Link>
-                        </>
-                      )}
-                      {role === 'ops_engineer' && req.status === 'under_review' && (
-                        <>
-                          <button class="action-btn btn btn-success" onClick$={() => handleAction(req.id, 'process')}>办理</button>
-                          <button class="action-btn btn btn-danger" onClick$={() => { const r = prompt('退回原因：'); if (r) handleAction(req.id, 'request_correction'); }}>退回补正</button>
-                        </>
-                      )}
-                      {role === 'ops_manager' && req.status === 'completed' && (
-                        <>
-                          <button class="action-btn btn btn-success" onClick$={() => handleAction(req.id, 'review')}>复核通过</button>
-                          <button class="action-btn btn btn-danger" onClick$={() => { const r = prompt('驳回原因：'); if (r) handleAction(req.id, 'reject'); }}>驳回</button>
-                        </>
-                      )}
-                      {!(role === 'site_duty_officer' && req.status === 'pending_correction') &&
-                        !(role === 'ops_engineer' && req.status === 'under_review') &&
-                        !(role === 'ops_manager' && req.status === 'completed') && (
-                        <span style="color: #bbb; font-size: 12px;">—</span>
-                      )}
+                      <Link href={`/requisitions/${req.id}`} class="action-btn btn btn-outline" style="padding: 4px 10px; font-size: 12px;">详情</Link>
                     </td>
                   </tr>
                 ))}
-                {requisitions.value.length === 0 && (
-                  <tr>
-                    <td colSpan={6} style="text-align: center; color: #999; padding: 30px;">暂无领用单</td>
-                  </tr>
+                {otherReqs.length === 0 && (
+                  <tr><td colSpan={7} style="text-align: center; color: #999; padding: 20px;">暂无</td></tr>
                 )}
               </tbody>
             </table>
@@ -138,17 +216,47 @@ export default component$(() => {
         <div class="home-side">
           <div class="summary-card">
             <h4>备件申领摘要</h4>
-            <div class="count">{stats.value?.total || 0}</div>
+            <div class="count">{applications.value.length}</div>
+            <div class="summary-detail">
+              {applications.value.slice(0, 3).map((a) => (
+                <div class="summary-item" key={a.id}>
+                  <span>{a.part_name}</span>
+                  <span class="summary-qty">×{a.quantity}</span>
+                  <span class={`badge ${a.status === 'completed' ? 'badge-green' : a.status === 'out_of_stock' ? 'badge-red' : 'badge-yellow'}`} style="font-size: 11px;">
+                    {a.status === 'completed' ? '已完成' : a.status === 'out_of_stock' ? '缺料' : a.status === 'approved' ? '已批准' : '待处理'}
+                  </span>
+                </div>
+              ))}
+            </div>
             <Link href="/requisitions" class="link">查看详情 →</Link>
           </div>
           <div class="summary-card">
             <h4>维修使用摘要</h4>
-            <div class="count" style="color: #34a853;">{stats.value?.completed || 0}</div>
+            <div class="count" style="color: #34a853;">{maintenance.value.length}</div>
+            <div class="summary-detail">
+              {maintenance.value.slice(0, 3).map((m) => (
+                <div class="summary-item" key={m.id}>
+                  <span>{m.part_name}</span>
+                  <span class="summary-qty">×{m.quantity}</span>
+                  <span style="font-size: 11px; color: #888;">{m.equipment}</span>
+                </div>
+              ))}
+            </div>
             <Link href="/stats" class="link">查看详情 →</Link>
           </div>
           <div class="summary-card">
             <h4>库存回写摘要</h4>
-            <div class="count" style="color: #fbab18;">{stats.value?.under_review || 0}</div>
+            <div class="count" style="color: #fbab18;">{inventory.value.length}</div>
+            <div class="summary-detail">
+              {inventory.value.slice(0, 3).map((i) => (
+                <div class="summary-item" key={i.id}>
+                  <span>{i.part_name}</span>
+                  <span class="summary-qty" style={{ color: i.quantity_change > 0 ? '#34a853' : '#ea4335' }}>
+                    {i.quantity_change > 0 ? '+' : ''}{i.quantity_change}
+                  </span>
+                </div>
+              ))}
+            </div>
             <Link href="/stats" class="link">查看详情 →</Link>
           </div>
         </div>

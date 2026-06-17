@@ -28,6 +28,28 @@ function urgencyLabel(u: string): string {
   return map[u] || u;
 }
 
+function scenarioLabel(s: string): string {
+  const map: Record<string, string> = {
+    normal: '顺利',
+    out_of_stock: '缺料',
+    timeout: '超时',
+    returned: '退回补正',
+    conflict: '状态冲突',
+  };
+  return map[s] || s;
+}
+
+function scenarioBadgeClass(s: string): string {
+  const map: Record<string, string> = {
+    normal: 'badge badge-green',
+    out_of_stock: 'badge badge-red',
+    timeout: 'badge badge-yellow',
+    returned: 'badge badge-yellow',
+    conflict: 'badge badge-red',
+  };
+  return map[s] || 'badge';
+}
+
 const statusFilters = [
   { value: '', label: '全部' },
   { value: 'pending_correction', label: '待补正' },
@@ -36,20 +58,33 @@ const statusFilters = [
   { value: 'rejected', label: '退回' },
 ];
 
+const scenarioFilters = [
+  { value: '', label: '全部场景' },
+  { value: 'normal', label: '顺利' },
+  { value: 'out_of_stock', label: '缺料' },
+  { value: 'timeout', label: '超时' },
+  { value: 'returned', label: '退回补正' },
+  { value: 'conflict', label: '状态冲突' },
+];
+
 export default component$(() => {
   const requisitions = useSignal<Requisition[]>([]);
   const filterStatus = useSignal('');
+  const filterScenario = useSignal('');
   const loading = useSignal(true);
 
   useTask$(async ({ track }) => {
     track(() => filterStatus.value);
+    track(() => filterScenario.value);
     loading.value = true;
     try {
-      const query = filterStatus.value ? `?status=${filterStatus.value}` : '';
+      const params: string[] = [];
+      if (filterStatus.value) params.push(`status=${filterStatus.value}`);
+      if (filterScenario.value) params.push(`scenario=${filterScenario.value}`);
+      const query = params.length > 0 ? `?${params.join('&')}` : '';
       const data = await apiFetch<Requisition[]>(`/requisitions${query}`);
       requisitions.value = data;
     } catch {
-      // handled by api
     } finally {
       loading.value = false;
     }
@@ -69,6 +104,17 @@ export default component$(() => {
           </button>
         ))}
       </div>
+      <div class="filter-bar" style="margin-top: 8px;">
+        {scenarioFilters.map((f) => (
+          <button
+            key={f.value}
+            class={`filter-btn ${filterScenario.value === f.value ? 'active' : ''}`}
+            onClick$={() => (filterScenario.value = f.value)}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
       {loading.value ? (
         <div class="loading-text">加载中...</div>
       ) : (
@@ -81,6 +127,7 @@ export default component$(() => {
                 <th>备件编码</th>
                 <th>数量</th>
                 <th>紧急度</th>
+                <th>场景</th>
                 <th>状态</th>
                 <th>充电站</th>
                 <th>申请人</th>
@@ -96,6 +143,7 @@ export default component$(() => {
                   <td style="font-family: monospace; font-size: 12px;">{req.spare_part_code}</td>
                   <td>{req.quantity}</td>
                   <td class={`urgency-${req.urgency}`}>{urgencyLabel(req.urgency)}</td>
+                  <td><span class={scenarioBadgeClass(req.scenario)}>{scenarioLabel(req.scenario)}</span></td>
                   <td><span class={statusBadgeClass(req.status)}>{statusLabel(req.status)}</span></td>
                   <td>{req.station}</td>
                   <td>{req.applicant}</td>
@@ -109,7 +157,7 @@ export default component$(() => {
               ))}
               {requisitions.value.length === 0 && (
                 <tr>
-                  <td colSpan={10} style="text-align: center; color: #999; padding: 30px;">暂无数据</td>
+                  <td colSpan={11} style="text-align: center; color: #999; padding: 30px;">暂无数据</td>
                 </tr>
               )}
             </tbody>

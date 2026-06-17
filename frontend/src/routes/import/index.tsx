@@ -1,6 +1,6 @@
 import { component$, useSignal, $, useTask$ } from '@builder.io/qwik';
 import { apiFetch } from '../../utils/api';
-import type { ImportBatch, ImportRetry } from '../../types';
+import type { ImportBatch, ImportRetry, ImportAuditLog } from '../../types';
 
 function modeLabel(mode: string): string {
   const map: Record<string, string> = { create: '新增', overwrite: '覆盖', conflict: '冲突检测' };
@@ -21,6 +21,18 @@ function batchStatusLabel(status: string): string {
   return map[status] || status;
 }
 
+function auditActionLabel(action: string): string {
+  const map: Record<string, string> = {
+    create: '新增成功',
+    overwrite: '覆盖成功',
+    create_failed: '新增失败',
+    retry_success: '重试成功',
+    retry_failed: '重试失败',
+    conflict_skip: '冲突跳过',
+  };
+  return map[action] || action;
+}
+
 export default component$(() => {
   const imports = useSignal<ImportBatch[]>([]);
   const loading = useSignal(true);
@@ -30,13 +42,14 @@ export default component$(() => {
   const uploadResult = useSignal<string>('');
   const selectedBatch = useSignal<number | null>(null);
   const retries = useSignal<ImportRetry[]>([]);
+  const auditLogs = useSignal<ImportAuditLog[]>([]);
+  const showAudit = useSignal(false);
 
   const loadImports = $(async () => {
     try {
       const data = await apiFetch<ImportBatch[]>('/imports');
       imports.value = data;
     } catch {
-      // handled by api
     } finally {
       loading.value = false;
     }
@@ -71,14 +84,21 @@ export default component$(() => {
     if (selectedBatch.value === batchId) {
       selectedBatch.value = null;
       retries.value = [];
+      auditLogs.value = [];
       return;
     }
     selectedBatch.value = batchId;
+    showAudit.value = false;
     try {
-      const data = await apiFetch<ImportRetry[]>(`/imports/${batchId}/retries`);
-      retries.value = data;
+      const [retryData, auditData] = await Promise.all([
+        apiFetch<ImportRetry[]>(`/imports/${batchId}/retries`),
+        apiFetch<ImportAuditLog[]>(`/imports/${batchId}/audit`),
+      ]);
+      retries.value = retryData;
+      auditLogs.value = auditData;
     } catch {
       retries.value = [];
+      auditLogs.value = [];
     }
   });
 
@@ -100,9 +120,9 @@ export default component$(() => {
         <h3>导入备件领用单</h3>
         <div class="mode-selector">
           {[
-            { value: 'create', label: '新增' },
-            { value: 'overwrite', label: '覆盖' },
-            { value: 'conflict', label: '冲突检测' },
+            { value: 'create', label: '新增（禁止重复）' },
+            { value: 'overwrite', label: '覆盖（存在则更新）' },
+            { value: 'conflict', label: '冲突检测（存在则跳过）' },
           ].map((m) => (
             <label class="mode-option" key={m.value}>
               <input
@@ -120,7 +140,7 @@ export default component$(() => {
           <textarea
             class="form-input"
             style="width: 100%; min-height: 120px; font-family: monospace; font-size: 12px;"
-            placeholder='[{"requisition_no":"REQ-2026-010","station_id":1,"applicant_id":1,"spare_part_name":"备件名","spare_part_code":"CODE-001","quantity":1,"purpose":"用途","urgency":"normal"}]'
+            placeholder='[{"requisition_no":"REQ-2026-020","station_id":1,"applicant_id":1,"spare_part_name":"备件名","spare_part_code":"CODE-020","quantity":1,"purpose":"用途","urgency":"normal","scenario":"normal"}]'
             value={importItems.value}
             onInput$={(e) => (importItems.value = (e.target as HTMLTextAreaElement).value)}
           />
@@ -165,34 +185,81 @@ export default component$(() => {
                   <td><span class={batchStatusBadge(imp.status)}>{batchStatusLabel(imp.status)}</span></td>
                   <td style="font-size: 12px; color: #888;">{imp.created_at}</td>
                   <td>
-                    {imp.fail > 0 && (
-                      <button
-                        class="btn btn-outline"
-                        style="padding: 3px 10px; font-size: 12px;"
-                        onClick$={() => loadRetries(imp.id)}
-                      >
-                        {selectedBatch.value === imp.id ? '收起' : '查看失败'}
-                      </button>
-                    )}
+                    <button
+                      class="btn btn-outline"
+                      style="padding: 3px 10px; font-size: 12px;"
+                      onClick$={() => loadRetries(imp.id)}
+                    >
+                      {selectedBatch.value === imp.id ? '收起' : '详情'}
+                    </button>
                   </td>
                 </tr>
-                {selectedBatch.value === imp.id && retries.value.length > 0 && (
+                {selectedBatch.value === imp.id && (
                   <tr>
                     <td colSpan={8} style="padding: 0;">
                       <div class="retry-panel">
-                        {retries.value.map((r) => (
-                          <div class="retry-item" key={r.id}>
-                            <span>{r.error}</span>
-                            <button
-                              class="btn btn-warning"
-                              style="padding: 3px 10px; font-size: 12px;"
-                              onClick$={() => doRetry(imp.id, r.id)}
-                              disabled={r.retried}
-                            >
-                              {r.retried ? '已重试' : '重试'}
-                            </button>
-                          </div>
-                        ))}
+                        <div style="margin-bottom: 12px;">
+                          <button
+                            class={`btn ${showAudit.value ? 'btn-primary' : 'btn-outline'}`}
+                            style="padding: 3px 12px; font-size: 12px; margin-right: 8px;"
+                            onClick$={() => (showAudit.value = false)}
+                          >
+                            失败重试（{retries.value.length}）
+                          </button>
+                          <button
+                            class={`btn ${!showAudit.value ? 'btn-primary' : 'btn-outline'}`}
+                            style="padding: 3px 12px; font-size: 12px;"
+                            onClick$={() => (showAudit.value = true)}
+                          >
+                            审计记录（{auditLogs.value.length}）
+                          </button>
+                        </div>
+
+                        {!showAudit.value && (
+                          <>
+                            {retries.value.length > 0 ? retries.value.map((r) => (
+                              <div class="retry-item" key={r.id}>
+                                <div style="flex: 1;">
+                                  <div style="font-weight: 500; margin-bottom: 2px;">{r.error}</div>
+                                  <div style="font-size: 11px; color: #999;">
+                                    重试 {r.retry_count}/3 次
+                                    {r.status === 'exhausted' && <span style="color: #ea4335;"> · 已耗尽</span>}
+                                    {r.status === 'success' && <span style="color: #34a853;"> · 已成功</span>}
+                                  </div>
+                                </div>
+                                <button
+                                  class="btn btn-warning"
+                                  style="padding: 3px 10px; font-size: 12px;"
+                                  onClick$={() => doRetry(imp.id, r.id)}
+                                  disabled={r.status === 'success' || r.status === 'exhausted'}
+                                >
+                                  {r.status === 'success' ? '已成功' : r.status === 'exhausted' ? '已耗尽' : '重试'}
+                                </button>
+                              </div>
+                            )) : (
+                              <div style="color: #999; font-size: 13px;">无失败记录</div>
+                            )}
+                          </>
+                        )}
+
+                        {showAudit.value && (
+                          <>
+                            {auditLogs.value.length > 0 ? auditLogs.value.map((l) => (
+                              <div class="retry-item" key={l.id}>
+                                <div style="flex: 1;">
+                                  <span style="font-family: monospace; margin-right: 8px;">{l.requisition_no}</span>
+                                  <span class={`badge ${l.action.includes('failed') ? 'badge-red' : 'badge-green'}`} style="font-size: 11px;">
+                                    {auditActionLabel(l.action)}
+                                  </span>
+                                  <div style="font-size: 11px; color: #999; margin-top: 2px;">{l.detail}</div>
+                                </div>
+                                <span style="font-size: 11px; color: #bbb;">{l.created_at}</span>
+                              </div>
+                            )) : (
+                              <div style="color: #999; font-size: 13px;">无审计记录</div>
+                            )}
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
