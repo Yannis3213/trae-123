@@ -562,19 +562,36 @@ async fn submit_review_handler(
         return Json(ApiResponse::error("当前状态不支持提交复核"));
     }
 
-    if let Err(e) = submit_task_review(
-        &db.conn,
-        body.task_id,
-        body.area_supervisor_id,
-        body.actual_cost,
-        &body.review_deadline,
+    let evidence = body.evidence.clone();
+    if evidence.is_some() {
+        let ev = evidence.as_ref().unwrap();
+        let etype = ev.evidence_type.as_deref().unwrap_or("");
+        let etitle = ev.title.as_deref().unwrap_or("");
+        let eurl = ev.file_url.as_deref().unwrap_or("");
+        if etype.is_empty() || etitle.is_empty() || eurl.is_empty() {
+            return Json(ApiResponse::error("证据类型、标题、文件链接为必填项"));
+        }
+    }
+
+    let tx = match db.conn.unchecked_transaction() {
+        Ok(tx) => tx,
+        Err(e) => return Json(ApiResponse::error(&format!("开启事务失败: {}", e))),
+    };
+
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    if let Err(e) = tx.execute(
+        "UPDATE promotion_tasks 
+         SET area_supervisor_id = ?1, actual_cost = ?2, status = 'pending_review', 
+             current_role = 'area_supervisor', review_deadline = ?3, updated_at = ?4
+         WHERE id = ?5",
+        params![body.area_supervisor_id, body.actual_cost, body.review_deadline, now, body.task_id],
     ) {
+        let _ = tx.rollback();
         return Json(ApiResponse::error(&format!("提交复核失败: {}", e)));
     }
 
-    let evidence = body.evidence.clone();
-    let _ = build_evidence_and_audit(
-        &db.conn,
+    if let Err(e) = build_evidence_and_audit(
+        &tx,
         body.task_id,
         &task.task_no,
         body.operator_id,
@@ -586,7 +603,14 @@ async fn submit_review_handler(
         body.remark.as_deref(),
         body.evidence_url.as_deref(),
         evidence,
-    );
+    ) {
+        let _ = tx.rollback();
+        return Json(ApiResponse::error(&format!("证据或审计写入失败，提交复核已回滚: {}", e)));
+    }
+
+    if let Err(e) = tx.commit() {
+        return Json(ApiResponse::error(&format!("提交事务失败: {}", e)));
+    }
 
     Json(ApiResponse::success("提交复核成功".to_string()))
 }
@@ -667,13 +691,40 @@ async fn review_task_handler(
         return Json(ApiResponse::error("当前状态不支持复核操作"));
     }
 
-    if let Err(e) = review_task(&db.conn, body.task_id) {
-        return Json(ApiResponse::error(&format!("复核任务失败: {}", e)));
+    if body.remark.as_deref().unwrap_or("").is_empty() {
+        return Json(ApiResponse::error("复核意见为必填项"));
     }
 
     let evidence = body.evidence.clone();
-    let _ = build_evidence_and_audit(
-        &db.conn,
+    if evidence.is_some() {
+        let ev = evidence.as_ref().unwrap();
+        let etype = ev.evidence_type.as_deref().unwrap_or("");
+        let etitle = ev.title.as_deref().unwrap_or("");
+        let eurl = ev.file_url.as_deref().unwrap_or("");
+        if etype.is_empty() || etitle.is_empty() || eurl.is_empty() {
+            return Json(ApiResponse::error("证据类型、标题、文件链接为必填项"));
+        }
+    }
+
+    let tx = match db.conn.unchecked_transaction() {
+        Ok(tx) => tx,
+        Err(e) => return Json(ApiResponse::error(&format!("开启事务失败: {}", e))),
+    };
+
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    if let Err(e) = tx.execute(
+        "UPDATE promotion_tasks 
+         SET status = 'reviewed', current_role = 'buyer', 
+             return_reason = NULL, updated_at = ?1
+         WHERE id = ?2",
+        params![now, body.task_id],
+    ) {
+        let _ = tx.rollback();
+        return Json(ApiResponse::error(&format!("复核任务失败: {}", e)));
+    }
+
+    if let Err(e) = build_evidence_and_audit(
+        &tx,
         body.task_id,
         &task.task_no,
         body.operator_id,
@@ -685,7 +736,14 @@ async fn review_task_handler(
         body.remark.as_deref(),
         body.evidence_url.as_deref(),
         evidence,
-    );
+    ) {
+        let _ = tx.rollback();
+        return Json(ApiResponse::error(&format!("证据或审计写入失败，复核通过已回滚: {}", e)));
+    }
+
+    if let Err(e) = tx.commit() {
+        return Json(ApiResponse::error(&format!("提交事务失败: {}", e)));
+    }
 
     Json(ApiResponse::success("复核通过".to_string()))
 }

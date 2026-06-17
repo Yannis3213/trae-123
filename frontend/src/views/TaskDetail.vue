@@ -309,8 +309,8 @@
                     <el-icon><Upload /></el-icon>
                     <span>提交过程核验</span>
                   </div>
-                  <el-form :model="submitForm" label-width="110px">
-                    <el-form-item label="区域督导" required>
+                  <el-form :model="submitForm" :rules="submitRules" ref="submitFormRef" label-width="110px">
+                    <el-form-item label="区域督导" prop="area_supervisor_id" required>
                       <el-select v-model="submitForm.area_supervisor_id" placeholder="请选择区域督导" style="width: 320px" filterable>
                         <el-option
                           v-for="u in supervisors"
@@ -320,10 +320,10 @@
                         />
                       </el-select>
                     </el-form-item>
-                    <el-form-item label="实际花费" required>
+                    <el-form-item label="实际花费" prop="actual_cost" required>
                       <el-input-number v-model="submitForm.actual_cost" :min="0" :precision="2" style="width: 320px" />
                     </el-form-item>
-                    <el-form-item label="复核截止" required>
+                    <el-form-item label="复核截止" prop="review_deadline" required>
                       <el-date-picker
                         v-model="submitForm.review_deadline"
                         type="datetime"
@@ -335,28 +335,25 @@
                       <el-input v-model="submitForm.remark" type="textarea" :rows="2" style="width: 320px" placeholder="请说明办理过程详情" />
                     </el-form-item>
                     <el-divider content-position="left">
-                      <el-icon><Paperclip /></el-icon>过程核验证据材料
+                      <el-icon><Paperclip /></el-icon>过程核验证据材料（必填）
                     </el-divider>
-                    <el-form-item label="证据类型">
+                    <el-form-item label="证据类型" prop="evidence.evidence_type" required>
                       <el-select v-model="submitForm.evidence.evidence_type" placeholder="请选择证据类型" style="width: 320px">
                         <el-option label="过程证据" value="process" />
                         <el-option label="补正材料" value="correction" />
                       </el-select>
                     </el-form-item>
-                    <el-form-item label="证据标题">
+                    <el-form-item label="证据标题" prop="evidence.title" required>
                       <el-input v-model="submitForm.evidence.title" placeholder="请输入证据标题，如：销售日报表" style="width: 320px" />
                     </el-form-item>
                     <el-form-item label="证据描述">
                       <el-input v-model="submitForm.evidence.description" type="textarea" :rows="2" style="width: 320px" placeholder="描述证据内容" />
                     </el-form-item>
-                    <el-form-item label="文件链接">
+                    <el-form-item label="文件链接" prop="evidence.file_url" required>
                       <el-input v-model="submitForm.evidence.file_url" placeholder="证据材料URL链接" style="width: 320px" />
                     </el-form-item>
                     <el-form-item label="文件名称">
                       <el-input v-model="submitForm.evidence.file_name" placeholder="文件名，如：过程核验报告.pdf" style="width: 320px" />
-                    </el-form-item>
-                    <el-form-item label="证据链接">
-                      <el-input v-model="submitForm.evidence_url" placeholder="历史兼容：证据链接（可直接填）" style="width: 320px" />
                     </el-form-item>
                     <el-form-item>
                       <el-button type="primary" :loading="submitReviewLoading" @click="handleSubmitReview">
@@ -377,33 +374,30 @@
                     <el-icon><CircleCheck /></el-icon>
                     <span>复核操作</span>
                   </div>
-                  <el-form :model="reviewForm" label-width="110px">
-                    <el-form-item label="复核意见">
+                  <el-form :model="reviewForm" :rules="reviewRules" ref="reviewFormRef" label-width="110px">
+                    <el-form-item label="复核意见" prop="remark" required>
                       <el-input v-model="reviewForm.remark" type="textarea" :rows="2" style="width: 420px" placeholder="请输入复核意见" />
                     </el-form-item>
                     <el-divider content-position="left">
-                      <el-icon><Paperclip /></el-icon>复核证据材料（可选）
+                      <el-icon><Paperclip /></el-icon>复核证据材料（必填）
                     </el-divider>
-                    <el-form-item label="证据类型">
+                    <el-form-item label="证据类型" prop="evidence.evidence_type" required>
                       <el-select v-model="reviewForm.evidence.evidence_type" placeholder="请选择证据类型" style="width: 420px">
                         <el-option label="复核报告" value="review" />
                         <el-option label="补正材料" value="correction" />
                       </el-select>
                     </el-form-item>
-                    <el-form-item label="证据标题">
+                    <el-form-item label="证据标题" prop="evidence.title" required>
                       <el-input v-model="reviewForm.evidence.title" placeholder="证据标题，如：复核意见书" style="width: 420px" />
                     </el-form-item>
                     <el-form-item label="证据描述">
                       <el-input v-model="reviewForm.evidence.description" type="textarea" :rows="2" style="width: 420px" />
                     </el-form-item>
-                    <el-form-item label="文件链接">
+                    <el-form-item label="文件链接" prop="evidence.file_url" required>
                       <el-input v-model="reviewForm.evidence.file_url" placeholder="证据文件URL链接" style="width: 420px" />
                     </el-form-item>
                     <el-form-item label="文件名称">
                       <el-input v-model="reviewForm.evidence.file_name" placeholder="文件名" style="width: 420px" />
-                    </el-form-item>
-                    <el-form-item label="证据链接">
-                      <el-input v-model="reviewForm.evidence_url" placeholder="历史兼容：直接填写证据链接" style="width: 420px" />
                     </el-form-item>
                     <el-form-item>
                       <el-button type="success" :loading="reviewLoading" @click="handleReview">
@@ -676,18 +670,35 @@ const assignForm = reactive({
   evidence: defaultEvidence()
 })
 
+const submitFormRef = ref(null)
+const reviewFormRef = ref(null)
+
+const submitRules = {
+  area_supervisor_id: [{ required: true, message: '请选择区域督导', trigger: 'change' }],
+  actual_cost: [{ required: true, message: '请输入实际花费', trigger: 'blur' }],
+  review_deadline: [{ required: true, message: '请选择复核截止时间', trigger: 'change' }],
+  'evidence.evidence_type': [{ required: true, message: '请选择证据类型', trigger: 'change' }],
+  'evidence.title': [{ required: true, message: '请输入证据标题', trigger: 'blur' }],
+  'evidence.file_url': [{ required: true, message: '请输入证据文件链接', trigger: 'blur' }]
+}
+
+const reviewRules = {
+  remark: [{ required: true, message: '请输入复核意见', trigger: 'blur' }],
+  'evidence.evidence_type': [{ required: true, message: '请选择证据类型', trigger: 'change' }],
+  'evidence.title': [{ required: true, message: '请输入证据标题', trigger: 'blur' }],
+  'evidence.file_url': [{ required: true, message: '请输入证据文件链接', trigger: 'blur' }]
+}
+
 const submitForm = reactive({
   area_supervisor_id: null,
   actual_cost: 0,
   review_deadline: '',
   remark: '',
-  evidence_url: '',
   evidence: defaultEvidence()
 })
 
 const reviewForm = reactive({
   remark: '',
-  evidence_url: '',
   evidence: defaultEvidence()
 })
 
@@ -905,12 +916,11 @@ const handleProcess = async () => {
 }
 
 const handleSubmitReview = async () => {
-  if (!submitForm.area_supervisor_id) {
-    ElMessage.warning('请选择区域督导')
-    return
-  }
-  if (!submitForm.review_deadline) {
-    ElMessage.warning('请选择复核截止时间')
+  if (!submitFormRef.value) return
+  try {
+    await submitFormRef.value.validate()
+  } catch (e) {
+    ElMessage.warning('请完整填写提交复核表单和必填证据信息')
     return
   }
   submitReviewLoading.value = true
@@ -925,15 +935,15 @@ const handleSubmitReview = async () => {
       operator_name: currentUser.value.name,
       operator_role: currentRole.value,
       remark: submitForm.remark || undefined,
-      evidence_url: submitForm.evidence_url || undefined,
       evidence
     }
     await apiSubmitReview(data)
     ElMessage.success('提交复核成功，证据已自动关联审计记录')
     Object.assign(submitForm, {
       area_supervisor_id: null, actual_cost: 0, review_deadline: '',
-      remark: '', evidence_url: '', evidence: defaultEvidence()
+      remark: '', evidence: defaultEvidence()
     })
+    submitFormRef.value?.clearValidate()
     refreshAll()
   } catch (e) {
     console.error('提交失败', e)
@@ -943,6 +953,13 @@ const handleSubmitReview = async () => {
 }
 
 const handleReview = async () => {
+  if (!reviewFormRef.value) return
+  try {
+    await reviewFormRef.value.validate()
+  } catch (e) {
+    ElMessage.warning('请完整填写复核意见和必填证据信息')
+    return
+  }
   reviewLoading.value = true
   try {
     const evidence = buildEvidencePayload(reviewForm.evidence)
@@ -952,12 +969,12 @@ const handleReview = async () => {
       operator_name: currentUser.value.name,
       operator_role: currentRole.value,
       remark: reviewForm.remark || undefined,
-      evidence_url: reviewForm.evidence_url || undefined,
       evidence
     }
     await apiReviewTask(data)
     ElMessage.success('复核通过，证据已归档留存')
-    Object.assign(reviewForm, { remark: '', evidence_url: '', evidence: defaultEvidence() })
+    Object.assign(reviewForm, { remark: '', evidence: defaultEvidence() })
+    reviewFormRef.value?.clearValidate()
     refreshAll()
   } catch (e) {
     console.error('复核失败', e)
