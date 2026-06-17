@@ -102,6 +102,7 @@ export interface UpdateStatusResponse {
   application: VisitApplication;
   statistics: Statistics;
   logs: OperationLog[];
+  latest_log: OperationLog;
 }
 
 export const RoleLabels: Record<Role, string> = {

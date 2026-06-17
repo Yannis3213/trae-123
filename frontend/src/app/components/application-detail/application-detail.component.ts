@@ -9,6 +9,7 @@ import { AuthService } from '../../services/auth.service';
 import {
   VisitApplication,
   OperationLog,
+  Statistics,
   StatusLabels,
   TypeLabels,
   WarningLabels,
@@ -27,6 +28,28 @@ import {
         <button class="btn btn-default" (click)="goBack()">
           ← 返回列表
         </button>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-card">
+          <div class="label">全部申请</div>
+          <div class="value">{{ statistics?.total || 0 }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">草稿（待提交）</div>
+          <div class="value" style="color: #1890ff;">{{ statistics?.draft || 0 }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">待复核</div>
+          <div class="value" style="color: #fa8c16;">{{ statistics?.pending_review || 0 }}</div>
+          <div class="sub-label" style="font-size: 12px; color: #888;">
+            待办理: {{ statistics?.pending_handle || 0 }} | 待归档: {{ statistics?.pending_archive || 0 }}
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="label">已归档</div>
+          <div class="value" style="color: #52c41a;">{{ statistics?.archived || 0 }}</div>
+        </div>
       </div>
 
       <div *ngIf="application" class="card">
@@ -109,6 +132,19 @@ import {
               办理时间：{{ application.handled_at ? formatDate(application.handled_at) : '-' }}，
               责任人：养老护理院复核负责人（待归档）
             </span>
+          </div>
+          <div *ngIf="latestLog" style="margin-top: 12px; padding-top: 12px; border-top: 1px dashed #e8e8e8;">
+            <strong>最新操作摘要：</strong>
+            <span style="margin-left: 8px;">
+              <span class="badge badge-{{ getStatusBadgeClass(latestLog.new_status) }}" style="margin-right: 6px;">
+                {{ latestLog.action }}
+              </span>
+              由 <strong>{{ latestLog.operator_name }}</strong>（{{ RoleLabels[latestLog.operator_role] }}）操作
+              <span *ngIf="latestLog.remark">，备注：{{ latestLog.remark }}</span>
+            </span>
+            <div style="font-size: 12px; color: #888; margin-top: 4px;">
+              操作时间：{{ formatDate(latestLog.created_at) }}
+            </div>
           </div>
         </div>
 
@@ -372,6 +408,8 @@ import {
 export class ApplicationDetailComponent implements OnInit {
   application: VisitApplication | null = null;
   logs: OperationLog[] = [];
+  statistics: Statistics | null = null;
+  latestLog: OperationLog | null = null;
   StatusLabels = StatusLabels;
   TypeLabels = TypeLabels;
   WarningLabels = WarningLabels;
@@ -406,11 +444,14 @@ export class ApplicationDetailComponent implements OnInit {
   loadData(id: number): void {
     forkJoin({
       app: this.applicationService.getApplication(id),
-      logs: this.applicationService.getApplicationLogs(id)
+      logs: this.applicationService.getApplicationLogs(id),
+      stats: this.applicationService.getStatistics()
     }).subscribe({
       next: (result) => {
         this.application = result.app;
         this.logs = result.logs;
+        this.statistics = result.stats;
+        this.latestLog = result.logs.length > 0 ? result.logs[0] : null;
       }
     });
   }
@@ -562,5 +603,7 @@ export class ApplicationDetailComponent implements OnInit {
   applyUpdateResponse(res: UpdateStatusResponse): void {
     this.application = res.application;
     this.logs = res.logs;
+    this.statistics = res.statistics;
+    this.latestLog = res.latest_log;
   }
 }

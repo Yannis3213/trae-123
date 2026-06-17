@@ -323,10 +323,16 @@ func UpdateApplicationStatus(w http.ResponseWriter, r *http.Request) {
 	stats := getStatistics()
 	logs := getApplicationLogs(id)
 
+	var latestLog models.OperationLog
+	if len(logs) > 0 {
+		latestLog = logs[0]
+	}
+
 	response := models.UpdateStatusResponse{
 		Application: app,
 		Statistics:  stats,
 		Logs:        logs,
+		LatestLog:   latestLog,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

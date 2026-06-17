@@ -158,4 +158,5 @@ type UpdateStatusResponse struct {
 	Application VisitApplication `json:"application"`
 	Statistics  Statistics       `json:"statistics"`
 	Logs        []OperationLog   `json:"logs"`
+	LatestLog   OperationLog     `json:"latest_log"`
 }
