@@ -47,7 +47,7 @@ export interface AppointmentTrack {
   operatorRole: UserRole;
   action: string;
   fromStatus: AppointmentStatus | null;
-  toStatus: AppointmentStatus;
+  toStatus: AppointmentStatus | null;
   remark: string;
   createdAt: string;
 }
@@ -83,8 +83,11 @@ export interface ExceptionLog {
 export interface Statistics {
   statusCounts: Record<AppointmentStatus, number>;
   roleCounts: Record<string, number>;
+  actionCounts: Record<string, number>;
+  evidenceCounts: Record<string, number>;
+  exceptionCounts: Record<string, number>;
   warningCounts: Record<WarningLevel, number>;
-  timeoutResponsibilities: Record<string, { role: UserRole; count: number }>;
+  timeoutResponsibilities: Record<string, { role: UserRole; count: number; approaching: number; overdue: number }>;
 }
 
 export const ROLE_LABELS: Record<UserRole, string> = {

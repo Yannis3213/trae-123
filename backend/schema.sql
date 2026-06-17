@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS appointment_tracks (
     operator_role TEXT NOT NULL,
     action TEXT NOT NULL,
     from_status TEXT,
-    to_status TEXT NOT NULL,
+    to_status TEXT,
     remark TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );

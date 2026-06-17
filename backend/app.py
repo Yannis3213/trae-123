@@ -345,7 +345,7 @@ def update_status(appointment_id):
 def batch_update_status():
     data = request.get_json()
     target_status = data.get('status')
-    appointment_ids = data.get('ids', [])
+    items = data.get('items', [])
     remark = data.get('remark', '')
 
     user = g.user
@@ -353,14 +353,19 @@ def batch_update_status():
 
     results = []
 
-    for apt_id in appointment_ids:
+    for item in items:
+        apt_id = item.get('id')
+        version = item.get('version')
         try:
             validation = validate_status_transition(
                 db, apt_id, target_status,
-                user['role'], user['user_id']
+                user['role'], user['user_id'], version
             )
 
             if not validation['success']:
+                log_exception(db, apt_id, user['user_id'], validation.get('errorCode') or 'batch_error',
+                              validation.get('errorMessage') or '批量处理失败',
+                              {'target_status': target_status, 'item': item})
                 results.append({
                     'appointmentId': apt_id,
                     'success': False,
@@ -408,7 +413,7 @@ def batch_update_status():
             })
 
         except Exception as e:
-            log_exception(db, apt_id, user['user_id'], 'batch_error', str(e), data)
+            log_exception(db, apt_id, user['user_id'], 'system_error', str(e), data)
             db.rollback()
             results.append({
                 'appointmentId': apt_id,
@@ -449,6 +454,9 @@ def upload_evidence(appointment_id):
         return jsonify({'error': '口腔医生仅能在待分派状态上传到诊/爽约证据'}), 403
 
     evidence_id = str(uuid.uuid4())
+    type_labels = {'schedule': '预约排班', 'arrival': '到诊确认', 'no_show': '爽约处理', 'other': '其他证据'}
+    action_label = f'上传{type_labels.get(evidence_type, "证据")}'
+
     db.execute('''
         INSERT INTO evidences (id, appointment_id, type, name, url, uploaded_by)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -459,6 +467,19 @@ def upload_evidence(appointment_id):
         name,
         url or f'/uploads/{evidence_id}.bin',
         user['user_id']
+    ))
+
+    db.execute('''
+        INSERT INTO appointment_tracks
+        (id, appointment_id, operator_id, operator_role, action, from_status, to_status, remark)
+        VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)
+    ''', (
+        str(uuid.uuid4()),
+        appointment_id,
+        user['user_id'],
+        user['role'],
+        action_label,
+        name
     ))
 
     db.commit()
@@ -509,6 +530,27 @@ def get_statistics():
     ''')
     track_counts = {row['operator_role']: row['count'] for row in track_cursor.fetchall()}
 
+    track_action_cursor = db.execute('''
+        SELECT action, COUNT(*) as count
+        FROM appointment_tracks
+        GROUP BY action
+    ''')
+    action_counts = {row['action']: row['count'] for row in track_action_cursor.fetchall()}
+
+    evidence_cursor = db.execute('''
+        SELECT type, COUNT(*) as count
+        FROM evidences
+        GROUP BY type
+    ''')
+    evidence_counts = {row['type']: row['count'] for row in evidence_cursor.fetchall()}
+
+    exception_cursor = db.execute('''
+        SELECT error_type, COUNT(*) as count
+        FROM exception_logs
+        GROUP BY error_type
+    ''')
+    exception_counts = {row['error_type']: row['count'] for row in exception_cursor.fetchall()}
+
     warning_counts = {'normal': 0, 'approaching': 0, 'overdue': 0}
     all_cursor = db.execute('SELECT deadline FROM appointments')
     for row in all_cursor.fetchall():
@@ -526,8 +568,12 @@ def get_statistics():
         if level in ['approaching', 'overdue']:
             handler = row['handler_name']
             if handler not in timeout_responsibilities:
-                timeout_responsibilities[handler] = {'role': row['role'], 'count': 0}
+                timeout_responsibilities[handler] = {'role': row['role'], 'count': 0, 'approaching': 0, 'overdue': 0}
             timeout_responsibilities[handler]['count'] += 1
+            if level == 'approaching':
+                timeout_responsibilities[handler]['approaching'] += 1
+            else:
+                timeout_responsibilities[handler]['overdue'] += 1
 
     return jsonify({
         'statusCounts': {
@@ -536,6 +582,9 @@ def get_statistics():
             'followed_up': status_counts.get('followed_up', 0)
         },
         'roleCounts': track_counts,
+        'actionCounts': action_counts,
+        'evidenceCounts': evidence_counts,
+        'exceptionCounts': exception_counts,
         'warningCounts': warning_counts,
         'timeoutResponsibilities': timeout_responsibilities
     })

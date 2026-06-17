@@ -29,6 +29,22 @@ export const AppointmentDetail: React.FC = () => {
     (searchParams.get('tab') as any) || 'tracks'
   );
   const [showExceptions, setShowExceptions] = useState(false);
+  const evidenceTypeParam = searchParams.get('evidenceType');
+
+  useEffect(() => {
+    if (activeTab === 'evidences' && evidenceTypeParam && appointment) {
+      setTimeout(() => {
+        const element = document.getElementById(`evidence-group-${evidenceTypeParam}`);
+        if (element) {
+          element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          element.classList.add('ring-2', 'ring-primary-400', 'ring-offset-2');
+          setTimeout(() => {
+            element.classList.remove('ring-2', 'ring-primary-400', 'ring-offset-2');
+          }, 2000);
+        }
+      }, 100);
+    }
+  }, [activeTab, evidenceTypeParam, appointment]);
 
   const [uploadType, setUploadType] = useState<EvidenceType>('schedule');
   const [uploadName, setUploadName] = useState('');
@@ -327,7 +343,7 @@ export const AppointmentDetail: React.FC = () => {
                   { label: '爽约处理', items: noShowEvidences, type: 'no_show' },
                   { label: '其他', items: otherEvidences, type: 'other' },
                 ].filter(group => group.items.length > 0).map(group => (
-                  <div key={group.type} className="mb-6">
+                  <div key={group.type} id={`evidence-group-${group.type}`} className="mb-6 transition-all duration-300">
                     <h4 className="font-medium text-gray-700 mb-3 flex items-center gap-2">
                       <CircleCheckBig className="w-4 h-4 text-primary-500" />
                       {group.label} ({group.items.length})
@@ -476,7 +492,7 @@ export const AppointmentDetail: React.FC = () => {
                       {ROLE_LABELS[track.operatorRole]} - {track.operatorName}
                     </div>
                     <div className="text-xs text-gray-500">
-                      {track.action} → {STATUS_LABELS[track.toStatus]}
+                      {track.action}{track.toStatus ? ` → ${STATUS_LABELS[track.toStatus]}` : ''}
                     </div>
                   </div>
                 </div>

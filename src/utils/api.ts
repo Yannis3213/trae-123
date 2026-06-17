@@ -77,10 +77,10 @@ export const api = {
       body: JSON.stringify({ status, remark, version }),
     }),
 
-  batchUpdateStatus: (ids: string[], status: string, remark: string) =>
+  batchUpdateStatus: (items: { id: string; version: number }[], status: string, remark: string) =>
     request('/appointments/batch/status', {
       method: 'POST',
-      body: JSON.stringify({ ids, status, remark }),
+      body: JSON.stringify({ items, status, remark }),
     }),
 
   uploadEvidence: (id: string, type: string, name: string, url?: string) =>
