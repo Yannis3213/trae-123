@@ -216,6 +216,21 @@ const SCHEMA_SQL = `
     FOREIGN KEY (import_id) REFERENCES import_records(id) ON DELETE CASCADE
   );
 
+  CREATE TABLE IF NOT EXISTS import_conflicts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    import_id INTEGER NOT NULL,
+    row_number INTEGER NOT NULL,
+    complaint_id INTEGER NOT NULL,
+    field_name TEXT NOT NULL,
+    existing_value TEXT,
+    new_value TEXT,
+    row_data TEXT NOT NULL,
+    resolved INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (import_id) REFERENCES import_records(id) ON DELETE CASCADE,
+    FOREIGN KEY (complaint_id) REFERENCES complaints(id) ON DELETE CASCADE
+  );
+
   CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,

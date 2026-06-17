@@ -89,6 +89,32 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function downloadAttachment(id: number, filename: string) {
+  const token = localStorage.getItem('token');
+  fetch(`/api/attachments/${id}/download`, {
+    headers: {
+      Authorization: `Bearer ${token || ''}`,
+    },
+  })
+    .then((res) => {
+      if (!res.ok) throw new Error('下载失败');
+      return res.blob();
+    })
+    .then((blob) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    })
+    .catch((e) => {
+      alert(e instanceof Error ? e.message : '下载失败');
+    });
+}
+
 export default function ComplaintDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -473,16 +499,16 @@ export default function ComplaintDetail() {
                 <div key={att.id} className="flex items-start gap-3 p-3 rounded-lg border border-zinc-150 bg-zinc-50/60">
                   <FileText className="h-8 w-8 text-zinc-400 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-zinc-800 truncate">{att.filename}</p>
-                    <p className="text-xs text-zinc-400 mt-0.5">{formatSize(att.size)} · {att.uploader_name}</p>
-                    <a
-                      href={att.url}
-                      download
-                      className="inline-flex items-center gap-1 text-xs text-scenic-700 hover:text-scenic-900 mt-1"
+                    <button
+                      onClick={() => downloadAttachment(att.id, att.filename)}
+                      className="text-sm font-medium text-zinc-800 truncate hover:text-scenic-700 transition-colors text-left w-full"
                     >
-                      <Download className="h-3 w-3" />
-                      下载
-                    </a>
+                      <div className="flex items-center gap-1">
+                        <Download className="h-3 w-3 text-scenic-600 shrink-0" />
+                        <span className="truncate">{att.filename}</span>
+                      </div>
+                    </button>
+                    <p className="text-xs text-zinc-400 mt-0.5">{formatSize(att.size)} · {att.uploader_name}</p>
                   </div>
                 </div>
               ))}

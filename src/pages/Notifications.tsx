@@ -11,6 +11,7 @@ interface Notification {
   is_read: boolean;
   created_at: string;
   complaint_no?: string;
+  complaint_id?: number;
 }
 
 type FilterTab = 'all' | 'unread' | 'read';
@@ -149,9 +150,8 @@ export default function Notifications() {
                   }`}
                   onClick={() => {
                     if (!n.is_read) markAsRead(n.id);
-                    if (n.complaint_no) {
-                      const id = n.complaint_no.match(/\d+/)?.[0] || n.complaint_no;
-                      navigate(`/complaints/${id}`);
+                    if (n.complaint_id) {
+                      navigate(`/complaints/${n.complaint_id}`);
                     }
                   }}
                 >
@@ -167,8 +167,9 @@ export default function Notifications() {
                             onClick={(e) => {
                               e.stopPropagation();
                               if (!n.is_read) markAsRead(n.id);
-                              const id = n.complaint_no.match(/\d+/)?.[0] || n.complaint_no;
-                              navigate(`/complaints/${id}`);
+                              if (n.complaint_id) {
+                                navigate(`/complaints/${n.complaint_id}`);
+                              }
                             }}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-scenic-50 text-scenic-700 hover:bg-scenic-100 transition-colors"
                           >

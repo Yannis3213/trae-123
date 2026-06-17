@@ -17,7 +17,12 @@ export default async function notificationRoutes(app: FastifyInstance) {
     }
 
     const rows = db.prepare(
-      `SELECT n.id, n.title, n.content, n.type, n.is_read, n.created_at FROM notifications n WHERE ${whereClause} ORDER BY n.created_at DESC`
+      `SELECT n.id, n.title, n.content, n.type, n.is_read, n.related_complaint_id as complaint_id, 
+              c.complaint_no, n.created_at 
+       FROM notifications n
+       LEFT JOIN complaints c ON n.related_complaint_id = c.id
+       WHERE ${whereClause}
+       ORDER BY n.created_at DESC`
     ).all(...params);
 
     return rows;
