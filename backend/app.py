@@ -4,7 +4,14 @@ from datetime import datetime, timedelta, date
 from flask import Flask, request, jsonify, g
 from flask_cors import CORS
 from models import db, User, MealConfirmation, MealPlan, AllergyCheck, ParentFeedback, AuditLog, BatchResult
-from auth import require_auth, require_role, get_current_user, get_allowed_actions
+from auth import require_auth, require_role, get_current_user
+from services import (
+    validate_action,
+    get_allowed_actions,
+    get_target_status,
+    get_audit_action_name,
+    check_evidence_complete,
+)
 
 app = Flask(__name__)
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///kindergarten_meal.db'
@@ -280,25 +287,26 @@ def create_confirmation():
 
 @app.route('/api/confirmations/<int:id>/request-correction', methods=['POST'])
 @require_auth
-@require_role(User.ROLE_REGISTRAR)
 def request_correction(id):
     user = get_current_user()
     confirmation = MealConfirmation.query.get_or_404(id)
     data = request.get_json()
 
-    if confirmation.status not in [MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTED]:
-        return jsonify({'error': '当前状态不允许发起补正'}), 400
+    result = validate_action(user, confirmation, 'request_correction')
+    if not result.success:
+        return jsonify({'error': result.error_message}), 400
 
     old_status = confirmation.status
-    confirmation.status = MealConfirmation.STATUS_CORRECTION_REQUESTED
+    confirmation.status = get_target_status('request_correction')
     confirmation.last_correction_note = data.get('note', '')
     confirmation.correction_count += 1
+    confirmation.version += 1
     confirmation.update_tab_category()
     db.session.commit()
 
     log_audit(
         confirmation.id,
-        '发起补正申请',
+        get_audit_action_name('request_correction'),
         old_status=old_status,
         new_status=confirmation.status,
         details=data.get('note', '')
@@ -310,17 +318,17 @@ def request_correction(id):
 
 @app.route('/api/confirmations/<int:id>/submit-correction', methods=['POST'])
 @require_auth
-@require_role(User.ROLE_REGISTRAR)
 def submit_correction(id):
     user = get_current_user()
     confirmation = MealConfirmation.query.get_or_404(id)
     data = request.get_json()
 
-    if confirmation.status != MealConfirmation.STATUS_CORRECTION_REQUESTED:
-        return jsonify({'error': '当前状态不允许提交补正'}), 400
+    result = validate_action(user, confirmation, 'submit_correction')
+    if not result.success:
+        return jsonify({'error': result.error_message}), 400
 
     old_status = confirmation.status
-    confirmation.status = MealConfirmation.STATUS_CORRECTED
+    confirmation.status = get_target_status('submit_correction')
     confirmation.version += 1
     confirmation.update_tab_category()
 
@@ -400,7 +408,7 @@ def submit_correction(id):
 
     log_audit(
         confirmation.id,
-        '提交补正材料',
+        get_audit_action_name('submit_correction'),
         old_status=old_status,
         new_status=confirmation.status,
         details=f"版本更新至 v{confirmation.version}"
@@ -412,23 +420,24 @@ def submit_correction(id):
 
 @app.route('/api/confirmations/<int:id>/review', methods=['POST'])
 @require_auth
-@require_role(User.ROLE_SUPERVISOR)
 def review_confirmation(id):
     user = get_current_user()
     confirmation = MealConfirmation.query.get_or_404(id)
     data = request.get_json()
 
-    if confirmation.status not in [MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTED]:
-        return jsonify({'error': '当前状态不允许办理'}), 400
+    result = validate_action(user, confirmation, 'review')
+    if not result.success:
+        return jsonify({'error': result.error_message}), 400
 
     old_status = confirmation.status
-    confirmation.status = MealConfirmation.STATUS_REVIEWED
+    confirmation.status = get_target_status('review')
+    confirmation.version += 1
     confirmation.update_tab_category()
     db.session.commit()
 
     log_audit(
         confirmation.id,
-        '办理膳食确认',
+        get_audit_action_name('review'),
         old_status=old_status,
         new_status=confirmation.status,
         details=data.get('note', '')
@@ -440,23 +449,24 @@ def review_confirmation(id):
 
 @app.route('/api/confirmations/<int:id>/mark-abnormal', methods=['POST'])
 @require_auth
-@require_role(User.ROLE_SUPERVISOR)
 def mark_abnormal(id):
     user = get_current_user()
     confirmation = MealConfirmation.query.get_or_404(id)
     data = request.get_json()
 
-    if confirmation.status != MealConfirmation.STATUS_PENDING:
-        return jsonify({'error': '当前状态不允许标记异常'}), 400
+    result = validate_action(user, confirmation, 'mark_abnormal')
+    if not result.success:
+        return jsonify({'error': result.error_message}), 400
 
     old_status = confirmation.status
-    confirmation.status = MealConfirmation.STATUS_ABNORMAL
+    confirmation.status = get_target_status('mark_abnormal')
+    confirmation.version += 1
     confirmation.update_tab_category()
     db.session.commit()
 
     log_audit(
         confirmation.id,
-        '标记异常',
+        get_audit_action_name('mark_abnormal'),
         old_status=old_status,
         new_status=confirmation.status,
         details=data.get('note', '')
@@ -468,23 +478,24 @@ def mark_abnormal(id):
 
 @app.route('/api/confirmations/<int:id>/re-review', methods=['POST'])
 @require_auth
-@require_role(User.ROLE_SUPERVISOR)
 def re_review(id):
     user = get_current_user()
     confirmation = MealConfirmation.query.get_or_404(id)
     data = request.get_json()
 
-    if confirmation.status != MealConfirmation.STATUS_ABNORMAL:
-        return jsonify({'error': '当前状态不允许复查'}), 400
+    result = validate_action(user, confirmation, 're_review')
+    if not result.success:
+        return jsonify({'error': result.error_message}), 400
 
     old_status = confirmation.status
-    confirmation.status = MealConfirmation.STATUS_REVIEWED
+    confirmation.status = get_target_status('re_review')
+    confirmation.version += 1
     confirmation.update_tab_category()
     db.session.commit()
 
     log_audit(
         confirmation.id,
-        '复查异常单据',
+        get_audit_action_name('re_review'),
         old_status=old_status,
         new_status=confirmation.status,
         details=data.get('note', '')
@@ -496,24 +507,25 @@ def re_review(id):
 
 @app.route('/api/confirmations/<int:id>/archive', methods=['POST'])
 @require_auth
-@require_role(User.ROLE_PRINCIPAL)
 def archive_confirmation(id):
     user = get_current_user()
     confirmation = MealConfirmation.query.get_or_404(id)
     data = request.get_json()
 
-    if confirmation.status != MealConfirmation.STATUS_REVIEWED:
-        return jsonify({'error': '当前状态不允许归档'}), 400
+    result = validate_action(user, confirmation, 'archive')
+    if not result.success:
+        return jsonify({'error': result.error_message}), 400
 
     old_status = confirmation.status
-    confirmation.status = MealConfirmation.STATUS_ARCHIVED
+    confirmation.status = get_target_status('archive')
     confirmation.archive_note = data.get('note', '')
+    confirmation.version += 1
     confirmation.update_tab_category()
     db.session.commit()
 
     log_audit(
         confirmation.id,
-        '归档膳食确认单',
+        get_audit_action_name('archive'),
         old_status=old_status,
         new_status=confirmation.status,
         details=data.get('note', '')
@@ -554,70 +566,15 @@ def batch_process():
             results.append(result.to_dict())
             continue
 
-        has_permission = False
-        if action == 'review' and user.role == User.ROLE_SUPERVISOR:
-            has_permission = confirmation.status in [MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTED]
-        elif action == 'archive' and user.role == User.ROLE_PRINCIPAL:
-            has_permission = confirmation.status == MealConfirmation.STATUS_REVIEWED
-        elif action == 'request_correction' and user.role == User.ROLE_REGISTRAR:
-            has_permission = confirmation.status in [MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTED]
-
-        if not has_permission:
-            if user.role not in [User.ROLE_SUPERVISOR, User.ROLE_PRINCIPAL, User.ROLE_REGISTRAR]:
-                error_type = BatchResult.ERROR_PERMISSION_DENIED
-                error_msg = '您没有权限执行此操作'
-            elif confirmation.status not in [MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTED, MealConfirmation.STATUS_REVIEWED]:
-                error_type = BatchResult.ERROR_STATUS_CONFLICT
-                error_msg = f'当前状态「{confirmation.status_name}」不允许此操作'
-            else:
-                error_type = BatchResult.ERROR_PERMISSION_DENIED
-                error_msg = '权限不足'
-
+        validation = validate_action(user, confirmation, action, data.get('version'))
+        if not validation.success:
             result = BatchResult(
                 batch_no=batch_no,
                 confirmation_id=confirmation.id,
                 confirmation_no=confirmation.confirmation_no,
                 success=False,
-                error_type=error_type,
-                error_message=error_msg,
-                processed_by=user.id
-            )
-            db.session.add(result)
-            results.append(result.to_dict())
-            continue
-
-        if data.get('version') and confirmation.version != data.get('version'):
-            result = BatchResult(
-                batch_no=batch_no,
-                confirmation_id=confirmation.id,
-                confirmation_no=confirmation.confirmation_no,
-                success=False,
-                error_type=BatchResult.ERROR_VERSION_CONFLICT,
-                error_message=f'版本冲突：当前版本 v{confirmation.version}，您提交的版本 v{data.get("version")}',
-                processed_by=user.id
-            )
-            db.session.add(result)
-            results.append(result.to_dict())
-            continue
-
-        has_all_evidence = True
-        missing_evidence = []
-        if action == 'review' or action == 'archive':
-            if not confirmation.meal_plan_id:
-                missing_evidence.append('餐食计划')
-            if not confirmation.allergy_check_id:
-                missing_evidence.append('过敏校验')
-            if not confirmation.parent_feedback_id:
-                missing_evidence.append('家长反馈')
-
-        if missing_evidence:
-            result = BatchResult(
-                batch_no=batch_no,
-                confirmation_id=confirmation.id,
-                confirmation_no=confirmation.confirmation_no,
-                success=False,
-                error_type=BatchResult.ERROR_MISSING_EVIDENCE,
-                error_message=f'缺少必要材料：{", ".join(missing_evidence)}',
+                error_type=validation.error_type,
+                error_message=validation.error_message,
                 processed_by=user.id
             )
             db.session.add(result)
@@ -625,13 +582,11 @@ def batch_process():
             continue
 
         old_status = confirmation.status
-        if action == 'review':
-            confirmation.status = MealConfirmation.STATUS_REVIEWED
-        elif action == 'archive':
-            confirmation.status = MealConfirmation.STATUS_ARCHIVED
+        confirmation.status = get_target_status(action)
+
+        if action == 'archive':
             confirmation.archive_note = note
         elif action == 'request_correction':
-            confirmation.status = MealConfirmation.STATUS_CORRECTION_REQUESTED
             confirmation.last_correction_note = note
             confirmation.correction_count += 1
 
@@ -652,7 +607,9 @@ def batch_process():
         action_name = {
             'review': '批量办理',
             'archive': '批量归档',
-            'request_correction': '批量发起补正'
+            'request_correction': '批量发起补正',
+            're_review': '批量复查',
+            'mark_abnormal': '批量标记异常'
         }.get(action, '批量处理')
 
         log_audit(

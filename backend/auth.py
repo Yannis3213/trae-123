@@ -1,6 +1,7 @@
 from functools import wraps
 from flask import request, jsonify, g
 from models import User
+from services import get_allowed_actions
 
 
 def require_auth(f):
@@ -44,32 +45,3 @@ def require_role(*roles):
 def get_current_user():
     return getattr(g, 'current_user', None)
 
-
-def get_allowed_actions(user, confirmation):
-    actions = []
-    if not user:
-        return actions
-
-    if user.role == User.ROLE_REGISTRAR:
-        if confirmation.status in [MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTED]:
-            actions.append('request_correction')
-        if confirmation.status == MealConfirmation.STATUS_CORRECTION_REQUESTED:
-            actions.append('submit_correction')
-
-    elif user.role == User.ROLE_SUPERVISOR:
-        if confirmation.status == MealConfirmation.STATUS_PENDING:
-            actions.append('review')
-            actions.append('mark_abnormal')
-        if confirmation.status == MealConfirmation.STATUS_CORRECTED:
-            actions.append('review')
-        if confirmation.status == MealConfirmation.STATUS_ABNORMAL:
-            actions.append('re_review')
-
-    elif user.role == User.ROLE_PRINCIPAL:
-        if confirmation.status == MealConfirmation.STATUS_REVIEWED:
-            actions.append('archive')
-
-    return actions
-
-
-from models import MealConfirmation

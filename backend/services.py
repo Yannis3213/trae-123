@@ -1,0 +1,181 @@
+from models import (
+    User,
+    MealConfirmation,
+    MealPlan,
+    AllergyCheck,
+    ParentFeedback,
+    BatchResult,
+)
+
+
+class ValidationResult:
+    def __init__(self, success: bool, error_type: str = None, error_message: str = None):
+        self.success = success
+        self.error_type = error_type
+        self.error_message = error_message
+
+
+EVIDENCE_REQUIRED_ACTIONS = {'review', 're_review', 'archive'}
+
+STATUS_TRANSITIONS = {
+    'review': {
+        'from': [MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTED],
+        'to': MealConfirmation.STATUS_REVIEWED,
+    },
+    'mark_abnormal': {
+        'from': [MealConfirmation.STATUS_PENDING],
+        'to': MealConfirmation.STATUS_ABNORMAL,
+    },
+    're_review': {
+        'from': [MealConfirmation.STATUS_ABNORMAL],
+        'to': MealConfirmation.STATUS_REVIEWED,
+    },
+    'archive': {
+        'from': [MealConfirmation.STATUS_REVIEWED],
+        'to': MealConfirmation.STATUS_ARCHIVED,
+    },
+    'request_correction': {
+        'from': [MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTED],
+        'to': MealConfirmation.STATUS_CORRECTION_REQUESTED,
+    },
+    'submit_correction': {
+        'from': [MealConfirmation.STATUS_CORRECTION_REQUESTED],
+        'to': MealConfirmation.STATUS_CORRECTED,
+    },
+}
+
+ROLE_ACTION_PERMISSIONS = {
+    User.ROLE_REGISTRAR: {
+        'request_correction',
+        'submit_correction',
+    },
+    User.ROLE_SUPERVISOR: {
+        'review',
+        'mark_abnormal',
+        're_review',
+    },
+    User.ROLE_PRINCIPAL: {
+        'archive',
+    },
+}
+
+ACTION_AUDIT_MESSAGES = {
+    'review': '办理膳食确认',
+    'mark_abnormal': '标记异常',
+    're_review': '复查异常单据',
+    'archive': '归档膳食确认单',
+    'request_correction': '发起补正申请',
+    'submit_correction': '提交补正材料',
+}
+
+
+def check_evidence_complete(confirmation: MealConfirmation) -> tuple[bool, list[str]]:
+    missing = []
+    if not confirmation.meal_plan_id:
+        missing.append('餐食计划')
+    if not confirmation.allergy_check_id:
+        missing.append('过敏校验')
+    if not confirmation.parent_feedback_id:
+        missing.append('家长反馈')
+    return (len(missing) == 0, missing)
+
+
+def check_status_transition_valid(confirmation: MealConfirmation, action: str) -> bool:
+    if action not in STATUS_TRANSITIONS:
+        return False
+    return confirmation.status in STATUS_TRANSITIONS[action]['from']
+
+
+def check_role_permission(user: User, action: str) -> bool:
+    if user.role not in ROLE_ACTION_PERMISSIONS:
+        return False
+    return action in ROLE_ACTION_PERMISSIONS[user.role]
+
+
+def validate_action(
+    user: User,
+    confirmation: MealConfirmation,
+    action: str,
+    expected_version: int = None,
+    require_evidence: bool = None,
+) -> ValidationResult:
+    if not check_role_permission(user, action):
+        return ValidationResult(
+            success=False,
+            error_type=BatchResult.ERROR_PERMISSION_DENIED,
+            error_message=f'{User.ROLE_NAMES.get(user.role, user.role)}没有权限执行此操作'
+        )
+
+    if not check_status_transition_valid(confirmation, action):
+        status_name = MealConfirmation.STATUS_NAMES.get(confirmation.status, confirmation.status)
+        return ValidationResult(
+            success=False,
+            error_type=BatchResult.ERROR_STATUS_CONFLICT,
+            error_message=f'当前状态「{status_name}」不允许执行此操作'
+        )
+
+    if expected_version is not None and confirmation.version != expected_version:
+        return ValidationResult(
+            success=False,
+            error_type=BatchResult.ERROR_VERSION_CONFLICT,
+            error_message=f'版本冲突：当前版本 v{confirmation.version}，提交版本 v{expected_version}'
+        )
+
+    needs_evidence = require_evidence if require_evidence is not None else (action in EVIDENCE_REQUIRED_ACTIONS)
+    if needs_evidence:
+        complete, missing = check_evidence_complete(confirmation)
+        if not complete:
+            return ValidationResult(
+                success=False,
+                error_type=BatchResult.ERROR_MISSING_EVIDENCE,
+                error_message=f'缺少必要材料：{", ".join(missing)}'
+            )
+
+    return ValidationResult(success=True)
+
+
+def get_target_status(action: str) -> str:
+    if action not in STATUS_TRANSITIONS:
+        return None
+    return STATUS_TRANSITIONS[action]['to']
+
+
+def get_allowed_actions(user: User, confirmation: MealConfirmation) -> list[str]:
+    actions = []
+    if not user:
+        return actions
+
+    for action in ROLE_ACTION_PERMISSIONS.get(user.role, set()):
+        if check_status_transition_valid(confirmation, action):
+            if action in EVIDENCE_REQUIRED_ACTIONS:
+                complete, _ = check_evidence_complete(confirmation)
+                if complete:
+                    actions.append(action)
+            else:
+                actions.append(action)
+
+    return actions
+
+
+def get_audit_action_name(action: str) -> str:
+    return ACTION_AUDIT_MESSAGES.get(action, action)
+
+
+def can_review(user: User, confirmation: MealConfirmation) -> bool:
+    return 'review' in get_allowed_actions(user, confirmation)
+
+
+def can_re_review(user: User, confirmation: MealConfirmation) -> bool:
+    return 're_review' in get_allowed_actions(user, confirmation)
+
+
+def can_archive(user: User, confirmation: MealConfirmation) -> bool:
+    return 'archive' in get_allowed_actions(user, confirmation)
+
+
+def can_request_correction(user: User, confirmation: MealConfirmation) -> bool:
+    return 'request_correction' in get_allowed_actions(user, confirmation)
+
+
+def can_submit_correction(user: User, confirmation: MealConfirmation) -> bool:
+    return 'submit_correction' in get_allowed_actions(user, confirmation)
