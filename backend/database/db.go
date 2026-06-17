@@ -107,6 +107,7 @@ func createTables() error {
 		operator TEXT,
 		operator_role TEXT,
 		original_data TEXT,
+		audit_log_id INTEGER,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 
@@ -121,9 +122,38 @@ func createTables() error {
 		reason TEXT,
 		fail_reason TEXT,
 		detail TEXT,
+		retry_record_id INTEGER,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);`
 
 	_, err := DB.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+
+	if err := migrateSchema(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func migrateSchema() error {
+	type col struct {
+		table string
+		name  string
+		sql   string
+	}
+	cols := []col{
+		{"retry_records", "audit_log_id", "ALTER TABLE retry_records ADD COLUMN audit_log_id INTEGER"},
+		{"audit_logs", "retry_record_id", "ALTER TABLE audit_logs ADD COLUMN retry_record_id INTEGER"},
+	}
+	for _, c := range cols {
+		row := DB.QueryRow("PRAGMA table_info(" + c.table + ") WHERE name = ?", c.name)
+		var dummy interface{}
+		if row.Scan(&dummy, &dummy, &dummy, &dummy, &dummy, &dummy) != nil {
+			_, _ = DB.Exec(c.sql)
+		}
+	}
+	return nil
 }

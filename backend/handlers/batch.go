@@ -71,11 +71,13 @@ func BatchImport(c *fiber.Ctx) error {
 		var detailStatus string
 		var errorMessage string
 		var fromStatus, toStatus string
+		var auditReason string
 
 		if !exists {
 			importType = TypeNew
 			fromStatus = ""
 			toStatus = StatusDraft
+			auditReason = "新增导入"
 			tempOK := 1
 			if !o.TemperatureOK {
 				tempOK = 0
@@ -102,16 +104,12 @@ func BatchImport(c *fiber.Ctx) error {
 				detailStatus = ResultSuccess
 				successCount++
 				newCount++
-
-				_, _ = database.DB.Exec(
-					"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-					o.OrderNo, ActionBatch, fromStatus, toStatus, req.Operator, req.OperatorRole, "新增导入", string(originalData),
-				)
 			}
 		} else if existingStatus == StatusDraft {
 			importType = TypeOverride
 			fromStatus = existingStatus
 			toStatus = StatusDraft
+			auditReason = "覆盖导入"
 			newVersion := existingVersion + 1
 			tempOK := 1
 			if !o.TemperatureOK {
@@ -139,11 +137,6 @@ func BatchImport(c *fiber.Ctx) error {
 				detailStatus = ResultSuccess
 				successCount++
 				overrideCount++
-
-				_, _ = database.DB.Exec(
-					"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-					o.OrderNo, ActionBatch, fromStatus, toStatus, req.Operator, req.OperatorRole, "覆盖导入", string(originalData),
-				)
 			}
 		} else {
 			importType = TypeConflict
@@ -151,13 +144,24 @@ func BatchImport(c *fiber.Ctx) error {
 			errorMessage = fmt.Sprintf("订单状态为%s，无法覆盖", existingStatus)
 			fromStatus = existingStatus
 			toStatus = existingStatus
+			auditReason = "导入冲突"
 			failCount++
 			conflictCount++
+		}
 
-			_, _ = database.DB.Exec(
+		var auditLogID int64
+		if importType == TypeConflict {
+			auditRes, _ := database.DB.Exec(
 				"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, fail_reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-				o.OrderNo, ActionBatch, fromStatus, toStatus, req.Operator, req.OperatorRole, "导入冲突", errorMessage, string(originalData),
+				o.OrderNo, ActionBatch, fromStatus, toStatus, req.Operator, req.OperatorRole, auditReason, errorMessage, string(originalData),
 			)
+			auditLogID, _ = auditRes.LastInsertId()
+		} else {
+			auditRes, _ := database.DB.Exec(
+				"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+				o.OrderNo, ActionBatch, fromStatus, toStatus, req.Operator, req.OperatorRole, auditReason, string(originalData),
+			)
+			auditLogID, _ = auditRes.LastInsertId()
 		}
 
 		res, err := database.DB.Exec(
@@ -169,10 +173,15 @@ func BatchImport(c *fiber.Ctx) error {
 			detailID, _ = res.LastInsertId()
 		}
 
-		_, _ = database.DB.Exec(
-			"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			detailID, batchID, o.OrderNo, detailStatus, errorMessage, importType, fromStatus, toStatus, req.Operator, req.OperatorRole, string(originalData),
+		retryRes, _ := database.DB.Exec(
+			"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, audit_log_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			detailID, batchID, o.OrderNo, detailStatus, errorMessage, importType, fromStatus, toStatus, req.Operator, req.OperatorRole, string(originalData), auditLogID,
 		)
+		retryRecordID, _ := retryRes.LastInsertId()
+
+		if auditLogID > 0 && retryRecordID > 0 {
+			_, _ = database.DB.Exec("UPDATE audit_logs SET retry_record_id = ? WHERE id = ?", retryRecordID, auditLogID)
+		}
 
 		detail := models.ImportDetail{
 			ID:           int(detailID),
@@ -337,6 +346,7 @@ func RetryImport(c *fiber.Ctx) error {
 	var errorMsg string
 	var importType string
 	var fromStatus, toStatus string
+	var auditReason string
 
 	var existingStatus string
 	var existingVersion int
@@ -350,6 +360,7 @@ func RetryImport(c *fiber.Ctx) error {
 		importType = TypeNew
 		fromStatus = ""
 		toStatus = StatusDraft
+		auditReason = "重试新增"
 		tempOK := 1
 		if !o.TemperatureOK {
 			tempOK = 0
@@ -373,15 +384,12 @@ func RetryImport(c *fiber.Ctx) error {
 			errorMsg = err.Error()
 		} else {
 			result = ResultSuccess
-			_, _ = database.DB.Exec(
-				"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-				o.OrderNo, ActionRetry, fromStatus, toStatus, req.Operator, req.OperatorRole, "重试新增", string(detail.OriginalData),
-			)
 		}
 	} else if existingStatus == StatusDraft {
 		importType = TypeOverride
 		fromStatus = existingStatus
 		toStatus = StatusDraft
+		auditReason = "重试覆盖"
 		newVersion := existingVersion + 1
 		tempOK := 1
 		if !o.TemperatureOK {
@@ -406,10 +414,6 @@ func RetryImport(c *fiber.Ctx) error {
 			errorMsg = err.Error()
 		} else {
 			result = ResultSuccess
-			_, _ = database.DB.Exec(
-				"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-				o.OrderNo, ActionRetry, fromStatus, toStatus, req.Operator, req.OperatorRole, "重试覆盖", string(detail.OriginalData),
-			)
 		}
 	} else {
 		result = ResultFail
@@ -417,22 +421,38 @@ func RetryImport(c *fiber.Ctx) error {
 		importType = TypeConflict
 		fromStatus = existingStatus
 		toStatus = existingStatus
+		auditReason = "重试冲突"
+	}
 
-		_, _ = database.DB.Exec(
+	var auditLogID int64
+	if importType == TypeConflict {
+		auditRes, _ := database.DB.Exec(
 			"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, fail_reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			o.OrderNo, ActionRetry, fromStatus, toStatus, req.Operator, req.OperatorRole, "重试冲突", errorMsg, string(detail.OriginalData),
+			o.OrderNo, ActionRetry, fromStatus, toStatus, req.Operator, req.OperatorRole, auditReason, errorMsg, string(detail.OriginalData),
 		)
+		auditLogID, _ = auditRes.LastInsertId()
+	} else {
+		auditRes, _ := database.DB.Exec(
+			"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			o.OrderNo, ActionRetry, fromStatus, toStatus, req.Operator, req.OperatorRole, auditReason, string(detail.OriginalData),
+		)
+		auditLogID, _ = auditRes.LastInsertId()
 	}
 
 	newRetryCount := detail.RetryCount + 1
 	newStatus := result
 
-	_, err = database.DB.Exec(
-		"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		detail.ID, detail.BatchID, detail.OrderNo, result, errorMsg, importType, fromStatus, toStatus, req.Operator, req.OperatorRole, detail.OriginalData,
+	retryRes, err := database.DB.Exec(
+		"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, audit_log_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		detail.ID, detail.BatchID, detail.OrderNo, result, errorMsg, importType, fromStatus, toStatus, req.Operator, req.OperatorRole, detail.OriginalData, auditLogID,
 	)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	retryRecordID, _ := retryRes.LastInsertId()
+
+	if auditLogID > 0 && retryRecordID > 0 {
+		_, _ = database.DB.Exec("UPDATE audit_logs SET retry_record_id = ? WHERE id = ?", retryRecordID, auditLogID)
 	}
 
 	_, err = database.DB.Exec(
@@ -496,7 +516,7 @@ func ListRetryRecordsByBatch(c *fiber.Ctx) error {
 	batchID := c.Params("batchId")
 
 	rows, err := database.DB.Query(
-		"SELECT id, import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, created_at FROM retry_records WHERE batch_id = ? ORDER BY id DESC",
+		"SELECT id, import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, audit_log_id, created_at FROM retry_records WHERE batch_id = ? ORDER BY id DESC",
 		batchID,
 	)
 	if err != nil {
@@ -507,7 +527,7 @@ func ListRetryRecordsByBatch(c *fiber.Ctx) error {
 	var records []models.RetryRecord
 	for rows.Next() {
 		var r models.RetryRecord
-		err := rows.Scan(&r.ID, &r.ImportDetailID, &r.BatchID, &r.OrderNo, &r.Result, &r.ErrorMessage, &r.ImportType, &r.FromStatus, &r.ToStatus, &r.Operator, &r.OperatorRole, &r.OriginalData, &r.CreatedAt)
+		err := rows.Scan(&r.ID, &r.ImportDetailID, &r.BatchID, &r.OrderNo, &r.Result, &r.ErrorMessage, &r.ImportType, &r.FromStatus, &r.ToStatus, &r.Operator, &r.OperatorRole, &r.OriginalData, &r.AuditLogID, &r.CreatedAt)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -527,7 +547,7 @@ func ListRetryRecordsByOrder(c *fiber.Ctx) error {
 	orderNo := c.Params("orderNo")
 
 	rows, err := database.DB.Query(
-		"SELECT id, import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, created_at FROM retry_records WHERE order_no = ? ORDER BY id DESC",
+		"SELECT id, import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, audit_log_id, created_at FROM retry_records WHERE order_no = ? ORDER BY id DESC",
 		orderNo,
 	)
 	if err != nil {
@@ -538,7 +558,7 @@ func ListRetryRecordsByOrder(c *fiber.Ctx) error {
 	var records []models.RetryRecord
 	for rows.Next() {
 		var r models.RetryRecord
-		err := rows.Scan(&r.ID, &r.ImportDetailID, &r.BatchID, &r.OrderNo, &r.Result, &r.ErrorMessage, &r.ImportType, &r.FromStatus, &r.ToStatus, &r.Operator, &r.OperatorRole, &r.OriginalData, &r.CreatedAt)
+		err := rows.Scan(&r.ID, &r.ImportDetailID, &r.BatchID, &r.OrderNo, &r.Result, &r.ErrorMessage, &r.ImportType, &r.FromStatus, &r.ToStatus, &r.Operator, &r.OperatorRole, &r.OriginalData, &r.AuditLogID, &r.CreatedAt)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -552,4 +572,307 @@ func ListRetryRecordsByOrder(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"list": records,
 	})
+}
+
+func GetTraceTimelineByOrder(c *fiber.Ctx) error {
+	orderNo := c.Params("orderNo")
+
+	retryRows, err := database.DB.Query(
+		"SELECT id, import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, audit_log_id, created_at FROM retry_records WHERE order_no = ? ORDER BY id ASC",
+		orderNo,
+	)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer retryRows.Close()
+
+	type rawRetry struct {
+		r models.RetryRecord
+	}
+	var retries []rawRetry
+	for retryRows.Next() {
+		var r rawRetry
+		_ = retryRows.Scan(&r.r.ID, &r.r.ImportDetailID, &r.r.BatchID, &r.r.OrderNo, &r.r.Result, &r.r.ErrorMessage, &r.r.ImportType, &r.r.FromStatus, &r.r.ToStatus, &r.r.Operator, &r.r.OperatorRole, &r.r.OriginalData, &r.r.AuditLogID, &r.r.CreatedAt)
+		retries = append(retries, r)
+	}
+
+	auditRows, err := database.DB.Query(
+		"SELECT id, order_no, action, from_status, to_status, operator, operator_role, reason, fail_reason, detail, retry_record_id, created_at FROM audit_logs WHERE order_no = ? ORDER BY id ASC",
+		orderNo,
+	)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer auditRows.Close()
+
+	type rawAudit struct {
+		a models.AuditLog
+	}
+	var audits []rawAudit
+	for auditRows.Next() {
+		var a rawAudit
+		_ = auditRows.Scan(&a.a.ID, &a.a.OrderNo, &a.a.Action, &a.a.FromStatus, &a.a.ToStatus, &a.a.Operator, &a.a.OperatorRole, &a.a.Reason, &a.a.FailReason, &a.a.Detail, &a.a.RetryRecordID, &a.a.CreatedAt)
+		audits = append(audits, a)
+	}
+
+	linkedAudit := make(map[int]models.AuditLog)
+	linkedRetry := make(map[int]models.RetryRecord)
+	for _, a := range audits {
+		if a.a.RetryRecordID > 0 {
+			linkedAudit[a.a.RetryRecordID] = a.a
+		}
+	}
+	for _, r := range retries {
+		if r.r.AuditLogID > 0 {
+			linkedRetry[r.r.AuditLogID] = r.r
+		}
+	}
+
+	var events []models.TraceEvent
+
+	for _, r := range retries {
+		var audit models.AuditLog
+		if a, ok := linkedAudit[r.r.ID]; ok {
+			audit = a
+		}
+		ev := models.TraceEvent{
+			EventSource:    "import_retry",
+			ID:             r.r.ID,
+			OrderNo:        r.r.OrderNo,
+			Action:         r.r.ImportType,
+			ImportType:     r.r.ImportType,
+			Result:         r.r.Result,
+			FromStatus:     r.r.FromStatus,
+			ToStatus:       r.r.ToStatus,
+			Operator:       r.r.Operator,
+			OperatorRole:   r.r.OperatorRole,
+			ErrorMessage:   r.r.ErrorMessage,
+			OriginalData:   r.r.OriginalData,
+			BatchID:        r.r.BatchID,
+			ImportDetailID: r.r.ImportDetailID,
+			AuditLogID:     r.r.AuditLogID,
+			CreatedAt:      r.r.CreatedAt,
+		}
+		if audit.ID > 0 {
+			ev.Reason = audit.Reason
+			ev.FailReason = audit.FailReason
+			ev.Detail = audit.Detail
+			ev.RetryRecordID = audit.RetryRecordID
+		}
+		events = append(events, ev)
+	}
+
+	usedAuditIDs := make(map[int]bool)
+	for _, ev := range events {
+		if ev.AuditLogID > 0 {
+			usedAuditIDs[ev.AuditLogID] = true
+		}
+	}
+	for _, a := range audits {
+		if usedAuditIDs[a.a.ID] {
+			continue
+		}
+		if a.a.RetryRecordID > 0 {
+			continue
+		}
+		ev := models.TraceEvent{
+			EventSource:  "audit",
+			ID:           a.a.ID,
+			OrderNo:      a.a.OrderNo,
+			Action:       a.a.Action,
+			FromStatus:   a.a.FromStatus,
+			ToStatus:     a.a.ToStatus,
+			Operator:     a.a.Operator,
+			OperatorRole: a.a.OperatorRole,
+			Reason:       a.a.Reason,
+			FailReason:   a.a.FailReason,
+			Detail:       a.a.Detail,
+			RetryRecordID: a.a.RetryRecordID,
+			CreatedAt:    a.a.CreatedAt,
+		}
+		events = append(events, ev)
+	}
+
+	for i := range events {
+		for j := i + 1; j < len(events); j++ {
+			if events[j].CreatedAt < events[i].CreatedAt {
+				events[i], events[j] = events[j], events[i]
+			}
+		}
+	}
+
+	timeline := models.TraceTimeline{
+		OrderNo: orderNo,
+		Total:   len(events),
+		Events:  events,
+	}
+	if timeline.Events == nil {
+		timeline.Events = []models.TraceEvent{}
+	}
+
+	return c.JSON(timeline)
+}
+
+func GetTraceTimelineByBatch(c *fiber.Ctx) error {
+	batchID := c.Params("batchId")
+
+	var batchNo string
+	batchRow := database.DB.QueryRow("SELECT batch_no FROM batch_imports WHERE id = ?", batchID)
+	_ = batchRow.Scan(&batchNo)
+
+	orderRows, err := database.DB.Query(
+		"SELECT DISTINCT order_no FROM import_details WHERE batch_id = ? ORDER BY id ASC",
+		batchID,
+	)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer orderRows.Close()
+
+	var orderNos []string
+	for orderRows.Next() {
+		var ono string
+		_ = orderRows.Scan(&ono)
+		orderNos = append(orderNos, ono)
+	}
+
+	type orderTimeline struct {
+		OrderNo string              `json:"order_no"`
+		Events  []models.TraceEvent `json:"events"`
+		Total   int                 `json:"total"`
+	}
+
+	var batchTimeline struct {
+		BatchID  int            `json:"batch_id"`
+		BatchNo  string         `json:"batch_no"`
+		Timeline []orderTimeline `json:"timeline"`
+		Total    int            `json:"total_events"`
+	}
+	batchTimeline.BatchID, _ = strconv.Atoi(batchID)
+	batchTimeline.BatchNo = batchNo
+	batchTimeline.Timeline = []orderTimeline{}
+
+	totalEvents := 0
+
+	for _, orderNo := range orderNos {
+		retryRows, err := database.DB.Query(
+			"SELECT id, import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, audit_log_id, created_at FROM retry_records WHERE batch_id = ? AND order_no = ? ORDER BY id ASC",
+			batchID, orderNo,
+		)
+		if err != nil {
+			continue
+		}
+		var retries []models.RetryRecord
+		for retryRows.Next() {
+			var r models.RetryRecord
+			_ = retryRows.Scan(&r.ID, &r.ImportDetailID, &r.BatchID, &r.OrderNo, &r.Result, &r.ErrorMessage, &r.ImportType, &r.FromStatus, &r.ToStatus, &r.Operator, &r.OperatorRole, &r.OriginalData, &r.AuditLogID, &r.CreatedAt)
+			retries = append(retries, r)
+		}
+		retryRows.Close()
+
+		auditRows, err := database.DB.Query(
+			"SELECT id, order_no, action, from_status, to_status, operator, operator_role, reason, fail_reason, detail, retry_record_id, created_at FROM audit_logs WHERE order_no = ? ORDER BY id ASC",
+			orderNo,
+		)
+		if err != nil {
+			continue
+		}
+		var audits []models.AuditLog
+		for auditRows.Next() {
+			var a models.AuditLog
+			_ = auditRows.Scan(&a.ID, &a.OrderNo, &a.Action, &a.FromStatus, &a.ToStatus, &a.Operator, &a.OperatorRole, &a.Reason, &a.FailReason, &a.Detail, &a.RetryRecordID, &a.CreatedAt)
+			audits = append(audits, a)
+		}
+		auditRows.Close()
+
+		var events []models.TraceEvent
+
+		linkedAudit := make(map[int]models.AuditLog)
+		for _, a := range audits {
+			if a.RetryRecordID > 0 {
+				linkedAudit[a.RetryRecordID] = a
+			}
+		}
+
+		for _, r := range retries {
+			audit := linkedAudit[r.ID]
+			ev := models.TraceEvent{
+				EventSource:    "import_retry",
+				ID:             r.ID,
+				OrderNo:        r.OrderNo,
+				Action:         r.ImportType,
+				ImportType:     r.ImportType,
+				Result:         r.Result,
+				FromStatus:     r.FromStatus,
+				ToStatus:       r.ToStatus,
+				Operator:       r.Operator,
+				OperatorRole:   r.OperatorRole,
+				ErrorMessage:   r.ErrorMessage,
+				OriginalData:   r.OriginalData,
+				BatchID:        r.BatchID,
+				ImportDetailID: r.ImportDetailID,
+				AuditLogID:     r.AuditLogID,
+				RetryRecordID:  audit.RetryRecordID,
+				CreatedAt:      r.CreatedAt,
+			}
+			if audit.ID > 0 {
+				ev.Reason = audit.Reason
+				ev.FailReason = audit.FailReason
+				ev.Detail = audit.Detail
+			}
+			events = append(events, ev)
+		}
+
+		usedAuditIDs := make(map[int]bool)
+		for _, ev := range events {
+			if ev.AuditLogID > 0 {
+				usedAuditIDs[ev.AuditLogID] = true
+			}
+		}
+		for _, a := range audits {
+			if usedAuditIDs[a.ID] {
+				continue
+			}
+			if a.RetryRecordID > 0 {
+				continue
+			}
+			events = append(events, models.TraceEvent{
+				EventSource:   "audit",
+				ID:            a.ID,
+				OrderNo:       a.OrderNo,
+				Action:        a.Action,
+				FromStatus:    a.FromStatus,
+				ToStatus:      a.ToStatus,
+				Operator:      a.Operator,
+				OperatorRole:  a.OperatorRole,
+				Reason:        a.Reason,
+				FailReason:    a.FailReason,
+				Detail:        a.Detail,
+				RetryRecordID: a.RetryRecordID,
+				CreatedAt:     a.CreatedAt,
+			})
+		}
+
+		for i := range events {
+			for j := i + 1; j < len(events); j++ {
+				if events[j].CreatedAt < events[i].CreatedAt {
+					events[i], events[j] = events[j], events[i]
+				}
+			}
+		}
+
+		if events == nil {
+			events = []models.TraceEvent{}
+		}
+		totalEvents += len(events)
+		batchTimeline.Timeline = append(batchTimeline.Timeline, orderTimeline{
+			OrderNo: orderNo,
+			Events:  events,
+			Total:   len(events),
+		})
+	}
+
+	batchTimeline.Total = totalEvents
+
+	return c.JSON(batchTimeline)
 }

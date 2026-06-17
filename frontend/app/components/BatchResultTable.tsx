@@ -18,6 +18,7 @@ export default function BatchResultTable({ details, retries = [], onRetry, retry
   }
 
   const getRetriesByDetail = (detail: BatchDetail): RetryRecord[] => {
+    if (!retries || retries.length === 0) return [];
     return retries.filter(
       (r) =>
         r.import_detail_id === detail.id ||

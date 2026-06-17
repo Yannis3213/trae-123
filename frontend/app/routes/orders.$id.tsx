@@ -1,15 +1,13 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "@remix-run/react";
-import { getOrder, changeOrderStatus, getRetryRecordsByOrder, type Order, type AuditLog, type RetryRecord } from "~/utils/api";
+import { getOrder, changeOrderStatus, getOrderTraceTimeline, type Order, type TraceEvent } from "~/utils/api";
 import StatusBadge from "~/components/StatusBadge";
-import AuditTimeline from "~/components/AuditTimeline";
 
 export default function OrderDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [order, setOrder] = useState<Order | null>(null);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [retryRecords, setRetryRecords] = useState<RetryRecord[]>([]);
+  const [timeline, setTimeline] = useState<TraceEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -25,28 +23,28 @@ export default function OrderDetailPage() {
     }
   })();
 
-  useEffect(() => {
+  const fetchAll = async () => {
     if (!id) return;
-    const fetchData = async () => {
-      try {
-        const res = await getOrder(Number(id));
-        setOrder(res.order);
-        setAuditLogs(res.audit_logs || []);
-        if (res.order) {
-          try {
-            const retryRes = await getRetryRecordsByOrder(res.order.order_no);
-            setRetryRecords(retryRes.list || []);
-          } catch (e) {
-            console.error(e);
-          }
+    try {
+      const res = await getOrder(Number(id));
+      setOrder(res.order);
+      if (res.order) {
+        try {
+          const t = await getOrderTraceTimeline(res.order.order_no);
+          setTimeline(t.events || []);
+        } catch (e) {
+          console.error(e);
         }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
       }
-    };
-    fetchData();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchAll();
   }, [id]);
 
   const handleStatusChange = async (toStatus: string) => {
@@ -58,17 +56,7 @@ export default function OrderDetailPage() {
         to_status: toStatus,
         reason: reason || undefined,
       });
-      const res = await getOrder(Number(id));
-      setOrder(res.order);
-      setAuditLogs(res.audit_logs || []);
-      if (res.order) {
-        try {
-          const retryRes = await getRetryRecordsByOrder(res.order.order_no);
-          setRetryRecords(retryRes.list || []);
-        } catch (e) {
-          console.error(e);
-        }
-      }
+      await fetchAll();
       setReason("");
     } catch (err: any) {
       setError(err.message || "操作失败");
@@ -275,98 +263,165 @@ export default function OrderDetailPage() {
       )}
 
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-        <h3 className="text-sm font-semibold text-gray-700 mb-4">审计记录</h3>
-        <AuditTimeline logs={auditLogs} />
-      </div>
-
-      {retryRecords.length > 0 && (
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-          <h3 className="text-sm font-semibold text-gray-700 mb-4">
-            导入/重试历史
+        <div className="flex items-center justify-between mb-5">
+          <h3 className="text-sm font-semibold text-gray-700">
+            办理链路 · 全量追溯
             <span className="ml-2 text-xs font-normal text-gray-400">
-              共 {retryRecords.length} 条
+              共 {timeline.length} 条
             </span>
           </h3>
-          <div className="space-y-4">
-            {retryRecords.map((record, idx) => (
-              <RetryRecordItem key={record.id || idx} record={record} />
-            ))}
+          <div className="flex items-center gap-3 text-xs text-gray-500">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-blue-500" />
+              导入/重试
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-gray-400" />
+              审计/状态
+            </span>
           </div>
         </div>
-      )}
+
+        {timeline.length === 0 ? (
+          <div className="text-center py-8 text-sm text-gray-400">暂无追溯记录</div>
+        ) : (
+          <div className="space-y-4">
+            {timeline.map((ev) => (
+              <TraceEventItem key={`${ev.event_source}-${ev.id}`} event={ev} />
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-function RetryRecordItem({ record }: { record: RetryRecord }) {
+function TraceEventItem({ event }: { event: TraceEvent }) {
   const [expanded, setExpanded] = useState(false);
+  const isImport = event.event_source === "import_retry";
+  const isSuccess = event.result === "成功" || (isImport && event.result !== "失败") || (!isImport);
+  const hasDetail =
+    event.error_message ||
+    event.fail_reason ||
+    event.reason ||
+    event.original_data ||
+    event.detail;
 
   return (
-    <div className="border border-gray-200 rounded-lg overflow-hidden">
-      <div className="flex items-center justify-between p-4 bg-gray-50 hover:bg-gray-100 cursor-pointer" onClick={() => setExpanded(!expanded)}>
-        <div className="flex items-center gap-3">
-          <span className="text-gray-400 text-xs">
-            {new Date(record.created_at).toLocaleString("zh-CN")}
-          </span>
-          <span className="text-sm font-medium text-gray-800">
-            {record.import_type || "导入"}
-          </span>
-          {record.result === "成功" ? (
-            <span className="px-2 py-0.5 bg-green-100 text-green-700 text-xs rounded-full">
-              成功
+    <div className="relative pl-8 pb-1 last:pb-0">
+      <div
+        className={`absolute left-0 top-1.5 w-4 h-4 rounded-full border-2 ${
+          isImport
+            ? "bg-blue-50 border-blue-500"
+            : "bg-gray-50 border-gray-400"
+        }`}
+      />
+      <div
+        className={`absolute left-[7px] top-5 bottom-[-16px] w-px ${
+          isImport ? "bg-blue-200" : "bg-gray-200"
+        }`}
+      />
+
+      <div className={`border rounded-lg overflow-hidden ${isImport ? "border-blue-200 bg-blue-50/30" : "border-gray-200 bg-gray-50/30"} ${hasDetail ? "cursor-pointer hover:shadow-sm" : ""}`} onClick={hasDetail ? () => setExpanded(!expanded) : undefined}>
+        <div className="flex items-start justify-between p-3 gap-4">
+          <div className="flex-1 flex flex-wrap items-center gap-2">
+            <span className="text-xs text-gray-400 whitespace-nowrap">
+              {new Date(event.created_at).toLocaleString("zh-CN")}
             </span>
-          ) : (
-            <span className="px-2 py-0.5 bg-red-100 text-red-700 text-xs rounded-full">
-              失败
+            <span
+              className={`px-2 py-0.5 text-xs rounded-full font-medium ${
+                isImport
+                  ? "bg-blue-100 text-blue-700"
+                  : "bg-gray-200 text-gray-700"
+              }`}
+            >
+              {event.action || event.import_type || event.event_source}
             </span>
-          )}
-        </div>
-        <span className="text-xs text-gray-500">
-          操作人：{record.operator}（{record.operator_role}）
-        </span>
-      </div>
-      {expanded && (
-        <div className="p-4 space-y-3 border-t border-gray-200">
-          <div className="grid grid-cols-3 gap-4 text-sm">
-            <div>
-              <span className="text-gray-500">批次号：</span>
-              <span className="text-gray-900">{record.batch_id ? `#${record.batch_id}` : "-"}</span>
-            </div>
-            <div>
-              <span className="text-gray-500">导入类型：</span>
-              <span className="text-gray-900">{record.import_type || "-"}</span>
-            </div>
-            <div>
-              <span className="text-gray-500">结果：</span>
-              <span className={record.result === "成功" ? "text-green-600" : "text-red-600"}>
-                {record.result}
+            {event.import_type && (
+              <span className="px-2 py-0.5 bg-purple-100 text-purple-700 text-xs rounded-full">
+                {event.import_type}
               </span>
-            </div>
+            )}
+            {event.result && (
+              <span className={`px-2 py-0.5 text-xs rounded-full ${event.result === "成功" ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>
+                {event.result}
+              </span>
+            )}
+            {(event.from_status || event.to_status) && (
+              <span className="text-xs text-gray-600 flex items-center gap-1">
+                <StatusBadge status={event.from_status || "-"} />
+                <span className="text-gray-400">→</span>
+                <StatusBadge status={event.to_status || "-"} />
+              </span>
+            )}
+            {!isSuccess && (event.error_message || event.fail_reason) && (
+              <span className="text-xs text-red-600 truncate max-w-xs">
+                {event.error_message || event.fail_reason}
+              </span>
+            )}
           </div>
-          {record.error_message && (
-            <div className="bg-red-50 border border-red-200 rounded-md p-3">
-              <div className="text-xs font-medium text-red-600 mb-1">失败原因</div>
-              <div className="text-sm text-red-700">{record.error_message}</div>
-            </div>
-          )}
-          {(record.from_status || record.to_status) && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-gray-500">状态变更：</span>
-              <StatusBadge status={record.from_status || "-"} />
-              <span className="text-gray-400">→</span>
-              <StatusBadge status={record.to_status || "-"} />
-            </div>
-          )}
-          {record.original_data && (
-            <div>
-              <div className="text-xs font-medium text-gray-600 mb-2">原始数据摘要</div>
-              <pre className="bg-gray-50 border border-gray-200 rounded-md p-3 text-xs text-gray-700 overflow-x-auto whitespace-pre-wrap">
-                {record.original_data}
-              </pre>
-            </div>
-          )}
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <span className="text-xs text-gray-500 whitespace-nowrap">
+              {event.operator}（{event.operator_role}）
+            </span>
+            {hasDetail && (
+              <span className="text-gray-400 text-xs">
+                {expanded ? "收起" : "展开"}
+              </span>
+            )}
+          </div>
         </div>
-      )}
+
+        {expanded && hasDetail && (
+          <div className="p-4 border-t border-gray-200 bg-white space-y-3">
+            {event.batch_id && (
+              <div className="text-xs text-gray-600">
+                批次ID：<span className="text-gray-800">#{event.batch_id}</span>
+              </div>
+            )}
+            {event.reason && (
+              <div>
+                <div className="text-xs font-medium text-gray-600 mb-1">原因</div>
+                <div className="text-sm text-gray-800">{event.reason}</div>
+              </div>
+            )}
+            {(event.error_message || event.fail_reason) && (
+              <div className="bg-red-50 border border-red-200 rounded-md p-3">
+                <div className="text-xs font-medium text-red-600 mb-1">失败原因</div>
+                <div className="text-sm text-red-700">
+                  {event.error_message || event.fail_reason}
+                </div>
+              </div>
+            )}
+            {event.detail && event.detail !== event.original_data && (
+              <div>
+                <div className="text-xs font-medium text-gray-600 mb-1">审计详情</div>
+                <pre className="text-xs bg-gray-50 border border-gray-100 rounded-md p-2 text-gray-700 overflow-x-auto whitespace-pre-wrap">
+                  {event.detail}
+                </pre>
+              </div>
+            )}
+            {event.original_data && (
+              <div>
+                <div className="text-xs font-medium text-gray-600 mb-1">原始数据</div>
+                <pre className="text-xs bg-gray-50 border border-gray-100 rounded-md p-2 text-gray-700 overflow-x-auto whitespace-pre-wrap">
+                  {event.original_data}
+                </pre>
+              </div>
+            )}
+            {(event.audit_log_id || event.retry_record_id) && (
+              <div className="flex items-center gap-4 text-xs text-gray-500 pt-2 border-t border-gray-100">
+                {event.audit_log_id && (
+                  <span>关联审计ID：<span className="text-gray-700">{event.audit_log_id}</span></span>
+                )}
+                {event.retry_record_id && (
+                  <span>关联重试ID：<span className="text-gray-700">{event.retry_record_id}</span></span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -197,6 +197,7 @@ export interface RetryRecord {
   operator: string;
   operator_role: string;
   original_data: string;
+  audit_log_id: number;
   created_at: string;
 }
 
@@ -205,6 +206,50 @@ export interface RetryResponse {
   detail: BatchDetail;
   batch: Batch;
   retry_record: RetryRecord;
+}
+
+export interface TraceEvent {
+  event_source: "import_retry" | "audit";
+  id: number;
+  order_no: string;
+  action: string;
+  import_type?: string;
+  result?: string;
+  from_status: string;
+  to_status: string;
+  operator: string;
+  operator_role: string;
+  reason?: string;
+  error_message?: string;
+  fail_reason?: string;
+  detail?: string;
+  original_data?: string;
+  batch_id?: number;
+  import_detail_id?: number;
+  audit_log_id?: number;
+  retry_record_id?: number;
+  created_at: string;
+}
+
+export interface OrderTraceTimeline {
+  order_no: string;
+  batch_id?: number;
+  batch_no?: string;
+  total: number;
+  events: TraceEvent[];
+}
+
+export interface BatchOrderTrace {
+  order_no: string;
+  total: number;
+  events: TraceEvent[];
+}
+
+export interface BatchTraceTimeline {
+  batch_id: number;
+  batch_no: string;
+  timeline: BatchOrderTrace[];
+  total_events: number;
 }
 
 export interface Batch {
@@ -270,6 +315,14 @@ export function getRetryRecordsByOrder(orderNo: string): Promise<{ list: RetryRe
 
 export function getRetryRecordsByBatch(batchId: number): Promise<{ list: RetryRecord[] }> {
   return request<{ list: RetryRecord[] }>(`/api/batch/${batchId}/retries`);
+}
+
+export function getOrderTraceTimeline(orderNo: string): Promise<OrderTraceTimeline> {
+  return request<OrderTraceTimeline>(`/api/orders/${orderNo}/trace`);
+}
+
+export function getBatchTraceTimeline(batchId: number): Promise<BatchTraceTimeline> {
+  return request<BatchTraceTimeline>(`/api/batch/${batchId}/trace`);
 }
 
 export interface AuditLog {

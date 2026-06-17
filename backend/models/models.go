@@ -73,26 +73,59 @@ type RetryRecord struct {
 	Operator       string `json:"operator"`
 	OperatorRole   string `json:"operator_role"`
 	OriginalData   string `json:"original_data"`
+	AuditLogID     int    `json:"audit_log_id"`
 	CreatedAt      string `json:"created_at"`
 }
 
 type AuditLog struct {
-	ID           int    `json:"id"`
-	OrderNo      string `json:"order_no"`
-	Action       string `json:"action"`
-	FromStatus   string `json:"from_status"`
-	ToStatus     string `json:"to_status"`
-	Operator     string `json:"operator"`
-	OperatorRole string `json:"operator_role"`
-	Reason       string `json:"reason"`
-	FailReason   string `json:"fail_reason"`
-	Detail       string `json:"detail"`
-	CreatedAt    string `json:"created_at"`
+	ID            int    `json:"id"`
+	OrderNo       string `json:"order_no"`
+	Action        string `json:"action"`
+	FromStatus    string `json:"from_status"`
+	ToStatus      string `json:"to_status"`
+	Operator      string `json:"operator"`
+	OperatorRole  string `json:"operator_role"`
+	Reason        string `json:"reason"`
+	FailReason    string `json:"fail_reason"`
+	Detail        string `json:"detail"`
+	RetryRecordID int    `json:"retry_record_id"`
+	CreatedAt     string `json:"created_at"`
 }
 
 type OrderWithAuditLogs struct {
 	Order     ColdChainOrder `json:"order"`
 	AuditLogs []AuditLog     `json:"audit_logs"`
+}
+
+type TraceEvent struct {
+	EventSource string     `json:"event_source"`
+	ID          int        `json:"id"`
+	OrderNo     string     `json:"order_no"`
+	Action      string     `json:"action"`
+	ImportType  string     `json:"import_type,omitempty"`
+	Result      string     `json:"result,omitempty"`
+	FromStatus  string     `json:"from_status"`
+	ToStatus    string     `json:"to_status"`
+	Operator    string     `json:"operator"`
+	OperatorRole string    `json:"operator_role"`
+	Reason      string     `json:"reason,omitempty"`
+	ErrorMessage string    `json:"error_message,omitempty"`
+	FailReason  string     `json:"fail_reason,omitempty"`
+	Detail      string     `json:"detail,omitempty"`
+	OriginalData string    `json:"original_data,omitempty"`
+	BatchID     int        `json:"batch_id,omitempty"`
+	ImportDetailID int     `json:"import_detail_id,omitempty"`
+	AuditLogID  int        `json:"audit_log_id,omitempty"`
+	RetryRecordID int       `json:"retry_record_id,omitempty"`
+	CreatedAt   string     `json:"created_at"`
+}
+
+type TraceTimeline struct {
+	OrderNo   string       `json:"order_no"`
+	BatchID   int          `json:"batch_id,omitempty"`
+	BatchNo   string       `json:"batch_no,omitempty"`
+	Total     int          `json:"total"`
+	Events    []TraceEvent `json:"events"`
 }
 
 type PaginatedResult struct {
