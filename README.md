@@ -11,7 +11,7 @@
 - **TanStack Start 文件路由**：`/` 工作台三栏布局、`/visa/$id` 签证详情、`/import-history` 导入与审计历史
 - **三栏式工作台**：工程签证、现场确认、造价复核按阶段组织，状态和异常原因同步展示
 - **现场确认批量核验**：勾选现场确认队列多单，一键批量核验，返回逐条成功/失败原因
-- **补正闭环流程**：核验失败退回补正 → 资料员处理补正（完成/拒绝） → 重新提交
+- **补正闭环流程**：核验失败退回补正 → 资料员处理补正（完成/拒绝） → 自动回写字段值 → 重新提交（回现场确认/造价复核）
 - **角色权限矩阵**：资料员、施工负责人、项目经理三种角色，后端接口按角色严格限制
 - **批量审计留痕**：所有批量操作生成审计批次（`batch_audits`）+ 逐条结果（`batch_audit_items`）
 - **状态联动**：列表、三栏、批量核验后自动刷新数据
@@ -22,10 +22,11 @@
 
 **前端**：
 - React 18 + TypeScript
+- TanStack Start（TanStack Router 文件路由 + TanStack Query 全栈集成）
 - TanStack Router v1.92（文件路由，`app/routes/` 目录）
 - TanStack Query (React Query) v5
 - Zustand 状态管理
-- Vite 构建工具（端口 3006）
+- Vite 7 构建（端口 3006，`/api` 代理到后端 8006）
 
 **后端**：
 - Rust + Actix Web 4
@@ -288,18 +289,23 @@ TanStack Router Vite 插件说明：
 - 来源：`http://localhost:3006`、`http://127.0.0.1:3006`、环境变量 `FRONTEND_URL`
 - 请求头：`Content-Type`、`Authorization`、`X-User-Id`、`X-User-Role`、`X-User-Name`
 
-前端开发模式通过 Vite 代理（`vite.config.ts`）转发 `/api` 到 `http://localhost:8006`，避免跨域问题。
+前端通过 TanStack Start（Vite 7）代理（`vite.config.ts`）转发 `/api` 到 `http://localhost:8006/api`（**保留前缀直通**，不做 rewrite），避免跨域问题。
 
-## 前端路由结构（TanStack Router）
+## 前端路由结构（TanStack Start + TanStack Router）
 
 ```
-frontend/app/
-├── routes/
-│   ├── __root.tsx               # 根布局（全局导航、角色切换、QueryClient）
-│   ├── index.tsx                # /  工作台（三栏布局）
-│   ├── visa.$id.tsx             # /visa/:id  签证详情（5个Tab）
-│   └── import-history.tsx       # /import-history  导入/审计历史
-└── routeTree.gen.ts             # 自动生成的路由树
+frontend/
+├── app/
+│   ├── client.tsx                  # TanStack Start 客户端入口
+│   ├── app.config.ts               # TanStack Start 配置（端口、代理）
+│   ├── routes/
+│   │   ├── __root.tsx              # 根布局（全局导航、角色切换、QueryClient）
+│   │   ├── index.tsx               # /  工作台（三栏布局）
+│   │   ├── visa.$id.tsx            # /visa/:id  签证详情（5个Tab）
+│   │   └── import-history.tsx      # /import-history  导入/审计历史
+│   └── routeTree.gen.ts            # 自动生成的路由树
+└── src/
+    └── router.tsx                  # TanStack Start 路由入口
 ```
 
 **详情页 5 个 Tab**：

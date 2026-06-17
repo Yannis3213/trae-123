@@ -1,10 +1,21 @@
-import { createRouter } from '@tanstack/react-router';
+import { createRouter as createTanStackRouter } from '@tanstack/react-router';
 import { routeTree } from '../app/routeTree.gen';
 
-export const router = createRouter({ routeTree });
+let router: ReturnType<typeof createTanStackRouter> | null = null;
+
+export function getRouter() {
+  if (!router) {
+    router = createTanStackRouter({ routeTree });
+  }
+  return router;
+}
+
+export function createRouter() {
+  return createTanStackRouter({ routeTree });
+}
 
 declare module '@tanstack/react-router' {
   interface Register {
-    router: typeof router;
+    router: ReturnType<typeof createRouter>;
   }
 }

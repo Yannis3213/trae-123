@@ -226,22 +226,22 @@ pub async fn seed_initial_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     }
 
     let visa_samples = vec![
-        ("v001", "签证2024001", "XX小区三期工程", "工程量签证", "3#楼基础土方超挖工程量，实际开挖深度超出设计0.5米", 125000.00, "pending_verification", "u1", "engineering_visa", 0, None),
-        ("v002", "签证2024002", "XX小区三期工程", "工期签证", "因甲方原因导致停工7天，人员机械窝工损失", 85000.00, "verification_failed", "u1", "engineering_visa", 2, Some("工程量核算依据不足，需补充勘察报告")),
-        ("v003", "签证2024003", "XX小区三期工程", "设计变更签证", "外立面设计变更增加工程量，包含保温层加厚", 230000.00, "pending_verification", "u1", "engineering_visa", 0, None),
-        ("v004", "签证2024004", "XX科技园项目", "工程量签证", "室外管网工程增加工程量，新增阀门井5座", 67800.00, "pending_verification", "u1", "site_verification", 0, None),
-        ("v005", "签证2024005", "XX科技园项目", "材料价差签证", "钢材价格上涨调整，涉及HRB400钢筋120吨", 156000.00, "verification_completed", "u1", "cost_review", 0, None),
-        ("v006", "签证2024006", "XX综合体项目", "工程量签证", "地下车库增加一层结构，含桩基础和主体结构", 450000.00, "verification_completed", "u1", "cost_review", 0, None),
-        ("v007", "签证2024007", "XX综合体项目", "工期签证", "雨季施工增加排水措施费，工期延误3天", 42000.00, "pending_verification", "u1", "site_verification", 0, None),
-        ("v008", "签证2024008", "XX科技园项目", "设计变更签证", "室内精装修设计变更，大堂吊顶方案调整，增加轻钢龙骨基层", 98000.00, "pending_verification", "u1", "site_verification", 0, None),
-        ("v009", "签证2024009", "XX小区三期工程", "材料价差签证", "商品混凝土C30价格上涨，涉及800立方米", 64000.00, "verification_failed", "u1", "engineering_visa", 1, Some("材料调差超出合同约定±5%范围，需重新核对")),
+        ("v001", "签证2024001", "XX小区三期工程", "工程量签证", "3#楼基础土方超挖工程量，实际开挖深度超出设计0.5米", 125000.00, "pending_verification", "u1", "engineering_visa", 2, 0, None),
+        ("v002", "签证2024002", "XX小区三期工程", "工期签证", "因甲方原因导致停工7天，人员机械窝工损失", 85000.00, "verification_failed", "u1", "engineering_visa", 1, 2, Some("工程量核算依据不足，需补充勘察报告")),
+        ("v003", "签证2024003", "XX小区三期工程", "设计变更签证", "外立面设计变更增加工程量，包含保温层加厚", 230000.00, "pending_verification", "u1", "engineering_visa", 0, 0, None),
+        ("v004", "签证2024004", "XX科技园项目", "工程量签证", "室外管网工程增加工程量，新增阀门井5座", 67800.00, "pending_verification", "u1", "site_verification", 1, 0, None),
+        ("v005", "签证2024005", "XX科技园项目", "材料价差签证", "钢材价格上涨调整，涉及HRB400钢筋120吨", 156000.00, "verification_completed", "u1", "cost_review", 0, 0, None),
+        ("v006", "签证2024006", "XX综合体项目", "工程量签证", "地下车库增加一层结构，含桩基础和主体结构", 450000.00, "verification_completed", "u1", "cost_review", 0, 0, None),
+        ("v007", "签证2024007", "XX综合体项目", "工期签证", "雨季施工增加排水措施费，工期延误3天", 42000.00, "pending_verification", "u1", "site_verification", 1, 0, None),
+        ("v008", "签证2024008", "XX科技园项目", "设计变更签证", "室内精装修设计变更，大堂吊顶方案调整，增加轻钢龙骨基层", 98000.00, "pending_verification", "u1", "site_verification", 0, 0, None),
+        ("v009", "签证2024009", "XX小区三期工程", "材料价差签证", "商品混凝土C30价格上涨，涉及800立方米", 64000.00, "verification_failed", "u1", "engineering_visa", 0, 1, Some("材料调差超出合同约定±5%范围，需重新核对")),
     ];
 
-    for (id, visa_no, project_name, visa_type, description, amount, status, created_by, current_stage, correction_count, fail_reason) in visa_samples {
+    for (id, visa_no, project_name, visa_type, description, amount, status, created_by, current_stage, evidence_count, correction_count, fail_reason) in visa_samples {
         sqlx::query(
             r#"INSERT INTO visa_applications 
                (id, visa_no, project_name, visa_type, description, amount, status, created_by, current_stage, evidence_count, correction_count, fail_reason)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?)"#
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#
         )
         .bind(id)
         .bind(visa_no)
@@ -252,6 +252,7 @@ pub async fn seed_initial_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .bind(status)
         .bind(created_by)
         .bind(current_stage)
+        .bind(evidence_count)
         .bind(correction_count)
         .bind(fail_reason)
         .execute(pool)
