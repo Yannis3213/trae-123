@@ -19,7 +19,7 @@ client.interceptors.request.use(
 client.interceptors.response.use(
   (response: AxiosResponse<ApiResponse<any>>) => {
     const { data } = response;
-    if (data && data.code !== undefined && data.code !== 200) {
+    if (data && data.code !== undefined && data.code !== 0) {
       return Promise.reject(new Error(data.message || '请求失败'));
     }
     return response;

@@ -1,4 +1,4 @@
-import { createSignal, For, onMount, createEffect } from 'solid-js';
+import { createSignal, For, onMount, createEffect, onCleanup } from 'solid-js';
 import {
   Box,
   Card,
@@ -29,11 +29,12 @@ import {
   AlertIcon,
   Heading,
 } from '@hope-ui/solid';
-import { A, useNavigate } from '@solidjs/router';
+import { A, useNavigate, useLocation } from '@solidjs/router';
 import { drillAppointmentsApi } from '../../api/modules/drillAppointments';
 import { drillPlansApi } from '../../api/modules/drillPlans';
 import { drillRecordsApi } from '../../api/modules/drillRecords';
 import { useAuth } from '../../stores/auth';
+import { on, emit, type DrillEvent } from '../../utils/eventBus';
 import type {
   DrillAppointment,
   DrillPlan,
@@ -82,6 +83,7 @@ interface GroupedData {
 
 export default function ListPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { hasRole } = useAuth();
 
   const [activeTab, setActiveTab] = createSignal<TabKey>('appointment');
@@ -136,11 +138,39 @@ export default function ListPage() {
 
   onMount(() => {
     loadData();
+
+    const unsub1 = on('drill:updated', (e: DrillEvent) => {
+      if (!e.businessType || e.businessType === activeTab()) {
+        loadData();
+      }
+    });
+
+    const unsub2 = on('drill:batch:completed', (e: DrillEvent) => {
+      if (!e.businessType || e.businessType === activeTab()) {
+        loadData();
+      }
+    });
+
+    const unsub3 = on('list:refresh', () => {
+      loadData();
+    });
+
+    onCleanup(() => {
+      unsub1();
+      unsub2();
+      unsub3();
+    });
   });
 
   createEffect(() => {
     activeTab();
     loadData();
+  });
+
+  createEffect(() => {
+    if (location.pathname === '/') {
+      loadData();
+    }
   });
 
   function getData(): AnyRow[] {

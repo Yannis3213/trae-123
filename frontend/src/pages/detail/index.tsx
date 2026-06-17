@@ -46,6 +46,7 @@ import { drillAppointmentsApi } from '../../api/modules/drillAppointments';
 import { drillPlansApi } from '../../api/modules/drillPlans';
 import { drillRecordsApi } from '../../api/modules/drillRecords';
 import { useAuth } from '../../stores/auth';
+import { emit } from '../../utils/eventBus';
 import type {
   Status,
   BusinessType,
@@ -203,6 +204,7 @@ export default function DetailPage() {
         await drillRecordsApi.approve(params.id, user.id);
       }
       showMsg('success', '审核通过成功');
+      emit({ type: 'drill:updated', businessType: type(), id: params.id });
       loadDetail();
     } catch (e: any) {
       showMsg('error', e.message || '操作失败');
@@ -224,6 +226,7 @@ export default function DetailPage() {
         await drillRecordsApi.sync(params.id, user.id);
       }
       showMsg('success', '标记已同步成功');
+      emit({ type: 'drill:updated', businessType: type(), id: params.id });
       loadDetail();
     } catch (e: any) {
       showMsg('error', e.message || '操作失败');
@@ -248,6 +251,7 @@ export default function DetailPage() {
       setRejectModalOpen(false);
       setRejectReason('');
       showMsg('success', '已拒绝');
+      emit({ type: 'drill:updated', businessType: type(), id: params.id });
       loadDetail();
     } catch (e: any) {
       showMsg('error', e.message || '操作失败');
@@ -271,6 +275,7 @@ export default function DetailPage() {
       setEvidenceModalOpen(false);
       setEvidenceJson('');
       showMsg('success', '证据补正成功');
+      emit({ type: 'drill:updated', businessType: type(), id: params.id });
       loadDetail();
     } catch (e: any) {
       showMsg('error', e.message || '操作失败');
@@ -294,6 +299,7 @@ export default function DetailPage() {
       }
       setNoteInput('');
       showMsg('success', '备注添加成功');
+      emit({ type: 'drill:updated', businessType: type(), id: params.id });
       loadDetail();
     } catch (e: any) {
       showMsg('error', e.message || '操作失败');
@@ -317,6 +323,7 @@ export default function DetailPage() {
       }
       setAnomalyDesc('');
       showMsg('success', '异常原因添加成功');
+      emit({ type: 'drill:updated', businessType: type(), id: params.id });
       loadDetail();
     } catch (e: any) {
       showMsg('error', e.message || '操作失败');

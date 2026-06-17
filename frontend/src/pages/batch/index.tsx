@@ -34,6 +34,7 @@ import { drillAppointmentsApi } from '../../api/modules/drillAppointments';
 import { drillPlansApi } from '../../api/modules/drillPlans';
 import { drillRecordsApi } from '../../api/modules/drillRecords';
 import { useAuth } from '../../stores/auth';
+import { emit } from '../../utils/eventBus';
 import type {
   BusinessType,
   Status,
@@ -209,6 +210,12 @@ export default function BatchPage() {
         batchResult = await drillRecordsApi.batch(payload);
       }
       setResult(batchResult);
+
+      emit({
+        type: 'drill:batch:completed',
+        businessType: type(),
+        ids: batchResult.success_ids,
+      });
 
       const successSet = new Set(batchResult.success_ids);
       const remainingItems = items().filter(i => !successSet.has(i.id));
