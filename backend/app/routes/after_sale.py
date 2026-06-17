@@ -197,6 +197,7 @@ async def list_orders(
     page_size: int = 20,
 ) -> OrderListResponse:
     user = await require_user(request)
+    now = datetime.utcnow()
 
     async with async_session() as session:
         query = select(AfterSaleOrder)
@@ -250,6 +251,20 @@ async def list_orders(
                 AfterSaleOrder.city_manager_confirmed.is_(False),
             )
 
+        if exception == ExceptionType.MISSING_MATERIALS.value:
+            query = query.where(
+                AfterSaleOrder.has_customer_service_evidence.is_(False),
+                AfterSaleOrder.status.not_in([OrderStatus.DRAFT, OrderStatus.ARCHIVED]),
+            )
+        elif exception == ExceptionType.OVERDUE.value:
+            query = query.where(
+                AfterSaleOrder.deadline_at.isnot(None),
+                AfterSaleOrder.deadline_at < now,
+                AfterSaleOrder.status.not_in([OrderStatus.DRAFT, OrderStatus.ARCHIVED]),
+            )
+        elif exception == ExceptionType.RETURNED.value:
+            query = query.where(AfterSaleOrder.status == OrderStatus.RETURNED)
+
         count_query = select(func.count()).select_from(query.subquery())
         total_result = await session.execute(count_query)
         total = total_result.scalar_one()
@@ -261,10 +276,6 @@ async def list_orders(
         orders = result.scalars().all()
 
         enriched = [enrich_order(o) for o in orders]
-
-        if exception:
-            enriched = [o for o in enriched if exception in o.exception_types]
-            total = len(enriched)
 
         overdue_count = sum(1 for o in enriched if o.is_overdue)
         near_count = sum(1 for o in enriched if o.is_near_deadline)

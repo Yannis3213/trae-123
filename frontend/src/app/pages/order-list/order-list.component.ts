@@ -44,21 +44,21 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
       <div class="filter-bar">
         <div class="filter-item">
           <label>状态</label>
-          <select [(ngModel)]="filters.status" (change)="loadOrders()">
+          <select [(ngModel)]="filters.status" (change)="onFilterChange()">
             <option value="">全部状态</option>
             <option *ngFor="let s of statusList" [value]="s">{{ s }}</option>
           </select>
         </div>
         <div class="filter-item">
           <label>类型</label>
-          <select [(ngModel)]="filters.type" (change)="loadOrders()">
+          <select [(ngModel)]="filters.type" (change)="onFilterChange()">
             <option value="">全部类型</option>
             <option *ngFor="let t of typeList" [value]="t">{{ t }}</option>
           </select>
         </div>
         <div class="filter-item">
           <label>异常</label>
-          <select [(ngModel)]="filters.exception" (change)="loadOrders()">
+          <select [(ngModel)]="filters.exception" (change)="onFilterChange()">
             <option value="">全部</option>
             <option value="缺材料">缺材料</option>
             <option value="逾期">逾期</option>
@@ -67,8 +67,8 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
         </div>
         <div class="filter-item search">
           <label>搜索</label>
-          <input type="text" [(ngModel)]="filters.keyword" placeholder="工单号/标题/客户/小区" (keyup.enter)="loadOrders()" />
-          <button class="btn-search" (click)="loadOrders()">搜索</button>
+          <input type="text" [(ngModel)]="filters.keyword" placeholder="工单号/标题/客户/小区" (keyup.enter)="onSearch()" />
+          <button class="btn-search" (click)="onSearch()">搜索</button>
         </div>
       </div>
 
@@ -93,6 +93,7 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
                 <th>标题</th>
                 <th>类型</th>
                 <th>状态</th>
+                <th>异常</th>
                 <th>小区</th>
                 <th>客户</th>
                 <th>金额</th>
@@ -108,6 +109,9 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
                 <td>{{ order.title }}</td>
                 <td><span class="tag type-tag">{{ order.type }}</span></td>
                 <td><span class="tag status-tag" [class]="'status-' + order.status">{{ order.status }}</span></td>
+                <td>
+                  <span *ngFor="let exc of order.exception_types" class="tag exc-tag exc-{{ exc }}">{{ exc }}</span>
+                </td>
                 <td>{{ order.community_name }}</td>
                 <td>{{ order.customer_name }}</td>
                 <td>¥{{ order.amount }}</td>
@@ -134,6 +138,7 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
                 <th>标题</th>
                 <th>类型</th>
                 <th>状态</th>
+                <th>异常</th>
                 <th>小区</th>
                 <th>客户</th>
                 <th>金额</th>
@@ -149,6 +154,9 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
                 <td>{{ order.title }}</td>
                 <td><span class="tag type-tag">{{ order.type }}</span></td>
                 <td><span class="tag status-tag" [class]="'status-' + order.status">{{ order.status }}</span></td>
+                <td>
+                  <span *ngFor="let exc of order.exception_types" class="tag exc-tag exc-{{ exc }}">{{ exc }}</span>
+                </td>
                 <td>{{ order.community_name }}</td>
                 <td>{{ order.customer_name }}</td>
                 <td>¥{{ order.amount }}</td>
@@ -175,6 +183,7 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
                 <th>标题</th>
                 <th>类型</th>
                 <th>状态</th>
+                <th>异常</th>
                 <th>小区</th>
                 <th>客户</th>
                 <th>金额</th>
@@ -190,6 +199,9 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
                 <td>{{ order.title }}</td>
                 <td><span class="tag type-tag">{{ order.type }}</span></td>
                 <td><span class="tag status-tag" [class]="'status-' + order.status">{{ order.status }}</span></td>
+                <td>
+                  <span *ngFor="let exc of order.exception_types" class="tag exc-tag exc-{{ exc }}">{{ exc }}</span>
+                </td>
                 <td>{{ order.community_name }}</td>
                 <td>{{ order.customer_name }}</td>
                 <td>¥{{ order.amount }}</td>
@@ -198,7 +210,7 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
                 <td><a class="link" (click)="goToDetail(order.id)">查看</a></td>
               </tr>
               <tr *ngIf="normalOrders.length === 0 && overdueOrders.length === 0 && nearOrders.length === 0">
-                <td colspan="11" class="empty">暂无工单数据</td>
+                <td colspan="12" class="empty">暂无工单数据</td>
               </tr>
             </tbody>
           </table>
@@ -392,6 +404,11 @@ import { AfterSaleOrder, UserRole, BatchResultItem, BatchResult, OrderListRespon
     }
     .type-tag { background: #f0f9eb; color: #67c23a; }
     .status-tag { background: #f4f4f5; color: #909399; }
+    .exc-tag { margin-right: 4px; }
+    .exc-缺材料 { background: #fdf6ec; color: #e6a23c; }
+    .exc-逾期 { background: #fef0f0; color: #f56c6c; }
+    .exc-退回 { background: #fef0f0; color: #f56c6c; }
+    .exc-并发冲突 { background: #fdf6ec; color: #e6a23c; }
     .status-草稿 { background: #f4f4f5; color: #909399; }
     .status-待补正 { background: #fdf6ec; color: #e6a23c; }
     .status-待办理 { background: #ecf5ff; color: #409eff; }
@@ -622,6 +639,18 @@ export class OrderListComponent implements OnInit {
           this.loadError = '加载工单失败：' + (errAny.error?.detail || errAny.message || '请稍后重试');
         },
       });
+  }
+
+  onFilterChange(): void {
+    this.page = 1;
+    this.selectedIds = [];
+    this.loadOrders();
+  }
+
+  onSearch(): void {
+    this.page = 1;
+    this.selectedIds = [];
+    this.loadOrders();
   }
 
   toggleSelect(id: number): void {

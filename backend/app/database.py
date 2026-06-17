@@ -213,6 +213,236 @@ async def init_db() -> None:
             session.add_all(demo_orders)
             await session.flush()
 
+            extra_orders: list[AfterSaleOrder] = []
+            extra_trails: list[AuditTrail] = []
+
+            for i in range(1, 21):
+                idx = 8 + i
+                order_no = f"AS202606{idx:04d}"
+                base_days = 15 + i
+
+                if i <= 6:
+                    status = OrderStatus.PENDING_PROCESS
+                    handler = "钱审核"
+                    fv = True
+                    cmc = True
+                    ev = i % 3 != 0
+                    order_type = AfterSaleType.REFUND if i % 2 == 0 else AfterSaleType.OUT_OF_STOCK_REPLACE
+                    deadline = now + timedelta(hours=6 + i * 2) if i <= 3 else now - timedelta(days=i - 3)
+                    title = f"售后工单-{idx:03d}（待办理{'缺材料' if not ev else ''}）"
+                    desc = f"第{idx}号售后工单，用于演示批量处理和异常筛选"
+
+                    order = AfterSaleOrder(
+                        order_no=order_no,
+                        title=title,
+                        type=order_type,
+                        status=status,
+                        community_name=f"示范小区-{i:02d}",
+                        group_leader="张团长",
+                        customer_name=f"客户{idx:03d}",
+                        customer_phone=f"138001380{idx + 10:02d}",
+                        amount=f"{30 + i * 7}.00",
+                        description=desc,
+                        has_customer_service_evidence=ev,
+                        customer_service_note=("客服已回访确认" if ev else ""),
+                        missing_materials_reason=("" if ev else "缺少客服回访记录和照片证据"),
+                        current_handler=handler,
+                        created_by="张团长",
+                        created_at=now - timedelta(days=base_days),
+                        deadline_at=deadline,
+                        fulfillment_verified=fv,
+                        city_manager_confirmed=cmc,
+                        version=4,
+                    )
+                    extra_orders.append(order)
+
+                elif i <= 12:
+                    status = OrderStatus.PENDING_CORRECTION
+                    handler = "赵登记"
+                    order_type = AfterSaleType.REFUND if i % 2 == 0 else AfterSaleType.CUSTOMER_SERVICE_FOLLOWUP
+                    deadline = now - timedelta(days=i - 10) if i > 10 else now + timedelta(days=i)
+                    title = f"售后工单-{idx:03d}（待补正）"
+                    desc = f"第{idx}号工单，因材料不足被退回补正"
+
+                    order = AfterSaleOrder(
+                        order_no=order_no,
+                        title=title,
+                        type=order_type,
+                        status=status,
+                        community_name=f"阳光社区-{i:02d}",
+                        group_leader="张团长",
+                        customer_name=f"客户{idx:03d}",
+                        customer_phone=f"138001380{idx + 20:02d}",
+                        amount=f"{50 + i * 5}.50",
+                        description=desc,
+                        has_customer_service_evidence=False,
+                        missing_materials_reason="缺少客服回访截图、商品照片或物流凭证",
+                        current_handler=handler,
+                        created_by="张团长",
+                        created_at=now - timedelta(days=base_days),
+                        deadline_at=deadline,
+                        version=3,
+                    )
+                    extra_orders.append(order)
+
+                elif i <= 17:
+                    status = OrderStatus.RETURNED
+                    handler = "张团长"
+                    order_type = AfterSaleType.REFUND
+                    deadline = now - timedelta(days=5 + i)
+                    title = f"售后工单-{idx:03d}（已退回）"
+                    desc = f"第{idx}号工单，复核不通过已退回"
+
+                    order = AfterSaleOrder(
+                        order_no=order_no,
+                        title=title,
+                        type=order_type,
+                        status=status,
+                        community_name=f"幸福里-{i:02d}",
+                        group_leader="张团长",
+                        customer_name=f"客户{idx:03d}",
+                        customer_phone=f"138001380{idx + 30:02d}",
+                        amount=f"{80 + i * 3}.00",
+                        description=desc,
+                        has_customer_service_evidence=False,
+                        missing_materials_reason="复核认为证据不足，需补充完整材料",
+                        current_handler=handler,
+                        created_by="张团长",
+                        created_at=now - timedelta(days=base_days),
+                        deadline_at=deadline,
+                        fulfillment_verified=True,
+                        city_manager_confirmed=True,
+                        version=5,
+                    )
+                    extra_orders.append(order)
+
+                else:
+                    status = OrderStatus.PENDING_REVIEW
+                    handler = "孙复核"
+                    order_type = AfterSaleType.CUSTOMER_SERVICE_FOLLOWUP if i % 2 == 0 else AfterSaleType.REFUND
+                    deadline = now - timedelta(days=i - 15)
+                    title = f"售后工单-{idx:03d}（待复核）"
+                    desc = f"第{idx}号工单，已完成办理等待复核"
+
+                    order = AfterSaleOrder(
+                        order_no=order_no,
+                        title=title,
+                        type=order_type,
+                        status=status,
+                        community_name=f"金色家园-{i:02d}",
+                        group_leader="张团长",
+                        customer_name=f"客户{idx:03d}",
+                        customer_phone=f"138001380{idx + 40:02d}",
+                        amount=f"{20 + i * 6}.00",
+                        description=desc,
+                        has_customer_service_evidence=True,
+                        customer_service_note="客服回访完成，客户确认满意",
+                        current_handler=handler,
+                        created_by="张团长",
+                        created_at=now - timedelta(days=base_days),
+                        deadline_at=deadline,
+                        fulfillment_verified=True,
+                        city_manager_confirmed=True,
+                        version=5,
+                    )
+                    extra_orders.append(order)
+
+            session.add_all(extra_orders)
+            await session.flush()
+
+            base_order_id = 8
+            for i, order in enumerate(extra_orders):
+                oid = base_order_id + 1 + i
+
+                extra_trails.append(AuditTrail(
+                    order_id=oid,
+                    action="创建工单",
+                    operator="张团长",
+                    operator_role=UserRole.HEAD_OF_OPERATIONS,
+                    to_status=OrderStatus.DRAFT,
+                    remark=f"批量演示数据：{order.title} - 初始创建",
+                    created_at=order.created_at + timedelta(minutes=10),
+                ))
+
+                extra_trails.append(AuditTrail(
+                    order_id=oid,
+                    action="提交审核",
+                    operator="张团长",
+                    operator_role=UserRole.HEAD_OF_OPERATIONS,
+                    from_status=OrderStatus.DRAFT,
+                    to_status=OrderStatus.PENDING_PROCESS,
+                    remark=f"批量演示数据：提交售后申请，金额 ¥{order.amount}",
+                    created_at=order.created_at + timedelta(minutes=30),
+                ))
+
+                if order.fulfillment_verified:
+                    extra_trails.append(AuditTrail(
+                        order_id=oid,
+                        action="履约专员核验",
+                        operator="李履约",
+                        operator_role=UserRole.FULFILLMENT_SPECIALIST,
+                        remark="批量演示数据：履约核验通过，情况属实",
+                        created_at=order.created_at + timedelta(days=1),
+                    ))
+
+                if order.city_manager_confirmed:
+                    extra_trails.append(AuditTrail(
+                        order_id=oid,
+                        action="城市经理确认",
+                        operator="王城市",
+                        operator_role=UserRole.CITY_MANAGER,
+                        remark="批量演示数据：城市经理确认，同意办理",
+                        created_at=order.created_at + timedelta(days=1, hours=6),
+                    ))
+
+                if order.status == OrderStatus.PENDING_CORRECTION:
+                    extra_trails.append(AuditTrail(
+                        order_id=oid,
+                        action="退回补正",
+                        operator="钱审核",
+                        operator_role=UserRole.AFTER_SALE_SUPERVISOR,
+                        from_status=OrderStatus.PENDING_PROCESS,
+                        to_status=OrderStatus.PENDING_CORRECTION,
+                        remark=f"批量演示数据：材料不足退回补正 - {order.missing_materials_reason}",
+                        created_at=order.created_at + timedelta(days=2),
+                    ))
+
+                if order.status == OrderStatus.PENDING_REVIEW:
+                    extra_trails.append(AuditTrail(
+                        order_id=oid,
+                        action="办理完成",
+                        operator="钱审核",
+                        operator_role=UserRole.AFTER_SALE_SUPERVISOR,
+                        from_status=OrderStatus.PENDING_PROCESS,
+                        to_status=OrderStatus.PENDING_REVIEW,
+                        remark="批量演示数据：售后审核主管办理完成，提交平台复核",
+                        created_at=order.created_at + timedelta(days=3),
+                    ))
+
+                if order.status == OrderStatus.RETURNED:
+                    extra_trails.append(AuditTrail(
+                        order_id=oid,
+                        action="办理完成",
+                        operator="钱审核",
+                        operator_role=UserRole.AFTER_SALE_SUPERVISOR,
+                        from_status=OrderStatus.PENDING_PROCESS,
+                        to_status=OrderStatus.PENDING_REVIEW,
+                        remark="批量演示数据：售后审核通过，提交复核",
+                        created_at=order.created_at + timedelta(days=2),
+                    ))
+                    extra_trails.append(AuditTrail(
+                        order_id=oid,
+                        action="复核退回",
+                        operator="孙复核",
+                        operator_role=UserRole.PLATFORM_REVIEWER,
+                        from_status=OrderStatus.PENDING_REVIEW,
+                        to_status=OrderStatus.RETURNED,
+                        remark=f"批量演示数据：复核不通过退回 - {order.missing_materials_reason}",
+                        created_at=order.created_at + timedelta(days=4),
+                    ))
+
+            session.add_all(extra_trails)
+
             trails = [
                 AuditTrail(
                     order_id=1,
