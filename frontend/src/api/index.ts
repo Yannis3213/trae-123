@@ -143,7 +143,7 @@ export const visaApi = {
     }),
 
   handleCorrection: (visaId: string, correctionId: string, result: 'completed' | 'rejected', remark?: string) =>
-    request<VisaCorrection>(`/visas/${visaId}/corrections/${correctionId}/handle`, {
+    request<VisaApplication>(`/visas/${visaId}/corrections/${correctionId}/handle`, {
       method: 'POST',
       body: JSON.stringify({ result, remark }),
     }),

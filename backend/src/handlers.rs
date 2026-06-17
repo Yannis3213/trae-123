@@ -877,7 +877,7 @@ pub async fn handle_correction(
         return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
     }
 
-    let (_visa_id, correction_id) = path.into_inner();
+    let (visa_id, correction_id) = path.into_inner();
 
     let correction = match sqlx::query_as::<_, VisaCorrection>(
         "SELECT * FROM visa_corrections WHERE id = ?"
@@ -895,14 +895,23 @@ pub async fn handle_correction(
         ));
     }
 
-    let new_status = if body.result == "completed" { "completed" } else { "rejected" };
+    let handle_result = if body.result == "completed" { "completed" } else { "rejected" };
+
+    let req_role: String = sqlx::query_scalar(
+        "SELECT role FROM users WHERE id = ?"
+    )
+    .bind(&correction.requested_by)
+    .fetch_optional(pool.get_ref())
+    .await
+    .unwrap()
+    .unwrap_or_else(|| "construction_manager".to_string());
 
     let mut tx = pool.begin().await.unwrap();
 
     sqlx::query(
         "UPDATE visa_corrections SET status = ?, handled_by = ?, handled_at = CURRENT_TIMESTAMP, remark = ? WHERE id = ?"
     )
-    .bind(new_status)
+    .bind(handle_result)
     .bind(&user.id)
     .bind(&body.remark)
     .bind(&correction_id)
@@ -910,31 +919,81 @@ pub async fn handle_correction(
     .await
     .unwrap();
 
-    let log_id = Uuid::new_v4().to_string();
+    let (new_status, new_stage, new_fail_reason, action_name): (&str, &str, Option<String>, &str) = if handle_result == "completed" {
+        let (stage, act) = match req_role.as_str() {
+            "project_manager" => ("cost_review", "correction_completed_to_cost_review"),
+            _ => ("site_verification", "correction_completed_to_site_verification"),
+        };
+        ("pending_verification", stage, None, act)
+    } else {
+        let reason = body.remark.clone().unwrap_or_else(|| "资料员拒绝补正".to_string());
+        ("verification_failed", "engineering_visa", Some(format!("补正被拒绝: {}", reason)), "correction_rejected")
+    };
+
+    let old_visa: Option<VisaApplication> = sqlx::query_as::<_, VisaApplication>(
+        "SELECT * FROM visa_applications WHERE id = ?"
+    )
+    .bind(&visa_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .unwrap();
+
+    let old_status = old_visa.clone().map(|v| v.status).unwrap_or_default();
+    let old_stage = old_visa.clone().map(|v| v.current_stage).unwrap_or_default();
+
     sqlx::query(
-        "INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, remark)
-         VALUES (?, ?, 'correction_handled', ?, ?, ?)"
+        r#"UPDATE visa_applications 
+           SET status = ?,
+               current_stage = ?,
+               fail_reason = ?,
+               last_correction_at = CURRENT_TIMESTAMP,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?"#
+    )
+    .bind(new_status)
+    .bind(new_stage)
+    .bind(&new_fail_reason)
+    .bind(&visa_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    let log_id = Uuid::new_v4().to_string();
+    let log_remark = format!(
+        "补正单 {} 处理结果: {}, 备注: {}; 阶段: {} -> {}, 状态: {} -> {}",
+        correction.correction_no,
+        handle_result,
+        body.remark.clone().unwrap_or_default(),
+        old_stage, new_stage,
+        old_status, new_status
+    );
+    sqlx::query(
+        r#"INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, from_status, to_status, remark)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#
     )
     .bind(&log_id)
-    .bind(&correction.visa_id)
+    .bind(&visa_id)
+    .bind(action_name)
     .bind(&user.id)
     .bind(&user.role)
-    .bind(&format!("补正单 {} 处理结果: {}, 备注: {}", correction.correction_no, new_status, body.remark.clone().unwrap_or_default()))
+    .bind(&old_status)
+    .bind(new_status)
+    .bind(&log_remark)
     .execute(&mut *tx)
     .await
     .unwrap();
 
     tx.commit().await.unwrap();
 
-    let updated = sqlx::query_as::<_, VisaCorrection>(
-        "SELECT * FROM visa_corrections WHERE id = ?"
+    let updated_visa = sqlx::query_as::<_, VisaApplication>(
+        "SELECT * FROM visa_applications WHERE id = ?"
     )
-    .bind(&correction_id)
+    .bind(&visa_id)
     .fetch_one(pool.get_ref())
     .await
     .unwrap();
 
-    HttpResponse::Ok().json(ApiResponse::success(updated))
+    HttpResponse::Ok().json(ApiResponse::success(updated_visa))
 }
 
 pub async fn list_batch_audits(

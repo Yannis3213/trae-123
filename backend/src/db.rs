@@ -262,6 +262,7 @@ pub async fn seed_initial_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         ("c001", "v002", "CORR-2024-001", "amount", "75000", "85000", "施工单位申报金额与核算金额不符，需调整为85000并说明依据", "u2", Some("u1"), "completed", Some("已按85000元重新提交，补充了计价依据")),
         ("c002", "v009", "CORR-2024-002", "description", "材料调差", "商品混凝土C30价格上涨，涉及800立方米，超合同范围部分按实结算", "描述不清晰，需详细说明调差范围及计算依据", "u3", None, "pending", None),
         ("c003", "v002", "CORR-2024-003", "evidence_count", "1", "2", "证据材料不足，需补充至少2份现场照片和测量记录", "u2", None, "pending", None),
+        ("c004", "v008", "CORR-2024-004", "description", "吊顶方案调整", "室内精装修设计变更，大堂吊顶方案调整，增加轻钢龙骨基层", "原设计描述不明确，需细化吊顶节点及材料规格说明", "u2", Some("u1"), "completed", Some("已补充吊顶节点图3张，明确轻钢龙骨C50规格及间距")),
     ];
 
     for (id, visa_id, correction_no, field_name, old_value, new_value, reason, requested_by, handled_by, status, remark) in corrections {
@@ -363,13 +364,15 @@ pub async fn seed_initial_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     }
 
     let logs = vec![
-        ("l001", "v002", "correction_request", "u2", "construction_manager", "pending_verification", "verification_failed", "证据不足，退回补正"),
-        ("l002", "v002", "correction_handled", "u1", "data_officer", "verification_failed", "pending_verification", "已补充证据，重新提交"),
-        ("l003", "v009", "correction_request", "u3", "project_manager", "pending_verification", "verification_failed", "材料调差超出合同范围"),
-        ("l004", "v005", "site_verify", "u2", "construction_manager", "pending_verification", "pending_verification", "现场核验通过"),
-        ("l005", "v005", "cost_review", "u3", "project_manager", "pending_verification", "verification_completed", "造价复核通过，金额准确"),
-        ("l006", "v006", "site_verify", "u2", "construction_manager", "pending_verification", "pending_verification", "结构工程现场核验通过"),
-        ("l007", "v006", "cost_review", "u3", "project_manager", "pending_verification", "verification_completed", "按合同计价，复核通过"),
+        ("l001", "v002", "site_verify", "u2", "construction_manager", "pending_verification", "verification_failed", "【第1次核验】金额不符，创建补正单CORR-2024-001"),
+        ("l002", "v002", "correction_completed_to_site_verification", "u1", "data_officer", "verification_failed", "pending_verification", "补正单CORR-2024-001已完成，金额调整为85000元，自动重新进入现场确认阶段"),
+        ("l008", "v002", "site_verify", "u2", "construction_manager", "pending_verification", "verification_failed", "【第2次核验】证据材料不足，创建补正单CORR-2024-003，需补充2份现场照片和测量记录"),
+        ("l003", "v009", "cost_review", "u3", "project_manager", "pending_verification", "verification_failed", "造价复核失败，材料调差超出合同±5%范围，创建补正单CORR-2024-002"),
+        ("l004", "v005", "site_verify", "u2", "construction_manager", "pending_verification", "pending_verification", "现场核验通过，进入造价复核阶段"),
+        ("l005", "v005", "cost_review", "u3", "project_manager", "pending_verification", "verification_completed", "造价复核通过，金额156000元准确，全流程完成"),
+        ("l006", "v006", "site_verify", "u2", "construction_manager", "pending_verification", "pending_verification", "结构工程现场核验通过，进入造价复核阶段"),
+        ("l007", "v006", "cost_review", "u3", "project_manager", "pending_verification", "verification_completed", "按合同计价450000元，造价复核通过"),
+        ("l009", "v008", "correction_completed_to_site_verification", "u1", "data_officer", "verification_failed", "pending_verification", "补正单CORR-2024-004处理完成，设计变更文件已重新上传，自动重新进入现场确认阶段"),
     ];
 
     for (id, visa_id, action, actor, actor_role, from_status, to_status, remark) in logs {

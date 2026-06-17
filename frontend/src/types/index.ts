@@ -221,4 +221,7 @@ export const visaActionLabels: Record<string, string> = {
   import: '批量导入',
   correction_request: '发起补正',
   correction_handled: '补正处理',
+  correction_completed_to_site_verification: '补正完成（重新进入现场确认）',
+  correction_completed_to_cost_review: '补正完成（重新进入造价复核）',
+  correction_rejected: '补正拒绝',
 };

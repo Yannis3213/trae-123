@@ -133,12 +133,22 @@ function VisaDetailPage() {
       correctionHandleResult,
       correctionHandleRemark || undefined,
     ),
-    onSuccess: () => {
+    onSuccess: (updatedVisa) => {
       refetchCorrections();
       refetchVisa();
+      refetchLogs();
+      queryClient.invalidateQueries({ queryKey: ['visas-engineering'] });
+      queryClient.invalidateQueries({ queryKey: ['visas-site'] });
+      queryClient.invalidateQueries({ queryKey: ['visas-cost'] });
+      queryClient.invalidateQueries({ queryKey: ['visa-stats'] });
       setSelectedCorrectionId(null);
       setCorrectionHandleRemark('');
-      showNotice('success', '补正处理完成');
+      if (correctionHandleResult === 'completed') {
+        const stageName = updatedVisa?.current_stage === 'cost_review' ? '造价复核' : '现场确认';
+        showNotice('success', `补正完成，签证单已自动重新进入【${stageName}】阶段，三栏队列已同步刷新`);
+      } else {
+        showNotice('error', `补正已拒绝，失败原因已更新，签证单仍停留在工程签证阶段`);
+      }
     },
     onError: (e: Error) => showNotice('error', e.message),
   });
