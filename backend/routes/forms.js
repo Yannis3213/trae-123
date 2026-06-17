@@ -41,10 +41,10 @@ async function addProcessRecord(formId, action, prevStatus, nextStatus, operator
   );
 }
 
-async function addAuditNote(formId, content, operator) {
+async function addAuditNote(formId, content, operator, batchId = null) {
   await db.run(
-    'INSERT INTO audit_notes (form_id, content, operator_id, operator_name) VALUES (?, ?, ?, ?)',
-    [formId, content, operator?.id, operator?.name]
+    'INSERT INTO audit_notes (form_id, batch_id, content, operator_id, operator_name) VALUES (?, ?, ?, ?, ?)',
+    [formId, batchId, content, operator?.id, operator?.name]
   );
 }
 
@@ -288,10 +288,23 @@ export default async function formRoutes(fastify) {
 
   fastify.get('/batch/:batchId', { preHandler: [fastify.authenticate] }, async (request, reply) => {
     const { batchId } = request.params;
+    const user = request.user;
 
-    const batch = await db.queryOne('SELECT * FROM batch_records WHERE id = ?', [batchId]);
+    let batch;
+    if (/^\d+$/.test(batchId)) {
+      batch = await db.queryOne('SELECT * FROM batch_records WHERE id = ?', [batchId]);
+    } else {
+      batch = await db.queryOne('SELECT * FROM batch_records WHERE batch_no = ?', [batchId]);
+    }
+
     if (!batch) {
       return reply.status(404).send({ error: '批次不存在' });
+    }
+
+    if (!['credit_officer', 'risk_control', 'loan_supervisor'].includes(user.role)) {
+      if (batch.created_by !== user.id) {
+        return reply.status(403).send({ error: '无权查看该批次' });
+      }
     }
 
     const items = await db.query(`
@@ -300,7 +313,7 @@ export default async function formRoutes(fastify) {
       LEFT JOIN mortgage_forms mf ON bi.form_id = mf.id
       WHERE bi.batch_id = ?
       ORDER BY bi.row_index
-    `, [batchId]);
+    `, [batch.id]);
 
     return {
       ...batch,
@@ -515,11 +528,39 @@ export default async function formRoutes(fastify) {
     const user = request.user;
 
     const result = await db.run(
-      'INSERT INTO audit_notes (form_id, content, operator_id, operator_name) VALUES (?, ?, ?, ?)',
-      [request.params.id, content, user.id, user.name]
+      'INSERT INTO audit_notes (form_id, batch_id, content, operator_id, operator_name) VALUES (?, ?, ?, ?, ?)',
+      [request.params.id, null, content, user.id, user.name]
     );
 
     return { id: result.lastID };
+  });
+
+  fastify.get('/batch/:batchId/audit-notes', { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { batchId } = request.params;
+    const user = request.user;
+
+    let batch;
+    if (/^\d+$/.test(batchId)) {
+      batch = await db.queryOne('SELECT * FROM batch_records WHERE id = ?', [batchId]);
+    } else {
+      batch = await db.queryOne('SELECT * FROM batch_records WHERE batch_no = ?', [batchId]);
+    }
+
+    if (!batch) {
+      return reply.status(404).send({ error: '批次不存在' });
+    }
+
+    if (!['credit_officer', 'risk_control', 'loan_supervisor'].includes(user.role)) {
+      if (batch.created_by !== user.id) {
+        return reply.status(403).send({ error: '无权查看该批次' });
+      }
+    }
+
+    const notes = await db.query(
+      'SELECT * FROM audit_notes WHERE batch_id = ? ORDER BY created_at DESC',
+      [batch.id]
+    );
+    return { data: notes, total: notes.length };
   });
 
   fastify.get('/:id/exceptions', { preHandler: [fastify.authenticate, fastify.checkFormAccess] }, async (request, reply) => {

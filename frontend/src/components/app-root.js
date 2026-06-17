@@ -128,7 +128,7 @@ class AppRoot extends LitElement {
       case 'archiving':
       case 'exceptions':
         return this.renderLayout(html`
-          <form-list .viewMode=${this.currentRoute} @view-detail=${(e) => this.navigate('detail/' + e.detail.id)}></form-list>
+          <form-list .viewMode=${this.currentRoute} @view-detail=${(e) => this.navigate('detail/' + e.detail.id)} @view-batch=${(e) => this.navigate('batch/' + e.detail.batchId)}></form-list>
         `);
 
       case 'detail':

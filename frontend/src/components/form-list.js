@@ -72,7 +72,7 @@ class FormList extends LitElement {
     switch (this.viewMode) {
       case 'mortgage': return '';
       case 'valuation': return 'processing';
-      case 'archiving': return 'pending_assign';
+      case 'archiving': return 'processing';
       case 'exceptions': return 'processing';
       default: return this.filters.status;
     }
@@ -188,7 +188,7 @@ class FormList extends LitElement {
 
   viewBatchResult() {
     if (this.lastBatchResult) {
-      this.dispatchEvent(new CustomEvent('view-detail', { detail: { id: this.lastBatchResult.batch_id } }));
+      this.dispatchEvent(new CustomEvent('view-batch', { detail: { batchId: this.lastBatchResult.batch_id } }));
     }
   }
 

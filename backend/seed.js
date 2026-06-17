@@ -317,8 +317,8 @@ async function seedData() {
 
   for (const a of auditNotes) {
     await db.run(
-      'INSERT INTO audit_notes (form_id, content, operator_id, operator_name) VALUES (?, ?, ?, ?)',
-      [formIds[a.form_no], a.content, a.operator_id, a.operator_name]
+      'INSERT INTO audit_notes (form_id, batch_id, content, operator_id, operator_name) VALUES (?, ?, ?, ?, ?)',
+      [formIds[a.form_no], null, a.content, a.operator_id, a.operator_name]
     );
   }
 
@@ -361,8 +361,55 @@ async function seedData() {
   );
   await db.run(
     'INSERT INTO batch_items (batch_id, form_id, row_index, status, error_type, error_message, raw_data) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [batch2.lastID, null, 2, 'fail', 'old_version', '数据版本过旧，请使用最新模板', JSON.stringify({ form_no: 'DY-2026-007' })]
+    [batch2.lastID, null, 2, 'fail', 'old_version', '数据版本过旧，请使用最新模板', JSON.stringify({ form_no: 'DY-2026-007', _version: 1 })]
   );
+
+  const batch3 = await db.run(
+    'INSERT INTO batch_records (batch_no, total_count, success_count, fail_count, created_by) VALUES (?, ?, ?, ?, ?)',
+    ['PC-2026-003', 4, 0, 4, registrarId]
+  );
+  await db.run(
+    'INSERT INTO batch_items (batch_id, form_id, row_index, status, error_type, error_message, raw_data) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [batch3.lastID, null, 1, 'fail', 'missing_evidence', '缺少必填字段：借款人姓名、房产地址、贷款金额', JSON.stringify({ form_no: 'DY-TEST-E01' })]
+  );
+  await db.run(
+    'INSERT INTO batch_items (batch_id, form_id, row_index, status, error_type, error_message, raw_data) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [batch3.lastID, null, 2, 'fail', 'unauthorized', '受限资产需复核负责人处理', JSON.stringify({ form_no: 'DY-TEST-E02', borrower_name: '测试B', borrower_id_card: '110101199001011234', loan_amount: 200000, property_address: '测试地址B', property_type: '受限资产' })]
+  );
+  await db.run(
+    'INSERT INTO batch_items (batch_id, form_id, row_index, status, error_type, error_message, raw_data) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [batch3.lastID, null, 3, 'fail', 'old_version', '数据版本过旧，请使用最新模板', JSON.stringify({ form_no: 'DY-TEST-E03', borrower_name: '测试C', borrower_id_card: '110101199001011235', loan_amount: 300000, property_address: '测试地址C', _version: 1 })]
+  );
+  await db.run(
+    'INSERT INTO batch_items (batch_id, form_id, row_index, status, error_type, error_message, raw_data) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [batch3.lastID, null, 4, 'fail', 'status_conflict', '单据号 DY-2026-001 已存在', JSON.stringify({ form_no: 'DY-2026-001', borrower_name: '测试D', borrower_id_card: '110101199001011236', loan_amount: 400000, property_address: '测试地址D' })]
+  );
+
+  const batchIdMap = {
+    'PC-2026-001': batch1.lastID,
+    'PC-2026-002': batch2.lastID,
+    'PC-2026-003': batch3.lastID
+  };
+
+  const batchAuditNotes = [
+    { batch_no: 'PC-2026-001', content: '批次包含2条成功、1条缺证据失败，失败项已通知登记员补正', operator_id: riskId, operator_name: '孙风控' },
+    { batch_no: 'PC-2026-002', content: '批次包含1条成功、1条旧版本失败，请使用V2以上模板', operator_id: supervisorId, operator_name: '李审核' },
+    { batch_no: 'PC-2026-003', content: '四类失败样例演示批次：第1行缺证据、第2行越权（受限资产）、第3行旧版本（_version=1）、第4行状态冲突（单据号重复）', operator_id: registrarId, operator_name: '张登记' },
+    { batch_no: 'PC-2026-003', content: '批次导入开始，共4条数据待处理', operator_id: registrarId, operator_name: '张登记' },
+    { batch_no: 'PC-2026-003', content: '缺证据错误：缺少借款人姓名、房产地址、贷款金额等必填字段', operator_id: registrarId, operator_name: '张登记' },
+    { batch_no: 'PC-2026-003', content: '越权错误：登记员无权导入受限资产类型数据，需由复核负责人处理', operator_id: supervisorId, operator_name: '李审核' },
+    { batch_no: 'PC-2026-003', content: '旧版本错误：数据模板版本号_version < 2，需使用最新模板', operator_id: registrarId, operator_name: '张登记' },
+    { batch_no: 'PC-2026-003', content: '状态冲突错误：单据号DY-2026-001已在系统中存在，不能重复导入', operator_id: reviewerId, operator_name: '王复核' },
+    { batch_no: 'PC-2026-003', content: '批次处理完成，全部4条均为失败项，已生成错误报告', operator_id: creditorId, operator_name: '赵信贷' },
+    { batch_no: 'PC-2026-003', content: '已通知相关人员处理失败项，待重新提交', operator_id: riskId, operator_name: '孙风控' }
+  ];
+
+  for (const note of batchAuditNotes) {
+    await db.run(
+      'INSERT INTO audit_notes (form_id, batch_id, content, operator_id, operator_name) VALUES (?, ?, ?, ?, ?)',
+      [null, batchIdMap[note.batch_no], `[${note.batch_no}] ${note.content}`, note.operator_id, note.operator_name]
+    );
+  }
 
   console.log('Seed data inserted successfully!');
 }

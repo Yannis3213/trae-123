@@ -124,12 +124,14 @@ async function initTables() {
 
     CREATE TABLE IF NOT EXISTS audit_notes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      form_id INTEGER NOT NULL,
+      form_id INTEGER,
+      batch_id INTEGER,
       content TEXT NOT NULL,
       operator_id INTEGER,
       operator_name TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (form_id) REFERENCES mortgage_forms(id),
+      FOREIGN KEY (batch_id) REFERENCES batch_records(id),
       FOREIGN KEY (operator_id) REFERENCES users(id)
     );
 
