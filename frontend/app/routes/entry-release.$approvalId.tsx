@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import AppLayout from '~/components/AppLayout';
 import { AuthProvider, useAuth } from '~/lib/auth-context';
 import { api } from '~/lib/api';
-import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES } from '~/lib/constants';
+import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, REVIEW_STATUS, REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES } from '~/lib/constants';
 import { toast } from '~/components/Toast';
 
 const MODULE_CONFIG = {
@@ -38,7 +38,7 @@ function EntryReleasePage() {
   const loadData = async () => {
     if (!id) return;
     setLoading(true);
-    const res = await api.get(`${MODULE_CONFIG.apiBase}/${id}`);
+    const res = await api.getEntryRelease(id);
     setLoading(false);
     if (res.code === 0 && res.data) {
       setData(res.data);
@@ -61,10 +61,10 @@ function EntryReleasePage() {
     setSaving(true);
     const payload = { ...form };
     if (payload.worker_count) payload.worker_count = Number(payload.worker_count) || 0;
-    const res = await api.put(`${MODULE_CONFIG.apiBase}/${id}`, payload);
+    const res = await api.updateEntryRelease(id, payload);
     if (res.code !== 0) { toast.error(res.message || '保存失败'); setSaving(false); return; }
     if (action === 'submit') {
-      const r2 = await api.post(`${MODULE_CONFIG.apiBase}/${id}/submit`);
+      const r2 = await api.submitEntryRelease(id);
       setSaving(false);
       if (r2.code === 0) {
         if (r2.data?.pass_no) toast.success(`${r2.message} 通行证号：${r2.data.pass_no}`);
@@ -77,7 +77,8 @@ function EntryReleasePage() {
   const handleReview = async (status: 'approved' | 'rejected') => {
     if (status === 'rejected' && !reviewRemark.trim()) { toast.warning('请填写驳回原因'); return; }
     setSaving(true);
-    const res = await api.post(`${MODULE_CONFIG.apiBase}/${id}/review`, { status, remark: reviewRemark });
+    const reviewStatus = status === 'approved' ? REVIEW_STATUS.APPROVED : REVIEW_STATUS.REJECTED;
+    const res = await api.reviewEntryRelease(id, reviewStatus, reviewRemark);
     setSaving(false);
     if (res.code === 0) {
       if (res.data?.pass_no) toast.success(`审核通过，通行证号：${res.data.pass_no}`);

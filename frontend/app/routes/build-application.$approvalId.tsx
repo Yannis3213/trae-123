@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import AppLayout from '~/components/AppLayout';
 import { AuthProvider, useAuth } from '~/lib/auth-context';
 import { api } from '~/lib/api';
-import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES } from '~/lib/constants';
+import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, REVIEW_STATUS, REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES } from '~/lib/constants';
 import { toast } from '~/components/Toast';
 
 const MODULE_CONFIG = {
@@ -37,7 +37,7 @@ function BuildApplicationPage() {
   const loadData = async () => {
     if (!id) return;
     setLoading(true);
-    const res = await api.get(`${MODULE_CONFIG.apiBase}/${id}`);
+    const res = await api.getBuildApplication(id);
     setLoading(false);
     if (res.code === 0 && res.data) {
       setData(res.data);
@@ -63,11 +63,11 @@ function BuildApplicationPage() {
       }
     }
     setSaving(true);
-    const res = await api.put(`${MODULE_CONFIG.apiBase}/${id}`, form);
+    const res = await api.updateBuildApplication(id, form);
     if (res.code !== 0) { toast.error(res.message || '保存失败'); setSaving(false); return; }
 
     if (action === 'submit') {
-      const r2 = await api.post(`${MODULE_CONFIG.apiBase}/${id}/submit`);
+      const r2 = await api.submitBuildApplication(id);
       setSaving(false);
       if (r2.code === 0) { toast.success(r2.message || '提交成功'); loadData(); }
       else toast.error(r2.message || '提交失败');
@@ -81,7 +81,8 @@ function BuildApplicationPage() {
   const handleReview = async (status: 'approved' | 'rejected') => {
     if (status === 'rejected' && !reviewRemark.trim()) { toast.warning('请填写驳回原因'); return; }
     setSaving(true);
-    const res = await api.post(`${MODULE_CONFIG.apiBase}/${id}/review`, { status, remark: reviewRemark });
+    const reviewStatus = status === 'approved' ? REVIEW_STATUS.APPROVED : REVIEW_STATUS.REJECTED;
+    const res = await api.reviewBuildApplication(id, reviewStatus, reviewRemark);
     setSaving(false);
     if (res.code === 0) { toast.success(res.message || '审核成功'); setReviewRemark(''); loadData(); }
     else toast.error(res.message || '审核失败');

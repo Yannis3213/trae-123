@@ -206,7 +206,7 @@ const seed = () => {
         a.contact_person, a.contact_phone, a.build_area, a.build_start_date, a.build_end_date,
         a.deadline, a.status, a.created_by, handler, responsible,
         a.supplement_reason,
-        [APPROVAL_STATUS.PENDING_REVIEW, APPROVAL_STATUS.ARCHIVED].includes(a.status) ? '2024-11-10 10:30:00' : null,
+        (a.status === APPROVAL_STATUS.PENDING_REVIEW || a.status === APPROVAL_STATUS.ARCHIVED) ? '2024-11-10 10:30:00' : null,
         a.status === APPROVAL_STATUS.ARCHIVED ? '2024-11-11 14:20:00' : null
       );
       const approvalId = Number(r.lastInsertRowid);
@@ -275,7 +275,7 @@ const seed = () => {
           a.supplement_reason || '', '127.0.0.1');
       }
 
-      if ([APPROVAL_STATUS.PENDING_REVIEW, APPROVAL_STATUS.ARCHIVED].includes(a.status)) {
+      if (a.status === APPROVAL_STATUS.PENDING_REVIEW || a.status === APPROVAL_STATUS.ARCHIVED) {
         auditStmt.run(approvalId, userIds.liwenjian, '李文建', ROLES.SUPERVISOR,
           '审核通过业务模块', '搭建申请', 'approved', 'approved',
           '搭建资质齐全、保险有效、安全承诺已签署', '127.0.0.1');

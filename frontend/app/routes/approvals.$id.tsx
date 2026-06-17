@@ -7,7 +7,7 @@ import { api } from '~/lib/api';
 import {
   APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES,
   URGENCY_COLORS, URGENCY_NAMES, URGENCY_TEXT_COLORS, UrgencyLevel,
-  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES
+  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES, ACTION_LABELS, AllowedAction
 } from '~/lib/constants';
 import { toast, ConfirmModal } from '~/components/Toast';
 
@@ -58,7 +58,7 @@ function ApprovalDetailPage() {
   const loadData = async () => {
     if (!approvalId) return;
     setLoading(true);
-    const res = await api.get(`/approvals/${approvalId}`);
+    const res = await api.getApproval(approvalId);
     setLoading(false);
     if (res.code === 0 && res.data) {
       setData(res.data);
@@ -73,17 +73,23 @@ function ApprovalDetailPage() {
   }, [user, id]);
 
   const doAction = async (action: string, extra?: any) => {
-    const endpoints: Record<string, string> = {
-      submit: `POST:/approvals/${approvalId}/submit`,
-      resubmit: `POST:/approvals/${approvalId}/resubmit`,
-      supplement: `POST:/approvals/${approvalId}/supplement`,
-      process: `POST:/approvals/${approvalId}/process`,
-      archive: `POST:/approvals/${approvalId}/archive`,
-      return: `POST:/approvals/${approvalId}/return`,
-    };
-    const [method, url] = (endpoints[action] || '').split(':');
-    if (!method || !url) return;
-    const res = await (api as any)[method.toLowerCase()](url, extra);
+    let res: any;
+    switch (action) {
+      case 'submit':
+        res = await api.submitApproval(approvalId); break;
+      case 'resubmit':
+        res = await api.resubmitApproval(approvalId, extra?.reason || extra?.remark); break;
+      case 'supplement':
+        res = await api.supplementApproval(approvalId, extra?.reason || ''); break;
+      case 'process':
+        res = await api.processApproval(approvalId, extra?.remark); break;
+      case 'archive':
+        res = await api.archiveApproval(approvalId, extra?.remark); break;
+      case 'return':
+        res = await api.returnApproval(approvalId, extra?.reason || ''); break;
+      default:
+        return;
+    }
     if (res.code === 0) {
       toast.success(res.message || '操作成功');
       loadData();
@@ -185,8 +191,9 @@ function ApprovalDetailPage() {
           <button className="btn-default text-xs" onClick={loadData}>🔄 刷新</button>
           {data.allowed_actions.map(act => {
             const label: Record<string, string> = {
-              edit: '编辑', delete: '删除', submit: '提交审批', save_draft: '暂存草稿',
-              resubmit: '补正后重新提交', supplement: '退回补正', process: '办理送复核',
+              ...ACTION_LABELS,
+              submit: '提交审批', save_draft: '暂存草稿',
+              resubmit: '补正后重新提交', process: '办理送复核',
               archive: '确认归档', return: '复核退回'
             };
             const btnClass: Record<string, string> = {

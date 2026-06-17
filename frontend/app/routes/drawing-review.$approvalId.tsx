@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import AppLayout from '~/components/AppLayout';
 import { AuthProvider, useAuth } from '~/lib/auth-context';
 import { api } from '~/lib/api';
-import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES } from '~/lib/constants';
+import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, REVIEW_STATUS, REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES } from '~/lib/constants';
 import { toast } from '~/components/Toast';
 
 const MODULE_CONFIG = {
@@ -37,7 +37,7 @@ function DrawingReviewPage() {
   const loadData = async () => {
     if (!id) return;
     setLoading(true);
-    const res = await api.get(`${MODULE_CONFIG.apiBase}/${id}`);
+    const res = await api.getDrawingReview(id);
     setLoading(false);
     if (res.code === 0 && res.data) {
       setData(res.data);
@@ -59,10 +59,10 @@ function DrawingReviewPage() {
       if (missing.length) { toast.warning(`请上传：${missing.map(m => m.label).join('、')}`); return; }
     }
     setSaving(true);
-    const res = await api.put(`${MODULE_CONFIG.apiBase}/${id}`, form);
+    const res = await api.updateDrawingReview(id, form);
     if (res.code !== 0) { toast.error(res.message || '保存失败'); setSaving(false); return; }
     if (action === 'submit') {
-      const r2 = await api.post(`${MODULE_CONFIG.apiBase}/${id}/submit`);
+      const r2 = await api.submitDrawingReview(id);
       setSaving(false);
       if (r2.code === 0) { toast.success(r2.message || '提交成功'); loadData(); }
       else toast.error(r2.message || '提交失败');
@@ -72,7 +72,9 @@ function DrawingReviewPage() {
   const handleReview = async (status: 'approved' | 'rejected') => {
     if (status === 'rejected' && !reviewRemark.trim()) { toast.warning('请填写驳回原因'); return; }
     setSaving(true);
-    const res = await api.post(`${MODULE_CONFIG.apiBase}/${id}/review`, { status, remark: reviewRemark, reviewer_suggestion: suggestion });
+    const reviewStatus = status === 'approved' ? REVIEW_STATUS.APPROVED : REVIEW_STATUS.REJECTED;
+    const remark = reviewRemark + (suggestion ? `\n\n审核意见：${suggestion}` : '');
+    const res = await api.reviewDrawingReview(id, reviewStatus, remark);
     setSaving(false);
     if (res.code === 0) { toast.success(res.message || '审核成功'); setReviewRemark(''); setSuggestion(''); loadData(); }
     else toast.error(res.message || '审核失败');

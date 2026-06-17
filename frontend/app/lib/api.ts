@@ -1,4 +1,4 @@
-import { API_BASE } from './constants';
+import { API_BASE, RoleType, ApprovalStatus, ReviewStatus, UrgencyLevel } from './constants';
 
 export interface ApiResponse<T = any> {
   code: number;
@@ -10,7 +10,7 @@ export interface UserInfo {
   id: number;
   username: string;
   name: string;
-  role: string;
+  role: RoleType;
   roleName: string;
   department?: string;
   phone?: string;
@@ -19,6 +19,133 @@ export interface UserInfo {
 export interface LoginResponse {
   token: string;
   user: UserInfo;
+}
+
+export interface ApprovalFormBase {
+  id: number;
+  form_no: string;
+  exhibition_name: string;
+  booth_no: string;
+  exhibitor_name: string;
+  contact_person: string;
+  contact_phone: string;
+  build_area: number;
+  build_start_date: string;
+  build_end_date: string;
+  deadline: string;
+  remark?: string;
+  status: ApprovalStatus;
+  status_name: string;
+  supplement_reason?: string | null;
+  urgency: UrgencyLevel;
+  urgency_name: string;
+  deadline_warning: string | null;
+  created_at: string;
+  updated_at: string;
+  reviewed_at?: string;
+  archived_at?: string;
+  created_by: number;
+  creator_name: string;
+  current_handler: string | null;
+  responsible_person: string | null;
+  allowed_actions: string[];
+}
+
+export interface BuildApplication {
+  id: number;
+  approval_id: number;
+  business_license?: string;
+  build_qualification?: string;
+  worker_list?: string;
+  insurance_certificate?: string;
+  safety_commitment?: string;
+  review_status: ReviewStatus;
+  review_remark?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DrawingReview {
+  id: number;
+  approval_id: number;
+  floor_plan?: string;
+  structure_drawing?: string;
+  electrical_drawing?: string;
+  fire_drawing?: string;
+  review_status: ReviewStatus;
+  review_remark?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EntryRelease {
+  id: number;
+  approval_id: number;
+  worker_info?: string;
+  vehicle_info?: string;
+  equipment_list?: string;
+  safety_training?: string;
+  emergency_contact?: string;
+  pass_no?: string;
+  review_status: ReviewStatus;
+  review_remark?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuditLogItem {
+  id: number;
+  approval_id: number | null;
+  user_id: number;
+  user_name: string;
+  user_role: RoleType;
+  action: string;
+  module: string;
+  old_status?: ApprovalStatus | null;
+  new_status?: ApprovalStatus | null;
+  remark?: string;
+  ip_address: string;
+  created_at: string;
+}
+
+export interface ApprovalFormDetail extends ApprovalFormBase {
+  modules_ready: Record<string, boolean>;
+  build_application: BuildApplication | null;
+  drawing_review: DrawingReview | null;
+  entry_release: EntryRelease | null;
+  audit_logs: AuditLogItem[];
+}
+
+export interface ApprovalsListResponse {
+  list: ApprovalFormBase[];
+  total: number;
+  page: number;
+  page_size: number;
+  stats: {
+    draft: number;
+    supplement: number;
+    pending_review: number;
+    archived: number;
+    total: number;
+  };
+}
+
+export interface BatchActionResult {
+  id: number;
+  success: boolean;
+  message: string;
+}
+
+export interface BatchActionResponse {
+  results: BatchActionResult[];
+  success_count: number;
+  fail_count: number;
 }
 
 const getToken = (): string | null => {
@@ -107,5 +234,116 @@ export const api = {
 
   async logout() {
     return this.post('/auth/logout');
+  },
+
+  async listApprovals(params: Record<string, any>) {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    });
+    return this.get<ApprovalsListResponse>(`/approvals?${qs.toString()}`);
+  },
+
+  async getApproval(id: number | string) {
+    return this.get<ApprovalFormDetail>(`/approvals/${id}`);
+  },
+
+  async createApproval(body: Record<string, any>) {
+    return this.post<{ id: number; form_no: string }>('/approvals', body);
+  },
+
+  async updateApproval(id: number | string, body: Record<string, any>) {
+    return this.put(`/approvals/${id}`, body);
+  },
+
+  async deleteApproval(id: number | string) {
+    return this.delete(`/approvals/${id}`);
+  },
+
+  async submitApproval(id: number | string) {
+    return this.post(`/approvals/${id}/submit`);
+  },
+
+  async resubmitApproval(id: number | string, remark?: string) {
+    return this.post(`/approvals/${id}/resubmit`, { remark });
+  },
+
+  async supplementApproval(id: number | string, reason: string) {
+    return this.post(`/approvals/${id}/supplement`, { reason });
+  },
+
+  async processApproval(id: number | string, remark?: string) {
+    return this.post(`/approvals/${id}/process`, { remark });
+  },
+
+  async archiveApproval(id: number | string, remark?: string) {
+    return this.post(`/approvals/${id}/archive`, { remark });
+  },
+
+  async returnApproval(id: number | string, reason: string) {
+    return this.post(`/approvals/${id}/return`, { reason });
+  },
+
+  async batchApprovals(ids: (number | string)[], action: string, reason?: string) {
+    return this.post<BatchActionResponse>('/approvals/batch/action', { ids, action, reason });
+  },
+
+  async getBuildApplication(approvalId: number | string) {
+    return this.get<BuildApplication>(`/build-application/${approvalId}`);
+  },
+
+  async updateBuildApplication(approvalId: number | string, body: Record<string, any>) {
+    return this.put(`/build-application/${approvalId}`, body);
+  },
+
+  async submitBuildApplication(approvalId: number | string) {
+    return this.post(`/build-application/${approvalId}/submit`);
+  },
+
+  async reviewBuildApplication(approvalId: number | string, review_status: ReviewStatus, review_remark?: string) {
+    return this.post(`/build-application/${approvalId}/review`, { review_status, review_remark });
+  },
+
+  async getDrawingReview(approvalId: number | string) {
+    return this.get<DrawingReview>(`/drawing-review/${approvalId}`);
+  },
+
+  async updateDrawingReview(approvalId: number | string, body: Record<string, any>) {
+    return this.put(`/drawing-review/${approvalId}`, body);
+  },
+
+  async submitDrawingReview(approvalId: number | string) {
+    return this.post(`/drawing-review/${approvalId}/submit`);
+  },
+
+  async reviewDrawingReview(approvalId: number | string, review_status: ReviewStatus, review_remark?: string) {
+    return this.post(`/drawing-review/${approvalId}/review`, { review_status, review_remark });
+  },
+
+  async getEntryRelease(approvalId: number | string) {
+    return this.get<EntryRelease>(`/entry-release/${approvalId}`);
+  },
+
+  async updateEntryRelease(approvalId: number | string, body: Record<string, any>) {
+    return this.put(`/entry-release/${approvalId}`, body);
+  },
+
+  async submitEntryRelease(approvalId: number | string) {
+    return this.post(`/entry-release/${approvalId}/submit`);
+  },
+
+  async reviewEntryRelease(approvalId: number | string, review_status: ReviewStatus, review_remark?: string) {
+    return this.post(`/entry-release/${approvalId}/review`, { review_status, review_remark });
+  },
+
+  async listAuditLogs(params?: Record<string, any>) {
+    const qs = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+    }
+    const query = qs.toString();
+    return this.get<{ list: AuditLogItem[]; total: number }>(`/audit${query ? `?${query}` : ''}`);
   },
 };

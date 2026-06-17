@@ -7,7 +7,7 @@ import { api } from '~/lib/api';
 import {
   APPROVAL_STATUS, APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, ApprovalStatus,
   URGENCY_COLORS, URGENCY_NAMES, URGENCY_TEXT_COLORS, UrgencyLevel, ROLES,
-  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES
+  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ACTION_LABELS, AllowedAction
 } from '~/lib/constants';
 import { toast, ConfirmModal, Modal } from '~/components/Toast';
 
@@ -70,14 +70,13 @@ function ApprovalsPage() {
 
   const loadData = async () => {
     setLoading(true);
-    const query = new URLSearchParams();
-    if (currentStatus !== 'all') query.set('status', currentStatus);
-    if (keyword) query.set('keyword', keyword);
-    if (urgency !== 'all') query.set('urgency', urgency);
-    query.set('page', String(page));
-    query.set('page_size', String(pageSize));
-
-    const res = await api.get(`/approvals?${query.toString()}`);
+    const res = await api.listApprovals({
+      status: currentStatus !== 'all' ? currentStatus : undefined,
+      keyword: keyword || undefined,
+      urgency: urgency !== 'all' ? urgency : undefined,
+      page,
+      page_size: pageSize
+    });
     setLoading(false);
     if (res.code === 0 && res.data) {
       setList(res.data.list || []);
@@ -119,7 +118,7 @@ function ApprovalsPage() {
       toast.warning('请填写展会名称、展位号、展商名称和截止日期');
       return;
     }
-    const res = await api.post('/approvals', {
+    const res = await api.createApproval({
       ...form,
       build_area: Number(form.build_area) || 0
     });
@@ -134,18 +133,25 @@ function ApprovalsPage() {
   };
 
   const doSingleAction = async (action: string, id: number, extra?: any) => {
-    const endpoints: Record<string, string> = {
-      submit: `POST:/approvals/${id}/submit`,
-      resubmit: `POST:/approvals/${id}/resubmit`,
-      supplement: `POST:/approvals/${id}/supplement`,
-      process: `POST:/approvals/${id}/process`,
-      archive: `POST:/approvals/${id}/archive`,
-      return: `POST:/approvals/${id}/return`,
-      delete: `DELETE:/approvals/${id}`,
-    };
-    const [method, url] = (endpoints[action] || '').split(':');
-    if (!method || !url) return;
-    const res = await (api as any)[method.toLowerCase()](url, extra);
+    let res: any;
+    switch (action) {
+      case 'submit':
+        res = await api.submitApproval(id); break;
+      case 'resubmit':
+        res = await api.resubmitApproval(id, extra?.remark); break;
+      case 'supplement':
+        res = await api.supplementApproval(id, extra?.reason || ''); break;
+      case 'process':
+        res = await api.processApproval(id, extra?.remark); break;
+      case 'archive':
+        res = await api.archiveApproval(id, extra?.remark); break;
+      case 'return':
+        res = await api.returnApproval(id, extra?.reason || ''); break;
+      case 'delete':
+        res = await api.deleteApproval(id); break;
+      default:
+        return;
+    }
     if (res.code === 0) {
       toast.success(res.message || '操作成功');
       loadData();
@@ -156,15 +162,10 @@ function ApprovalsPage() {
 
   const handleBatchAction = async () => {
     if (!batchAction || selected.length === 0) return;
-    const extra: any = {};
-    if ((batchAction === 'supplement' || batchAction === 'return') && batchReason.trim()) {
-      extra.reason = batchReason;
-    }
-    const res = await api.post('/approvals/batch/action', {
-      ids: selected, action: batchAction, ...extra
-    });
+    const reason = (batchAction === 'supplement' || batchAction === 'return') ? batchReason.trim() : undefined;
+    const res = await api.batchApprovals(selected, batchAction, reason);
     if (res.code === 0) {
-      toast.success(res.message);
+      toast.success(res.message || `批量操作完成：成功${res.data?.success_count ?? 0}，失败${res.data?.fail_count ?? 0}`);
       setBatchAction(null);
       setBatchReason('');
       setSelected([]);
@@ -356,11 +357,7 @@ function ApprovalsPage() {
                         onClick={() => navigate(`/approvals/${item.id}`)}
                       >详情</button>
                       {item.allowed_actions.map(act => {
-                        const label = {
-                          edit: '编辑', delete: '删除', submit: '提交', save_draft: '暂存',
-                          resubmit: '补正提交', supplement: '退回补正', process: '办理送审',
-                          archive: '归档', return: '退回'
-                        }[act] || act;
+                        const label = ACTION_LABELS[act as AllowedAction] || act;
                         const variant: Record<string, string> = {
                           delete: 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100',
                           archive: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100',

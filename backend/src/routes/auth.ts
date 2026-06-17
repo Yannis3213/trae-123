@@ -27,15 +27,16 @@ app.post('/login', async (c) => {
     name: user.name
   });
 
+  const ip = getIpAddress(c as unknown as AuthContext);
   writeAuditLog(
     null,
     { userId: user.id, name: user.name, role: user.role },
     '用户登录',
     '认证',
-    `IP: ${getIpAddress(c as AuthContext)}`,
+    `IP: ${ip}`,
     undefined,
     undefined,
-    getIpAddress(c as AuthContext)
+    ip
   );
 
   return c.json({
