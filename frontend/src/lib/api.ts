@@ -59,6 +59,8 @@ export interface TaskListItem {
   sub_status: string;
   current_handler_name?: string;
   version: number;
+  ophthalmologist_processed: boolean;
+  ophthalmologist_processed_at?: string;
   deadline_at: string;
   is_overdue: boolean;
   is_approaching: boolean;

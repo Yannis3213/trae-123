@@ -1,7 +1,7 @@
 use crate::database::{get_connection, REQUIRED_EVIDENCE};
 use crate::middleware::*;
 use crate::models::*;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use rocket::http::Status;
 use rocket::serde::json::Json;
 use rusqlite::params;
@@ -265,6 +265,13 @@ pub fn get_tasks(
             let task_id = Uuid::parse_str(&row.get::<_, String>(0)?).unwrap();
             let attachment_count = get_attachment_count(&conn, task_id);
             let warning_level = get_warning_level(deadline);
+            let ophthalmologist_processed: bool = row.get::<_, i32>(8)? != 0;
+            let ophthalmologist_processed_at: Option<DateTime<Utc>> =
+                row.get::<_, Option<String>>(9)?.map(|s| {
+                    chrono::DateTime::parse_from_rfc3339(&s)
+                        .unwrap()
+                        .with_timezone(&Utc)
+                });
 
             Ok(TaskListItem {
                 id: task_id,
@@ -275,6 +282,8 @@ pub fn get_tasks(
                 sub_status: parse_sub_status(&sub_status_str),
                 current_handler_name: row.get(6)?,
                 version: row.get(7)?,
+                ophthalmologist_processed,
+                ophthalmologist_processed_at,
                 deadline_at: deadline,
                 is_overdue,
                 is_approaching,
@@ -328,6 +337,13 @@ pub fn get_task_queue(
             let task_id = Uuid::parse_str(&row.get::<_, String>(0)?).unwrap();
             let attachment_count = get_attachment_count(&conn, task_id);
             let warning_level = get_warning_level(deadline);
+            let ophthalmologist_processed: bool = row.get::<_, i32>(8)? != 0;
+            let ophthalmologist_processed_at: Option<DateTime<Utc>> =
+                row.get::<_, Option<String>>(9)?.map(|s| {
+                    chrono::DateTime::parse_from_rfc3339(&s)
+                        .unwrap()
+                        .with_timezone(&Utc)
+                });
 
             Ok(TaskListItem {
                 id: task_id,
@@ -338,6 +354,8 @@ pub fn get_task_queue(
                 sub_status: parse_sub_status(&sub_status_str),
                 current_handler_name: row.get(6)?,
                 version: row.get(7)?,
+                ophthalmologist_processed,
+                ophthalmologist_processed_at,
                 deadline_at: deadline,
                 is_overdue,
                 is_approaching,

@@ -412,10 +412,10 @@ export default component$(() => {
                   <div class="grid grid-cols-3 gap-4">
                     {store.attachments.map((att) => (
                       <div key={att.id} class="p-4 border rounded-lg">
-                        <div class="font-medium mb-2">{att.name}</div>
-                        <div class="text-sm text-gray-500">{att.type}</div>
+                        <div class="font-medium mb-2">{att.file_name}</div>
+                        <div class="text-sm text-gray-500">{att.file_type}</div>
                         <div class="text-xs text-gray-400 mt-1">
-                          {att.uploaded_by_name} · {formatDate(att.created_at)}
+                          {att.file_size ? `${(att.file_size / 1024).toFixed(1)}KB` : ''} · {formatDate(att.uploaded_at)}
                         </div>
                       </div>
                     ))}

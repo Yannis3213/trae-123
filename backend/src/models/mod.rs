@@ -340,6 +340,8 @@ pub struct TaskListItem {
     pub sub_status: TaskSubStatus,
     pub current_handler_name: Option<String>,
     pub version: i32,
+    pub ophthalmologist_processed: bool,
+    pub ophthalmologist_processed_at: Option<DateTime<Utc>>,
     pub deadline_at: DateTime<Utc>,
     pub is_overdue: bool,
     pub is_approaching: bool,
