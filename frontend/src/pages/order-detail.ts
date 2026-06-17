@@ -2,8 +2,8 @@ import { LitElement, html, css } from 'lit';
 import { customElement, state, property } from 'lit/decorators.js';
 import { authStore } from '../context/auth-context';
 import { orderApi } from '../services/order-api';
-import type { ServiceOrderDetail, ProcessRecord, UserRole, AttachmentType } from '../types';
-import { ROLE_LABELS } from '../types';
+import type { ServiceOrderDetail, ProcessRecord, UserRole, AttachmentType, OrderStatus } from '../types';
+import { ROLE_LABELS, checkPermission } from '../types';
 import { formatDate, formatDateTime } from '../utils/format';
 
 @customElement('order-detail')
@@ -424,6 +424,11 @@ export class OrderDetail extends LitElement {
       border-left: 3px solid #3b82f6;
     }
 
+    .record-item-denied {
+      background: #fef2f2 !important;
+      border: 1px solid #fecaca !important;
+    }
+
     .attachment-list {
       display: flex;
       flex-direction: column;
@@ -754,6 +759,7 @@ export class OrderDetail extends LitElement {
       upload_process: '上传过程证据',
       upload_satisfaction: '上传满意回访',
       upload_package: '上传套餐凭证',
+      permission_denied: '权限拦截',
     };
     return labels[action] || action;
   }
@@ -766,20 +772,20 @@ export class OrderDetail extends LitElement {
     return labels[type] || type;
   }
 
-  private canVerify(role: UserRole, status: string): boolean {
-    return role === 'technician' && status === 'pending';
+  private canVerify(role: UserRole | undefined, status: OrderStatus): boolean {
+    return checkPermission(role, 'verify_pass', status);
   }
 
-  private canApprove(role: UserRole, status: string): boolean {
-    return role === 'aftersales_manager' && status === 'approved';
+  private canApprove(role: UserRole | undefined, status: OrderStatus): boolean {
+    return checkPermission(role, 'approve_pass', status);
   }
 
-  private canEdit(role: UserRole, status: string): boolean {
-    return role === 'service_advisor' && (status === 'pending' || status === 'approved');
+  private canEdit(role: UserRole | undefined, status: OrderStatus): boolean {
+    return checkPermission(role, 'update', status);
   }
 
-  private canCorrect(role: UserRole, status: string): boolean {
-    return role === 'service_advisor';
+  private canCorrect(role: UserRole | undefined, status: OrderStatus): boolean {
+    return checkPermission(role, 'correct', status);
   }
 
   private async handleVerifyPass() {
@@ -851,27 +857,8 @@ export class OrderDetail extends LitElement {
     }
   }
 
-  private canUploadAttachment(role: UserRole | undefined, status: string, attType: AttachmentType): boolean {
-    if (!role) return false;
-    // 已同步状态不允许上传
-    if (status === 'synced') return false;
-
-    // 技师：过程证据/套餐凭证，pending 或 approved
-    if (role === 'technician') {
-      return attType === 'process' || attType === 'package';
-    }
-    // 售后经理：回访证据在 approved，其他在 pending/approved
-    if (role === 'aftersales_manager') {
-      if (attType === 'satisfaction') {
-        return status === 'approved' || status === 'pending';
-      }
-      return true;
-    }
-    // 服务顾问：pending/approved 都可以补正上传
-    if (role === 'service_advisor') {
-      return true;
-    }
-    return false;
+  private canUploadAttachment(role: UserRole | undefined, status: OrderStatus, attType: AttachmentType): boolean {
+    return checkPermission(role, `upload_${attType}`, status);
   }
 
   private handleFileUpload = async (e: Event, type: AttachmentType) => {
@@ -1353,19 +1340,19 @@ export class OrderDetail extends LitElement {
         ? html`<div style="font-size: 13px; color: #94a3b8; padding: 16px; background: #f8fafc; border-radius: 6px;">暂无处理记录</div>`
         : order.process_records.map(
             (record: ProcessRecord) => html`
-              <div class="record-item">
-                <div class="record-header">
-                  <span class="record-action">${this.getActionLabel(record.action)}</span>
-                  <span class="record-time">${formatDateTime(record.created_at)}</span>
+              <div class="record-item ${record.action === 'permission_denied' ? 'record-item-denied' : ''}">
+                  <div class="record-header">
+                    <span class="record-action" style="${record.action === 'permission_denied' ? 'color: #dc2626;' : ''}">${this.getActionLabel(record.action)}</span>
+                    <span class="record-time">${formatDateTime(record.created_at)}</span>
+                  </div>
+                  <div class="record-meta">
+                    操作人：${record.operator}（${ROLE_LABELS[record.operator_role as keyof typeof ROLE_LABELS] || record.operator_role}）
+                    ${record.from_status && record.to_status
+                      ? html`· 状态：${this.getStatusLabel(record.from_status)} → ${this.getStatusLabel(record.to_status)}`
+                      : ''}
+                  </div>
+                  ${record.remark ? html`<div class="record-remark" style="${record.action === 'permission_denied' ? 'border-left-color: #dc2626;' : ''}">${record.remark}</div>` : ''}
                 </div>
-                <div class="record-meta">
-                  操作人：${record.operator}（${ROLE_LABELS[record.operator_role as keyof typeof ROLE_LABELS] || record.operator_role}）
-                  ${record.from_status && record.to_status
-                    ? html`· 状态：${this.getStatusLabel(record.from_status)} → ${this.getStatusLabel(record.to_status)}`
-                    : ''}
-                </div>
-                ${record.remark ? html`<div class="record-remark">${record.remark}</div>` : ''}
-              </div>
             `
           )}
 
@@ -1380,7 +1367,9 @@ export class OrderDetail extends LitElement {
                     <span class="record-action">备注</span>
                     <span class="record-time">${formatDateTime(note.created_at)}</span>
                   </div>
-                  <div class="record-meta">${note.author}</div>
+                  <div class="record-meta">
+                    ${note.author}${note.author_role ? `（${ROLE_LABELS[note.author_role as UserRole] || note.author_role}）` : ''}
+                  </div>
                   <div class="record-remark">${note.content}</div>
                 </div>
               `

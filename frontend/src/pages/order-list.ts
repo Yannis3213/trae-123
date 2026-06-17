@@ -3,7 +3,7 @@ import { customElement, state } from 'lit/decorators.js';
 import { authStore } from '../context/auth-context';
 import { orderApi } from '../services/order-api';
 import type { ServiceOrder, OrderStatus, UserRole } from '../types';
-import { ROLE_LABELS } from '../types';
+import { ROLE_LABELS, checkPermission } from '../types';
 import { formatDate, debounce } from '../utils/format';
 
 @customElement('order-list')
@@ -419,25 +419,21 @@ export class OrderList extends LitElement {
   private getVisibleActions(role: UserRole, status: OrderStatus): { label: string; action: string; type: string }[] {
     const actions: { label: string; action: string; type: string }[] = [];
 
-    if (role === 'service_advisor') {
-      if (status === 'pending') {
+    if (checkPermission(role, 'update', status) || checkPermission(role, 'correct', status)) {
+      if (status === 'pending' || status === 'approved') {
         actions.push({ label: '编辑', action: 'edit', type: 'secondary' });
         actions.push({ label: '补正', action: 'correct', type: 'warning' });
       }
     }
 
-    if (role === 'technician') {
-      if (status === 'pending') {
-        actions.push({ label: '核验通过', action: 'verify-pass', type: 'success' });
-        actions.push({ label: '核验不通过', action: 'verify-reject', type: 'danger' });
-      }
+    if (checkPermission(role, 'verify_pass', status)) {
+      actions.push({ label: '核验通过', action: 'verify-pass', type: 'success' });
+      actions.push({ label: '核验不通过', action: 'verify-reject', type: 'danger' });
     }
 
-    if (role === 'aftersales_manager') {
-      if (status === 'approved') {
-        actions.push({ label: '复核通过', action: 'approve-pass', type: 'success' });
-        actions.push({ label: '复核不通过', action: 'approve-reject', type: 'danger' });
-      }
+    if (checkPermission(role, 'approve_pass', status)) {
+      actions.push({ label: '复核通过', action: 'approve-pass', type: 'success' });
+      actions.push({ label: '复核不通过', action: 'approve-reject', type: 'danger' });
     }
 
     return actions;
@@ -564,10 +560,10 @@ export class OrderList extends LitElement {
     if (!this.currentUser || this.selectedIds.length === 0) return false;
     const role = this.currentUser.role;
     if (role === 'technician') {
-      return this.orders.some((o) => o.status === 'pending' && this.selectedIds.includes(o.id));
+      return this.orders.some((o) => checkPermission(role, 'verify_pass', o.status as OrderStatus) && this.selectedIds.includes(o.id));
     }
     if (role === 'aftersales_manager') {
-      return this.orders.some((o) => o.status === 'approved' && this.selectedIds.includes(o.id));
+      return this.orders.some((o) => checkPermission(role, 'approve_pass', o.status as OrderStatus) && this.selectedIds.includes(o.id));
     }
     return false;
   }

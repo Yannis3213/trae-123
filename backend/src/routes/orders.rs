@@ -226,8 +226,9 @@ pub async fn add_audit_note(
     id: i64,
     data: Json<AuditNoteCreate>,
 ) -> Result<Json<AuditNote>, (Status, String)> {
-    let author = "用户";
-    match order_service::add_audit_note(pool.inner(), id, &data.content, author).await {
+    let operator = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let operator_role = data.operator_role.clone().unwrap_or_else(|| "service_advisor".to_string());
+    match order_service::add_audit_note(pool.inner(), id, &data.content, &operator, &operator_role).await {
         Ok(note) => Ok(Json(note)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }

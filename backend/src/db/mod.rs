@@ -30,6 +30,10 @@ pub async fn init_db(database_url: &str) -> Result<DbPool> {
         .execute(&pool)
         .await.ok();
 
+    sqlx::query("ALTER TABLE audit_notes ADD COLUMN author_role TEXT DEFAULT ''")
+        .execute(&pool)
+        .await.ok();
+
     seed_data(&pool).await?;
 
     Ok(pool)
@@ -64,23 +68,23 @@ async fn seed_data(pool: &DbPool) -> Result<()> {
     }
 
     let demo_orders = vec![
-        ("BY202406010001", "京A12345", "张三", "13800138001", "大众帕萨特", "15000", "小保养", "基础保养套餐A", "pending", "2024-06-15", "service_advisor"),
-        ("BY202406010002", "沪B67890", "李四", "13800138002", "丰田凯美瑞", "30000", "大保养", "全面保养套餐B", "approved", "2024-06-10", "service_advisor"),
-        ("BY202406010003", "粤C11111", "王五", "13800138003", "本田雅阁", "8000", "常规检查", "", "synced", "2024-06-05", "service_advisor"),
-        ("BY202406020004", "浙D22222", "赵六", "13800138004", "别克君威", "22000", "小保养", "基础保养套餐A", "pending", "2024-06-18", "service_advisor"),
-        ("BY202406020005", "苏E33333", "钱七", "13800138005", "日产天籁", "45000", "大保养", "全面保养套餐B", "approved", "2024-06-12", "service_advisor"),
-        ("BY202406030006", "川F44444", "孙八", "13800138006", "奥迪A4L", "18000", "小保养", "豪华保养套餐", "pending", "2024-06-20", "service_advisor"),
-        ("BY202406030007", "鲁G55555", "周九", "13800138007", "宝马3系", "25000", "套餐保养", "豪华保养套餐", "synced", "2024-06-01", "service_advisor"),
-        ("BY202406040008", "冀H66666", "吴十", "13800138008", "奔驰C级", "12000", "常规检查", "", "approved", "2024-06-14", "service_advisor"),
+        ("BY202606171001", "京A10001", "刘先生", "13800001001", "大众帕萨特", "15000", "小保养", "基础保养套餐A", "pending", "2026-06-17", 1),
+        ("BY202606171002", "京A10002", "陈女士", "13800001002", "丰田凯美瑞", "30000", "大保养", "全面保养套餐B", "pending", "2026-06-16", 1),
+        ("BY202606171003", "京A10003", "赵先生", "13800001003", "本田雅阁", "8000", "常规检查", "", "approved", "2026-06-15", 1),
+        ("BY202606171004", "京A10004", "孙女士", "13800001004", "别克君威", "22000", "小保养", "基础保养套餐A", "approved", "2026-06-14", 1),
+        ("BY202606171005", "京A10005", "周先生", "13800001005", "日产天籁", "45000", "大保养", "全面保养套餐B", "synced", "2026-06-13", 1),
+        ("BY202606171006", "京A10006", "吴女士", "13800001006", "奥迪A4L", "18000", "小保养", "豪华保养套餐", "pending", "2026-06-18", 1),
     ];
 
-    for (order_no, plate, owner, phone, model, mileage, stype, package, status, date, _role) in &demo_orders {
+    for (order_no, plate, owner, phone, model, mileage, stype, package, status, date, created_by) in &demo_orders {
+        let sat_followed = if *status == "synced" { 1 } else { 0 };
+        let pkg_verified = if *status != "pending" { 1 } else { 0 };
         sqlx::query(
             r#"INSERT INTO service_orders 
                (order_no, plate_number, owner_name, owner_phone, vehicle_model, mileage, 
                 service_type, package_name, status, service_date, created_by, source,
                 reminder_sent, package_verified, satisfaction_followed)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '手工录入', 1, 1, ?)"#
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '手工录入', 1, ?, ?)"#
         )
         .bind(order_no)
         .bind(plate)
@@ -92,28 +96,28 @@ async fn seed_data(pool: &DbPool) -> Result<()> {
         .bind(package)
         .bind(status)
         .bind(date)
-        .bind(if *status == "synced" { 1 } else { 0 })
+        .bind(created_by)
+        .bind(pkg_verified)
+        .bind(sat_followed)
         .execute(pool)
         .await?;
     }
 
     let records = vec![
-        (1, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单"),
-        (1, "submit", None, Some("pending"), "李顾问", "service_advisor", "提交审核"),
-        (2, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单"),
-        (2, "verify_pass", Some("pending"), Some("approved"), "王技师", "technician", "核验通过，保养项目齐全"),
+        (1, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单-待核验"),
+        (1, "permission_denied", None, None, "张经理", "aftersales_manager", "权限不足：角色(aftersales_manager)在状态(pending)下不允许执行操作(verify_pass)"),
+        (2, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单-待核验"),
+        (2, "permission_denied", None, None, "李顾问", "service_advisor", "权限不足：角色(service_advisor)在状态(pending)下不允许执行操作(verify_pass)"),
         (3, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单"),
-        (3, "verify_pass", Some("pending"), Some("approved"), "王技师", "technician", "核验通过"),
-        (3, "approve_pass", Some("approved"), Some("synced"), "张经理", "aftersales_manager", "复核通过，满意回访完成"),
+        (3, "verify_pass", Some("pending"), Some("approved"), "王技师", "technician", "核验通过，保养项目齐全"),
+        (3, "permission_denied", None, None, "王技师", "technician", "权限不足：角色(technician)在状态(approved)下不允许执行操作(approve_pass)"),
         (4, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单"),
+        (4, "verify_pass", Some("pending"), Some("approved"), "王技师", "technician", "核验通过"),
         (5, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单"),
         (5, "verify_pass", Some("pending"), Some("approved"), "王技师", "technician", "核验通过"),
-        (6, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单"),
-        (7, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单"),
-        (7, "verify_pass", Some("pending"), Some("approved"), "王技师", "technician", "核验通过"),
-        (7, "approve_pass", Some("approved"), Some("synced"), "张经理", "aftersales_manager", "复核通过"),
-        (8, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单"),
-        (8, "verify_pass", Some("pending"), Some("approved"), "王技师", "technician", "核验通过"),
+        (5, "approve_pass", Some("approved"), Some("synced"), "张经理", "aftersales_manager", "复核通过，满意回访完成"),
+        (6, "create", None, Some("pending"), "李顾问", "service_advisor", "新建保养服务单-待核验"),
+        (6, "permission_denied", None, None, "王技师", "technician", "权限不足：角色(technician)在状态(pending)下不允许执行操作(approve_pass)"),
     ];
 
     for (order_id, action, from_status, to_status, operator, operator_role, remark) in &records {
@@ -134,42 +138,67 @@ async fn seed_data(pool: &DbPool) -> Result<()> {
     }
 
     let exceptions = vec![
-        (1, "verify_reject", "机油型号不对，需要重新确认", "王技师"),
+        (2, "verify_reject", "机油滤芯型号与车型不符，需要确认后重新核验", "王技师", "technician"),
+        (4, "approve_reject", "未上传满意回访录音，需补充后再复核", "张经理", "aftersales_manager"),
     ];
 
-    for (order_id, type_, reason, reporter) in &exceptions {
+    for (order_id, type_, reason, reporter, reporter_role) in &exceptions {
         sqlx::query(
             r#"INSERT INTO exception_reasons 
-               (order_id, reason, type, reporter)
-               VALUES (?, ?, ?, ?)"#
+               (order_id, reason, type, reporter, reporter_role)
+               VALUES (?, ?, ?, ?, ?)"#
         )
         .bind(order_id)
         .bind(reason)
         .bind(type_)
         .bind(reporter)
+        .bind(reporter_role)
         .execute(pool)
         .await?;
     }
 
-    let batches = vec![
-        ("PC20240601001", "batch_import", 10, 8, 1, 1, "李顾问"),
-        ("PC20240602002", "excel", 5, 5, 0, 0, "李顾问"),
-        ("PC20240603003", "third_party", 20, 18, 2, 0, "李顾问"),
+    let attachments = vec![
+        (3, "process", "engine_check.jpg", "data/attachments/3_process_1.jpg", "1024000", "王技师", "technician"),
+        (3, "package", "package_voucher.pdf", "data/attachments/3_package_1.pdf", "512000", "王技师", "technician"),
+        (4, "process", "oil_change.jpg", "data/attachments/4_process_1.jpg", "2048000", "王技师", "technician"),
+        (5, "process", "inspection_report.jpg", "data/attachments/5_process_1.jpg", "1536000", "王技师", "technician"),
+        (5, "package", "package_receipt.pdf", "data/attachments/5_package_1.pdf", "768000", "王技师", "technician"),
+        (5, "satisfaction", "customer_survey.m4a", "data/attachments/5_sat_1.m4a", "5242880", "张经理", "aftersales_manager"),
     ];
 
-    for (batch_no, source, total, success, diff, duplicate, operator) in &batches {
+    for (order_id, type_, name, file_path, file_size, uploader, uploader_role) in &attachments {
         sqlx::query(
-            r#"INSERT INTO import_batches 
-               (batch_no, source, total_count, success_count, diff_count, duplicate_count, operator)
+            r#"INSERT INTO attachments 
+               (order_id, type, name, file_path, file_size, uploader, uploader_role)
                VALUES (?, ?, ?, ?, ?, ?, ?)"#
         )
-        .bind(batch_no)
-        .bind(source)
-        .bind(total)
-        .bind(success)
-        .bind(diff)
-        .bind(duplicate)
-        .bind(operator)
+        .bind(order_id)
+        .bind(type_)
+        .bind(name)
+        .bind(file_path)
+        .bind(file_size.to_string())
+        .bind(uploader)
+        .bind(uploader_role)
+        .execute(pool)
+        .await?;
+    }
+
+    let audit_notes = vec![
+        (1, "客户来电要求下午3点到店，请提前准备工位", "李顾问", "service_advisor"),
+        (3, "客户反馈保养后发动机噪音变小，非常满意", "张经理", "aftersales_manager"),
+        (5, "全程流程规范，附件齐全，已归档", "张经理", "aftersales_manager"),
+    ];
+
+    for (order_id, content, author, author_role) in &audit_notes {
+        sqlx::query(
+            r#"INSERT INTO audit_notes 
+               (order_id, content, author, author_role)
+               VALUES (?, ?, ?, ?)"#
+        )
+        .bind(order_id)
+        .bind(content)
+        .bind(author)
+        .bind(author_role)
         .execute(pool)
         .await?;
     }

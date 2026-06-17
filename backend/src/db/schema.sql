@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS audit_notes (
     order_id INTEGER NOT NULL,
     content TEXT NOT NULL,
     author TEXT NOT NULL,
+    author_role TEXT DEFAULT '',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (order_id) REFERENCES service_orders(id) ON DELETE CASCADE
 );

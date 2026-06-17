@@ -71,6 +71,7 @@ export interface AuditNote {
   order_id: number;
   content: string;
   author: string;
+  author_role?: string;
   created_at: string;
 }
 
@@ -148,3 +149,41 @@ export const STATUS_COLORS: Record<OrderStatus, string> = {
   approved: '#3b82f6',
   synced: '#10b981',
 };
+
+export function checkPermission(role: UserRole | undefined, action: string, status: OrderStatus): boolean {
+  if (!role) return false;
+  const key = `${role}|${action}|${status}`;
+  const allowed: Record<string, boolean> = {
+    'service_advisor|create|pending': true,
+    'service_advisor|create|approved': true,
+    'service_advisor|create|synced': true,
+    'service_advisor|update|pending': true,
+    'service_advisor|update|approved': true,
+    'service_advisor|submit|pending': true,
+    'service_advisor|correct|pending': true,
+    'service_advisor|correct|approved': true,
+    'service_advisor|upload_process|pending': true,
+    'service_advisor|upload_process|approved': true,
+    'service_advisor|upload_satisfaction|pending': true,
+    'service_advisor|upload_satisfaction|approved': true,
+    'service_advisor|upload_package|pending': true,
+    'service_advisor|upload_package|approved': true,
+
+    'technician|verify_pass|pending': true,
+    'technician|verify_reject|pending': true,
+    'technician|upload_process|pending': true,
+    'technician|upload_process|approved': true,
+    'technician|upload_package|pending': true,
+    'technician|upload_package|approved': true,
+
+    'aftersales_manager|approve_pass|approved': true,
+    'aftersales_manager|approve_reject|approved': true,
+    'aftersales_manager|upload_process|pending': true,
+    'aftersales_manager|upload_process|approved': true,
+    'aftersales_manager|upload_package|pending': true,
+    'aftersales_manager|upload_package|approved': true,
+    'aftersales_manager|upload_satisfaction|approved': true,
+    'aftersales_manager|upload_satisfaction|synced': true,
+  };
+  return allowed[key] === true;
+}

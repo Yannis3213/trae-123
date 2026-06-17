@@ -116,8 +116,8 @@ export const orderApi = {
     return apiClient.get<AuditNote[]>(`/orders/${id}/audit-notes`);
   },
 
-  addAuditNote(id: number, content: string): Promise<AuditNote> {
-    return apiClient.post<AuditNote>(`/orders/${id}/audit-notes`, { content });
+  addAuditNote(id: number, content: string, operator?: string, operatorRole?: string): Promise<AuditNote> {
+    return apiClient.post<AuditNote>(`/orders/${id}/audit-notes`, { content, operator, operator_role: operatorRole });
   },
 };
 

@@ -74,6 +74,8 @@ pub struct AuditNote {
     pub order_id: i64,
     pub content: String,
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_role: Option<String>,
     pub created_at: DateTime<Local>,
 }
 
@@ -203,6 +205,8 @@ pub struct BatchFailure {
 #[derive(Debug, Clone, Deserialize)]
 pub struct AuditNoteCreate {
     pub content: String,
+    pub operator: Option<String>,
+    pub operator_role: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

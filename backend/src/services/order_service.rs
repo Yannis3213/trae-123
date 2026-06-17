@@ -3,6 +3,34 @@ use crate::models::*;
 use anyhow::{Result, anyhow};
 use chrono::Local;
 
+pub fn check_action_permission(operator_role: &str, action: &str, order_status: &str) -> Result<()> {
+    match (operator_role, action, order_status) {
+        ("service_advisor", "create", _) => Ok(()),
+        ("service_advisor", "update", "pending") | ("service_advisor", "update", "approved") => Ok(()),
+        ("service_advisor", "submit", "pending") => Ok(()),
+        ("service_advisor", "correct", "pending") | ("service_advisor", "correct", "approved") => Ok(()),
+        ("service_advisor", "upload_process", "pending") | ("service_advisor", "upload_process", "approved") => Ok(()),
+        ("service_advisor", "upload_satisfaction", "pending") | ("service_advisor", "upload_satisfaction", "approved") => Ok(()),
+        ("service_advisor", "upload_package", "pending") | ("service_advisor", "upload_package", "approved") => Ok(()),
+
+        ("technician", "verify_pass", "pending") => Ok(()),
+        ("technician", "verify_reject", "pending") => Ok(()),
+        ("technician", "upload_process", "pending") | ("technician", "upload_process", "approved") => Ok(()),
+        ("technician", "upload_package", "pending") | ("technician", "upload_package", "approved") => Ok(()),
+
+        ("aftersales_manager", "approve_pass", "approved") => Ok(()),
+        ("aftersales_manager", "approve_reject", "approved") => Ok(()),
+        ("aftersales_manager", "upload_process", "pending") | ("aftersales_manager", "upload_process", "approved") => Ok(()),
+        ("aftersales_manager", "upload_package", "pending") | ("aftersales_manager", "upload_package", "approved") => Ok(()),
+        ("aftersales_manager", "upload_satisfaction", "approved") | ("aftersales_manager", "upload_satisfaction", "synced") => Ok(()),
+
+        _ => Err(anyhow!(
+            "权限不足：角色({})在状态({})下不允许执行操作({})",
+            operator_role, order_status, action
+        )),
+    }
+}
+
 pub async fn get_orders(
     pool: &DbPool,
     status: Option<&str>,
@@ -113,6 +141,10 @@ pub async fn get_order_detail(pool: &DbPool, id: i64) -> Result<Option<ServiceOr
 }
 
 pub async fn create_order(pool: &DbPool, data: OrderCreate, created_by: i64, created_by_name: &str, operator_role: &str) -> Result<ServiceOrder> {
+    if let Err(e) = check_action_permission(operator_role, "create", "pending") {
+        let _ = add_record(pool, 0, "permission_denied", None, None, created_by_name, operator_role, Some(&e.to_string())).await;
+        return Err(e);
+    }
     let order_no = if let Some(no) = data.order_no {
         no
     } else {
@@ -171,6 +203,11 @@ pub async fn update_order(pool: &DbPool, id: i64, data: OrderUpdate, operator: &
     }
     let order = order.unwrap();
 
+    if let Err(e) = check_action_permission(operator_role, "update", &order.status) {
+        let _ = add_record(pool, id, "permission_denied", Some(&order.status), None, operator, operator_role, Some(&e.to_string())).await;
+        return Err(e);
+    }
+
     sqlx::query(
         r#"UPDATE service_orders SET
            plate_number = COALESCE(?, plate_number),
@@ -209,6 +246,11 @@ pub async fn submit_order(pool: &DbPool, id: i64, operator: &str, operator_role:
     }
     let order = order.unwrap();
 
+    if let Err(e) = check_action_permission(operator_role, "submit", &order.status) {
+        let _ = add_record(pool, id, "permission_denied", Some(&order.status), None, operator, operator_role, Some(&e.to_string())).await;
+        return Err(e);
+    }
+
     if order.status != "pending" {
         return Err(anyhow!("只有待审核状态的服务单可以提交"));
     }
@@ -225,6 +267,11 @@ pub async fn verify_pass(pool: &DbPool, id: i64, operator: &str, operator_role: 
         return Err(anyhow!("服务单不存在"));
     }
     let order = order.unwrap();
+
+    if let Err(e) = check_action_permission(operator_role, "verify_pass", &order.status) {
+        let _ = add_record(pool, id, "permission_denied", Some(&order.status), None, operator, operator_role, Some(&e.to_string())).await;
+        return Err(e);
+    }
 
     if order.status != "pending" {
         return Err(anyhow!("只有待审核状态的服务单可以核验"));
@@ -249,6 +296,11 @@ pub async fn verify_reject(pool: &DbPool, id: i64, reject_reason: &str, operator
         return Err(anyhow!("服务单不存在"));
     }
     let order = order.unwrap();
+
+    if let Err(e) = check_action_permission(operator_role, "verify_reject", &order.status) {
+        let _ = add_record(pool, id, "permission_denied", Some(&order.status), None, operator, operator_role, Some(&e.to_string())).await;
+        return Err(e);
+    }
 
     if order.status != "pending" {
         return Err(anyhow!("只有待审核状态的服务单可以核验"));
@@ -276,6 +328,11 @@ pub async fn approve_pass(pool: &DbPool, id: i64, operator: &str, operator_role:
         return Err(anyhow!("服务单不存在"));
     }
     let order = order.unwrap();
+
+    if let Err(e) = check_action_permission(operator_role, "approve_pass", &order.status) {
+        let _ = add_record(pool, id, "permission_denied", Some(&order.status), None, operator, operator_role, Some(&e.to_string())).await;
+        return Err(e);
+    }
 
     if order.status != "approved" {
         return Err(anyhow!("只有审核通过状态的服务单可以复核"));
@@ -313,6 +370,11 @@ pub async fn approve_reject(pool: &DbPool, id: i64, reject_reason: &str, operato
     }
     let order = order.unwrap();
 
+    if let Err(e) = check_action_permission(operator_role, "approve_reject", &order.status) {
+        let _ = add_record(pool, id, "permission_denied", Some(&order.status), None, operator, operator_role, Some(&e.to_string())).await;
+        return Err(e);
+    }
+
     if order.status != "approved" {
         return Err(anyhow!("只有审核通过状态的服务单可以复核"));
     }
@@ -340,6 +402,11 @@ pub async fn correct_order(pool: &DbPool, id: i64, correct_content: &str, operat
     }
     let order = order.unwrap();
 
+    if let Err(e) = check_action_permission(operator_role, "correct", &order.status) {
+        let _ = add_record(pool, id, "permission_denied", Some(&order.status), None, operator, operator_role, Some(&e.to_string())).await;
+        return Err(e);
+    }
+
     add_record(pool, id, "correct", Some(&order.status), Some(&order.status), operator, operator_role, Some(correct_content)).await?;
 
     let updated = get_order_by_id(pool, id).await?;
@@ -354,16 +421,32 @@ pub async fn batch_action(
     operator_role: &str,
     remark: Option<&str>,
 ) -> Result<BatchActionResult> {
+    let action_perm = match action {
+        "verify-pass" => "verify_pass",
+        "approve-pass" => "approve_pass",
+        _ => return Err(anyhow!("不支持的操作")),
+    };
+
     let mut success_count = 0;
     let mut fail_count = 0;
     let mut failures = Vec::new();
 
     for &id in ids {
-        let result = match action {
-            "verify-pass" => verify_pass(pool, id, operator, operator_role, remark).await,
-            "approve-pass" => approve_pass(pool, id, operator, operator_role, remark).await,
-            _ => Err(anyhow!("不支持的操作")),
-        };
+        let result = async {
+            let order = get_order_by_id(pool, id).await?
+                .ok_or_else(|| anyhow!("服务单不存在"))?;
+
+            if let Err(e) = check_action_permission(operator_role, action_perm, &order.status) {
+                let _ = add_record(pool, id, "permission_denied", Some(&order.status), None, operator, operator_role, Some(&e.to_string())).await;
+                return Err(e);
+            }
+
+            match action {
+                "verify-pass" => verify_pass(pool, id, operator, operator_role, remark).await,
+                "approve-pass" => approve_pass(pool, id, operator, operator_role, remark).await,
+                _ => Err(anyhow!("不支持的操作")),
+            }
+        }.await;
 
         match result {
             Ok(_) => success_count += 1,
@@ -431,13 +514,14 @@ pub async fn get_audit_notes(pool: &DbPool, order_id: i64) -> Result<Vec<AuditNo
     Ok(notes)
 }
 
-pub async fn add_audit_note(pool: &DbPool, order_id: i64, content: &str, author: &str) -> Result<AuditNote> {
+pub async fn add_audit_note(pool: &DbPool, order_id: i64, content: &str, author: &str, author_role: &str) -> Result<AuditNote> {
     let result = sqlx::query(
-        "INSERT INTO audit_notes (order_id, content, author) VALUES (?, ?, ?)"
+        "INSERT INTO audit_notes (order_id, content, author, author_role) VALUES (?, ?, ?, ?)"
     )
     .bind(order_id)
     .bind(content)
     .bind(author)
+    .bind(author_role)
     .execute(pool)
     .await?;
 
@@ -524,25 +608,10 @@ pub async fn upload_attachment(
     let order = get_order_by_id(pool, order_id).await?
         .ok_or_else(|| anyhow!("服务单不存在"))?;
 
-    // 角色和状态规则校验
-    match (operator_role, type_, order.status.as_str()) {
-        // 维修技师：上传过程证据 - 待审核/审核通过阶段
-        ("technician", "process", "pending") | ("technician", "process", "approved") => {}
-        // 维修技师：上传套餐凭证 - 待审核阶段
-        ("technician", "package", "pending") | ("technician", "package", "approved") => {}
-        // 售后经理：上传满意回访证据 - 审核通过阶段
-        ("aftersales_manager", "satisfaction", "approved") | ("aftersales_manager", "satisfaction", "synced") => {}
-        // 售后经理：过程证据和套餐凭证 - 审核通过前
-        ("aftersales_manager", "process", "pending") | ("aftersales_manager", "process", "approved") => {}
-        ("aftersales_manager", "package", "pending") | ("aftersales_manager", "package", "approved") => {}
-        // 服务顾问：补正时可上传任意类型 - 非已同步状态
-        ("service_advisor", _, "pending") | ("service_advisor", _, "approved") => {}
-        _ => {
-            return Err(anyhow!(
-                "当前角色({})在状态({})下不允许上传该类型({})附件",
-                operator_role, order.status, type_
-            ));
-        }
+    let action = format!("upload_{}", type_);
+    if let Err(e) = check_action_permission(operator_role, &action, &order.status) {
+        let _ = add_record(pool, order_id, "permission_denied", Some(&order.status), None, uploader, operator_role, Some(&e.to_string())).await;
+        return Err(e);
     }
 
     // 保存文件到 data/attachments 目录
