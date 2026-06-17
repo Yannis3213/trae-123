@@ -447,6 +447,224 @@
     .info-box li {
       margin-bottom: 4px;
     }
+    .business-lines {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-top: 12px;
+    }
+    .line-card {
+      border-radius: 6px;
+      padding: 16px;
+      border-left: 4px solid;
+      background: white;
+    }
+    .line-card.line-registration {
+      border-left-color: #1890ff;
+      background-color: #f0f8ff;
+    }
+    .line-card.line-verification {
+      border-left-color: #fa8c16;
+      background-color: #fffaf0;
+    }
+    .line-card.line-review {
+      border-left-color: #52c41a;
+      background-color: #f6ffed;
+    }
+    .line-title {
+      font-weight: 600;
+      font-size: 15px;
+      margin-bottom: 8px;
+    }
+    .line-desc {
+      font-size: 12px;
+      color: #555;
+      margin-bottom: 4px;
+    }
+    .process-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .process-pill .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .process-pill.process-draft {
+      background-color: #e6f7ff;
+      color: #1890ff;
+    }
+    .process-pill.process-pending-handle {
+      background-color: #fff1f0;
+      color: #ff4d4f;
+    }
+    .process-pill.process-pending-archive {
+      background-color: #fff7e6;
+      color: #fa8c16;
+    }
+    .process-pill.process-archived {
+      background-color: #f6ffed;
+      color: #52c41a;
+    }
+    .btn-sm {
+      padding: 4px 10px;
+      font-size: 12px;
+    }
+    .btn[disabled] {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .rule-table {
+      width: 100%;
+      font-size: 13px;
+    }
+    .rule-table th, .rule-table td {
+      padding: 10px;
+      border: 1px solid #f0f0f0;
+    }
+    .rule-table th {
+      background: #fafafa;
+      font-weight: 600;
+    }
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .modal-body {
+      margin-bottom: 8px;
+    }
+    .business-line-flow {
+      display: grid;
+      grid-template-columns: 1fr 40px 1fr 40px 1fr;
+      gap: 12px;
+      align-items: stretch;
+      margin-bottom: 16px;
+    }
+    .flow-step {
+      border: 2px solid #e8e8e8;
+      border-radius: 8px;
+      padding: 16px;
+      background: #fafafa;
+      position: relative;
+      transition: all 0.2s;
+    }
+    .flow-step.active {
+      border-color: #1890ff;
+      background: #e6f7ff;
+    }
+    .flow-step.done {
+      border-color: #52c41a;
+      background: #f6ffed;
+    }
+    .flow-step .step-num {
+      position: absolute;
+      top: -12px;
+      left: 16px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #d9d9d9;
+      color: white;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .flow-step.active .step-num {
+      background: #1890ff;
+    }
+    .flow-step.done .step-num {
+      background: #52c41a;
+    }
+    .flow-step .step-title {
+      font-weight: 600;
+      font-size: 15px;
+      margin-bottom: 6px;
+      margin-top: 4px;
+    }
+    .flow-step .step-role {
+      font-size: 12px;
+      color: #666;
+      margin-bottom: 10px;
+    }
+    .flow-step .step-result {
+      font-size: 12px;
+    }
+    .flow-step .step-done {
+      display: block;
+      color: #52c41a;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .flow-step .step-pending {
+      display: block;
+      color: #999;
+      margin-bottom: 4px;
+    }
+    .flow-step .step-wait {
+      display: block;
+      color: #fa8c16;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .flow-step .step-person {
+      display: block;
+      color: #555;
+      margin-top: 2px;
+    }
+    .flow-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      color: #999;
+      font-weight: bold;
+    }
+    .timeline {
+      display: flex;
+      flex-direction: column;
+    }
+    .timeline-item {
+      display: grid;
+      grid-template-columns: 160px 1fr;
+      gap: 16px;
+      padding-bottom: 16px;
+      position: relative;
+    }
+    .timeline-left {
+      text-align: right;
+      padding-right: 16px;
+      border-right: 2px solid #e8e8e8;
+      position: relative;
+    }
+    .timeline-left::after {
+      content: '';
+      position: absolute;
+      right: -7px;
+      top: 4px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #1890ff;
+    }
+    .timeline-content {
+      padding-bottom: 8px;
+    }
+    code {
+      background: #f5f5f5;
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-family: 'Menlo', 'Monaco', monospace;
+      font-size: 13px;
+    }
   </style>
 </head>
 <body>

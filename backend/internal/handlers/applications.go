@@ -16,15 +16,14 @@ import (
 )
 
 func GetApplications(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetCurrentUser(r.Context())
 	statusFilter := r.URL.Query()["status"]
 
 	query := `
 		SELECT id, application_no, elder_name, elder_room_no, visitor_name, visitor_relation,
 			visitor_phone, visit_date, visit_time_slot, status, application_type, business_line,
-			evidence, exception_reason, correction_note, created_by, created_by_name,
-			handler_id, handler_name, reviewer_id, reviewer_name, due_date, warning_level,
-			created_at, updated_at
+			evidence, exception_reason, correction_note, handled_completed, handled_at,
+			created_by, created_by_name, handler_id, handler_name, reviewer_id, reviewer_name,
+			due_date, warning_level, created_at, updated_at
 		FROM visit_applications
 	`
 	var args []interface{}
@@ -57,12 +56,15 @@ func GetApplications(w http.ResponseWriter, r *http.Request) {
 		var app models.VisitApplication
 		var handlerID, reviewerID sql.NullInt64
 		var handlerName, reviewerName sql.NullString
+		var handledCompletedInt int
+		var handledAt sql.NullString
 
 		err := rows.Scan(
 			&app.ID, &app.ApplicationNo, &app.ElderName, &app.ElderRoomNo,
 			&app.VisitorName, &app.VisitorRelation, &app.VisitorPhone,
 			&app.VisitDate, &app.VisitTimeSlot, &app.Status, &app.ApplicationType,
 			&app.BusinessLine, &app.Evidence, &app.ExceptionReason, &app.CorrectionNote,
+			&handledCompletedInt, &handledAt,
 			&app.CreatedBy, &app.CreatedByName, &handlerID, &handlerName,
 			&reviewerID, &reviewerName, &app.DueDate, &app.WarningLevel,
 			&app.CreatedAt, &app.UpdatedAt,
@@ -72,6 +74,11 @@ func GetApplications(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		app.HandledCompleted = handledCompletedInt == 1
+		if handledAt.Valid {
+			ha := handledAt.String
+			app.HandledAt = &ha
+		}
 		if handlerID.Valid {
 			id := handlerID.Int64
 			app.HandlerID = &id
@@ -83,7 +90,7 @@ func GetApplications(w http.ResponseWriter, r *http.Request) {
 			app.ReviewerName = reviewerName.String
 		}
 
-		applications = append(applications, filterActionsByRole(app, claims.Role))
+		applications = append(applications, app)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -102,19 +109,22 @@ func GetApplication(w http.ResponseWriter, r *http.Request) {
 	var app models.VisitApplication
 	var handlerID, reviewerID sql.NullInt64
 	var handlerName, reviewerName sql.NullString
+	var handledCompletedInt int
+	var handledAt sql.NullString
 
 	err = database.DB.QueryRow(`
 		SELECT id, application_no, elder_name, elder_room_no, visitor_name, visitor_relation,
 			visitor_phone, visit_date, visit_time_slot, status, application_type, business_line,
-			evidence, exception_reason, correction_note, created_by, created_by_name,
-			handler_id, handler_name, reviewer_id, reviewer_name, due_date, warning_level,
-			created_at, updated_at
+			evidence, exception_reason, correction_note, handled_completed, handled_at,
+			created_by, created_by_name, handler_id, handler_name, reviewer_id, reviewer_name,
+			due_date, warning_level, created_at, updated_at
 		FROM visit_applications WHERE id = ?
 	`, id).Scan(
 		&app.ID, &app.ApplicationNo, &app.ElderName, &app.ElderRoomNo,
 		&app.VisitorName, &app.VisitorRelation, &app.VisitorPhone,
 		&app.VisitDate, &app.VisitTimeSlot, &app.Status, &app.ApplicationType,
 		&app.BusinessLine, &app.Evidence, &app.ExceptionReason, &app.CorrectionNote,
+		&handledCompletedInt, &handledAt,
 		&app.CreatedBy, &app.CreatedByName, &handlerID, &handlerName,
 		&reviewerID, &reviewerName, &app.DueDate, &app.WarningLevel,
 		&app.CreatedAt, &app.UpdatedAt,
@@ -129,6 +139,11 @@ func GetApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	app.HandledCompleted = handledCompletedInt == 1
+	if handledAt.Valid {
+		ha := handledAt.String
+		app.HandledAt = &ha
+	}
 	if handlerID.Valid {
 		hid := handlerID.Int64
 		app.HandlerID = &hid
@@ -140,7 +155,7 @@ func GetApplication(w http.ResponseWriter, r *http.Request) {
 		app.ReviewerName = reviewerName.String
 	}
 
-	app = filterActionsByRole(app, claims.Role)
+	_ = claims
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(app)
@@ -170,8 +185,9 @@ func CreateApplication(w http.ResponseWriter, r *http.Request) {
 			application_no, elder_name, elder_room_no, visitor_name, visitor_relation,
 			visitor_phone, visit_date, visit_time_slot, status, application_type,
 			business_line, evidence, exception_reason, correction_note,
-			created_by, created_by_name, due_date, warning_level, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			handled_completed, handled_at, created_by, created_by_name,
+			due_date, warning_level, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?)
 	`,
 		appNo, app.ElderName, app.ElderRoomNo, app.VisitorName, app.VisitorRelation,
 		app.VisitorPhone, app.VisitDate, app.VisitTimeSlot, models.StatusDraft,
@@ -217,17 +233,26 @@ func UpdateApplicationStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var currentApp models.VisitApplication
 	var currentStatus string
-	err = database.DB.QueryRow("SELECT status, business_line FROM visit_applications WHERE id = ?", id).
-		Scan(&currentStatus, &currentApp.BusinessLine)
+	var currentBusinessLine string
+	var currentHandled int
+	err = database.DB.QueryRow(
+		"SELECT status, business_line, handled_completed FROM visit_applications WHERE id = ?", id,
+	).Scan(&currentStatus, &currentBusinessLine, &currentHandled)
 	if err != nil {
 		http.Error(w, "Application not found", http.StatusNotFound)
 		return
 	}
 
-	if !isValidTransition(currentStatus, string(req.Status), claims.Role) {
-		http.Error(w, "Invalid status transition for your role", http.StatusForbidden)
+	newStatus := string(req.Status)
+
+	if newStatus == "archived" && currentHandled != 1 {
+		http.Error(w, "归档前置约束未满足：该申请尚未办理完成，需先由审核主管完成审核办理", http.StatusForbidden)
+		return
+	}
+
+	if !isValidTransition(currentStatus, newStatus, claims.Role) {
+		http.Error(w, "无权执行该状态流转操作", http.StatusForbidden)
 		return
 	}
 
@@ -244,14 +269,38 @@ func UpdateApplicationStatus(w http.ResponseWriter, r *http.Request) {
 		updateFields = append(updateFields, "correction_note = ?")
 		updateArgs = append(updateArgs, req.CorrectionNote)
 	}
+	if req.ExceptionReason != "" {
+		updateFields = append(updateFields, "exception_reason = ?")
+		updateArgs = append(updateArgs, req.ExceptionReason)
+	}
+
+	userName := getUserName(claims.UserID)
+	nowStr := time.Now().Format("2006-01-02 15:04:05")
 
 	switch claims.Role {
 	case models.RoleAuditor:
 		updateFields = append(updateFields, "handler_id = ?", "handler_name = ?")
-		updateArgs = append(updateArgs, claims.UserID, getUserName(claims.UserID))
+		updateArgs = append(updateArgs, claims.UserID, userName)
+
+		if newStatus == "pending_review" && req.Handled != nil && *req.Handled {
+			updateFields = append(updateFields, "handled_completed = 1", "handled_at = ?")
+			updateArgs = append(updateArgs, nowStr)
+		}
+		if newStatus == "draft" {
+			updateFields = append(updateFields, "handled_completed = 0", "handled_at = NULL")
+		}
+
 	case models.RoleReviewDirector:
 		updateFields = append(updateFields, "reviewer_id = ?", "reviewer_name = ?")
-		updateArgs = append(updateArgs, claims.UserID, getUserName(claims.UserID))
+		updateArgs = append(updateArgs, claims.UserID, userName)
+
+	case models.RoleRegistrar:
+		if newStatus == "pending_review" {
+			updateFields = append(updateFields, "correction_note = ?")
+			if len(updateArgs) > 0 {
+				_ = req.CorrectionNote
+			}
+		}
 	}
 
 	updateArgs = append(updateArgs, id)
@@ -263,8 +312,8 @@ func UpdateApplicationStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	action := getActionName(currentStatus, string(req.Status))
-	logOperation(id, claims.UserID, getUserName(claims.UserID), claims.Role,
+	action := getActionName(currentStatus, newStatus, req.Handled)
+	logOperation(id, claims.UserID, userName, claims.Role,
 		action, models.ApplicationStatus(currentStatus), req.Status, req.Remark, newBusinessLine)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -327,15 +376,14 @@ func GetMonthlyQueue(w http.ResponseWriter, r *http.Request) {
 			va.id, va.id, va.application_no, va.elder_name, va.status,
 			CASE 
 				WHEN va.status = 'draft' THEN va.created_by_name
-				WHEN va.status = 'pending_review' THEN COALESCE(va.handler_name, va.created_by_name)
+				WHEN va.status = 'pending_review' AND va.handled_completed = 0 THEN COALESCE(va.handler_name, '待分配审核主管')
+				WHEN va.status = 'pending_review' AND va.handled_completed = 1 THEN '待复核负责人归档'
 				WHEN va.status = 'archived' THEN va.reviewer_name
 			END as responsible_person,
 			CASE 
 				WHEN va.status = 'draft' THEN 'registrar'
-				WHEN va.status = 'pending_review' THEN COALESCE(
-					(SELECT role FROM users WHERE id = va.handler_id), 
-					'auditor'
-				)
+				WHEN va.status = 'pending_review' AND va.handled_completed = 0 THEN 'auditor'
+				WHEN va.status = 'pending_review' AND va.handled_completed = 1 THEN 'review_director'
 				WHEN va.status = 'archived' THEN 'review_director'
 			END as responsible_role,
 			va.due_date, va.warning_level, va.application_type
@@ -376,15 +424,10 @@ func GetMonthlyQueue(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(queue)
 }
 
-func filterActionsByRole(app models.VisitApplication, role models.Role) models.VisitApplication {
-	return app
-}
-
 func isValidTransition(currentStatus, newStatus string, role models.Role) bool {
 	transitions := map[string]map[string][]models.Role{
 		"draft": {
 			"pending_review": {models.RoleRegistrar},
-			"draft":          {models.RoleRegistrar, models.RoleAuditor},
 		},
 		"pending_review": {
 			"draft":          {models.RoleAuditor},
@@ -420,7 +463,7 @@ func getBusinessLineForStatus(status models.ApplicationStatus) models.BusinessLi
 	}
 }
 
-func getActionName(oldStatus, newStatus string) string {
+func getActionName(oldStatus, newStatus string, handled *bool) string {
 	if oldStatus == "draft" && newStatus == "pending_review" {
 		return "提交审核"
 	}
@@ -431,6 +474,9 @@ func getActionName(oldStatus, newStatus string) string {
 		return "复核归档"
 	}
 	if oldStatus == "pending_review" && newStatus == "pending_review" {
+		if handled != nil && *handled {
+			return "审核办理完成"
+		}
 		return "审核办理"
 	}
 	return "更新状态"

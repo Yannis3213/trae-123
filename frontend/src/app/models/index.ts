@@ -29,6 +29,8 @@ export interface VisitApplication {
   evidence: string;
   exception_reason: string;
   correction_note: string;
+  handled_completed: boolean;
+  handled_at?: string;
   created_by: number;
   created_by_name: string;
   handler_id?: number;
@@ -83,6 +85,8 @@ export interface UpdateStatusRequest {
   remark?: string;
   correction_note?: string;
   evidence?: string;
+  exception_reason?: string;
+  handled?: boolean;
 }
 
 export interface Statistics {

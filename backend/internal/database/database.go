@@ -53,6 +53,8 @@ func CreateTables() {
 		evidence TEXT,
 		exception_reason TEXT,
 		correction_note TEXT,
+		handled_completed INTEGER NOT NULL DEFAULT 0,
+		handled_at TEXT,
 		created_by INTEGER NOT NULL,
 		created_by_name TEXT NOT NULL,
 		handler_id INTEGER,

@@ -74,6 +74,8 @@ type VisitApplication struct {
 	Evidence          string            `json:"evidence"`
 	ExceptionReason   string            `json:"exception_reason"`
 	CorrectionNote    string            `json:"correction_note"`
+	HandledCompleted  bool              `json:"handled_completed"`
+	HandledAt         *string           `json:"handled_at,omitempty"`
 	CreatedBy         int64             `json:"created_by"`
 	CreatedByName     string            `json:"created_by_name"`
 	HandlerID         *int64            `json:"handler_id,omitempty"`
@@ -139,6 +141,8 @@ type UpdateStatusRequest struct {
 	Remark         string            `json:"remark"`
 	CorrectionNote string            `json:"correction_note"`
 	Evidence       string            `json:"evidence"`
+	ExceptionReason string           `json:"exception_reason"`
+	Handled        *bool             `json:"handled"`
 }
 
 type Statistics struct {
