@@ -630,6 +630,12 @@ def add_evidence(bill_id):
     stage_name = STAGE_MAPPING.get(stage, stage) if stage else ''
     difference = data.get('difference', '')
 
+    file_name = data.get('file_name')
+    if not file_name and request.content_type and 'multipart/form-data' in request.content_type:
+        uploaded = request.files.get('file')
+        if uploaded and uploaded.filename:
+            file_name = uploaded.filename
+
     conn = get_db()
     bill = conn.execute('SELECT id, status FROM legal_bills WHERE id = ?', (bill_id,)).fetchone()
     if not bill:
@@ -643,6 +649,8 @@ def add_evidence(bill_id):
         audit_remark_text = f'[{stage_name}] {audit_remark_text}'
     if difference:
         audit_remark_text = f'{audit_remark_text} (差异: {difference})'
+    if file_name:
+        audit_remark_text = f'{audit_remark_text} [附件: {file_name}]'
 
     cursor.execute('''
         INSERT INTO bill_evidence 
@@ -652,7 +660,7 @@ def add_evidence(bill_id):
         bill_id,
         data.get('type', 'other'),
         data.get('description'),
-        data.get('file_name'),
+        file_name,
         stage,
         current_user['id'],
         current_user.get('full_name'),

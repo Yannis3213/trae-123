@@ -21,6 +21,7 @@ const API_BASE = "http://localhost:8006/api";
 
 interface ApiRequestOptions extends RequestInit {
   headers?: Record<string, string>;
+  skipContentType?: boolean;
 }
 
 async function request<T>(
@@ -28,10 +29,12 @@ async function request<T>(
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const token = localStorage.getItem("auth_token");
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers || {}),
-  };
+  const headers: Record<string, string> = {};
+
+  if (!options.skipContentType) {
+    headers["Content-Type"] = "application/json";
+  }
+  Object.assign(headers, options.headers || {});
 
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
@@ -143,7 +146,7 @@ export const api = {
         return request(`/legal-bills/${billId}/evidence`, {
           method: "POST",
           body: formData as unknown as BodyInit,
-          headers: {},
+          skipContentType: true,
         });
       }
       return request(`/legal-bills/${billId}/evidence`, {
