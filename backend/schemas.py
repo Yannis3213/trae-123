@@ -1,0 +1,153 @@
+from pydantic import BaseModel
+from typing import Optional, List
+from datetime import datetime
+
+
+class UserLogin(BaseModel):
+    username: str
+    password: str
+
+
+class UserResponse(BaseModel):
+    id: int
+    username: str
+    full_name: str
+    role: str
+
+    class Config:
+        from_attributes = True
+
+
+class LoginResponse(BaseModel):
+    token: str
+    user: UserResponse
+
+
+class EvidenceBase(BaseModel):
+    evidence_type: str
+    evidence_name: str
+    uploader: Optional[str] = None
+
+
+class EvidenceResponse(EvidenceBase):
+    id: int
+    acceptance_id: int
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CorrectionBase(BaseModel):
+    acceptance_id: int
+    correction_reason: str
+    correction_content: Optional[str] = ""
+    corrector: str
+    corrector_role: str
+
+
+class CorrectionCreate(CorrectionBase):
+    pass
+
+
+class CorrectionResolve(BaseModel):
+    correction_content: str
+    resolver: str
+    resolver_role: str
+
+
+class CorrectionResponse(CorrectionBase):
+    id: int
+    is_resolved: bool
+    resolved_at: Optional[datetime] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class OperationLogResponse(BaseModel):
+    id: int
+    acceptance_id: int
+    operator_name: str
+    operator_role: str
+    action: str
+    from_status: Optional[str] = None
+    to_status: Optional[str] = None
+    remark: Optional[str] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class HerbAcceptanceBase(BaseModel):
+    herb_name: str
+    batch_no: str
+    quantity: int
+    unit: str = "kg"
+    supplier: Optional[str] = None
+    incoming_date: datetime
+    expected_date: Optional[datetime] = None
+
+
+class HerbAcceptanceCreate(HerbAcceptanceBase):
+    created_by: Optional[str] = None
+
+
+class HerbAcceptanceUpdate(BaseModel):
+    herb_name: Optional[str] = None
+    batch_no: Optional[str] = None
+    quantity: Optional[int] = None
+    unit: Optional[str] = None
+    supplier: Optional[str] = None
+    incoming_date: Optional[datetime] = None
+    expected_date: Optional[datetime] = None
+    abnormal_reason: Optional[str] = None
+    evidence_complete: Optional[bool] = None
+
+
+class StatusUpdate(BaseModel):
+    target_status: str
+    operator_name: str
+    operator_role: str
+    remark: Optional[str] = None
+
+
+class BatchStatusUpdate(BaseModel):
+    ids: List[int]
+    target_status: str
+    operator_name: str
+    operator_role: str
+    remark: Optional[str] = None
+
+
+class HerbAcceptanceResponse(HerbAcceptanceBase):
+    id: int
+    order_no: str
+    status: str
+    current_role: str
+    is_overdue: bool
+    is_expiring: bool
+    evidence_complete: bool
+    abnormal_reason: Optional[str] = None
+    correction_count: int
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+    created_by: Optional[str] = None
+    operations: List[OperationLogResponse] = []
+    corrections: List[CorrectionResponse] = []
+    evidence: List[EvidenceResponse] = []
+
+    class Config:
+        from_attributes = True
+
+
+class StatisticsResponse(BaseModel):
+    total: int
+    pending: int
+    transferred: int
+    visited: int
+    overdue: int
+    expiring: int
+    abnormal: int
