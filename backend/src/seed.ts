@@ -47,227 +47,356 @@ async function seed() {
       return r;
     };
 
-    const sampleApps: Partial<CertificateApplication>[] = [
+    const now = new Date().toISOString();
+
+    const apps = [
       {
-        applicationNo: 'ZSZS2026061001',
-        studentName: '测试学生A',
-        idCardNo: '330100199001011234',
-        certificateType: '电工职业资格证',
-        certificateLevel: '中级',
+        no: 'ZSZS2026061001',
+        student: '完整链路学生',
+        idCard: '330100199001011001',
+        certType: '电工职业资格证',
+        certLevel: '中级',
+        applyDate: fmt(addDays(today, -20)),
+        deadline: fmt(addDays(today, 15)),
+        priority: '中' as const,
+        chain: 'full',
+      },
+      {
+        no: 'ZSZS2026061002',
+        student: '待签收学生',
+        idCard: '330100199203022002',
+        certType: '会计职业资格证',
+        certLevel: '初级',
         applyDate: fmt(today),
         deadline: fmt(addDays(today, 3)),
-        status: '待签收',
-        priority: '高',
-        currentHandlerRole: '招生顾问',
-        currentHandler: '张招生',
-        responsiblePerson: '张招生',
-        exceptionTag: '',
-        attachments: [
-          { name: '身份证正面.jpg', url: '/mock/id_front.jpg', uploadedBy: '张招生', uploadedAt: new Date().toISOString() },
-          { name: '学历证明.pdf', url: '/mock/diploma.pdf', uploadedBy: '张招生', uploadedAt: new Date().toISOString() },
-        ],
-        processingResult: null,
-        processingNote: '',
-        returnReason: '',
-        version: 1,
-        auditRemark: '新建证书申请单',
-        isMonthEndQueue: true,
+        priority: '高' as const,
+        chain: 'pending',
       },
       {
-        applicationNo: 'ZSZS2026061002',
-        studentName: '测试学生B',
-        idCardNo: '330100199203034321',
-        certificateType: '会计职业资格证',
-        certificateLevel: '初级',
-        applyDate: fmt(addDays(today, -1)),
-        deadline: fmt(addDays(today, 1)),
-        status: '异常回传',
-        priority: '高',
-        currentHandlerRole: '招生顾问',
-        currentHandler: '张招生',
-        responsiblePerson: '张招生',
-        exceptionTag: '材料不全',
-        attachments: [
-          { name: '身份证正面.jpg', url: '/mock/id_front_2.jpg', uploadedBy: '张招生', uploadedAt: new Date().toISOString() },
-        ],
-        processingResult: '缺料',
-        processingNote: '缺少学历证明扫描件',
-        returnReason: '材料不全，缺少学历证明',
-        version: 2,
-        auditRemark: '教务主管审核后标记材料不全',
-        isMonthEndQueue: true,
-      },
-      {
-        applicationNo: 'ZSZS2026061003',
-        studentName: '测试学生C',
-        idCardNo: '330100198808085678',
-        certificateType: '焊工职业资格证',
-        certificateLevel: '高级',
-        applyDate: fmt(addDays(today, -5)),
-        deadline: fmt(addDays(today, 7)),
-        status: '签收完成',
-        priority: '中',
-        currentHandlerRole: '教务主管',
-        currentHandler: '李教务',
-        responsiblePerson: '李教务',
-        exceptionTag: '',
-        attachments: [
-          { name: '身份证正面.jpg', url: '/mock/id_front_3.jpg', uploadedBy: '张招生', uploadedAt: new Date().toISOString() },
-          { name: '工作证明.pdf', url: '/mock/work.pdf', uploadedBy: '张招生', uploadedAt: new Date().toISOString() },
-        ],
-        processingResult: null,
-        processingNote: '材料已核实，等待发证',
-        returnReason: '',
-        version: 2,
-        auditRemark: '招生顾问已签收并转交教务主管',
-        isMonthEndQueue: true,
-      },
-      {
-        applicationNo: 'ZSZS2026061004',
-        studentName: '测试学生D',
-        idCardNo: '330100199512129012',
-        certificateType: '计算机等级证',
-        certificateLevel: '二级',
-        applyDate: fmt(addDays(today, -10)),
-        deadline: fmt(addDays(today, -2)),
-        status: '退回补正',
-        priority: '中',
-        currentHandlerRole: '招生顾问',
-        currentHandler: '张招生',
-        responsiblePerson: '张招生',
-        exceptionTag: '信息错误',
-        attachments: [
-          { name: '身份证正面.jpg', url: '/mock/id_front_4.jpg', uploadedBy: '张招生', uploadedAt: new Date().toISOString() },
-        ],
-        processingResult: '退回补正',
-        processingNote: '',
-        returnReason: '身份证号与姓名不匹配，请核实后重新提交',
-        version: 3,
-        auditRemark: '校务负责人复核退回',
-        isMonthEndQueue: true,
-      },
-      {
-        applicationNo: 'ZSZS2026061005',
-        studentName: '测试学生E',
-        idCardNo: '330100199005053456',
-        certificateType: '保育员资格证',
-        certificateLevel: '中级',
-        applyDate: fmt(addDays(today, -15)),
-        deadline: fmt(addDays(today, 15)),
-        status: '顺利办结',
-        priority: '低',
-        currentHandlerRole: '校务负责人',
-        currentHandler: '王校务',
-        responsiblePerson: '王校务',
-        exceptionTag: '',
-        attachments: [
-          { name: '身份证正面.jpg', url: '/mock/id_front_5.jpg', uploadedBy: '张招生', uploadedAt: new Date().toISOString() },
-          { name: '健康证明.pdf', url: '/mock/health.pdf', uploadedBy: '张招生', uploadedAt: new Date().toISOString() },
-          { name: '培训结业证.pdf', url: '/mock/cert.pdf', uploadedBy: '李教务', uploadedAt: new Date().toISOString() },
-        ],
-        processingResult: '顺利办结',
-        processingNote: '全部材料审核通过，证书已发放',
-        returnReason: '',
-        version: 4,
-        auditRemark: '校务负责人最终审核通过',
-        isMonthEndQueue: true,
-      },
-      {
-        applicationNo: 'ZSZS2026061006',
-        studentName: '测试学生F',
-        idCardNo: '330100199111117890',
-        certificateType: '厨师职业资格证',
-        certificateLevel: '中级',
-        applyDate: fmt(addDays(today, -20)),
-        deadline: fmt(addDays(today, -5)),
-        status: '超时',
-        priority: '高',
-        currentHandlerRole: '校务负责人',
-        currentHandler: '王校务',
-        responsiblePerson: '王校务',
-        exceptionTag: '超期未处理',
-        attachments: [
-          { name: '身份证正面.jpg', url: '/mock/id_front_6.jpg', uploadedBy: '张招生', uploadedAt: new Date().toISOString() },
-        ],
-        processingResult: null,
-        processingNote: '已超过截止日期，请尽快处理',
-        returnReason: '',
-        version: 2,
-        auditRemark: '系统自动标记超时',
-        isMonthEndQueue: true,
-      },
-      {
-        applicationNo: 'ZSZS2026061007',
-        studentName: '测试学生G',
-        idCardNo: '330100199303032345',
-        certificateType: '钳工职业资格证',
-        certificateLevel: '初级',
+        no: 'ZSZS2026061003',
+        student: '异常回传学生',
+        idCard: '330100198808083003',
+        certType: '焊工职业资格证',
+        certLevel: '高级',
         applyDate: fmt(addDays(today, -2)),
+        deadline: fmt(addDays(today, 1)),
+        priority: '高' as const,
+        chain: 'exception',
+      },
+      {
+        no: 'ZSZS2026061004',
+        student: '教务处理中学生',
+        idCard: '330100199512124004',
+        certType: '计算机等级证',
+        certLevel: '二级',
+        applyDate: fmt(addDays(today, -5)),
         deadline: fmt(addDays(today, 10)),
-        status: '状态冲突',
-        priority: '高',
-        currentHandlerRole: '教务主管',
-        currentHandler: '李教务',
-        responsiblePerson: '李教务',
-        exceptionTag: '数据冲突',
-        attachments: [],
-        processingResult: '状态冲突',
-        processingNote: '系统检测到与职业技能鉴定中心数据不一致',
-        returnReason: '',
-        version: 2,
-        auditRemark: '教务主管发现状态冲突，等待核实',
-        isMonthEndQueue: true,
+        priority: '中' as const,
+        chain: 'jiaowu',
+      },
+      {
+        no: 'ZSZS2026061005',
+        student: '退回补正学生',
+        idCard: '330100199005055005',
+        certType: '保育员资格证',
+        certLevel: '中级',
+        applyDate: fmt(addDays(today, -8)),
+        deadline: fmt(addDays(today, 5)),
+        priority: '中' as const,
+        chain: 'return',
+      },
+      {
+        no: 'ZSZS2026061006',
+        student: '超时学生',
+        idCard: '330100199111116006',
+        certType: '厨师职业资格证',
+        certLevel: '中级',
+        applyDate: fmt(addDays(today, -30)),
+        deadline: fmt(addDays(today, -5)),
+        priority: '高' as const,
+        chain: 'timeout',
+      },
+      {
+        no: 'ZSZS2026061007',
+        student: '状态冲突学生',
+        idCard: '330100199303037007',
+        certType: '钳工职业资格证',
+        certLevel: '初级',
+        applyDate: fmt(addDays(today, -3)),
+        deadline: fmt(addDays(today, 12)),
+        priority: '高' as const,
+        chain: 'conflict',
       },
     ];
 
-    for (const appData of sampleApps) {
-      const svc = new (class {
-        calculateWarningLevel(deadline: string, status: string) {
-          const now = new Date();
-          now.setHours(0, 0, 0, 0);
-          const dl = new Date(deadline);
-          const diffDays = Math.ceil((dl.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-          if (['顺利办结', '签收完成'].includes(status)) return '无';
-          if (diffDays < 0) return '红色预警';
-          if (diffDays <= 2) return '红色预警';
-          if (diffDays <= 5) return '橙色预警';
-          if (diffDays <= 10) return '黄色预警';
-          return '无';
-        }
-      })();
+    function calculateWarningLevel(deadline: string, status: string): string {
+      const n = new Date();
+      n.setHours(0, 0, 0, 0);
+      const dl = new Date(deadline);
+      const diffDays = Math.ceil((dl.getTime() - n.getTime()) / (1000 * 60 * 60 * 24));
+      if (['顺利办结'].includes(status)) return '无';
+      if (diffDays < 0) return '红色预警';
+      if (diffDays <= 2) return '红色预警';
+      if (diffDays <= 5) return '橙色预警';
+      if (diffDays <= 10) return '黄色预警';
+      return '无';
+    }
 
-      (appData as any).warningLevel = svc.calculateWarningLevel(
-        appData.deadline,
-        appData.status,
-      );
+    for (const a of apps) {
+      let appData: any;
+      let audits: any[] = [];
+
+      const baseAttachments = [
+        { name: '身份证正面.jpg', url: `/mock/${a.no}_id.jpg`, uploadedBy: '张招生', uploadedAt: now },
+      ];
+
+      switch (a.chain) {
+        case 'full': {
+          appData = {
+            applicationNo: a.no,
+            studentName: a.student,
+            idCardNo: a.idCard,
+            certificateType: a.certType,
+            certificateLevel: a.certLevel,
+            applyDate: a.applyDate,
+            deadline: a.deadline,
+            status: '顺利办结',
+            priority: a.priority,
+            currentHandlerRole: '校务负责人',
+            currentHandler: '王校务',
+            responsiblePerson: '张招生',
+            exceptionTag: '',
+            attachments: [
+              ...baseAttachments,
+              { name: '学历证明.pdf', url: `/mock/${a.no}_diploma.pdf`, uploadedBy: '张招生', uploadedAt: now },
+              { name: '培训结业证.pdf', url: `/mock/${a.no}_cert.pdf`, uploadedBy: '李教务', uploadedAt: now },
+            ],
+            processingResult: '顺利办结',
+            processingNote: '全部材料审核通过，证书已发放',
+            returnReason: '',
+            version: 4,
+            auditRemark: '校务负责人最终顺利办结',
+            isMonthEndQueue: true,
+          };
+          audits = [
+            { action: '新建证书申请单', operatorRole: '招生顾问', operator: '张招生', fromStatus: '', toStatus: '待签收', processingResult: '', returnReason: '', remark: '系统创建', version: 1 },
+            { action: '招生顾问签收完成', operatorRole: '招生顾问', operator: '张招生', fromStatus: '待签收', toStatus: '签收完成', processingResult: '', returnReason: '', remark: '材料齐全，签收转交教务主管', version: 2 },
+            { action: '教务主管建议顺利办结', operatorRole: '教务主管', operator: '李教务', fromStatus: '签收完成', toStatus: '顺利办结', processingResult: '顺利办结', returnReason: '', remark: '材料核实无误，建议顺利办结', version: 3 },
+            { action: '校务负责人最终顺利办结', operatorRole: '校务负责人', operator: '王校务', fromStatus: '顺利办结', toStatus: '顺利办结', processingResult: '顺利办结', returnReason: '', remark: '校务负责人最终审核通过', version: 4 },
+          ];
+          break;
+        }
+        case 'pending': {
+          appData = {
+            applicationNo: a.no,
+            studentName: a.student,
+            idCardNo: a.idCard,
+            certificateType: a.certType,
+            certificateLevel: a.certLevel,
+            applyDate: a.applyDate,
+            deadline: a.deadline,
+            status: '待签收',
+            priority: a.priority,
+            currentHandlerRole: '招生顾问',
+            currentHandler: '张招生',
+            responsiblePerson: '张招生',
+            exceptionTag: '',
+            attachments: baseAttachments,
+            processingResult: null,
+            processingNote: '',
+            returnReason: '',
+            version: 1,
+            auditRemark: '新建证书申请单',
+            isMonthEndQueue: true,
+          };
+          audits = [
+            { action: '新建证书申请单', operatorRole: '招生顾问', operator: '张招生', fromStatus: '', toStatus: '待签收', processingResult: '', returnReason: '', remark: '系统创建', version: 1 },
+          ];
+          break;
+        }
+        case 'exception': {
+          appData = {
+            applicationNo: a.no,
+            studentName: a.student,
+            idCardNo: a.idCard,
+            certificateType: a.certType,
+            certificateLevel: a.certLevel,
+            applyDate: a.applyDate,
+            deadline: a.deadline,
+            status: '异常回传',
+            priority: a.priority,
+            currentHandlerRole: '招生顾问',
+            currentHandler: '张招生',
+            responsiblePerson: '张招生',
+            exceptionTag: '材料不全',
+            attachments: baseAttachments,
+            processingResult: '',
+            processingNote: '缺少学历证明扫描件',
+            returnReason: '材料不全，缺少学历证明',
+            version: 2,
+            auditRemark: '招生顾问异常回传',
+            isMonthEndQueue: true,
+          };
+          audits = [
+            { action: '新建证书申请单', operatorRole: '招生顾问', operator: '张招生', fromStatus: '', toStatus: '待签收', processingResult: '', returnReason: '', remark: '系统创建', version: 1 },
+            { action: '招生顾问异常回传', operatorRole: '招生顾问', operator: '张招生', fromStatus: '待签收', toStatus: '异常回传', processingResult: '', returnReason: '材料不全，缺少学历证明', remark: '发现材料不全，异常回传', version: 2 },
+          ];
+          break;
+        }
+        case 'jiaowu': {
+          appData = {
+            applicationNo: a.no,
+            studentName: a.student,
+            idCardNo: a.idCard,
+            certificateType: a.certType,
+            certificateLevel: a.certLevel,
+            applyDate: a.applyDate,
+            deadline: a.deadline,
+            status: '签收完成',
+            priority: a.priority,
+            currentHandlerRole: '教务主管',
+            currentHandler: '李教务',
+            responsiblePerson: '张招生',
+            exceptionTag: '',
+            attachments: [
+              ...baseAttachments,
+              { name: '学历证明.pdf', url: `/mock/${a.no}_diploma.pdf`, uploadedBy: '张招生', uploadedAt: now },
+            ],
+            processingResult: null,
+            processingNote: '材料已核实，等待发证',
+            returnReason: '',
+            version: 2,
+            auditRemark: '招生顾问签收完成',
+            isMonthEndQueue: true,
+          };
+          audits = [
+            { action: '新建证书申请单', operatorRole: '招生顾问', operator: '张招生', fromStatus: '', toStatus: '待签收', processingResult: '', returnReason: '', remark: '系统创建', version: 1 },
+            { action: '招生顾问签收完成', operatorRole: '招生顾问', operator: '张招生', fromStatus: '待签收', toStatus: '签收完成', processingResult: '', returnReason: '', remark: '材料齐全，签收转交教务主管', version: 2 },
+          ];
+          break;
+        }
+        case 'return': {
+          appData = {
+            applicationNo: a.no,
+            studentName: a.student,
+            idCardNo: a.idCard,
+            certificateType: a.certType,
+            certificateLevel: a.certLevel,
+            applyDate: a.applyDate,
+            deadline: a.deadline,
+            status: '退回补正',
+            priority: a.priority,
+            currentHandlerRole: '招生顾问',
+            currentHandler: '张招生',
+            responsiblePerson: '张招生',
+            exceptionTag: '信息错误',
+            attachments: baseAttachments,
+            processingResult: '退回补正',
+            processingNote: '',
+            returnReason: '身份证号与姓名不匹配，请核实后重新提交',
+            version: 4,
+            auditRemark: '校务负责人退回补正',
+            isMonthEndQueue: true,
+          };
+          audits = [
+            { action: '新建证书申请单', operatorRole: '招生顾问', operator: '张招生', fromStatus: '', toStatus: '待签收', processingResult: '', returnReason: '', remark: '系统创建', version: 1 },
+            { action: '招生顾问签收完成', operatorRole: '招生顾问', operator: '张招生', fromStatus: '待签收', toStatus: '签收完成', processingResult: '', returnReason: '', remark: '签收转交教务主管', version: 2 },
+            { action: '教务主管建议顺利办结', operatorRole: '教务主管', operator: '李教务', fromStatus: '签收完成', toStatus: '顺利办结', processingResult: '顺利办结', returnReason: '', remark: '建议顺利办结，转校务负责人', version: 3 },
+            { action: '校务负责人退回补正', operatorRole: '校务负责人', operator: '王校务', fromStatus: '顺利办结', toStatus: '退回补正', processingResult: '退回补正', returnReason: '身份证号与姓名不匹配，请核实后重新提交', remark: '校务负责人复核发现信息错误，退回补正', version: 4 },
+          ];
+          break;
+        }
+        case 'timeout': {
+          appData = {
+            applicationNo: a.no,
+            studentName: a.student,
+            idCardNo: a.idCard,
+            certificateType: a.certType,
+            certificateLevel: a.certLevel,
+            applyDate: a.applyDate,
+            deadline: a.deadline,
+            status: '超时',
+            priority: a.priority,
+            currentHandlerRole: '校务负责人',
+            currentHandler: '王校务',
+            responsiblePerson: '张招生',
+            exceptionTag: '超期未处理',
+            attachments: baseAttachments,
+            processingResult: null,
+            processingNote: '已超过截止日期，需校务负责人处理',
+            returnReason: '',
+            version: 4,
+            auditRemark: '校务负责人标记超时',
+            isMonthEndQueue: true,
+          };
+          audits = [
+            { action: '新建证书申请单', operatorRole: '招生顾问', operator: '张招生', fromStatus: '', toStatus: '待签收', processingResult: '', returnReason: '', remark: '系统创建', version: 1 },
+            { action: '招生顾问签收完成', operatorRole: '招生顾问', operator: '张招生', fromStatus: '待签收', toStatus: '签收完成', processingResult: '', returnReason: '', remark: '签收转交教务主管', version: 2 },
+            { action: '教务主管建议顺利办结', operatorRole: '教务主管', operator: '李教务', fromStatus: '签收完成', toStatus: '顺利办结', processingResult: '顺利办结', returnReason: '', remark: '建议顺利办结', version: 3 },
+            { action: '标记超时', operatorRole: '校务负责人', operator: '王校务', fromStatus: '顺利办结', toStatus: '超时', processingResult: '', returnReason: '', remark: '超期未审核，系统标记超时', version: 4 },
+          ];
+          break;
+        }
+        case 'conflict': {
+          appData = {
+            applicationNo: a.no,
+            studentName: a.student,
+            idCardNo: a.idCard,
+            certificateType: a.certType,
+            certificateLevel: a.certLevel,
+            applyDate: a.applyDate,
+            deadline: a.deadline,
+            status: '状态冲突',
+            priority: a.priority,
+            currentHandlerRole: '教务主管',
+            currentHandler: '李教务',
+            responsiblePerson: '张招生',
+            exceptionTag: '数据冲突',
+            attachments: baseAttachments,
+            processingResult: '状态冲突',
+            processingNote: '系统检测到与职业技能鉴定中心数据不一致',
+            returnReason: '',
+            version: 3,
+            auditRemark: '教务主管标记状态冲突',
+            isMonthEndQueue: true,
+          };
+          audits = [
+            { action: '新建证书申请单', operatorRole: '招生顾问', operator: '张招生', fromStatus: '', toStatus: '待签收', processingResult: '', returnReason: '', remark: '系统创建', version: 1 },
+            { action: '招生顾问签收完成', operatorRole: '招生顾问', operator: '张招生', fromStatus: '待签收', toStatus: '签收完成', processingResult: '', returnReason: '', remark: '签收转交教务主管', version: 2 },
+            { action: '教务主管标记状态冲突', operatorRole: '教务主管', operator: '李教务', fromStatus: '签收完成', toStatus: '状态冲突', processingResult: '状态冲突', returnReason: '', remark: '发现与鉴定中心数据不一致', version: 3 },
+          ];
+          break;
+        }
+      }
+
+      (appData as any).warningLevel = calculateWarningLevel(a.deadline, appData.status);
 
       const saved = (await appRepo.save(appRepo.create(appData as any))) as any;
 
-      await auditRepo.save({
-        applicationId: saved.id,
-        action: '新建证书申请单',
-        operatorRole: '招生顾问',
-        operator: saved.responsiblePerson,
-        fromStatus: '',
-        toStatus: '待签收',
-        remark: '系统初始化演示数据，申请单号：' + saved.applicationNo,
-        version: 1,
-      } as any);
-
-      if (saved.version > 1) {
+      for (const audit of audits) {
         await auditRepo.save({
           applicationId: saved.id,
-          action: saved.auditRemark || '状态变更',
-          operatorRole: saved.currentHandlerRole,
-          operator: saved.currentHandler,
-          fromStatus: '待签收',
-          toStatus: saved.status,
-          remark: saved.auditRemark || '',
-          version: saved.version,
+          action: audit.action,
+          operatorRole: audit.operatorRole,
+          operator: audit.operator,
+          fromStatus: audit.fromStatus,
+          toStatus: audit.toStatus,
+          processingResult: audit.processingResult,
+          returnReason: audit.returnReason,
+          remark: audit.remark,
+          version: audit.version,
         } as any);
       }
     }
-    console.log('[初始化] 演示证书申请单创建成功，共 7 条');
+
+    console.log('[初始化] 演示证书申请单创建成功，共', apps.length, '条');
+    console.log('  - ZSZS2026061001: 完整三岗链路（待签收→签收完成→顺利办结→最终顺利办结）v4');
+    console.log('  - ZSZS2026061002: 待签收（招生顾问可操作）');
+    console.log('  - ZSZS2026061003: 异常回传（招生顾问可操作）');
+    console.log('  - ZSZS2026061004: 签收完成（教务主管可操作）');
+    console.log('  - ZSZS2026061005: 退回补正（招生顾问可操作，经过三岗后退回）v4');
+    console.log('  - ZSZS2026061006: 超时（校务负责人可操作）v4');
+    console.log('  - ZSZS2026061007: 状态冲突（教务主管可操作）v3');
   }
 
   console.log('[初始化] 完成，数据库路径：', join(dataDir, 'zqzl-certificate.db'));

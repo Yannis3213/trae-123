@@ -26,6 +26,8 @@ export const api = {
     return request('/certificates' + (qs.toString() ? `?${qs.toString()}` : ''));
   },
   getCertificate: (id) => request(`/certificates/${id}`),
+  getTransitions: (id, role) =>
+    request(`/certificates/${id}/transitions?role=${encodeURIComponent(role)}`),
   createCertificate: (data) =>
     request('/certificates', { method: 'POST', body: data }),
   processCertificate: (id, data) =>

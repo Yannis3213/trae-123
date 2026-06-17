@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
-import { v4 as uuidv4 } from 'uuid';
+import { Repository } from 'typeorm';
 import { CertificateApplication } from '../entities/certificate-application.entity';
 import { AuditTrail } from '../entities/audit-trail.entity';
 import { User } from '../entities/user.entity';
@@ -12,11 +11,70 @@ import {
 } from '../dto/certificate.dto';
 import { CertificateStatus, Role, WarningLevel } from '../types';
 
-const STATUS_FLOW: Record<Role, CertificateStatus[]> = {
-  招生顾问: ['待签收', '异常回传'],
-  教务主管: ['签收完成', '缺料', '退回补正', '状态冲突'],
-  校务负责人: ['顺利办结', '超时'],
+type TransitionMap = Record<string, Partial<Record<Role, { target: CertificateStatus; label: string }[]>>>;
+
+const TRANSITIONS: TransitionMap = {
+  待签收: {
+    招生顾问: [
+      { target: '异常回传', label: '异常回传（材料/信息存在异常）' },
+      { target: '签收完成', label: '签收完成，转交教务主管' },
+    ],
+  },
+  异常回传: {
+    招生顾问: [
+      { target: '待签收', label: '重新签收' },
+      { target: '签收完成', label: '异常已处理，签收完成转交教务主管' },
+    ],
+  },
+  签收完成: {
+    教务主管: [
+      { target: '缺料', label: '标记缺料（申报材料不完整）' },
+      { target: '退回补正', label: '退回补正（退回招生顾问修正）' },
+      { target: '状态冲突', label: '标记状态冲突（数据源不一致）' },
+      { target: '顺利办结', label: '建议顺利办结，转交校务负责人' },
+    ],
+  },
+  退回补正: {
+    招生顾问: [
+      { target: '待签收', label: '补正完成，重新签收' },
+      { target: '签收完成', label: '补正完成，签收转交教务主管' },
+    ],
+  },
+  缺料: {
+    教务主管: [
+      { target: '签收完成', label: '材料已补齐，继续处理' },
+      { target: '退回补正', label: '退回补正（退回招生顾问）' },
+    ],
+  },
+  状态冲突: {
+    教务主管: [
+      { target: '签收完成', label: '冲突已解决，继续处理' },
+      { target: '缺料', label: '冲突致材料缺失' },
+    ],
+  },
+  顺利办结: {
+    校务负责人: [
+      { target: '顺利办结', label: '最终顺利办结（确认通过）' },
+      { target: '缺料', label: '标记缺料' },
+      { target: '退回补正', label: '退回补正（退回招生顾问修正）' },
+      { target: '待签收', label: '退回至待签收（驳回）' },
+    ],
+  },
+  超时: {
+    校务负责人: [
+      { target: '顺利办结', label: '最终顺利办结' },
+      { target: '缺料', label: '标记缺料' },
+      { target: '退回补正', label: '退回补正' },
+      { target: '待签收', label: '退回至待签收' },
+    ],
+  },
 };
+
+function getNextRole(targetStatus: CertificateStatus): Role {
+  if (['待签收', '异常回传', '退回补正'].includes(targetStatus)) return '招生顾问';
+  if (['签收完成', '缺料', '状态冲突'].includes(targetStatus)) return '教务主管';
+  return '校务负责人';
+}
 
 @Injectable()
 export class CertificateService {
@@ -43,12 +101,16 @@ export class CertificateService {
     const dl = new Date(deadline);
     const diffDays = Math.ceil((dl.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
 
-    if (['顺利办结', '签收完成'].includes(status)) return '无';
+    if (['顺利办结'].includes(status)) return '无';
     if (diffDays < 0) return '红色预警';
     if (diffDays <= 2) return '红色预警';
     if (diffDays <= 5) return '橙色预警';
     if (diffDays <= 10) return '黄色预警';
     return '无';
+  }
+
+  getAvailableTransitions(currentStatus: CertificateStatus, role: Role) {
+    return TRANSITIONS[currentStatus]?.[role] || [];
   }
 
   async create(dto: CreateCertificateDto): Promise<CertificateApplication> {
@@ -85,6 +147,8 @@ export class CertificateService {
       operator: dto.responsiblePerson,
       fromStatus: '',
       toStatus: '待签收',
+      processingResult: '',
+      returnReason: '',
       remark: '系统创建，申请单号：' + saved.applicationNo,
       version: 1,
     });
@@ -105,8 +169,17 @@ export class CertificateService {
 
     if (params?.status) qb.andWhere('app.status = :status', { status: params.status });
     if (params?.role) {
-      const allowed: CertificateStatus[] = STATUS_FLOW[params.role] || [];
-      if (allowed.length > 0) qb.andWhere('app.status IN (:...allowed)', { allowed });
+      const roleStatuses = new Set<CertificateStatus>();
+      for (const statusKey of Object.keys(TRANSITIONS)) {
+        if (TRANSITIONS[statusKey][params.role]) {
+          roleStatuses.add(statusKey as CertificateStatus);
+        }
+      }
+      if (roleStatuses.size > 0) {
+        qb.andWhere('app.status IN (:...roleStatuses)', { roleStatuses: [...roleStatuses] });
+      } else {
+        qb.andWhere('1 = 0');
+      }
     }
     if (params?.isMonthEndQueue !== undefined) {
       qb.andWhere('app.isMonthEndQueue = :q', { q: params.isMonthEndQueue });
@@ -133,10 +206,14 @@ export class CertificateService {
   async process(id: string, dto: ProcessCertificateDto): Promise<CertificateApplication> {
     const app = await this.findOne(id);
 
-    const allowedNext = STATUS_FLOW[dto.operatorRole] || [];
-    if (!allowedNext.includes(dto.targetStatus)) {
+    const allowed = this.getAvailableTransitions(app.status, dto.operatorRole);
+    const matched = allowed.find((t) => t.target === dto.targetStatus);
+
+    if (!matched) {
+      const allowedLabels = allowed.map((t) => `「${t.target}」(${t.label})`).join('、');
       throw new BadRequestException(
-        `${dto.operatorRole}无权流转到「${dto.targetStatus}」，允许状态：${allowedNext.join('、')}`,
+        `当前状态「${app.status}」下，${dto.operatorRole}无权流转到「${dto.targetStatus}」；` +
+        (allowed.length > 0 ? `可执行操作：${allowedLabels}` : '当前岗位无可执行操作'),
       );
     }
 
@@ -146,26 +223,49 @@ export class CertificateService {
     if (dto.newAttachments && dto.newAttachments.length > 0) {
       app.attachments = [...app.attachments, ...dto.newAttachments];
     }
+
+    const isFinalConfirm = fromStatus === '顺利办结' && toStatus === '顺利办结' && dto.operatorRole === '校务负责人';
+
     if (dto.processingResult) app.processingResult = dto.processingResult;
+    if (isFinalConfirm) app.processingResult = '顺利办结';
     if (dto.processingNote) app.processingNote = dto.processingNote;
     if (dto.returnReason) app.returnReason = dto.returnReason;
     if (dto.auditRemark) app.auditRemark = dto.auditRemark;
-    if (dto.nextHandler) app.currentHandler = dto.nextHandler;
-    if (dto.nextHandlerRole) app.currentHandlerRole = dto.nextHandlerRole;
+    if (isFinalConfirm) app.auditRemark = dto.auditRemark || '校务负责人最终顺利办结';
+
+    const nextRole = getNextRole(toStatus);
+    const defaultHandler = await this.userRepo.findOne({ where: { role: nextRole } });
+    app.currentHandler = dto.nextHandler || defaultHandler?.realName || app.currentHandler;
+    app.currentHandlerRole = nextRole;
+
+    if (isFinalConfirm) {
+      app.currentHandlerRole = '校务负责人';
+    }
 
     app.status = toStatus;
     app.version = app.version + 1;
     app.warningLevel = this.calculateWarningLevel(app.deadline, toStatus);
 
-    const saved = await this.appRepo.save(app);
+    const isSelfLoop = fromStatus === toStatus;
+    if (isSelfLoop && ['退回补正', '异常回传', '缺料'].includes(toStatus)) {
+      if (dto.returnReason) app.exceptionTag = dto.returnReason;
+    }
+
+    await this.appRepo.save(app);
+
+    const actionName = isFinalConfirm
+      ? '校务负责人最终顺利办结'
+      : this.getActionName(fromStatus, toStatus, dto.operatorRole);
 
     await this.auditRepo.save({
       applicationId: id,
-      action: this.getActionName(fromStatus, toStatus),
+      action: actionName,
       operatorRole: dto.operatorRole,
       operator: dto.operator,
       fromStatus,
       toStatus,
+      processingResult: dto.processingResult || (isFinalConfirm ? '顺利办结' : '') || '',
+      returnReason: dto.returnReason || '',
       remark: dto.auditRemark || dto.returnReason || dto.processingNote || '',
       version: app.version,
     });
@@ -173,17 +273,29 @@ export class CertificateService {
     return this.findOne(id);
   }
 
-  getActionName(from: string, to: string): string {
+  getActionName(from: string, to: string, role: Role): string {
     if (!from && to === '待签收') return '新建证书申请单';
-    if (to === '异常回传') return '异常回传';
-    if (to === '签收完成') return '签收完成';
-    if (to === '顺利办结') return '顺利办结';
-    if (to === '缺料') return '标记缺料';
+    if (to === '异常回传') return '招生顾问异常回传';
+    if (from === '异常回传' && to === '待签收') return '招生顾问重新签收';
+    if (from === '异常回传' && to === '签收完成') return '招生顾问异常处理后签收完成';
+    if (to === '签收完成' && role === '招生顾问') return '招生顾问签收完成';
+    if (to === '缺料' && role === '教务主管') return '教务主管标记缺料';
+    if (to === '缺料' && role === '校务负责人') return '校务负责人标记缺料';
+    if (to === '退回补正' && role === '教务主管') return '教务主管退回补正';
+    if (to === '退回补正' && role === '校务负责人') return '校务负责人退回补正';
+    if (to === '状态冲突') return '教务主管标记状态冲突';
+    if (to === '顺利办结' && role === '教务主管') return '教务主管建议顺利办结';
+    if (to === '顺利办结' && role === '校务负责人') return '校务负责人最终顺利办结';
+    if (to === '待签收' && role === '校务负责人') return '校务负责人退回至待签收';
     if (to === '超时') return '标记超时';
-    if (to === '退回补正') return '退回补正';
-    if (to === '状态冲突') return '标记状态冲突';
     if (to === '待签收') return '退回至待签收';
-    return `状态变更：${from} → ${to}`;
+    if (from === '缺料' && to === '签收完成') return '教务主管确认材料补齐';
+    if (from === '缺料' && to === '退回补正') return '教务主管缺料后退回补正';
+    if (from === '状态冲突' && to === '签收完成') return '教务主管冲突已解决';
+    if (from === '状态冲突' && to === '缺料') return '教务主管冲突致缺料';
+    if (from === '退回补正' && to === '待签收') return '招生顾问补正后重新签收';
+    if (from === '退回补正' && to === '签收完成') return '招生顾问补正后签收完成';
+    return `${role}状态变更：${from} → ${to}`;
   }
 
   async batchProcess(ids: string[], dto: ProcessCertificateDto): Promise<{
@@ -261,7 +373,7 @@ export class CertificateService {
       total: items.length,
       pending: items.filter((i) => ['待签收', '异常回传'].includes(i.status)).length,
       warning: items.filter((i) => i.warningLevel !== '无').length,
-      completed: items.filter((i) => ['顺利办结', '签收完成'].includes(i.status)).length,
+      completed: items.filter((i) => ['顺利办结'].includes(i.status)).length,
       byRole: {
         招生顾问: items.filter((i) => i.currentHandlerRole === '招生顾问').length,
         教务主管: items.filter((i) => i.currentHandlerRole === '教务主管').length,

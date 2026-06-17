@@ -59,6 +59,16 @@ export class CertificateController {
     return this.ok(data, '预警等级刷新成功');
   }
 
+  @Get(':id/transitions')
+  async getTransitions(
+    @Param('id') id: string,
+    @Query('role') role: Role,
+  ) {
+    const app = await this.service.findOne(id);
+    const data = this.service.getAvailableTransitions(app.status, role);
+    return this.ok(data, '可用流转操作获取成功');
+  }
+
   @Get(':id')
   async findOne(@Param('id') id: string) {
     const data = await this.service.findOne(id);

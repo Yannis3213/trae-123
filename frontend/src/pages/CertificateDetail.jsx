@@ -266,6 +266,12 @@ export default function CertificateDetail({ user, showToast, id }) {
                           <span class="tag tag-role" style={{ marginRight: 8 }}>{a.operator}（{a.operatorRole}）</span>
                           v{a.version} · {new Date(a.createdAt).toLocaleString('zh-CN')}
                         </div>
+                        {(a.processingResult || a.returnReason) && (
+                          <div style={{ display: 'flex', gap: 8, margin: '4px 0', flexWrap: 'wrap' }}>
+                            {a.processingResult && <span style={{ fontSize: 12, color: '#606266' }}>处理结果：<span class={`tag tag-status-${a.processingResult}`}>{a.processingResult}</span></span>}
+                            {a.returnReason && <span style={{ fontSize: 12, color: '#f56c6c' }}>退回原因：{a.returnReason}</span>}
+                          </div>
+                        )}
                         {a.remark && <div class="remark">📝 {a.remark}</div>}
                       </div>
                     ))}

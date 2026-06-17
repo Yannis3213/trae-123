@@ -31,6 +31,12 @@ export class AuditTrail {
   toStatus: string;
 
   @Column({ default: '' })
+  processingResult: string;
+
+  @Column({ default: '' })
+  returnReason: string;
+
+  @Column({ default: '' })
   remark: string;
 
   @Column({ default: 1 })
