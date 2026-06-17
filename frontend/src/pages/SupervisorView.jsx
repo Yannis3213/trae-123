@@ -29,6 +29,41 @@ const URGENCY_LABEL = {
   emergency: '特急',
 };
 
+const NODE_LABELS = {
+  report: '报修',
+  dispatch: '派工',
+  review: '审核',
+  callback: '回访',
+  sync: '同步',
+};
+
+function getNodeStatus(o) {
+  const nodes = ['report'];
+  if (o.dispatch_time) nodes.push('dispatch');
+  if (o.status === '审核通过' || o.status === '已同步') nodes.push('review');
+  if (o.callback_time) nodes.push('callback');
+  if (o.status === '已同步') nodes.push('sync');
+  return nodes;
+}
+
+function MiniWorkflow({ order }) {
+  const done = getNodeStatus(order);
+  const allSteps = ['report', 'dispatch', 'review', 'callback', 'sync'];
+  return (
+    <div className="mini-workflow">
+      {allSteps.map((s, i) => {
+        const isDone = done.includes(s);
+        return (
+          <span key={s} className={`mini-node ${isDone ? 'done' : ''}`}>
+            {NODE_LABELS[s]}
+            {i < allSteps.length - 1 && <span className="mini-arrow">→</span>}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function SupervisorView() {
   const [orders, setOrders] = useState([]);
   const [status, setStatus] = useState('');
@@ -89,11 +124,9 @@ export default function SupervisorView() {
               <tr>
                 <th>工单号</th>
                 <th>报修人</th>
-                <th>联系电话</th>
                 <th>紧急程度</th>
                 <th>状态</th>
-                <th>来源</th>
-                <th>创建时间</th>
+                <th>办理节点</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -105,8 +138,10 @@ export default function SupervisorView() {
                       {o.order_no}
                     </span>
                   </td>
-                  <td>{o.reporter_name}</td>
-                  <td>{o.reporter_phone}</td>
+                  <td>
+                    <div>{o.reporter_name}</div>
+                    <div style={{ fontSize: 12, color: '#7f8c8d' }}>{o.reporter_phone}</div>
+                  </td>
                   <td>
                     <span className={`badge ${URGENCY_BADGE[o.urgency] || 'badge-normal'}`}>
                       {URGENCY_LABEL[o.urgency] || o.urgency}
@@ -117,8 +152,9 @@ export default function SupervisorView() {
                       {o.status}
                     </span>
                   </td>
-                  <td>{o.source === 'online' ? '线上' : '导入'}</td>
-                  <td>{(o.created_at || '').slice(0, 16).replace('T', ' ') || '-'}</td>
+                  <td>
+                    <MiniWorkflow order={o} />
+                  </td>
                   <td>
                     {o.status === '待审核' ? (
                       <button className="btn btn-sm btn-success" onClick={() => setReviewOrder(o)}>

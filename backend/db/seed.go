@@ -79,6 +79,13 @@ func SeedData(db *sql.DB) error {
 			importBatchID: "BATCH001", status: "待审核", assignedAgentID: userIDs["agent01"],
 			correctionReason: "现场照片缺失，请补充后重新提交",
 		},
+		{
+			orderNo: "RQ20240005", reporterName: "刘洋", reporterPhone: "13800138005",
+			reporterAddress: "丰台区南三环西路16号2栋101", reportTime: now, urgency: "emergency",
+			description: "地下室燃气管道锈蚀严重，存在安全隐患", source: "online",
+			status: "待审核", assignedAgentID: userIDs["agent01"],
+			exceptionReason: "状态冲突：工单未派工即被审核，流程异常",
+		},
 	}
 
 	orderIDs := make(map[string]int64)
@@ -93,6 +100,11 @@ func SeedData(db *sql.DB) error {
 		id, _ := res.LastInsertId()
 		orderIDs[o.orderNo] = id
 	}
+
+	twoHoursAgo := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05")
+	tx.Exec("UPDATE repair_orders SET dispatch_time=?, version=2 WHERE order_no='RQ20240001'", twoHoursAgo)
+	tx.Exec("UPDATE repair_orders SET dispatch_time=?, version=4, correction_reason='', evidence_missing=0, status='审核通过', assigned_supervisor_id=?, process_time=? WHERE order_no='RQ20240004'",
+		twoHoursAgo, userIDs["supervisor01"], twoHoursAgo)
 
 	_, err = tx.Exec(
 		`INSERT INTO import_diffs (order_id, field_name, online_value, import_value) VALUES (?, ?, ?, ?)`,
@@ -110,12 +122,29 @@ func SeedData(db *sql.DB) error {
 		return err
 	}
 
-	_, err = tx.Exec(
-		`INSERT INTO repair_order_history (order_id, from_status, to_status, operator_id, operator_role, action, reason) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		orderIDs["RQ20240004"], "待审核", "待审核", userIDs["supervisor01"], "supervisor", "退回补正", "现场照片缺失，请补充后重新提交",
-	)
-	if err != nil {
-		return err
+	histories := []struct {
+		orderID                                              int64
+		fromStatus, toStatus                                 string
+		operatorID                                           int64
+		operatorRole, action, reason                         string
+	}{
+		{orderIDs["RQ20240001"], "待审核", "待审核", userIDs["agent01"], "agent", "抢险派工", "已安排抢修队前往现场"},
+		{orderIDs["RQ20240004"], "待审核", "待审核", userIDs["supervisor01"], "supervisor", "退回补正", "现场照片缺失，请补充后重新提交"},
+		{orderIDs["RQ20240004"], "待审核", "待审核", userIDs["agent01"], "agent", "补正提交", ""},
+		{orderIDs["RQ20240004"], "待审核", "待审核", userIDs["agent01"], "agent", "抢险派工", "已派抢修人员"},
+		{orderIDs["RQ20240004"], "待审核", "审核通过", userIDs["supervisor01"], "supervisor", "审核通过", ""},
+		{orderIDs["RQ20240005"], "", "待审核", userIDs["agent01"], "agent", "创建工单", ""},
+		{orderIDs["RQ20240005"], "待审核", "审核通过", userIDs["supervisor01"], "supervisor", "审核通过", ""},
+	}
+
+	for _, h := range histories {
+		_, err = tx.Exec(
+			`INSERT INTO repair_order_history (order_id, from_status, to_status, operator_id, operator_role, action, reason) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			h.orderID, h.fromStatus, h.toStatus, h.operatorID, h.operatorRole, h.action, h.reason,
+		)
+		if err != nil {
+			return err
+		}
 	}
 
 	notifications := []struct {

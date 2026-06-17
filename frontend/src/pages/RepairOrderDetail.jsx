@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getOrderDetail } from '../api';
+import { getOrderDetail, dispatchOrder, callbackOrder } from '../api';
 import { useAuth } from '../context/AuthContext';
 import DiffView from '../components/DiffView';
+import WorkflowSteps from '../components/WorkflowSteps';
+import DispatchModal from '../components/DispatchModal';
+import CallbackModal from '../components/CallbackModal';
 
 const STATUS_BADGE = {
   '待审核': 'badge-pending',
@@ -22,15 +25,6 @@ const URGENCY_LABEL = {
   emergency: '特急',
 };
 
-const FIELD_LABELS = {
-  reporter_name: '报修人',
-  reporter_phone: '联系电话',
-  reporter_address: '报修地址',
-  urgency: '紧急程度',
-  description: '问题描述',
-  report_time: '报修时间',
-};
-
 export default function RepairOrderDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -38,13 +32,20 @@ export default function RepairOrderDetail() {
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [showDispatch, setShowDispatch] = useState(false);
+  const [showCallback, setShowCallback] = useState(false);
+  const [actionError, setActionError] = useState('');
 
-  useEffect(() => {
+  function loadOrder() {
     setLoading(true);
     getOrderDetail(id)
       .then(setOrder)
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
+  }
+
+  useEffect(() => {
+    loadOrder();
   }, [id]);
 
   if (loading) return <div className="loading">加载中...</div>;
@@ -52,6 +53,28 @@ export default function RepairOrderDetail() {
   if (!order) return <div className="empty-state"><p>未找到该工单</p></div>;
 
   const role = user?.role;
+
+  async function handleDispatch(note) {
+    setActionError('');
+    try {
+      await dispatchOrder(order.id, note, order.version || 1);
+      setShowDispatch(false);
+      loadOrder();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
+
+  async function handleCallback(result) {
+    setActionError('');
+    try {
+      await callbackOrder(order.id, result, order.version || 1);
+      setShowCallback(false);
+      loadOrder();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
 
   return (
     <div>
@@ -61,6 +84,13 @@ export default function RepairOrderDetail() {
           返回
         </button>
       </div>
+
+      <div className="detail-section card">
+        <h3>办理节点</h3>
+        <WorkflowSteps order={order} />
+      </div>
+
+      {actionError && <div className="error-banner">{actionError}</div>}
 
       <div className="detail-section card">
         <h3>基本信息</h3>
@@ -105,6 +135,18 @@ export default function RepairOrderDetail() {
             <div className="label">报修时间</div>
             <div className="value">{(order.report_time || '').slice(0, 19).replace('T', ' ') || '-'}</div>
           </div>
+          {order.dispatch_time && (
+            <div className="detail-item">
+              <div className="label">派工时间</div>
+              <div className="value">{(order.dispatch_time || '').slice(0, 19).replace('T', ' ')}</div>
+            </div>
+          )}
+          {order.callback_time && (
+            <div className="detail-item">
+              <div className="label">回访时间</div>
+              <div className="value">{(order.callback_time || '').slice(0, 19).replace('T', ' ')}</div>
+            </div>
+          )}
           <div className="detail-item">
             <div className="label">创建时间</div>
             <div className="value">{(order.created_at || '').slice(0, 19).replace('T', ' ') || '-'}</div>
@@ -130,7 +172,7 @@ export default function RepairOrderDetail() {
 
       {order.history && order.history.length > 0 && (
         <div className="detail-section card">
-          <h3>状态流转记录</h3>
+          <h3>办理记录</h3>
           <div className="timeline">
             {order.history.map((h, i) => (
               <div key={i} className="timeline-item">
@@ -138,7 +180,7 @@ export default function RepairOrderDetail() {
                 <div className="desc">
                   {h.action}
                   {h.operator_role ? `（${h.operator_role}）` : ''}
-                  {h.from_status ? ` ${h.from_status} → ${h.to_status}` : ''}
+                  {h.from_status && h.from_status !== h.to_status ? ` ${h.from_status} → ${h.to_status}` : ''}
                   {h.reason ? ` - ${h.reason}` : ''}
                 </div>
               </div>
@@ -174,6 +216,11 @@ export default function RepairOrderDetail() {
             <button className="btn btn-primary" onClick={() => navigate(`/orders/${id}/edit`)}>
               编辑
             </button>
+            {!order.dispatch_time && (
+              <button className="btn btn-secondary" onClick={() => setShowDispatch(true)}>
+                抢险派工
+              </button>
+            )}
             {order.correction_reason && (
               <button className="btn btn-warning" onClick={() => navigate(`/orders/${id}/correct`)}>
                 补正
@@ -181,10 +228,31 @@ export default function RepairOrderDetail() {
             )}
           </>
         )}
+        {role === 'agent' && order.status === '审核通过' && !order.callback_time && (
+          <button className="btn btn-primary" onClick={() => setShowCallback(true)}>
+            处置回访
+          </button>
+        )}
         <button className="btn btn-outline" onClick={() => navigate(-1)}>
           返回列表
         </button>
       </div>
+
+      {showDispatch && (
+        <DispatchModal
+          order={order}
+          onClose={() => setShowDispatch(false)}
+          onDone={() => { setShowDispatch(false); loadOrder(); }}
+        />
+      )}
+
+      {showCallback && (
+        <CallbackModal
+          order={order}
+          onClose={() => setShowCallback(false)}
+          onDone={() => { setShowCallback(false); loadOrder(); }}
+        />
+      )}
     </div>
   );
 }

@@ -31,9 +31,11 @@ func ValidateVersion(db *sql.DB, orderID int64, requestVersion int) *models.APIE
 func ValidateCrossRole(userRole string, action string) *models.APIError {
 	allowed := map[string]map[string]bool{
 		"agent": {
-			"create":  true,
-			"update":  true,
-			"correct": true,
+			"create":   true,
+			"update":   true,
+			"correct":  true,
+			"dispatch": true,
+			"callback": true,
 		},
 		"supervisor": {
 			"review": true,

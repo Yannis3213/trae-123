@@ -141,6 +141,16 @@ type OrderListResponse struct {
 	Size   int           `json:"size"`
 }
 
+type DispatchRequest struct {
+	DispatchNote string `json:"dispatch_note"`
+	Version      int    `json:"version"`
+}
+
+type CallbackRequest struct {
+	CallbackResult string `json:"callback_result"`
+	Version        int    `json:"version"`
+}
+
 type StatsResponse struct {
 	ByStatus        map[string]int `json:"by_status"`
 	ByUrgency       map[string]int `json:"by_urgency"`

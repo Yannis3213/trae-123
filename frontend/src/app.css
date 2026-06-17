@@ -825,6 +825,120 @@ tr:hover {
   text-decoration: underline;
 }
 
+.workflow-steps {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 16px 0;
+  gap: 0;
+}
+
+.workflow-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  flex: 1;
+  max-width: 160px;
+}
+
+.workflow-step .step-connector {
+  position: absolute;
+  top: 18px;
+  left: -50%;
+  width: 100%;
+  z-index: 0;
+}
+
+.workflow-step:first-child .step-connector {
+  display: none;
+}
+
+.workflow-step .connector-line {
+  height: 3px;
+  background: var(--border);
+  border-radius: 2px;
+  width: 100%;
+}
+
+.workflow-step .connector-line.done {
+  background: var(--success);
+}
+
+.workflow-step .step-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 700;
+  z-index: 1;
+  position: relative;
+  margin-bottom: 8px;
+}
+
+.step-done .step-circle {
+  background: var(--success);
+  color: #fff;
+}
+
+.step-current .step-circle {
+  background: var(--primary-light);
+  color: #fff;
+  box-shadow: 0 0 0 4px rgba(41, 128, 185, 0.2);
+}
+
+.step-pending .step-circle {
+  background: var(--border);
+  color: var(--text-light);
+}
+
+.workflow-step .step-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-light);
+  text-align: center;
+}
+
+.step-done .step-label {
+  color: var(--success);
+}
+
+.step-current .step-label {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.mini-workflow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.mini-node {
+  color: var(--text-light);
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: #f0f0f0;
+}
+
+.mini-node.done {
+  color: var(--success);
+  background: #e8f8f0;
+  font-weight: 600;
+}
+
+.mini-arrow {
+  color: var(--border);
+  font-size: 10px;
+  margin: 0 1px;
+}
+
 @media (max-width: 768px) {
   .main-content {
     padding: 16px;

@@ -501,6 +501,134 @@ func (h *RepairOrderHandler) Correct(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, map[string]interface{}{"id": id})
 }
 
+func (h *RepairOrderHandler) Dispatch(w http.ResponseWriter, r *http.Request) {
+	user, err := middleware.GetUserFromContext(r)
+	if err != nil || user.Role != "agent" {
+		writeErrorWithCode(w, http.StatusForbidden, 403, "仅客服坐席可派工", "CROSS_ROLE")
+		return
+	}
+
+	idStr := strings.TrimPrefix(r.URL.Path, "/api/orders/")
+	idStr = strings.TrimSuffix(idStr, "/dispatch")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		writeError(w, 400, "无效的工单ID")
+		return
+	}
+
+	var req models.DispatchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, 400, "请求参数错误")
+		return
+	}
+
+	var currentStatus string
+	var currentVersion int
+	err = h.DB.QueryRow("SELECT status, version FROM repair_orders WHERE id = ?", id).Scan(&currentStatus, &currentVersion)
+	if err != nil {
+		writeError(w, 404, "工单不存在")
+		return
+	}
+
+	if currentStatus != "待审核" {
+		exceptionMsg := "派工失败：工单状态为" + currentStatus + "，仅待审核状态可派工"
+		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
+		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_STATUS_TRANSITION")
+		return
+	}
+
+	if vErr := middleware.ValidateVersion(h.DB, id, req.Version); vErr != nil {
+		h.DB.Exec("UPDATE repair_orders SET exception_reason='派工失败：数据已被其他用户修改', updated_at=datetime('now') WHERE id=?", id)
+		middleware.WriteValidationError(w, vErr)
+		return
+	}
+
+	now := time.Now().Format("2006-01-02 15:04:05")
+	_, err = h.DB.Exec(
+		"UPDATE repair_orders SET dispatch_time=?, exception_reason='', version=version+1, updated_at=? WHERE id=?",
+		now, now, id,
+	)
+	if err != nil {
+		writeError(w, 500, "派工失败")
+		return
+	}
+
+	_, err = h.DB.Exec(
+		"INSERT INTO repair_order_history (order_id, from_status, to_status, operator_id, operator_role, action, reason) VALUES (?, '待审核', '待审核', ?, 'agent', '抢险派工', ?)",
+		id, user.ID, req.DispatchNote,
+	)
+	if err != nil {
+		writeError(w, 500, "记录历史失败")
+		return
+	}
+
+	writeSuccess(w, map[string]interface{}{"id": id})
+}
+
+func (h *RepairOrderHandler) Callback(w http.ResponseWriter, r *http.Request) {
+	user, err := middleware.GetUserFromContext(r)
+	if err != nil || user.Role != "agent" {
+		writeErrorWithCode(w, http.StatusForbidden, 403, "仅客服坐席可回访", "CROSS_ROLE")
+		return
+	}
+
+	idStr := strings.TrimPrefix(r.URL.Path, "/api/orders/")
+	idStr = strings.TrimSuffix(idStr, "/callback")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		writeError(w, 400, "无效的工单ID")
+		return
+	}
+
+	var req models.CallbackRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, 400, "请求参数错误")
+		return
+	}
+
+	var currentStatus string
+	var currentVersion int
+	err = h.DB.QueryRow("SELECT status, version FROM repair_orders WHERE id = ?", id).Scan(&currentStatus, &currentVersion)
+	if err != nil {
+		writeError(w, 404, "工单不存在")
+		return
+	}
+
+	if currentStatus != "审核通过" {
+		exceptionMsg := "回访失败：工单状态为" + currentStatus + "，仅审核通过状态可回访"
+		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
+		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_STATUS_TRANSITION")
+		return
+	}
+
+	if vErr := middleware.ValidateVersion(h.DB, id, req.Version); vErr != nil {
+		h.DB.Exec("UPDATE repair_orders SET exception_reason='回访失败：数据已被其他用户修改', updated_at=datetime('now') WHERE id=?", id)
+		middleware.WriteValidationError(w, vErr)
+		return
+	}
+
+	now := time.Now().Format("2006-01-02 15:04:05")
+	_, err = h.DB.Exec(
+		"UPDATE repair_orders SET callback_time=?, exception_reason='', version=version+1, updated_at=? WHERE id=?",
+		now, now, id,
+	)
+	if err != nil {
+		writeError(w, 500, "回访失败")
+		return
+	}
+
+	_, err = h.DB.Exec(
+		"INSERT INTO repair_order_history (order_id, from_status, to_status, operator_id, operator_role, action, reason) VALUES (?, '审核通过', '审核通过', ?, 'agent', '处置回访', ?)",
+		id, user.ID, req.CallbackResult,
+	)
+	if err != nil {
+		writeError(w, 500, "记录历史失败")
+		return
+	}
+
+	writeSuccess(w, map[string]interface{}{"id": id})
+}
+
 func (h *RepairOrderHandler) ExportCSV(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	status := query.Get("status")

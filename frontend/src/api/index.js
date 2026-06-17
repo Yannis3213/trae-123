@@ -89,6 +89,20 @@ export async function correctOrder(id, data) {
   });
 }
 
+export async function dispatchOrder(id, dispatchNote, version) {
+  return request(`/api/orders/${id}/dispatch`, {
+    method: 'POST',
+    body: JSON.stringify({ dispatch_note: dispatchNote, version }),
+  });
+}
+
+export async function callbackOrder(id, callbackResult, version) {
+  return request(`/api/orders/${id}/callback`, {
+    method: 'POST',
+    body: JSON.stringify({ callback_result: callbackResult, version }),
+  });
+}
+
 export async function getStats() {
   return request('/api/stats');
 }

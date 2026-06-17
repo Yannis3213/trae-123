@@ -50,6 +50,8 @@ func main() {
 			r.Post("/orders/{id}/review", orderHandler.Review)
 			r.Post("/orders/{id}/confirm", orderHandler.Confirm)
 			r.Post("/orders/{id}/correct", orderHandler.Correct)
+			r.Post("/orders/{id}/dispatch", orderHandler.Dispatch)
+			r.Post("/orders/{id}/callback", orderHandler.Callback)
 		})
 	})
 

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getOrders } from '../api';
+import { getOrders, dispatchOrder, callbackOrder } from '../api';
 import ExportButton from '../components/ExportButton';
+import DispatchModal from '../components/DispatchModal';
+import CallbackModal from '../components/CallbackModal';
 
 const STATUS_TABS = [
   { key: '', label: '全部' },
@@ -28,21 +30,85 @@ const URGENCY_LABEL = {
   emergency: '特急',
 };
 
+const NODE_LABELS = {
+  report: '报修',
+  dispatch: '派工',
+  review: '审核',
+  callback: '回访',
+  sync: '同步',
+};
+
+function getNodeStatus(o) {
+  const nodes = ['report'];
+  if (o.dispatch_time) nodes.push('dispatch');
+  if (o.status === '审核通过' || o.status === '已同步') nodes.push('review');
+  if (o.callback_time) nodes.push('callback');
+  if (o.status === '已同步') nodes.push('sync');
+  return nodes;
+}
+
+function MiniWorkflow({ order }) {
+  const done = getNodeStatus(order);
+  const allSteps = ['report', 'dispatch', 'review', 'callback', 'sync'];
+  return (
+    <div className="mini-workflow">
+      {allSteps.map((s, i) => {
+        const isDone = done.includes(s);
+        return (
+          <span key={s} className={`mini-node ${isDone ? 'done' : ''}`}>
+            {NODE_LABELS[s]}
+            {i < allSteps.length - 1 && <span className="mini-arrow">→</span>}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function AgentView() {
   const [orders, setOrders] = useState([]);
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [dispatchOrderObj, setDispatchOrderObj] = useState(null);
+  const [callbackOrderObj, setCallbackOrderObj] = useState(null);
+  const [actionError, setActionError] = useState('');
   const navigate = useNavigate();
 
-  useEffect(() => {
+  function loadOrders() {
     setLoading(true);
     setError('');
     getOrders({ status })
       .then((data) => setOrders(data.orders || []))
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
+  }
+
+  useEffect(() => {
+    loadOrders();
   }, [status]);
+
+  async function handleDispatch(note) {
+    setActionError('');
+    try {
+      await dispatchOrder(dispatchOrderObj.id, note, dispatchOrderObj.version || 1);
+      setDispatchOrderObj(null);
+      loadOrders();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
+
+  async function handleCallback(result) {
+    setActionError('');
+    try {
+      await callbackOrder(callbackOrderObj.id, result, callbackOrderObj.version || 1);
+      setCallbackOrderObj(null);
+      loadOrders();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
 
   return (
     <div>
@@ -57,6 +123,7 @@ export default function AgentView() {
       </div>
 
       {error && <div className="error-banner">{error}</div>}
+      {actionError && <div className="error-banner">{actionError}</div>}
 
       <div className="tabs">
         {STATUS_TABS.map((t) => (
@@ -83,11 +150,9 @@ export default function AgentView() {
               <tr>
                 <th>工单号</th>
                 <th>报修人</th>
-                <th>联系电话</th>
                 <th>紧急程度</th>
                 <th>状态</th>
-                <th>来源</th>
-                <th>创建时间</th>
+                <th>办理节点</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -99,8 +164,10 @@ export default function AgentView() {
                       {o.order_no}
                     </span>
                   </td>
-                  <td>{o.reporter_name}</td>
-                  <td>{o.reporter_phone}</td>
+                  <td>
+                    <div>{o.reporter_name}</div>
+                    <div style={{ fontSize: 12, color: '#7f8c8d' }}>{o.reporter_phone}</div>
+                  </td>
                   <td>
                     <span className={`badge ${URGENCY_BADGE[o.urgency] || 'badge-normal'}`}>
                       {URGENCY_LABEL[o.urgency] || o.urgency}
@@ -111,14 +178,20 @@ export default function AgentView() {
                       {o.status}
                     </span>
                   </td>
-                  <td>{o.source === 'online' ? '线上' : '导入'}</td>
-                  <td>{(o.created_at || '').slice(0, 16).replace('T', ' ') || '-'}</td>
+                  <td>
+                    <MiniWorkflow order={o} />
+                  </td>
                   <td>
                     {o.status === '待审核' && (
                       <>
                         <button className="btn btn-sm btn-outline" onClick={() => navigate(`/orders/${o.id}/edit`)}>
                           编辑
                         </button>
+                        {!o.dispatch_time && (
+                          <button className="btn btn-sm btn-secondary" style={{ marginLeft: 4 }} onClick={() => setDispatchOrderObj(o)}>
+                            派工
+                          </button>
+                        )}
                         {o.correction_reason && (
                           <button className="btn btn-sm btn-warning" style={{ marginLeft: 4 }} onClick={() => navigate(`/orders/${o.id}/correct`)}>
                             补正
@@ -126,7 +199,12 @@ export default function AgentView() {
                         )}
                       </>
                     )}
-                    {o.status !== '待审核' && (
+                    {o.status === '审核通过' && !o.callback_time && (
+                      <button className="btn btn-sm btn-primary" style={{ marginLeft: 4 }} onClick={() => setCallbackOrderObj(o)}>
+                        回访
+                      </button>
+                    )}
+                    {((o.status === '审核通过' && o.callback_time) || o.status === '已同步') && (
                       <button className="btn btn-sm btn-outline" onClick={() => navigate(`/orders/${o.id}`)}>
                         查看
                       </button>
@@ -137,6 +215,22 @@ export default function AgentView() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {dispatchOrderObj && (
+        <DispatchModal
+          order={dispatchOrderObj}
+          onClose={() => setDispatchOrderObj(null)}
+          onDone={() => { setDispatchOrderObj(null); loadOrders(); }}
+        />
+      )}
+
+      {callbackOrderObj && (
+        <CallbackModal
+          order={callbackOrderObj}
+          onClose={() => setCallbackOrderObj(null)}
+          onDone={() => { setCallbackOrderObj(null); loadOrders(); }}
+        />
       )}
     </div>
   );
