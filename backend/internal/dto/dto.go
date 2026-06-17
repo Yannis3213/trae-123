@@ -12,7 +12,7 @@ type LoginRequest struct {
 }
 
 type LoginResponse struct {
-	Token string `json:"token"`
+	Token string   `json:"token"`
 	User  UserInfo `json:"user"`
 }
 
@@ -48,6 +48,9 @@ type ReviewItem struct {
 	ResponsiblePerson string   `json:"responsiblePerson"`
 	ExceptionTags     []string `json:"exceptionTags"`
 	CreatedAt         string   `json:"createdAt"`
+	BatchID           int      `json:"batchId,omitempty"`
+	BatchNo           string   `json:"batchNo,omitempty"`
+	ProcessingResult  string   `json:"processingResult,omitempty"`
 }
 
 type CreateReviewRequest struct {
@@ -60,10 +63,11 @@ type CreateReviewRequest struct {
 }
 
 type UpdateStatusRequest struct {
-	TargetStatus string `json:"targetStatus" binding:"required,oneof=pending processing closed rejected"`
-	Version      int    `json:"version" binding:"required"`
-	Remark       string `json:"remark"`
-	RejectReason string `json:"rejectReason"`
+	TargetStatus     string `json:"targetStatus" binding:"required,oneof=pending processing closed rejected"`
+	Version          int    `json:"version" binding:"required"`
+	Remark           string `json:"remark"`
+	RejectReason     string `json:"rejectReason"`
+	ProcessingResult string `json:"processingResult"`
 }
 
 type SaveMaterialsRequest struct {
@@ -82,8 +86,21 @@ type SaveImagesRequest struct {
 }
 
 type SaveArchiveRequest struct {
-	ReviewOpinion string `json:"reviewOpinion"`
-	ArchiveStatus string `json:"archiveStatus" binding:"required,oneof=pending completed"`
+	ReviewOpinion   string `json:"reviewOpinion"`
+	ArchiveStatus   string `json:"archiveStatus" binding:"required,oneof=pending completed"`
+	ArchiveNumber   string `json:"archiveNumber"`
+	ArchiveLocation string `json:"archiveLocation"`
+}
+
+type Attachment struct {
+	ID         int    `json:"id"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	Size       int64  `json:"size"`
+	UploadedBy string `json:"uploadedBy"`
+	UploadedAt string `json:"uploadedAt"`
+	URL        string `json:"url"`
+	Category   string `json:"category"`
 }
 
 type ReviewDetailResponse struct {
@@ -91,6 +108,7 @@ type ReviewDetailResponse struct {
 	AccountMaterials *AccountMaterialsInfo `json:"accountMaterials"`
 	ImageMaterials   *ImageMaterialsInfo   `json:"imageMaterials"`
 	Archive          *ArchiveInfo          `json:"archive"`
+	Attachments      []Attachment          `json:"attachments"`
 	AuditLogs        []AuditLogInfo        `json:"auditLogs"`
 }
 
@@ -112,38 +130,49 @@ type ReviewBasicInfo struct {
 	CreatedAt         string   `json:"createdAt"`
 	UpdatedAt         string   `json:"updatedAt"`
 	IsTimeout         bool     `json:"isTimeout"`
+	BatchID           int      `json:"batchId,omitempty"`
+	BatchNo           string   `json:"batchNo,omitempty"`
+	ProcessingResult  string   `json:"processingResult,omitempty"`
+	ProcessingTime    string   `json:"processingTime,omitempty"`
+	Processor         string   `json:"processor,omitempty"`
 }
 
 type AccountMaterialsInfo struct {
-	IDCardFront        bool `json:"idCardFront"`
-	IDCardBack         bool `json:"idCardBack"`
-	BankCard           bool `json:"bankCard"`
-	RiskAssessment     bool `json:"riskAssessment"`
-	AccountApplication bool `json:"accountApplication"`
+	IDCardFront        bool     `json:"idCardFront"`
+	IDCardBack         bool     `json:"idCardBack"`
+	BankCard           bool     `json:"bankCard"`
+	RiskAssessment     bool     `json:"riskAssessment"`
+	AccountApplication bool     `json:"accountApplication"`
+	MissingItems       []string `json:"missingItems"`
 }
 
 type ImageMaterialsInfo struct {
-	SignaturePhoto    bool `json:"signaturePhoto"`
-	ScenePhoto        bool `json:"scenePhoto"`
-	IDCardHoldPhoto   bool `json:"idCardHoldPhoto"`
-	BankCardHoldPhoto bool `json:"bankCardHoldPhoto"`
+	SignaturePhoto    bool     `json:"signaturePhoto"`
+	ScenePhoto        bool     `json:"scenePhoto"`
+	IDCardHoldPhoto   bool     `json:"idCardHoldPhoto"`
+	BankCardHoldPhoto bool     `json:"bankCardHoldPhoto"`
+	MissingItems      []string `json:"missingItems"`
 }
 
 type ArchiveInfo struct {
-	ReviewOpinion string `json:"reviewOpinion"`
-	ArchiveStatus string `json:"archiveStatus"`
-	Reviewer      string `json:"reviewer"`
-	ReviewTime    string `json:"reviewTime"`
+	ReviewOpinion   string `json:"reviewOpinion"`
+	ArchiveStatus   string `json:"archiveStatus"`
+	ArchiveNumber   string `json:"archiveNumber"`
+	ArchiveLocation string `json:"archiveLocation"`
+	Reviewer        string `json:"reviewer"`
+	ReviewTime      string `json:"reviewTime"`
 }
 
 type AuditLogInfo struct {
-	ID        int    `json:"id"`
-	Operator  string `json:"operator"`
-	Operation string `json:"operation"`
-	OldStatus string `json:"oldStatus"`
-	NewStatus string `json:"newStatus"`
-	Remark    string `json:"remark"`
-	CreatedAt string `json:"createdAt"`
+	ID           int    `json:"id"`
+	Operator     string `json:"operator"`
+	OperatorRole string `json:"operatorRole"`
+	Operation    string `json:"operation"`
+	OldStatus    string `json:"oldStatus"`
+	NewStatus    string `json:"newStatus"`
+	Remark       string `json:"remark"`
+	CreatedAt    string `json:"createdAt"`
+	IPAddress    string `json:"ipAddress,omitempty"`
 }
 
 type BatchImportResponse struct {
@@ -152,23 +181,28 @@ type BatchImportResponse struct {
 	TotalCount   int          `json:"totalCount"`
 	SuccessCount int          `json:"successCount"`
 	FailCount    int          `json:"failCount"`
+	ImportTime   string       `json:"importTime"`
+	ImportedBy   string       `json:"importedBy"`
 	Details      []FailDetail `json:"details,omitempty"`
 }
 
 type FailDetail struct {
-	Row     int    `json:"row"`
-	Content string `json:"content"`
-	Reason  string `json:"reason"`
+	Row       int    `json:"row"`
+	Content   string `json:"content"`
+	Reason    string `json:"reason"`
+	ErrorCode int    `json:"errorCode,omitempty"`
 }
 
 type AuditStatsResponse struct {
-	TotalCount      int            `json:"totalCount"`
-	PendingCount    int            `json:"pendingCount"`
-	ProcessingCount int            `json:"processingCount"`
-	ClosedCount     int            `json:"closedCount"`
-	TimeoutCount    int            `json:"timeoutCount"`
-	MissingCount    int            `json:"missingCount"`
-	ExceptionStats  map[string]int `json:"exceptionStats"`
+	TotalCount        int            `json:"totalCount"`
+	PendingCount      int            `json:"pendingCount"`
+	ProcessingCount   int            `json:"processingCount"`
+	ClosedCount       int            `json:"closedCount"`
+	TimeoutCount      int            `json:"timeoutCount"`
+	MissingCount      int            `json:"missingCount"`
+	ExceptionStats    map[string]int `json:"exceptionStats"`
+	TodayCount        int            `json:"todayCount"`
+	AvgProcessingTime float64        `json:"avgProcessingTime"`
 }
 
 type AuditLogQuery struct {
@@ -190,9 +224,11 @@ type AuditLogDetail struct {
 	OrderNo      string `json:"orderNo"`
 	CustomerName string `json:"customerName"`
 	Operator     string `json:"operator"`
+	OperatorRole string `json:"operatorRole"`
 	Operation    string `json:"operation"`
 	OldStatus    string `json:"oldStatus"`
 	NewStatus    string `json:"newStatus"`
 	Remark       string `json:"remark"`
 	CreatedAt    string `json:"createdAt"`
+	IPAddress    string `json:"ipAddress,omitempty"`
 }

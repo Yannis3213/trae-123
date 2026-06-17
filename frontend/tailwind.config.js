@@ -20,19 +20,28 @@ export default {
         success: {
           DEFAULT: '#00B42A',
           50: '#E8FFEA',
+          100: '#B8F2C2',
+          200: '#8AE69B',
           500: '#00B42A',
+          600: '#009A29',
           700: '#009A29',
         },
         warning: {
           DEFAULT: '#FF7D00',
           50: '#FFF3E8',
+          100: '#FFD9BF',
+          200: '#FFB380',
           500: '#FF7D00',
+          600: '#D96A00',
           700: '#D96A00',
         },
         danger: {
           DEFAULT: '#F53F3F',
           50: '#FFECE8',
+          100: '#FDCDC5',
+          200: '#FBACA3',
           500: '#F53F3F',
+          600: '#D92B2B',
           700: '#CB2634',
         },
         neutral: {

@@ -18,6 +18,17 @@ export interface LoginResponse {
 export type ReviewStatus = 'pending' | 'processing' | 'closed' | 'rejected';
 export type Priority = 'high' | 'medium' | 'low';
 
+export interface Attachment {
+  id: number;
+  name: string;
+  type: string;
+  size: number;
+  uploadedBy: string;
+  uploadedAt: string;
+  url: string;
+  category: 'idcard_front' | 'idcard_back' | 'bankcard' | 'risk_assessment' | 'account_application' | 'signature_photo' | 'scene_photo' | 'idcard_hold' | 'bankcard_hold' | 'other';
+}
+
 export interface ReviewItem {
   id: number;
   orderNo: string;
@@ -30,6 +41,9 @@ export interface ReviewItem {
   responsiblePerson: string;
   exceptionTags: string[];
   createdAt: string;
+  batchId?: number;
+  batchNo?: string;
+  processingResult?: string;
 }
 
 export interface ReviewListResponse {
@@ -55,6 +69,11 @@ export interface ReviewBasicInfo {
   createdAt: string;
   updatedAt: string;
   isTimeout: boolean;
+  batchId?: number;
+  batchNo?: string;
+  processingResult?: string;
+  processingTime?: string;
+  processor?: string;
 }
 
 export interface AccountMaterialsInfo {
@@ -63,6 +82,7 @@ export interface AccountMaterialsInfo {
   bankCard: boolean;
   riskAssessment: boolean;
   accountApplication: boolean;
+  missingItems: string[];
 }
 
 export interface ImageMaterialsInfo {
@@ -70,6 +90,7 @@ export interface ImageMaterialsInfo {
   scenePhoto: boolean;
   idCardHoldPhoto: boolean;
   bankCardHoldPhoto: boolean;
+  missingItems: string[];
 }
 
 export interface ArchiveInfo {
@@ -77,16 +98,20 @@ export interface ArchiveInfo {
   archiveStatus: 'pending' | 'completed';
   reviewer: string;
   reviewTime: string;
+  archiveNumber: string;
+  archiveLocation: string;
 }
 
 export interface AuditLogInfo {
   id: number;
   operator: string;
+  operatorRole: string;
   operation: string;
   oldStatus: string;
   newStatus: string;
   remark: string;
   createdAt: string;
+  ipAddress?: string;
 }
 
 export interface ReviewDetailResponse {
@@ -94,6 +119,7 @@ export interface ReviewDetailResponse {
   accountMaterials: AccountMaterialsInfo;
   imageMaterials: ImageMaterialsInfo;
   archive: ArchiveInfo;
+  attachments: Attachment[];
   auditLogs: AuditLogInfo[];
 }
 
@@ -111,6 +137,7 @@ export interface UpdateStatusRequest {
   version: number;
   remark?: string;
   rejectReason?: string;
+  processingResult?: string;
 }
 
 export interface SaveMaterialsRequest {
@@ -131,12 +158,15 @@ export interface SaveImagesRequest {
 export interface SaveArchiveRequest {
   reviewOpinion: string;
   archiveStatus: 'pending' | 'completed';
+  archiveNumber?: string;
+  archiveLocation?: string;
 }
 
 export interface FailDetail {
   row: number;
   content: string;
   reason: string;
+  errorCode?: number;
 }
 
 export interface BatchImportResponse {
@@ -145,7 +175,26 @@ export interface BatchImportResponse {
   totalCount: number;
   successCount: number;
   failCount: number;
+  importTime: string;
+  importedBy: string;
   details?: FailDetail[];
+}
+
+export interface BatchInfo {
+  id: number;
+  batchNo: string;
+  fileName: string;
+  totalCount: number;
+  successCount: number;
+  failCount: number;
+  importTime: string;
+  importedBy: string;
+  status: 'processing' | 'completed' | 'failed';
+}
+
+export interface BatchListResponse {
+  list: BatchInfo[];
+  total: number;
 }
 
 export interface AuditStatsResponse {
@@ -156,6 +205,8 @@ export interface AuditStatsResponse {
   timeoutCount: number;
   missingCount: number;
   exceptionStats: Record<string, number>;
+  todayCount: number;
+  avgProcessingTime: number;
 }
 
 export interface AuditLogDetail {
@@ -164,11 +215,13 @@ export interface AuditLogDetail {
   orderNo: string;
   customerName: string;
   operator: string;
+  operatorRole: string;
   operation: string;
   oldStatus: string;
   newStatus: string;
   remark: string;
   createdAt: string;
+  ipAddress?: string;
 }
 
 export interface AuditLogListResponse {
@@ -199,10 +252,42 @@ export const ErrorCodeMap: Record<number, string> = {
   40001: '缺少开户资料',
   40002: '缺少影像资料',
   40003: '复核归档信息不完整',
-  40004: '该单据已超时',
+  40004: '该单据已超时，请先处理超时预警',
   40005: '已退回补正，请填写退回原因',
+  40006: '当前状态不允许执行此操作',
+  40007: '该用户无权处理此单据',
+  40008: '开户资料不完整，请先补全后再推进',
   40009: '单据状态已变更，请刷新后重试',
+  40010: '影像资料不完整，请先上传后再复核',
+  40011: '复核意见不能为空',
+  40012: '归档编号不能为空',
   40100: '未授权，请先登录',
+  40101: 'Token已过期，请重新登录',
   40300: '无权限执行此操作',
   40400: '资源不存在',
+  40900: '单据编号已存在',
+  50001: '文件上传失败',
+  50002: '文件格式不支持',
+  50003: 'CSV文件解析失败',
+};
+
+export const MaterialItemMap: Record<string, string> = {
+  idCardFront: '身份证正面',
+  idCardBack: '身份证反面',
+  bankCard: '银行卡',
+  riskAssessment: '风险测评报告',
+  accountApplication: '开户申请书',
+};
+
+export const ImageItemMap: Record<string, string> = {
+  signaturePhoto: '签名照',
+  scenePhoto: '场景照',
+  idCardHoldPhoto: '手持身份证照',
+  bankCardHoldPhoto: '手持银行卡照',
+};
+
+export const ExceptionTagMap: Record<string, { label: string; color: string }> = {
+  缺料: { label: '缺料', color: 'bg-warning-100 text-warning-700' },
+  超时: { label: '超时', color: 'bg-danger-100 text-danger-700' },
+  退回: { label: '退回', color: 'bg-danger-100 text-danger-700' },
 };

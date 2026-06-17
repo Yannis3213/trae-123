@@ -1,4 +1,4 @@
-import { component$, useSignal, useTask$, createContextId, useContextProvider, useContext } from '@builder.io/qwik';
+import { component$, useSignal, useTask$, $ } from '@builder.io/qwik';
 
 export interface ToastMessage {
   id: number;
@@ -6,20 +6,16 @@ export interface ToastMessage {
   message: string;
 }
 
-export const ToastContext = createContextId<{
-  showToast: (type: ToastMessage['type'], message: string) => void;
-}>('toast-context');
-
 let toastId = 0;
 
-export function showToast(type: ToastMessage['type'], message: string) {
+export const showToast = $((type: ToastMessage['type'], message: string) => {
   const event = new CustomEvent('toast-show', {
     detail: { type, message, id: ++toastId }
   });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(event);
   }
-}
+});
 
 export const ToastContainer = component$(() => {
   const toasts = useSignal<ToastMessage[]>([]);
@@ -78,8 +74,6 @@ export const ToastContainer = component$(() => {
       default: return 'bg-primary-50 border-primary-200';
     }
   };
-
-  useContextProvider(ToastContext, { showToast });
 
   return (
     <div class="fixed top-4 right-4 z-[100] flex flex-col gap-2">

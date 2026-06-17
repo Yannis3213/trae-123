@@ -25,10 +25,21 @@ const (
 	CodeMissingArchive     ErrorCode = 40003
 	CodeTimeout            ErrorCode = 40004
 	CodeRejected           ErrorCode = 40005
+	CodeInvalidStatus      ErrorCode = 40006
+	CodeNoPermission       ErrorCode = 40007
+	CodeMaterialsIncomplete ErrorCode = 40008
 	CodeStatusConflict     ErrorCode = 40009
+	CodeImagesIncomplete   ErrorCode = 40010
+	CodeOpinionRequired    ErrorCode = 40011
+	CodeArchiveNoRequired  ErrorCode = 40012
 	CodeUnauthorized       ErrorCode = 40100
+	CodeTokenExpired       ErrorCode = 40101
 	CodeForbidden          ErrorCode = 40300
 	CodeNotFound           ErrorCode = 40400
+	CodeDuplicateOrderNo   ErrorCode = 40900
+	CodeUploadFailed       ErrorCode = 50001
+	CodeInvalidFileType    ErrorCode = 50002
+	CodeCSVParseFailed     ErrorCode = 50003
 )
 
 type ServiceError struct {
@@ -143,54 +154,112 @@ func (s *ReviewService) GetDetail(id int, username, role string) (*dto.ReviewDet
 		CreatedAt:         review.CreatedAt.Format("2006-01-02 15:04:05"),
 		UpdatedAt:         review.UpdatedAt.Format("2006-01-02 15:04:05"),
 		IsTimeout:         isTimeout,
+		BatchID:           review.BatchID,
+		BatchNo:           review.BatchNo,
+		ProcessingResult:  review.ProcessingResult,
+		Processor:         review.Processor,
+	}
+	if review.ProcessingTime != nil {
+		basicInfo.ProcessingTime = review.ProcessingTime.Format("2006-01-02 15:04:05")
 	}
 
 	materials, _ := s.reviewRepo.GetMaterials(id)
+	materialsMissing := []string{}
+	if !materials.IDCardFront {
+		materialsMissing = append(materialsMissing, "身份证正面")
+	}
+	if !materials.IDCardBack {
+		materialsMissing = append(materialsMissing, "身份证反面")
+	}
+	if !materials.BankCard {
+		materialsMissing = append(materialsMissing, "银行卡")
+	}
+	if !materials.RiskAssessment {
+		materialsMissing = append(materialsMissing, "风险测评报告")
+	}
+	if !materials.AccountApplication {
+		materialsMissing = append(materialsMissing, "开户申请书")
+	}
 	materialsInfo := &dto.AccountMaterialsInfo{
 		IDCardFront:        materials.IDCardFront,
 		IDCardBack:         materials.IDCardBack,
 		BankCard:           materials.BankCard,
 		RiskAssessment:     materials.RiskAssessment,
 		AccountApplication: materials.AccountApplication,
+		MissingItems:       materialsMissing,
 	}
 
 	images, _ := s.reviewRepo.GetImages(id)
+	imagesMissing := []string{}
+	if !images.SignaturePhoto {
+		imagesMissing = append(imagesMissing, "客户签名照")
+	}
+	if !images.ScenePhoto {
+		imagesMissing = append(imagesMissing, "开户场景照")
+	}
+	if !images.IDCardHoldPhoto {
+		imagesMissing = append(imagesMissing, "手持身份证照")
+	}
+	if !images.BankCardHoldPhoto {
+		imagesMissing = append(imagesMissing, "手持银行卡照")
+	}
 	imagesInfo := &dto.ImageMaterialsInfo{
 		SignaturePhoto:    images.SignaturePhoto,
 		ScenePhoto:        images.ScenePhoto,
 		IDCardHoldPhoto:   images.IDCardHoldPhoto,
 		BankCardHoldPhoto: images.BankCardHoldPhoto,
+		MissingItems:      imagesMissing,
 	}
 
 	archive, _ := s.reviewRepo.GetArchive(id)
 	archiveInfo := &dto.ArchiveInfo{
-		ReviewOpinion: archive.ReviewOpinion,
-		ArchiveStatus: archive.ArchiveStatus,
-		Reviewer:      archive.Reviewer,
+		ReviewOpinion:   archive.ReviewOpinion,
+		ArchiveStatus:   archive.ArchiveStatus,
+		ArchiveNumber:   archive.ArchiveNumber,
+		ArchiveLocation: archive.ArchiveLocation,
+		Reviewer:        archive.Reviewer,
 	}
 	if archive.ReviewTime != nil {
 		archiveInfo.ReviewTime = archive.ReviewTime.Format("2006-01-02 15:04:05")
+	}
+
+	attachments, _ := s.reviewRepo.GetAttachments(id)
+	attachmentInfos := make([]dto.Attachment, 0, len(attachments))
+	for _, a := range attachments {
+		attachmentInfos = append(attachmentInfos, dto.Attachment{
+			ID:         a.ID,
+			Name:       a.Name,
+			Type:       a.Type,
+			Size:       a.Size,
+			UploadedBy: a.UploadedBy,
+			UploadedAt: a.UploadedAt.Format("2006-01-02 15:04:05"),
+			URL:        a.URL,
+			Category:   a.Category,
+		})
 	}
 
 	logs, _ := s.reviewRepo.GetAuditLogs(id)
 	logInfos := make([]dto.AuditLogInfo, 0, len(logs))
 	for _, l := range logs {
 		logInfos = append(logInfos, dto.AuditLogInfo{
-			ID:        l.ID,
-			Operator:  l.Operator,
-			Operation: l.Operation,
-			OldStatus: l.OldStatus,
-			NewStatus: l.NewStatus,
-			Remark:    l.Remark,
-			CreatedAt: l.CreatedAt.Format("2006-01-02 15:04:05"),
+			ID:           l.ID,
+			Operator:     l.Operator,
+			OperatorRole: l.OperatorRole,
+			Operation:    l.Operation,
+			OldStatus:    l.OldStatus,
+			NewStatus:    l.NewStatus,
+			Remark:       l.Remark,
+			CreatedAt:    l.CreatedAt.Format("2006-01-02 15:04:05"),
+			IPAddress:    l.IPAddress,
 		})
 	}
 
 	return &dto.ReviewDetailResponse{
-		BasicInfo:       basicInfo,
+		BasicInfo:        basicInfo,
 		AccountMaterials: materialsInfo,
 		ImageMaterials:   imagesInfo,
 		Archive:          archiveInfo,
+		Attachments:      attachmentInfos,
 		AuditLogs:        logInfos,
 	}, nil
 }
@@ -340,12 +409,17 @@ func (s *ReviewService) UpdateStatus(id int, req *dto.UpdateStatusRequest, usern
 		return NewServiceError(CodeStatusConflict, "单据状态已变更，请刷新后重试")
 	}
 
+	isTimeout, _ := s.checkTimeout(id)
+
 	if req.TargetStatus == "processing" {
 		if role != "specialist" {
 			return NewServiceError(CodeForbidden, "只有合规专员可以开始处理")
 		}
 		if review.Status != "pending" && review.Status != "rejected" {
-			return NewServiceError(CodeStatusConflict, "当前状态不允许开始处理")
+			return NewServiceError(CodeInvalidStatus, "当前状态不允许开始处理，仅待派发或退回补正状态可开始处理")
+		}
+		if isTimeout {
+			return NewServiceError(CodeTimeout, "该单据已超时，请先标记超时处理后再操作")
 		}
 	}
 
@@ -354,7 +428,7 @@ func (s *ReviewService) UpdateStatus(id int, req *dto.UpdateStatusRequest, usern
 			return NewServiceError(CodeForbidden, "只有营业部经理可以复核关闭")
 		}
 		if review.Status != "processing" {
-			return NewServiceError(CodeStatusConflict, "当前状态不允许复核关闭")
+			return NewServiceError(CodeInvalidStatus, "当前状态不允许复核关闭，仅处理中状态可复核关闭")
 		}
 
 		if complete, msg := s.checkMaterialsComplete(id); !complete {
@@ -372,19 +446,27 @@ func (s *ReviewService) UpdateStatus(id int, req *dto.UpdateStatusRequest, usern
 		if role != "specialist" && role != "manager" {
 			return NewServiceError(CodeForbidden, "只有合规专员或经理可以退回补正")
 		}
+		if review.Status != "processing" {
+			return NewServiceError(CodeInvalidStatus, "当前状态不允许退回补正，仅处理中状态可退回")
+		}
 		if req.RejectReason == "" {
-			return NewServiceError(CodeRejected, "已退回补正，请填写退回原因")
+			return NewServiceError(CodeRejected, "已退回补正，请填写详细的退回原因")
 		}
 	}
 
-	isTimeout, _ := s.checkTimeout(id)
-	if isTimeout && req.TargetStatus == "processing" {
-		return NewServiceError(CodeTimeout, "该单据已超时")
+	currentHandler := review.CurrentHandler
+	now := time.Now()
+	updates := map[string]interface{}{
+		"updated_at": now,
 	}
 
-	currentHandler := review.CurrentHandler
 	if req.TargetStatus == "processing" {
 		currentHandler = username
+		updates["processor"] = username
+		updates["processing_time"] = &now
+		if req.ProcessingResult != "" {
+			updates["processing_result"] = req.ProcessingResult
+		}
 	} else if req.TargetStatus == "closed" {
 		currentHandler = username
 	} else if req.TargetStatus == "rejected" {
@@ -401,9 +483,13 @@ func (s *ReviewService) UpdateStatus(id int, req *dto.UpdateStatusRequest, usern
 
 	if req.TargetStatus == "rejected" {
 		tagSet["缺料"] = true
+		tagSet["退回"] = true
 	} else if req.TargetStatus == "closed" {
 		delete(tagSet, "缺料")
 		delete(tagSet, "超时")
+		delete(tagSet, "退回")
+	} else if req.TargetStatus == "processing" {
+		delete(tagSet, "退回")
 	}
 
 	newTags := make([]string, 0, len(tagSet))
@@ -414,15 +500,13 @@ func (s *ReviewService) UpdateStatus(id int, req *dto.UpdateStatusRequest, usern
 
 	newVersion := review.Version + 1
 
-	err = s.reviewRepo.UpdateStatus(
-		id,
-		req.Version,
-		req.TargetStatus,
-		req.RejectReason,
-		string(newTagsJSON),
-		newVersion,
-		currentHandler,
-	)
+	updates["status"] = req.TargetStatus
+	updates["reject_reason"] = req.RejectReason
+	updates["exception_tags"] = string(newTagsJSON)
+	updates["version"] = newVersion
+	updates["current_handler"] = currentHandler
+
+	err = s.reviewRepo.UpdateStatusV2(id, req.Version, updates)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return NewServiceError(CodeStatusConflict, "单据状态已变更，请刷新后重试")
@@ -441,16 +525,23 @@ func (s *ReviewService) UpdateStatus(id int, req *dto.UpdateStatusRequest, usern
 
 	remark := req.Remark
 	if req.TargetStatus == "closed" {
-		remark = "顺利办结"
+		remark = "顺利办结，资料齐全，符合开户要求"
+	}
+
+	user, _ := s.userRepo.GetByUsernameOnly(username)
+	userRole := ""
+	if user != nil {
+		userRole = user.Role
 	}
 
 	s.reviewRepo.CreateAuditLog(&model.AuditLog{
-		ReviewID:  id,
-		Operator:  username,
-		Operation: operation,
-		OldStatus: review.Status,
-		NewStatus: req.TargetStatus,
-		Remark:    remark,
+		ReviewID:     id,
+		Operator:     username,
+		OperatorRole: userRole,
+		Operation:    operation,
+		OldStatus:    review.Status,
+		NewStatus:    req.TargetStatus,
+		Remark:       remark,
 	})
 
 	return nil

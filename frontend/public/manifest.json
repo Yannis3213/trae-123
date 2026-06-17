@@ -1,0 +1,16 @@
+{
+  "name": "证券营业部开户复核单系统",
+  "short_name": "开户复核",
+  "description": "证券营业部批量导入后校验开户复核单系统",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#165DFF",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any"
+    }
+  ]
+}

@@ -29,32 +29,36 @@ type AccountReview struct {
 	Version           int       `gorm:"not null;default:1" json:"version"`
 	AuditRemark       string    `json:"auditRemark"`
 	RejectReason      string    `json:"rejectReason"`
+	ProcessingResult  string    `json:"processingResult"`
+	ProcessingTime    *time.Time `json:"processingTime"`
+	Processor         string    `json:"processor"`
 	BatchID           int       `json:"batchId"`
+	BatchNo           string    `json:"batchNo"`
 	CreatedAt         time.Time `json:"createdAt"`
 	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
 type AccountMaterials struct {
-	ID                   int       `gorm:"primaryKey" json:"id"`
-	ReviewID             int       `gorm:"unique;not null" json:"reviewId"`
-	IDCardFront          bool      `gorm:"default:false" json:"idCardFront"`
-	IDCardBack           bool      `gorm:"default:false" json:"idCardBack"`
-	BankCard             bool      `gorm:"default:false" json:"bankCard"`
-	RiskAssessment       bool      `gorm:"default:false" json:"riskAssessment"`
-	AccountApplication   bool      `gorm:"default:false" json:"accountApplication"`
-	CreatedAt            time.Time `json:"createdAt"`
-	UpdatedAt            time.Time `json:"updatedAt"`
+	ID                 int       `gorm:"primaryKey" json:"id"`
+	ReviewID           int       `gorm:"unique;not null" json:"reviewId"`
+	IDCardFront        bool      `gorm:"default:false" json:"idCardFront"`
+	IDCardBack         bool      `gorm:"default:false" json:"idCardBack"`
+	BankCard           bool      `gorm:"default:false" json:"bankCard"`
+	RiskAssessment     bool      `gorm:"default:false" json:"riskAssessment"`
+	AccountApplication bool      `gorm:"default:false" json:"accountApplication"`
+	CreatedAt          time.Time `json:"createdAt"`
+	UpdatedAt          time.Time `json:"updatedAt"`
 }
 
 type ImageMaterials struct {
-	ID                 int       `gorm:"primaryKey" json:"id"`
-	ReviewID           int       `gorm:"unique;not null" json:"reviewId"`
-	SignaturePhoto     bool      `gorm:"default:false" json:"signaturePhoto"`
-	ScenePhoto         bool      `gorm:"default:false" json:"scenePhoto"`
-	IDCardHoldPhoto    bool      `gorm:"default:false" json:"idCardHoldPhoto"`
-	BankCardHoldPhoto  bool      `gorm:"default:false" json:"bankCardHoldPhoto"`
-	CreatedAt          time.Time `json:"createdAt"`
-	UpdatedAt          time.Time `json:"updatedAt"`
+	ID                int       `gorm:"primaryKey" json:"id"`
+	ReviewID          int       `gorm:"unique;not null" json:"reviewId"`
+	SignaturePhoto    bool      `gorm:"default:false" json:"signaturePhoto"`
+	ScenePhoto        bool      `gorm:"default:false" json:"scenePhoto"`
+	IDCardHoldPhoto   bool      `gorm:"default:false" json:"idCardHoldPhoto"`
+	BankCardHoldPhoto bool      `gorm:"default:false" json:"bankCardHoldPhoto"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
 type ReviewArchive struct {
@@ -62,21 +66,38 @@ type ReviewArchive struct {
 	ReviewID      int       `gorm:"unique;not null" json:"reviewId"`
 	ReviewOpinion string    `json:"reviewOpinion"`
 	ArchiveStatus string    `gorm:"default:'pending'" json:"archiveStatus"`
+	ArchiveNumber string    `json:"archiveNumber"`
+	ArchiveLocation string  `json:"archiveLocation"`
 	Reviewer      string    `json:"reviewer"`
 	ReviewTime    *time.Time `json:"reviewTime"`
 	CreatedAt     time.Time `json:"createdAt"`
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
-type AuditLog struct {
+type Attachment struct {
 	ID         int       `gorm:"primaryKey" json:"id"`
 	ReviewID   int       `gorm:"not null" json:"reviewId"`
-	Operator   string    `gorm:"not null" json:"operator"`
-	Operation  string    `gorm:"not null" json:"operation"`
-	OldStatus  string    `json:"oldStatus"`
-	NewStatus  string    `json:"newStatus"`
-	Remark     string    `json:"remark"`
+	Name       string    `gorm:"not null" json:"name"`
+	Type       string    `gorm:"not null" json:"type"`
+	Size       int64     `gorm:"default:0" json:"size"`
+	UploadedBy string    `gorm:"not null" json:"uploadedBy"`
+	UploadedAt time.Time `gorm:"not null" json:"uploadedAt"`
+	URL        string    `gorm:"not null" json:"url"`
+	Category   string    `gorm:"not null" json:"category"`
 	CreatedAt  time.Time `json:"createdAt"`
+}
+
+type AuditLog struct {
+	ID            int       `gorm:"primaryKey" json:"id"`
+	ReviewID      int       `gorm:"not null" json:"reviewId"`
+	Operator      string    `gorm:"not null" json:"operator"`
+	OperatorRole  string    `json:"operatorRole"`
+	Operation     string    `gorm:"not null" json:"operation"`
+	OldStatus     string    `json:"oldStatus"`
+	NewStatus     string    `json:"newStatus"`
+	Remark        string    `json:"remark"`
+	IPAddress     string    `json:"ipAddress"`
+	CreatedAt     time.Time `json:"createdAt"`
 }
 
 type BatchImport struct {
@@ -87,13 +108,15 @@ type BatchImport struct {
 	SuccessCount int       `gorm:"default:0" json:"successCount"`
 	FailCount    int       `gorm:"default:0" json:"failCount"`
 	Operator     string    `gorm:"not null" json:"operator"`
+	Status       string    `gorm:"default:'completed'" json:"status"`
 	FailDetails  string    `json:"-"`
 	FailDetailsArr []FailDetail `gorm:"-" json:"failDetails"`
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
 type FailDetail struct {
-	Row     int    `json:"row"`
-	Content string `json:"content"`
-	Reason  string `json:"reason"`
+	Row        int    `json:"row"`
+	Content    string `json:"content"`
+	Reason     string `json:"reason"`
+	ErrorCode  int    `json:"errorCode"`
 }

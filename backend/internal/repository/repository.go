@@ -194,9 +194,11 @@ func (r *ReviewRepository) GetArchive(id int) (*model.ReviewArchive, error) {
 
 func (r *ReviewRepository) SaveArchive(id int, data *model.ReviewArchive) error {
 	updates := map[string]interface{}{
-		"review_opinion": data.ReviewOpinion,
-		"archive_status": data.ArchiveStatus,
-		"updated_at":     time.Now(),
+		"review_opinion":   data.ReviewOpinion,
+		"archive_status":   data.ArchiveStatus,
+		"archive_number":   data.ArchiveNumber,
+		"archive_location": data.ArchiveLocation,
+		"updated_at":       time.Now(),
 	}
 	if data.Reviewer != "" {
 		updates["reviewer"] = data.Reviewer
@@ -207,6 +209,25 @@ func (r *ReviewRepository) SaveArchive(id int, data *model.ReviewArchive) error 
 	return r.db.Model(&model.ReviewArchive{}).
 		Where("review_id = ?", id).
 		Updates(updates).Error
+}
+
+func (r *ReviewRepository) GetAttachments(id int) ([]model.Attachment, error) {
+	var attachments []model.Attachment
+	err := r.db.Where("review_id = ?", id).Order("created_at DESC").Find(&attachments).Error
+	return attachments, err
+}
+
+func (r *ReviewRepository) UpdateStatusV2(id int, oldVersion int, updates map[string]interface{}) error {
+	result := r.db.Model(&model.AccountReview{}).
+		Where("id = ? AND version = ?", id, oldVersion).
+		Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (r *ReviewRepository) GetAuditLogs(id int) ([]model.AuditLog, error) {
