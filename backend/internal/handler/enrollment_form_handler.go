@@ -49,9 +49,16 @@ func (h *EnrollmentFormHandler) getCurrentUser(r *http.Request) *model.User {
 }
 
 func (h *EnrollmentFormHandler) GetList(w http.ResponseWriter, r *http.Request) {
+	user := h.getCurrentUser(r)
+	role := ""
+	currentUserName := ""
+	if user != nil {
+		role = user.Role
+		currentUserName = user.Name
+	}
+
 	status := r.URL.Query().Get("status")
 	groupType := r.URL.Query().Get("group_type")
-	role := r.URL.Query().Get("role")
 
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
@@ -62,7 +69,7 @@ func (h *EnrollmentFormHandler) GetList(w http.ResponseWriter, r *http.Request) 
 		pageSize = 20
 	}
 
-	result, err := h.formService.GetList(role, status, groupType, page, pageSize)
+	result, err := h.formService.GetList(role, currentUserName, status, groupType, page, pageSize)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -310,7 +317,15 @@ func (h *EnrollmentFormHandler) GetAuditLogs(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *EnrollmentFormHandler) GetStatistics(w http.ResponseWriter, r *http.Request) {
-	stats, err := h.formService.GetStatistics()
+	user := h.getCurrentUser(r)
+	role := ""
+	currentUserName := ""
+	if user != nil {
+		role = user.Role
+		currentUserName = user.Name
+	}
+
+	stats, err := h.formService.GetStatistics(role, currentUserName)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return

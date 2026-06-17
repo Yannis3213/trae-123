@@ -66,12 +66,35 @@ func (s *EnrollmentFormService) getManagerName() string {
 	return name
 }
 
-func (s *EnrollmentFormService) GetList(role string, status string, groupType string, page int, pageSize int) (*model.FormListResponse, error) {
+func (s *EnrollmentFormService) getUserByRole(role string) *model.User {
+	var user model.User
+	query := `SELECT id, username, password, role, name, created_at FROM users WHERE role = ? LIMIT 1`
+	err := database.DB.QueryRow(query, role).Scan(
+		&user.ID, &user.Username, &user.Password, &user.Role, &user.Name, &user.CreatedAt,
+	)
+	if err != nil {
+		return nil
+	}
+	return &user
+}
+
+func (s *EnrollmentFormService) GetList(role string, currentUserName string, status string, groupType string, page int, pageSize int) (*model.FormListResponse, error) {
 	query := `SELECT id, form_no, student_name, student_phone, course_name, course_date, status, 
 		current_handler, version, created_by, created_at, updated_at, expire_date, is_overdue,
 		sign_in_status, certificate_status, remark, evidence, abnormal_reason 
 		FROM enrollment_forms WHERE 1=1`
 	var args []interface{}
+
+	if role == "registrar" {
+		query += " AND (status = 'draft' AND current_handler = ? OR status = 'archived')"
+		args = append(args, currentUserName)
+	} else if role == "auditor" {
+		query += " AND (status = 'pending_review' AND current_handler = ? OR status = 'archived')"
+		args = append(args, currentUserName)
+	} else if role == "manager" {
+		query += " AND (status = 'pending_review' AND current_handler = ? OR status = 'archived')"
+		args = append(args, currentUserName)
+	}
 
 	if status != "" && status != "all" {
 		query += " AND status = ?"
@@ -79,8 +102,16 @@ func (s *EnrollmentFormService) GetList(role string, status string, groupType st
 	}
 
 	if groupType == "expiring_soon" {
+		if role != "" {
+			query += " AND current_handler = ?"
+			args = append(args, currentUserName)
+		}
 		query += " AND status = 'pending_review' AND is_overdue = 0"
 	} else if groupType == "overdue" {
+		if role != "" {
+			query += " AND current_handler = ?"
+			args = append(args, currentUserName)
+		}
 		query += " AND status = 'pending_review' AND is_overdue = 1"
 	}
 
@@ -115,13 +146,33 @@ func (s *EnrollmentFormService) GetList(role string, status string, groupType st
 
 	countQuery := `SELECT COUNT(*) FROM enrollment_forms WHERE 1=1`
 	countArgs := []interface{}{}
+
+	if role == "registrar" {
+		countQuery += " AND (status = 'draft' AND current_handler = ? OR status = 'archived')"
+		countArgs = append(countArgs, currentUserName)
+	} else if role == "auditor" {
+		countQuery += " AND (status = 'pending_review' AND current_handler = ? OR status = 'archived')"
+		countArgs = append(countArgs, currentUserName)
+	} else if role == "manager" {
+		countQuery += " AND (status = 'pending_review' AND current_handler = ? OR status = 'archived')"
+		countArgs = append(countArgs, currentUserName)
+	}
+
 	if status != "" && status != "all" {
 		countQuery += " AND status = ?"
 		countArgs = append(countArgs, status)
 	}
 	if groupType == "expiring_soon" {
+		if role != "" {
+			countQuery += " AND current_handler = ?"
+			countArgs = append(countArgs, currentUserName)
+		}
 		countQuery += " AND status = 'pending_review' AND is_overdue = 0"
 	} else if groupType == "overdue" {
+		if role != "" {
+			countQuery += " AND current_handler = ?"
+			countArgs = append(countArgs, currentUserName)
+		}
 		countQuery += " AND status = 'pending_review' AND is_overdue = 1"
 	}
 
@@ -203,30 +254,110 @@ func (s *EnrollmentFormService) Update(id int64, user *model.User, req *model.En
 		return nil, fmt.Errorf("只有当前处理人可以补正")
 	}
 
-	s.saveVersion(form, user.Name)
+	studentName := form.StudentName
+	if req.StudentName != "" {
+		studentName = req.StudentName
+	}
+	studentPhone := form.StudentPhone
+	if req.StudentPhone != "" {
+		studentPhone = req.StudentPhone
+	}
+	courseName := form.CourseName
+	if req.CourseName != "" {
+		courseName = req.CourseName
+	}
+	courseDate := form.CourseDate
+	if req.CourseDate != "" {
+		courseDate = req.CourseDate
+	}
+	expireDate := form.ExpireDate
+	if req.ExpireDate != "" {
+		expireDate = req.ExpireDate
+	}
+	signInStatus := form.SignInStatus
+	if req.SignInStatus != "" {
+		signInStatus = req.SignInStatus
+	}
+	certificateStatus := form.CertificateStatus
+	if req.CertificateStatus != "" {
+		certificateStatus = req.CertificateStatus
+	}
+	remark := form.Remark
+	if req.Remark != "" {
+		remark = req.Remark
+	}
+	evidence := form.Evidence
+	if req.Evidence != "" {
+		evidence = req.Evidence
+	}
 
-	isOverdue := s.checkOverdue(req.ExpireDate)
+	hasValidUpdate := false
+	if req.StudentName != "" && req.StudentName != form.StudentName {
+		hasValidUpdate = true
+	}
+	if req.StudentPhone != "" && req.StudentPhone != form.StudentPhone {
+		hasValidUpdate = true
+	}
+	if req.CourseName != "" && req.CourseName != form.CourseName {
+		hasValidUpdate = true
+	}
+	if req.CourseDate != "" && req.CourseDate != form.CourseDate {
+		hasValidUpdate = true
+	}
+	if req.ExpireDate != "" && req.ExpireDate != form.ExpireDate {
+		hasValidUpdate = true
+	}
+	if req.SignInStatus != "" && req.SignInStatus != form.SignInStatus {
+		hasValidUpdate = true
+	}
+	if req.CertificateStatus != "" && req.CertificateStatus != form.CertificateStatus {
+		hasValidUpdate = true
+	}
+	if req.Remark != "" && req.Remark != form.Remark {
+		hasValidUpdate = true
+	}
+	if req.Evidence != "" && req.Evidence != form.Evidence {
+		hasValidUpdate = true
+	}
+	if req.AbnormalReason != "" {
+		hasValidUpdate = true
+	}
 
-	query := `UPDATE enrollment_forms SET 
+	isOverdue := s.checkOverdue(expireDate)
+	abnormalReason := form.AbnormalReason
+	if hasValidUpdate {
+		abnormalReason = ""
+	}
+
+	updateQuery := `UPDATE enrollment_forms SET 
 		student_name = ?, student_phone = ?, course_name = ?, course_date = ?,
 		expire_date = ?, is_overdue = ?, sign_in_status = ?, certificate_status = ?,
-		remark = ?, evidence = ?, abnormal_reason = '', version = version + 1, updated_at = CURRENT_TIMESTAMP
+		remark = ?, evidence = ?, abnormal_reason = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`
 
-	_, err = database.DB.Exec(query,
-		req.StudentName, req.StudentPhone, req.CourseName, req.CourseDate,
-		req.ExpireDate, isOverdue, req.SignInStatus, req.CertificateStatus,
-		req.Remark, req.Evidence, id,
+	_, err = database.DB.Exec(updateQuery,
+		studentName, studentPhone, courseName, courseDate,
+		expireDate, isOverdue, signInStatus, certificateStatus,
+		remark, evidence, abnormalReason, id,
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	remark := "补正更新"
-	if req.Remark != "" {
-		remark = req.Remark
+	updatedForm, _ := s.GetByID(id)
+	s.saveVersion(updatedForm, user.Name)
+
+	auditRemark := "补正更新"
+	if remark != "" {
+		auditRemark = remark
 	}
-	s.addAuditLog(id, user.ID, user.Name, "update", "draft", "draft", remark)
+	if hasValidUpdate {
+		auditRemark = "补正更新（已清空异常原因）"
+		if remark != "" {
+			auditRemark = remark
+		}
+	}
+	s.addAuditLog(id, user.ID, user.Name, "update", "draft", "draft", auditRemark)
 
 	return s.GetByID(id)
 }
@@ -249,8 +380,6 @@ func (s *EnrollmentFormService) Submit(id int64, user *model.User) (*model.Enrol
 		return nil, fmt.Errorf("只有当前处理人可以提交")
 	}
 
-	s.saveVersion(form, user.Name)
-
 	auditorName := s.getAuditorName()
 
 	query := `UPDATE enrollment_forms SET 
@@ -261,6 +390,9 @@ func (s *EnrollmentFormService) Submit(id int64, user *model.User) (*model.Enrol
 	if err != nil {
 		return nil, err
 	}
+
+	updatedForm, _ := s.GetByID(id)
+	s.saveVersion(updatedForm, user.Name)
 
 	s.addAuditLog(id, user.ID, user.Name, "submit", "draft", "pending_review",
 		fmt.Sprintf("提交审核，转交%s处理", auditorName))
@@ -286,8 +418,6 @@ func (s *EnrollmentFormService) Approve(id int64, user *model.User, remark strin
 		return nil, fmt.Errorf("只有当前处理人可以办理")
 	}
 
-	s.saveVersion(form, user.Name)
-
 	managerName := s.getManagerName()
 
 	query := `UPDATE enrollment_forms SET 
@@ -297,6 +427,9 @@ func (s *EnrollmentFormService) Approve(id int64, user *model.User, remark strin
 	if err != nil {
 		return nil, err
 	}
+
+	updatedForm, _ := s.GetByID(id)
+	s.saveVersion(updatedForm, user.Name)
 
 	auditRemark := fmt.Sprintf("办理通过，转交%s复核归档", managerName)
 	if remark != "" {
@@ -325,8 +458,6 @@ func (s *EnrollmentFormService) Reject(id int64, user *model.User, remark string
 		return nil, fmt.Errorf("只有当前处理人可以退回")
 	}
 
-	s.saveVersion(form, user.Name)
-
 	query := `UPDATE enrollment_forms SET 
 		status = 'draft', current_handler = ?, abnormal_reason = ?, 
 		version = version + 1, updated_at = CURRENT_TIMESTAMP
@@ -335,6 +466,9 @@ func (s *EnrollmentFormService) Reject(id int64, user *model.User, remark string
 	if err != nil {
 		return nil, err
 	}
+
+	updatedForm, _ := s.GetByID(id)
+	s.saveVersion(updatedForm, user.Name)
 
 	s.addAuditLog(id, user.ID, user.Name, "reject", "pending_review", "draft",
 		fmt.Sprintf("退回补正：%s", remark))
@@ -360,8 +494,6 @@ func (s *EnrollmentFormService) Archive(id int64, user *model.User) (*model.Enro
 		return nil, fmt.Errorf("只有当前处理人可以归档")
 	}
 
-	s.saveVersion(form, user.Name)
-
 	query := `UPDATE enrollment_forms SET 
 		status = 'archived', current_handler = '', version = version + 1, 
 		updated_at = CURRENT_TIMESTAMP
@@ -370,6 +502,9 @@ func (s *EnrollmentFormService) Archive(id int64, user *model.User) (*model.Enro
 	if err != nil {
 		return nil, err
 	}
+
+	updatedForm, _ := s.GetByID(id)
+	s.saveVersion(updatedForm, user.Name)
 
 	s.addAuditLog(id, user.ID, user.Name, "archive", "pending_review", "archived", "归档完成")
 
@@ -437,8 +572,6 @@ func (s *EnrollmentFormService) BatchArchive(ids []int64, user *model.User) (*Ba
 			continue
 		}
 
-		s.saveVersion(form, user.Name)
-
 		query := `UPDATE enrollment_forms SET 
 			status = 'archived', current_handler = '', version = version + 1, 
 			updated_at = CURRENT_TIMESTAMP
@@ -454,6 +587,9 @@ func (s *EnrollmentFormService) BatchArchive(ids []int64, user *model.User) (*Ba
 			})
 			continue
 		}
+
+		updatedForm, _ := s.GetByID(id)
+		s.saveVersion(updatedForm, user.Name)
 
 		s.addAuditLog(id, user.ID, user.Name, "archive", "pending_review", "archived", "批量归档")
 
@@ -491,28 +627,48 @@ func (s *EnrollmentFormService) GetAuditLogs(formID int64) ([]model.AuditLog, er
 	return logs, nil
 }
 
-func (s *EnrollmentFormService) GetStatistics() (*model.StatisticsResponse, error) {
+func (s *EnrollmentFormService) GetStatistics(role string, currentUserName string) (*model.StatisticsResponse, error) {
 	var stats model.StatisticsResponse
 
-	database.DB.QueryRow("SELECT COUNT(*) FROM enrollment_forms WHERE status = 'draft'").Scan(&stats.DraftCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enrollment_forms WHERE status = 'pending_review'").Scan(&stats.PendingReviewCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enrollment_forms WHERE status = 'archived'").Scan(&stats.ArchivedCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enrollment_forms WHERE status = 'pending_review' AND is_overdue = 1").Scan(&stats.OverdueCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enrollment_forms WHERE status = 'pending_review' AND is_overdue = 0 AND expire_date != ''").Scan(&stats.ExpiringSoonCount)
+	baseQuery := "SELECT COUNT(*) FROM enrollment_forms WHERE 1=1"
+	var handlerCond string
+	if role == "registrar" {
+		handlerCond = fmt.Sprintf(" AND (status = 'draft' AND current_handler = '%s' OR status = 'archived')", currentUserName)
+	} else if role == "auditor" {
+		handlerCond = fmt.Sprintf(" AND (status = 'pending_review' AND current_handler = '%s' OR status = 'archived')", currentUserName)
+	} else if role == "manager" {
+		handlerCond = fmt.Sprintf(" AND (status = 'pending_review' AND current_handler = '%s' OR status = 'archived')", currentUserName)
+	}
+
+	database.DB.QueryRow(baseQuery + handlerCond + " AND status = 'draft'").Scan(&stats.DraftCount)
+	database.DB.QueryRow(baseQuery + handlerCond + " AND status = 'pending_review'").Scan(&stats.PendingReviewCount)
+	database.DB.QueryRow(baseQuery + handlerCond + " AND status = 'archived'").Scan(&stats.ArchivedCount)
+
+	overdueQuery := baseQuery + " AND status = 'pending_review' AND is_overdue = 1"
+	if role != "" {
+		overdueQuery += fmt.Sprintf(" AND current_handler = '%s'", currentUserName)
+	}
+	database.DB.QueryRow(overdueQuery).Scan(&stats.OverdueCount)
+
+	expiringSoonQuery := baseQuery + " AND status = 'pending_review' AND is_overdue = 0 AND expire_date != ''"
+	if role != "" {
+		expiringSoonQuery += fmt.Sprintf(" AND current_handler = '%s'", currentUserName)
+	}
+	database.DB.QueryRow(expiringSoonQuery).Scan(&stats.ExpiringSoonCount)
 
 	return &stats, nil
 }
 
 func (s *EnrollmentFormService) saveVersion(form *model.EnrollmentForm, createdBy string) error {
 	snapshotJSON, _ := json.Marshal(form)
-	query := `INSERT INTO form_versions (form_id, version, snapshot_json, created_by) VALUES (?, ?, ?, ?)`
+	query := `INSERT INTO form_versions (form_id, version, snapshot_json, created_by, created_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`
 	_, err := database.DB.Exec(query, form.ID, form.Version, string(snapshotJSON), createdBy)
 	return err
 }
 
 func (s *EnrollmentFormService) addAuditLog(formID int64, operatorID int64, operatorName string, action string, oldStatus string, newStatus string, remark string) error {
-	query := `INSERT INTO audit_logs (form_id, operator_id, operator_name, action, old_status, new_status, remark) 
-		VALUES (?, ?, ?, ?, ?, ?, ?)`
+	query := `INSERT INTO audit_logs (form_id, operator_id, operator_name, action, old_status, new_status, remark, created_at) 
+		VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
 	_, err := database.DB.Exec(query, formID, operatorID, operatorName, action, oldStatus, newStatus, remark)
 	return err
 }

@@ -12,6 +12,8 @@ import {
   Modal,
   Form,
   Input,
+  Select,
+  DatePicker,
   message,
   Divider,
   Row,
@@ -32,7 +34,7 @@ import {
 } from '@ant-design/icons';
 import { useParams, useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
-import type { EnrollmentForm, User, AuditLog, FormUpdateData } from '@/types';
+import type { EnrollmentForm, User, AuditLog, FormUpdateData, SignInStatus, CertificateStatus } from '@/types';
 import {
   FORM_STATUS_MAP,
   SIGNIN_STATUS_MAP,
@@ -72,6 +74,22 @@ const FormDetail = () => {
       fetchAuditLogs(Number(id));
     }
   }, [id]);
+
+  useEffect(() => {
+    if (correctionModalVisible && formData) {
+      correctionForm.setFieldsValue({
+        studentName: formData.studentName,
+        studentPhone: formData.studentPhone,
+        courseName: formData.courseName,
+        courseDate: formData.courseDate ? dayjs(formData.courseDate) : undefined,
+        expireDate: formData.expireDate ? dayjs(formData.expireDate) : undefined,
+        signInStatus: formData.signInStatus,
+        certificateStatus: formData.certificateStatus,
+        remark: formData.remark,
+        evidence: formData.evidence,
+      });
+    }
+  }, [correctionModalVisible, formData]);
 
   const fetchDetail = async (formId: number) => {
     setLoading(true);
@@ -161,17 +179,29 @@ const FormDetail = () => {
     }
   };
 
-  const handleCorrection = async (values: { remark: string; studentName?: string; studentPhone?: string }) => {
+  const handleCorrection = async (values: {
+    remark: string;
+    studentName: string;
+    studentPhone: string;
+    courseName: string;
+    courseDate: dayjs.Dayjs;
+    expireDate: dayjs.Dayjs;
+    signInStatus: SignInStatus;
+    certificateStatus: CertificateStatus;
+    evidence?: string;
+  }) => {
     try {
       const updateData: FormUpdateData = {
         remark: values.remark,
+        studentName: values.studentName,
+        studentPhone: values.studentPhone,
+        courseName: values.courseName,
+        courseDate: values.courseDate ? values.courseDate.format('YYYY-MM-DD') : undefined,
+        expireDate: values.expireDate ? values.expireDate.format('YYYY-MM-DD') : undefined,
+        signInStatus: values.signInStatus,
+        certificateStatus: values.certificateStatus,
+        evidence: values.evidence,
       };
-      if (values.studentName) {
-        updateData.studentName = values.studentName;
-      }
-      if (values.studentPhone) {
-        updateData.studentPhone = values.studentPhone;
-      }
       await updateForm(Number(id), updateData);
       message.success('补正提交成功');
       setCorrectionModalVisible(false);
@@ -554,23 +584,100 @@ const FormDetail = () => {
       <Modal
         title="补正信息"
         open={correctionModalVisible}
-        onCancel={() => setCorrectionModalVisible(false)}
+        onCancel={() => {
+          setCorrectionModalVisible(false);
+          correctionForm.resetFields();
+        }}
         footer={null}
-        width={500}
+        width={600}
       >
         <Form form={correctionForm} layout="vertical" onFinish={handleCorrection}>
-          <Form.Item
-            name="studentName"
-            label="学员姓名"
-          >
-            <Input placeholder="请输入学员姓名（选填）" />
-          </Form.Item>
-          <Form.Item
-            name="studentPhone"
-            label="联系电话"
-          >
-            <Input placeholder="请输入联系电话（选填）" />
-          </Form.Item>
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item
+                name="studentName"
+                label="学员姓名"
+                rules={[{ required: true, message: '请输入学员姓名' }]}
+              >
+                <Input placeholder="请输入学员姓名" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
+                name="studentPhone"
+                label="联系电话"
+                rules={[{ required: true, message: '请输入联系电话' }]}
+              >
+                <Input placeholder="请输入联系电话" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item
+                name="courseName"
+                label="课程名称"
+                rules={[{ required: true, message: '请输入课程名称' }]}
+              >
+                <Input placeholder="请输入课程名称" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
+                name="courseDate"
+                label="培训日期"
+                rules={[{ required: true, message: '请选择培训日期' }]}
+              >
+                <DatePicker style={{ width: '100%' }} placeholder="请选择培训日期" format="YYYY-MM-DD" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item
+                name="expireDate"
+                label="到期日期"
+                rules={[{ required: true, message: '请选择到期日期' }]}
+              >
+                <DatePicker style={{ width: '100%' }} placeholder="请选择到期日期" format="YYYY-MM-DD" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
+                name="signInStatus"
+                label="签到状态"
+                rules={[{ required: true, message: '请选择签到状态' }]}
+              >
+                <Select placeholder="请选择签到状态">
+                  <Select.Option value="not_started">未开始</Select.Option>
+                  <Select.Option value="in_progress">进行中</Select.Option>
+                  <Select.Option value="completed">已完成</Select.Option>
+                </Select>
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item
+                name="certificateStatus"
+                label="证书状态"
+                rules={[{ required: true, message: '请选择证书状态' }]}
+              >
+                <Select placeholder="请选择证书状态">
+                  <Select.Option value="not_issued">未发放</Select.Option>
+                  <Select.Option value="issued">已发放</Select.Option>
+                </Select>
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
+                name="evidence"
+                label="证据"
+              >
+                <Input placeholder="请输入证据（选填）" />
+              </Form.Item>
+            </Col>
+          </Row>
           <Form.Item
             name="remark"
             label="补正说明"
@@ -580,7 +687,10 @@ const FormDetail = () => {
           </Form.Item>
           <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
             <Space>
-              <Button onClick={() => setCorrectionModalVisible(false)}>取消</Button>
+              <Button onClick={() => {
+                setCorrectionModalVisible(false);
+                correctionForm.resetFields();
+              }}>取消</Button>
               <Button type="primary" htmlType="submit">
                 提交补正
               </Button>
