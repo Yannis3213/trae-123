@@ -103,6 +103,21 @@ export interface OperationOutcome {
   created_at: string;
 }
 
+export interface LatestOutcomeSummary {
+  parts_order_id: string;
+  order_no?: string;
+  last_failure_code?: string;
+  last_failure_reason?: string;
+  last_failure_at?: string;
+  last_failure_operator?: string;
+  last_failure_operation?: string;
+  last_batch_id?: string;
+  latest_success_at?: string;
+  total_count: number;
+  success_count: number;
+  failure_count: number;
+}
+
 export const OUTCOME_REASON_LABELS: Record<string, string> = {
   evidence_insufficient: "📭 证据不足",
   permission_denied: "🚫 越权操作",
@@ -112,6 +127,15 @@ export const OUTCOME_REASON_LABELS: Record<string, string> = {
   db_error: "💾 数据库错误",
   invalid_action: "❌ 无效操作",
 };
+
+export const OUTCOME_REASON_FILTERS: { key: string; label: string }[] = [
+  { key: "", label: "全部回执" },
+  { key: "evidence_insufficient", label: OUTCOME_REASON_LABELS.evidence_insufficient },
+  { key: "permission_denied", label: OUTCOME_REASON_LABELS.permission_denied },
+  { key: "version_conflict", label: OUTCOME_REASON_LABELS.version_conflict },
+  { key: "status_conflict", label: OUTCOME_REASON_LABELS.status_conflict },
+  { key: "no_failure", label: "✅ 无失败记录" },
+];
 
 export const OUTCOME_TYPE_LABELS: Record<string, string> = {
   correct: "补正更新",

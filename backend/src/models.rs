@@ -158,6 +158,27 @@ pub struct OperationOutcome {
     pub created_at: String,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct LatestOutcomeSummary {
+    pub parts_order_id: String,
+    pub order_no: Option<String>,
+    pub last_failure_code: Option<String>,
+    pub last_failure_reason: Option<String>,
+    pub last_failure_at: Option<String>,
+    pub last_failure_operator: Option<String>,
+    pub last_failure_operation: Option<String>,
+    pub last_batch_id: Option<String>,
+    pub latest_success_at: Option<String>,
+    pub total_count: i64,
+    pub success_count: i64,
+    pub failure_count: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OutcomeSummaryRequest {
+    pub ids: Vec<String>,
+}
+
 pub const OUTCOME_REASON_LABELS: &[(&str, &str)] = &[
     ("evidence_insufficient", "证据不足"),
     ("permission_denied", "越权操作"),

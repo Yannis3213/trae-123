@@ -970,3 +970,27 @@ pub async fn get_month_end_queue(
 
     HttpResponse::Ok().json(ApiResponse::ok(items))
 }
+
+pub async fn get_outcomes_summary(
+    req: HttpRequest,
+    state: web::Data<AppState>,
+    body: web::Json<OutcomeSummaryRequest>,
+) -> HttpResponse {
+    let user = get_current_user(&req, &state);
+    let conn = match state.db.lock() {
+        Ok(c) => c,
+        Err(_) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error("数据库错误")),
+    };
+
+    match db::get_latest_outcome_summaries(&conn, &body.ids, user.as_ref()) {
+        Ok(summaries) => {
+            use std::collections::HashMap;
+            let mut map: HashMap<String, LatestOutcomeSummary> = HashMap::new();
+            for s in summaries {
+                map.insert(s.parts_order_id.clone(), s);
+            }
+            HttpResponse::Ok().json(ApiResponse::ok(map))
+        }
+        Err(e) => map_err(e),
+    }
+}

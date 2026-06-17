@@ -355,3 +355,80 @@ pub fn insert_outcome(
     )?;
     Ok(conn.last_insert_rowid())
 }
+
+use crate::models::User;
+use crate::models::LatestOutcomeSummary;
+
+pub fn get_latest_outcome_summaries(
+    conn: &Connection,
+    ids: &[String],
+    user: Option<&User>,
+) -> Result<Vec<LatestOutcomeSummary>, rusqlite::Error> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let mut result = Vec::new();
+    for id in ids {
+        let mut agg_params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(id.clone())];
+        let rf = match user {
+            Some(u) if u.role == "service_manager" || u.role == "reviewer" => "".to_string(),
+            Some(u) => {
+                agg_params.push(Box::new(u.role.clone()));
+                agg_params.push(Box::new(u.display_name.clone()));
+                " AND (operator_role = ?2 OR operator = ?3)".to_string()
+            }
+            None => "".to_string(),
+        };
+        let agg_sql = format!(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN success=1 THEN 1 ELSE 0 END),0),
+                    COALESCE(SUM(CASE WHEN success=0 THEN 1 ELSE 0 END),0),
+                    MAX(CASE WHEN success=1 THEN created_at ELSE NULL END)
+             FROM operation_outcomes WHERE parts_order_id = ?1{}",
+            rf
+        );
+        let (total, success, failure, latest_success): (i64, i64, i64, Option<String>) =
+            conn.query_row(&agg_sql, rusqlite::params_from_iter(agg_params.iter().map(|p| &**p)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3).ok())))
+            .unwrap_or((0, 0, 0, None));
+
+        let mut fail_params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(id.clone())];
+        let rf2 = match user {
+            Some(u) if u.role == "service_manager" || u.role == "reviewer" => "".to_string(),
+            Some(u) => {
+                fail_params.push(Box::new(u.role.clone()));
+                fail_params.push(Box::new(u.display_name.clone()));
+                " AND (operator_role = ?2 OR operator = ?3)".to_string()
+            }
+            None => "".to_string(),
+        };
+        let fail_sql = format!(
+            "SELECT reason_code, reason, created_at, operator, operation_type, batch_id, order_no
+             FROM operation_outcomes WHERE parts_order_id = ?1 AND success = 0{}
+             ORDER BY created_at DESC, id DESC LIMIT 1",
+            rf2
+        );
+        let fail_row: Result<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>), _> =
+            conn.query_row(&fail_sql, rusqlite::params_from_iter(fail_params.iter().map(|p| &**p)),
+                |r| Ok((r.get(0).ok(), r.get(1).ok(), r.get(2).ok(), r.get(3).ok(), r.get(4).ok(), r.get(5).ok(), r.get(6).ok())));
+        let (fail_code, fail_reason, fail_at, fail_op, fail_optype, fail_batch, order_no) =
+            fail_row.unwrap_or((None, None, None, None, None, None, None));
+
+        result.push(LatestOutcomeSummary {
+            parts_order_id: id.clone(),
+            order_no,
+            last_failure_code: fail_code,
+            last_failure_reason: fail_reason,
+            last_failure_at: fail_at,
+            last_failure_operator: fail_op,
+            last_failure_operation: fail_optype,
+            last_batch_id: fail_batch,
+            latest_success_at: latest_success,
+            total_count: total,
+            success_count: success,
+            failure_count: failure,
+        });
+    }
+
+    Ok(result)
+}

@@ -1,8 +1,8 @@
-import { useSignal } from "@preact/signals";
+import { useSignal, computed } from "@preact/signals";
 import { useEffect } from "preact/hooks";
-import type { PartsOrder, User, BatchProcessResponse, BatchResultItem } from "../types.ts";
-import { STATUS_COLORS, WARNING_COLORS, WARNING_LABELS, ROLE_LABELS, OUTCOME_REASON_LABELS } from "../types.ts";
-import { listPartsOrders, batchProcess, createPartsOrder } from "../api.ts";
+import type { PartsOrder, User, BatchProcessResponse, BatchResultItem, LatestOutcomeSummary } from "../types.ts";
+import { STATUS_COLORS, WARNING_COLORS, WARNING_LABELS, ROLE_LABELS, OUTCOME_REASON_LABELS, OUTCOME_REASON_FILTERS, OUTCOME_TYPE_LABELS } from "../types.ts";
+import { listPartsOrders, batchProcess, createPartsOrder, fetchOutcomeSummary } from "../api.ts";
 
 function getUser(): User | null {
   try {
@@ -21,8 +21,10 @@ function showToast(msg: string, type: "success" | "error" | "info" = "info") {
 
 export default function OrdersList() {
   const orders = useSignal<PartsOrder[]>([]);
+  const outcomeSummaries = useSignal<Record<string, LatestOutcomeSummary>>({});
   const loading = useSignal(true);
   const statusFilter = useSignal("");
+  const failureFilter = useSignal("");
   const user = useSignal<User | null>(getUser());
   const selected = useSignal<Map<string, number>>(new Map());
   const showCreate = useSignal(false);
@@ -45,7 +47,16 @@ export default function OrdersList() {
       const params: Record<string, string> = {};
       if (statusFilter.value) params.status = statusFilter.value;
       const resp = await listPartsOrders(params);
-      if (resp.success && resp.data) orders.value = resp.data;
+      if (resp.success && resp.data) {
+        orders.value = resp.data;
+        const ids = resp.data.map(o => o.id);
+        if (ids.length > 0) {
+          try {
+            const sr = await fetchOutcomeSummary(ids);
+            if (sr.success && sr.data) outcomeSummaries.value = sr.data;
+          } catch (_e) { /* ignore */ }
+        }
+      }
     } finally {
       loading.value = false;
     }
@@ -67,16 +78,26 @@ export default function OrdersList() {
   }
 
   function toggleSelectAll() {
-    if (selected.value.size === visibleOrders.length) {
+    if (selected.value.size === visibleOrders.value.length) {
       selected.value = new Map();
     } else {
       const s = new Map<string, number>();
-      visibleOrders.forEach(o => s.set(o.id, o.version));
+      visibleOrders.value.forEach(o => s.set(o.id, o.version));
       selected.value = s;
     }
   }
 
-  const visibleOrders = orders.value;
+  const visibleOrders = computed(() => {
+    const ff = failureFilter.value;
+    if (!ff) return orders.value;
+    return orders.value.filter(o => {
+      const sum = outcomeSummaries.value[o.id];
+      if (ff === "no_failure") {
+        return !sum || !sum.last_failure_code;
+      }
+      return sum?.last_failure_code === ff;
+    });
+  });
 
   function getRoleActions(): { action: string; label: string; cls: string }[] {
     const role = user.value?.role || "";
@@ -173,6 +194,13 @@ export default function OrdersList() {
           <option value="异常回传">异常回传</option>
           <option value="签收完成">签收完成</option>
         </select>
+        <span style={{ fontSize: 13, color: "#64748b", marginLeft: 16 }}>失败回执类型：</span>
+        <select value={failureFilter.value} onChange={e => failureFilter.value = (e.target as HTMLSelectElement).value}
+                style={{ minWidth: 170 }}>
+          {OUTCOME_REASON_FILTERS.map(f => (
+            <option key={f.key} value={f.key}>{f.label}</option>
+          ))}
+        </select>
         <div style={{ flex: 1 }}></div>
         {canCreate && (
           <button class="btn btn-primary" onClick={() => { resetForm(); showCreate.value = true; }}>
@@ -205,7 +233,7 @@ export default function OrdersList() {
                     {actions.length > 0 && (
                       <input
                         type="checkbox"
-                        checked={selected.value.size === visibleOrders.length && visibleOrders.length > 0}
+                        checked={selected.value.size === visibleOrders.value.length && visibleOrders.value.length > 0}
                         onChange={toggleSelectAll}
                       />
                     )}
@@ -218,12 +246,17 @@ export default function OrdersList() {
                   <th>状态</th>
                   <th style={{ color: "#1d4ed8" }}>📌 版本</th>
                   <th style={{ color: "#92400e" }}>👤 当前处理人</th>
+                  <th style={{ color: "#b91c1c" }}>📋 最近回执</th>
                   <th>操作</th>
                 </tr>
               </thead>
               <tbody>
-                {visibleOrders.map(o => (
-                  <>
+                {visibleOrders.value.map(o => {
+                  const sum = outcomeSummaries.value[o.id];
+                  const tempFail = lastFailures.value.get(o.id);
+                  const hasSummaryFail = !!sum?.last_failure_code;
+                  return (
+                    <>
                   <tr key={o.id}>
                     <td class="checkbox-cell">
                       {actions.length > 0 && (
@@ -240,7 +273,16 @@ export default function OrdersList() {
                       </span>
                     </td>
                     <td style={{ fontFamily: "monospace" }}>{o.order_no}</td>
-                    <td>{o.title}</td>
+                    <td>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                        <span>{o.title}</span>
+                        {sum && sum.total_count > 0 && (
+                          <span style={{ fontSize: 11, color: "#64748b" }}>
+                            ✅ {sum.success_count} · ❌ {sum.failure_count} · 共 {sum.total_count} 条回执
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td>{o.customer_name || "-"}</td>
                     <td>{o.parts_name || "-"} x{o.parts_quantity}</td>
                     <td>
@@ -251,44 +293,102 @@ export default function OrdersList() {
                     <td style={{ fontFamily: "monospace", fontWeight: 600, color: "#1d4ed8" }}>v{o.version}</td>
                     <td style={{ fontWeight: 500, color: "#92400e" }}>{o.current_handler}</td>
                     <td>
-                      <a class="order-link" href={`/orders/${o.id}`}>查看 / 处理</a>
+                      {hasSummaryFail ? (
+                        <span title={sum!.last_failure_reason}
+                          style={{
+                            display: "inline-block", padding: "2px 8px", fontSize: 11,
+                            background: "#fee2e2", color: "#b91c1c",
+                            borderRadius: 4, fontWeight: 600, whiteSpace: "nowrap"
+                          }}>
+                          {OUTCOME_REASON_LABELS[sum!.last_failure_code!] || sum!.last_failure_code}
+                          {sum!.last_batch_id ? " 🗂" : ""}
+                        </span>
+                      ) : tempFail ? (
+                        <span title={tempFail.reason}
+                          style={{
+                            display: "inline-block", padding: "2px 8px", fontSize: 11,
+                            background: "#fff7ed", color: "#c2410c",
+                            borderRadius: 4, fontWeight: 600, whiteSpace: "nowrap"
+                          }}>
+                          ⚡ {OUTCOME_REASON_LABELS[tempFail.reason_code || ""] || "批量失败"}
+                        </span>
+                      ) : sum && sum.success_count > 0 ? (
+                        <span style={{ fontSize: 11, color: "#047857" }}>
+                          ✅ {sum.success_count} 次成功
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: 11, color: "#94a3b8" }}>— 无回执</span>
+                      )}
+                    </td>
+                    <td>
+                      <a class="order-link" href={`/orders/${o.id}${hasSummaryFail ? "#outcomes" : ""}`}>
+                        {hasSummaryFail ? "查看回执" : "查看 / 处理"}
+                      </a>
                     </td>
                   </tr>
-                  {lastFailures.value.has(o.id) && (() => {
-                    const f = lastFailures.value.get(o.id)!;
+                  {(hasSummaryFail || tempFail) && (() => {
+                    const code = sum?.last_failure_code || tempFail?.reason_code;
+                    const reason = sum?.last_failure_reason || tempFail?.reason;
+                    const operator = sum?.last_failure_operator;
+                    const operation = sum?.last_failure_operation;
+                    const at = sum?.last_failure_at;
+                    const batchId = sum?.last_batch_id;
+                    const isPersistent = hasSummaryFail;
                     return (
-                      <tr key={o.id + "-fail"} style={{ background: "#fef2f2" }}>
+                      <tr key={o.id + "-fail"} style={{ background: isPersistent ? "#fef2f2" : "#fff7ed" }}>
                         <td></td>
-                        <td colSpan={9} style={{ padding: "6px 12px", fontSize: 12 }}>
+                        <td colSpan={10} style={{ padding: "8px 14px", fontSize: 12 }}>
                           <span style={{
-                            display: "inline-block", padding: "1px 6px", marginRight: 6,
+                            display: "inline-block", padding: "2px 8px", marginRight: 8,
                             background: "#fee2e2", color: "#dc2626", borderRadius: 4, fontWeight: 600
                           }}>
-                            {OUTCOME_REASON_LABELS[f.reason_code || ""] || "批量处理失败"}
+                            {OUTCOME_REASON_LABELS[code || ""] || "操作失败"}
                           </span>
-                          <span style={{ color: "#b91c1c" }}>{f.reason}</span>
+                          {operation && (
+                            <span style={{ color: "#475569", marginRight: 10 }}>
+                              操作：<b>{OUTCOME_TYPE_LABELS[operation] || operation}</b>
+                            </span>
+                          )}
+                          {operator && (
+                            <span style={{ color: "#475569", marginRight: 10 }}>
+                              操作人：<b>{operator}</b>
+                            </span>
+                          )}
+                          <span style={{ color: "#b91c1c" }}>{reason}</span>
+                          {batchId && (
+                            <span style={{ marginLeft: 10, fontFamily: "monospace", fontSize: 11, color: "#6366f1" }}>
+                              🗂 {batchId}
+                            </span>
+                          )}
+                          {at && (
+                            <span style={{ marginLeft: 10, color: "#94a3b8", fontSize: 11 }}>
+                              {at.replace("T", " ").replace("Z", "")}
+                            </span>
+                          )}
                           <a href={`/orders/${o.id}#outcomes`}
                              style={{ marginLeft: 10, color: "#1d4ed8", textDecoration: "underline" }}>
-                            查看回执 →
+                            查看回执详情 →
                           </a>
-                          <button
-                            onClick={() => {
-                              const m = new Map(lastFailures.value);
-                              m.delete(o.id);
-                              lastFailures.value = m;
-                            }}
-                            style={{
-                              marginLeft: 10, background: "none", border: "none",
-                              color: "#94a3b8", cursor: "pointer", fontSize: 14
-                            }}
-                            title="忽略此提示"
-                          >×</button>
+                          {!isPersistent && tempFail && (
+                            <button
+                              onClick={() => {
+                                const m = new Map(lastFailures.value);
+                                m.delete(o.id);
+                                lastFailures.value = m;
+                              }}
+                              style={{
+                                marginLeft: 10, background: "none", border: "none",
+                                color: "#94a3b8", cursor: "pointer", fontSize: 14
+                              }}
+                              title="忽略本次临时失败"
+                            >×</button>
+                          )}
                         </td>
                       </tr>
                     );
                   })()}
                   </>
-                ))}
+                );})}
               </tbody>
             </table>
           )}
