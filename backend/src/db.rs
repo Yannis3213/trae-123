@@ -641,7 +641,21 @@ impl Database {
             updates.join(", ")
         );
 
-        self.conn.execute(
+        let stage_label = match req.stage.as_str() {
+            "process_change" => "工艺变更",
+            "trial_verification" => "试产验证",
+            "registration" => "工艺变更单登记",
+            _ => &req.stage,
+        };
+        let audit_remark = format!(
+            "{}阶段补正完成{}",
+            stage_label,
+            req.remark.as_ref().map(|r| format!("：{}", r)).unwrap_or_default()
+        );
+
+        let tx = self.conn.unchecked_transaction()?;
+
+        tx.execute(
             &sql,
             rusqlite::params![
                 req.content,
@@ -654,7 +668,7 @@ impl Database {
         )?;
 
         if clear_conflict {
-            self.conn.execute(
+            tx.execute(
                 "DELETE FROM field_differences WHERE order_id = ?",
                 params![id],
             )?;
@@ -662,43 +676,54 @@ impl Database {
 
         if let Some(attachments) = &req.attachments {
             for att in attachments.iter() {
+                let trimmed_name = att.file_name.trim();
+                if trimmed_name.is_empty() {
+                    continue;
+                }
+                let safe_name = if trimmed_name.len() > 255 {
+                    trimmed_name[..255].to_string()
+                } else {
+                    trimmed_name.to_string()
+                };
+                let safe_type = att.file_type
+                    .as_ref()
+                    .filter(|t| !t.trim().is_empty())
+                    .cloned()
+                    .or_else(|| Some("application/octet-stream".to_string()));
+                let safe_size = att.file_size
+                    .filter(|&s| s > 0 && s <= 10 * 1024 * 1024 * 1024);
+                let safe_uploader = if att.uploader.trim().is_empty() {
+                    req.corrector.clone()
+                } else {
+                    att.uploader.clone()
+                };
+
                 let att_id = format!("{}-att-corr-{}", id, new_id());
-                self.conn.execute(
+                tx.execute(
                     "INSERT INTO attachments (id, order_id, file_name, file_type, file_size, upload_time, uploader, stage)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
-                        att_id, id, att.file_name, att.file_type, att.file_size,
-                        Utc::now(), att.uploader, req.stage
+                        att_id, id, safe_name, safe_type, safe_size,
+                        Utc::now(), safe_uploader, req.stage
                     ],
                 )?;
             }
         }
 
-        self.conn.execute(
+        tx.execute(
             "DELETE FROM failure_reasons WHERE order_id = ? AND stage = ?",
             params![id, req.stage],
         )?;
 
         let corr_id = format!("corr-{}", new_id());
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO correction_records (id, order_id, stage, correction_content, corrector, correct_time, remark)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![corr_id, id, req.stage, req.content, req.corrector, Utc::now(), req.remark],
         )?;
 
         let audit_id = format!("audit-{}", new_id());
-        let stage_label = match req.stage.as_str() {
-            "process_change" => "工艺变更",
-            "trial_verification" => "试产验证",
-            "registration" => "工艺变更单登记",
-            _ => &req.stage,
-        };
-        let audit_remark = format!(
-            "{}阶段补正完成{}",
-            stage_label,
-            req.remark.as_ref().map(|r| format!("：{}", r)).unwrap_or_default()
-        );
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO audit_trails (id, order_id, action, operator, operate_time, from_status, to_status, remark, stage)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
@@ -708,6 +733,8 @@ impl Database {
                 Some(req.stage.clone())
             ],
         )?;
+
+        tx.commit()?;
 
         self.get_order_detail(id)
     }

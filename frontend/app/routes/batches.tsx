@@ -4,7 +4,7 @@ import {
   json,
 } from "@remix-run/node";
 import { useLoaderData, Link } from "@remix-run/react";
-import { API_BASE, SERVER_API_BASE } from "~/types";
+import { SERVER_API_BASE } from "~/types";
 import type { Batch } from "~/types";
 
 export const meta: MetaFunction = () => {

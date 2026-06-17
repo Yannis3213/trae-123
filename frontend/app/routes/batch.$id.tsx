@@ -5,7 +5,6 @@ import {
 } from "@remix-run/node";
 import { useLoaderData, Link } from "@remix-run/react";
 import {
-  API_BASE,
   SERVER_API_BASE,
   STATUS_LABELS,
   STATUS_COLORS,

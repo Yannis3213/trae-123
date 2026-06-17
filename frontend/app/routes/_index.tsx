@@ -5,7 +5,7 @@ import {
   json,
 } from "@remix-run/node";
 import { useLoaderData, useSearchParams, Link } from "@remix-run/react";
-import { API_BASE, SERVER_API_BASE, STATUS_LABELS, STATUS_COLORS, ABNORMAL_LABELS, ABNORMAL_COLORS } from "~/types";
+import { SERVER_API_BASE, STATUS_LABELS, STATUS_COLORS, ABNORMAL_LABELS, ABNORMAL_COLORS } from "~/types";
 import type { ProcessChangeOrder, PaginatedResponse } from "~/types";
 
 function getAbnormals(order: ProcessChangeOrder): string[] {

@@ -42,6 +42,13 @@ export interface Attachment {
   stage: string;
 }
 
+export interface AttachmentInput {
+  file_name: string;
+  file_type?: string;
+  file_size?: number;
+  uploader: string;
+}
+
 export interface AuditTrail {
   id: string;
   order_id: string;
