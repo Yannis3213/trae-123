@@ -70,10 +70,31 @@ fn create_tables(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
             FOREIGN KEY (parts_order_id) REFERENCES parts_orders(id)
         );
 
+        CREATE TABLE IF NOT EXISTS operation_outcomes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            parts_order_id TEXT NOT NULL,
+            order_no TEXT,
+            operation_type TEXT NOT NULL,
+            success INTEGER NOT NULL DEFAULT 0,
+            reason_code TEXT,
+            reason TEXT,
+            operator TEXT NOT NULL,
+            operator_role TEXT NOT NULL,
+            version_submitted INTEGER,
+            version_current INTEGER,
+            audit_trail_id INTEGER,
+            batch_id TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (parts_order_id) REFERENCES parts_orders(id),
+            FOREIGN KEY (audit_trail_id) REFERENCES audit_trail(id)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_audit_order ON audit_trail(parts_order_id);
         CREATE INDEX IF NOT EXISTS idx_evidence_order ON evidence(parts_order_id);
         CREATE INDEX IF NOT EXISTS idx_orders_status ON parts_orders(status);
         CREATE INDEX IF NOT EXISTS idx_orders_handler ON parts_orders(current_handler);
+        CREATE INDEX IF NOT EXISTS idx_outcomes_order ON operation_outcomes(parts_order_id);
+        CREATE INDEX IF NOT EXISTS idx_outcomes_batch ON operation_outcomes(batch_id);
         ",
     )?;
     Ok(())
@@ -266,5 +287,71 @@ fn seed_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
         )?;
     }
 
+    // Seed 四类失败演示数据（带回执追溯）
+    let outcomes = [
+        // 1. 旧版本冲突：po-001 王经理(越权) 尝试用旧版本 v0 复核 → 实际还在待签收，李调度是当前处理人
+        ("po-001", "BJ-2026-0601", "batch:approve", false, Some("version_conflict"),
+         Some("旧版本冲突：当前版本 v1，您提交 v0"), "王经理", "service_manager", Some(0), Some(1), None, Some("batch-demo-1"), "2026-06-17T08:10:00Z"),
+        // 2. 越权操作：po-002 李调度尝试复核自己的异常回传单（越权）
+        ("po-002", "BJ-2026-0602", "status:approve", false, Some("permission_denied"),
+         Some("越权操作：只有服务经理/复核员可以执行复核通过操作"), "李调度", "dispatcher", Some(2), Some(2), None, None, "2026-06-17T08:15:00Z"),
+        // 3. 证据不足：po-002 经理复核时只有 1 份证据，未达到 2 份
+        ("po-002", "BJ-2026-0602", "status:approve", false, Some("evidence_insufficient"),
+         Some("证据不足：需要至少 2 份证据（当前 1 份）"), "王经理", "service_manager", Some(2), Some(2), None, None, "2026-06-17T08:20:00Z"),
+        // 4. 状态冲突：po-003 已签收完成，张客服尝试补正
+        ("po-003", "BJ-2026-0603", "correct", false, Some("status_conflict"),
+         Some("状态冲突：只有「待签收」状态的申请单可以补正，当前状态是 [签收完成]"), "张客服", "customer_service", Some(4), Some(4), None, None, "2026-06-17T08:25:00Z"),
+        // 5. 批量混合样例 - 成功
+        ("po-003", "BJ-2026-0603", "batch:complete_review", true, None, None,
+         "王经理", "service_manager", Some(3), Some(3), Some(4), Some("batch-demo-2"), "2026-06-17T08:05:00Z"),
+        // 6. 补正失败（非客服尝试）
+        ("po-006", "BJ-2026-0606", "correct", false, Some("permission_denied"),
+         Some("越权操作：只有客服专员可以补正申请单，您的角色是 [dispatcher]"), "李调度", "dispatcher", Some(1), Some(1), None, None, "2026-06-17T08:30:00Z"),
+    ];
+
+    for (order_id, order_no, op_type, success, reason_code, reason, operator, op_role, v_sub, v_cur, audit_id, batch_id, ctime) in &outcomes {
+        conn.execute(
+            "INSERT INTO operation_outcomes (parts_order_id, order_no, operation_type, success,
+                reason_code, reason, operator, operator_role, version_submitted, version_current,
+                audit_trail_id, batch_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                order_id, order_no, op_type, if *success { 1 } else { 0 },
+                reason_code, reason, operator, op_role, v_sub, v_cur, audit_id, batch_id, ctime
+            ],
+        )?;
+    }
+
     Ok(())
+}
+
+#[allow(dead_code)]
+pub fn insert_outcome(
+    conn: &Connection,
+    parts_order_id: &str,
+    order_no: Option<&str>,
+    operation_type: &str,
+    success: bool,
+    reason_code: Option<&str>,
+    reason: Option<&str>,
+    operator: &str,
+    operator_role: &str,
+    version_submitted: Option<i64>,
+    version_current: Option<i64>,
+    audit_trail_id: Option<i64>,
+    batch_id: Option<&str>,
+    created_at: &str,
+) -> Result<i64, Box<dyn std::error::Error>> {
+    conn.execute(
+        "INSERT INTO operation_outcomes (parts_order_id, order_no, operation_type, success,
+            reason_code, reason, operator, operator_role, version_submitted, version_current,
+            audit_trail_id, batch_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            parts_order_id, order_no, operation_type, if success { 1 } else { 0 },
+            reason_code, reason, operator, operator_role, version_submitted, version_current,
+            audit_trail_id, batch_id, created_at
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
 }

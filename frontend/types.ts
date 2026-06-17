@@ -86,6 +86,47 @@ export interface BatchProcessResponse {
   results: BatchResultItem[];
 }
 
+export interface OperationOutcome {
+  id: number;
+  parts_order_id: string;
+  order_no?: string;
+  operation_type: string;
+  success: boolean;
+  reason_code?: string;
+  reason?: string;
+  operator: string;
+  operator_role: string;
+  version_submitted?: number;
+  version_current?: number;
+  audit_trail_id?: number;
+  batch_id?: string;
+  created_at: string;
+}
+
+export const OUTCOME_REASON_LABELS: Record<string, string> = {
+  evidence_insufficient: "📭 证据不足",
+  permission_denied: "🚫 越权操作",
+  version_conflict: "🔄 旧版本冲突",
+  status_conflict: "⚠️ 状态冲突",
+  not_found: "❓ 单据不存在",
+  db_error: "💾 数据库错误",
+  invalid_action: "❌ 无效操作",
+};
+
+export const OUTCOME_TYPE_LABELS: Record<string, string> = {
+  correct: "补正更新",
+  "status:process": "调度处理",
+  "status:complete": "调度完成转复核",
+  "status:return": "经理退回补正",
+  "status:approve": "经理复核通过",
+  "status:complete_review": "经理复核完成",
+  "batch:process": "【批量】调度处理",
+  "batch:complete": "【批量】调度转复核",
+  "batch:return": "【批量】退回补正",
+  "batch:approve": "【批量】复核通过",
+  "batch:complete_review": "【批量】复核完成",
+};
+
 export interface ApiResponse<T> {
   success: boolean;
   data?: T;

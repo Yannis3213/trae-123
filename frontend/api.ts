@@ -1,5 +1,5 @@
 import type {
-  User, PartsOrder, QueueItem, AuditTrail, Evidence,
+  User, PartsOrder, AuditTrail, Evidence, QueueItem, OperationOutcome,
   BatchProcessResponse, ApiResponse,
 } from "./types.ts";
 
@@ -91,6 +91,10 @@ export async function getAuditTrail(id: string) {
 
 export async function getEvidence(id: string) {
   return request<Evidence[]>(`/parts-orders/${id}/evidence`);
+}
+
+export async function listOperationOutcomes(id: string) {
+  return request<OperationOutcome[]>(`/parts-orders/${id}/outcomes`);
 }
 
 export async function createEvidence(data: Record<string, unknown>) {

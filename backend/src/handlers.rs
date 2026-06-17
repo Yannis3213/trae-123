@@ -3,9 +3,14 @@ use rusqlite::params;
 use uuid::Uuid;
 use chrono::Utc;
 
-use crate::db::AppState;
+use crate::db::{self, AppState};
 use crate::models::*;
 use crate::auth::*;
+
+const CORRECT_FIELDS_WHITELIST: &[&str] = &[
+    "title", "customer_name", "service_address", "device_model",
+    "parts_name", "parts_quantity", "priority", "repair_note",
+];
 
 fn now_str() -> String {
     Utc::now().to_rfc3339()
@@ -267,67 +272,75 @@ pub async fn update_parts_order(
         Err(_) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error("数据库错误")),
     };
 
-    if !can_correct_order(&user.role) {
-        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&format!(
-            "越权操作：只有客服专员可以补正申请单，您的角色是 [{}]",
-            user.role
-        )));
-    }
-
-    let current: Result<(i64, String, String), _> = conn.query_row(
-        "SELECT version, status, current_handler FROM parts_orders WHERE id = ?1",
-        params![id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    );
-    let (cur_version, cur_status, _cur_handler) = match current {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(ApiResponse::<()>::error("备件申请单不存在")),
-    };
-
-    if cur_status != "待签收" {
-        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&format!(
-            "状态冲突：只有「待签收」状态的申请单可以补正，当前状态是 [{}]",
-            cur_status
-        )));
-    }
-
-    if cur_version != body.version {
-        return HttpResponse::Conflict().json(ApiResponse::<()>::error(&format!(
-            "版本冲突：当前版本为 v{}，您提交的是 v{}，请刷新后重试", cur_version, body.version
-        )));
-    }
-
-    drop(conn);
-    let mut conn = match state.db.lock() {
-        Ok(c) => c,
-        Err(_) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error("数据库错误")),
-    };
-
     let now = now_str();
-    let new_version = cur_version + 1;
 
+    // 1. 先查出单据信息（无论权限如何，都要写回执）
+    let current: Result<(i64, String, String, String), _> = conn.query_row(
+        "SELECT version, status, current_handler, order_no FROM parts_orders WHERE id = ?1",
+        params![id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    );
+    let (cur_version, cur_status, _cur_handler, order_no) = match current {
+        Ok(v) => v,
+        Err(_) => {
+            let _ = db::insert_outcome(&conn, &id, None, "correct", false,
+                Some("not_found"), Some("单据不存在"),
+                &user.display_name, &user.role, Some(body.version), None, None, None, &now);
+            return HttpResponse::NotFound().json(ApiResponse::<()>::error("备件申请单不存在"));
+        }
+    };
+
+    // 2. 角色校验
+    if !can_correct_order(&user.role) {
+        let msg = format!("越权操作：只有客服专员可以补正申请单，您的角色是 [{}]", user.role);
+        let _ = db::insert_outcome(&conn, &id, Some(&order_no), "correct", false,
+            Some("permission_denied"), Some(&msg),
+            &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&msg));
+    }
+
+    // 3. 状态校验
+    if cur_status != "待签收" {
+        let msg = format!("状态冲突：只有「待签收」状态的申请单可以补正，当前状态是 [{}]", cur_status);
+        let _ = db::insert_outcome(&conn, &id, Some(&order_no), "correct", false,
+            Some("status_conflict"), Some(&msg),
+            &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&msg));
+    }
+
+    // 4. 版本校验
+    if cur_version != body.version {
+        let msg = format!("版本冲突：当前版本为 v{}，您提交的是 v{}，请刷新后重试", cur_version, body.version);
+        let _ = db::insert_outcome(&conn, &id, Some(&order_no), "correct", false,
+            Some("version_conflict"), Some(&msg),
+            &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+        return HttpResponse::Conflict().json(ApiResponse::<()>::error(&msg));
+    }
+
+    // 5. 字段白名单过滤（客服只能改 8 个字段）
+    let new_version = cur_version + 1;
     let mut sets: Vec<String> = Vec::new();
     let mut p: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
-    if let Some(v) = &body.title { sets.push("title = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = &body.description { sets.push("description = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = &body.customer_name { sets.push("customer_name = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = &body.service_address { sets.push("service_address = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = &body.device_model { sets.push("device_model = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = &body.parts_name { sets.push("parts_name = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = body.parts_quantity { sets.push("parts_quantity = ?".to_string()); p.push(Box::new(v)); }
-    if let Some(v) = &body.repair_note { sets.push("repair_note = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = &body.priority { sets.push("priority = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = &body.warning_level { sets.push("warning_level = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = &body.deadline { sets.push("deadline = ?".to_string()); p.push(Box::new(v.clone())); }
-    if let Some(v) = &body.current_handler { sets.push("current_handler = ?".to_string()); p.push(Box::new(v.clone())); }
+    if let Some(v) = &body.title { if CORRECT_FIELDS_WHITELIST.contains(&"title") { sets.push("title = ?".to_string()); p.push(Box::new(v.clone())); } }
+    if let Some(v) = &body.customer_name { if CORRECT_FIELDS_WHITELIST.contains(&"customer_name") { sets.push("customer_name = ?".to_string()); p.push(Box::new(v.clone())); } }
+    if let Some(v) = &body.service_address { if CORRECT_FIELDS_WHITELIST.contains(&"service_address") { sets.push("service_address = ?".to_string()); p.push(Box::new(v.clone())); } }
+    if let Some(v) = &body.device_model { if CORRECT_FIELDS_WHITELIST.contains(&"device_model") { sets.push("device_model = ?".to_string()); p.push(Box::new(v.clone())); } }
+    if let Some(v) = &body.parts_name { if CORRECT_FIELDS_WHITELIST.contains(&"parts_name") { sets.push("parts_name = ?".to_string()); p.push(Box::new(v.clone())); } }
+    if let Some(v) = body.parts_quantity { if CORRECT_FIELDS_WHITELIST.contains(&"parts_quantity") { sets.push("parts_quantity = ?".to_string()); p.push(Box::new(v)); } }
+    if let Some(v) = &body.priority { if CORRECT_FIELDS_WHITELIST.contains(&"priority") { sets.push("priority = ?".to_string()); p.push(Box::new(v.clone())); } }
+    if let Some(v) = &body.repair_note { if CORRECT_FIELDS_WHITELIST.contains(&"repair_note") { sets.push("repair_note = ?".to_string()); p.push(Box::new(v.clone())); } }
+
+    if sets.is_empty() {
+        let msg = "没有提供任何可更新的字段（客服白名单：title/customer_name/service_address/device_model/parts_name/parts_quantity/priority/repair_note）";
+        let _ = db::insert_outcome(&conn, &id, Some(&order_no), "correct", false,
+            Some("invalid_action"), Some(msg),
+            &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(msg));
+    }
 
     sets.push("version = ?".to_string()); p.push(Box::new(new_version));
     sets.push("updated_at = ?".to_string()); p.push(Box::new(now.clone()));
-
-    if sets.is_empty() {
-        return HttpResponse::BadRequest().json(ApiResponse::<()>::error("没有提供任何需要更新的字段"));
-    }
 
     let sql = format!("UPDATE parts_orders SET {} WHERE id = ? AND version = ?", sets.join(", "));
     p.push(Box::new(id.clone()));
@@ -336,8 +349,20 @@ pub async fn update_parts_order(
     let refs: Vec<&dyn rusqlite::ToSql> = p.iter().map(|x| x.as_ref()).collect();
     match conn.execute(&sql, refs.as_slice()) {
         Ok(n) if n > 0 => {}
-        Ok(_) => return HttpResponse::Conflict().json(ApiResponse::<()>::error("版本冲突：单据已被其他人修改，请刷新")),
-        Err(e) => return map_err(e),
+        Ok(_) => {
+            let msg = "版本冲突：单据已被其他人修改，请刷新";
+            let _ = db::insert_outcome(&conn, &id, Some(&order_no), "correct", false,
+                Some("version_conflict"), Some(msg),
+                &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+            return HttpResponse::Conflict().json(ApiResponse::<()>::error(msg));
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            let _ = db::insert_outcome(&conn, &id, Some(&order_no), "correct", false,
+                Some("db_error"), Some(&msg),
+                &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+            return map_err(e);
+        }
     }
 
     let action_remark = body.remark.clone().unwrap_or_else(|| "客服专员补正申请单信息".to_string());
@@ -349,7 +374,16 @@ pub async fn update_parts_order(
         params![id, cur_status, user.display_name, user.role, action_remark, new_version, now],
     );
 
-    HttpResponse::Ok().json(ApiResponse::ok(serde_json::json!({"id": id, "version": new_version, "action": "补正更新"})))
+    let audit_id = conn.last_insert_rowid();
+
+    let _ = db::insert_outcome(&conn, &id, Some(&order_no), "correct", true,
+        None, None,
+        &user.display_name, &user.role, Some(body.version), Some(new_version), Some(audit_id), None, &now);
+
+    HttpResponse::Ok().json(ApiResponse::ok(serde_json::json!({
+        "id": id, "order_no": order_no, "version": new_version,
+        "action": "补正更新", "outcome_id": audit_id
+    })))
 }
 
 pub async fn update_status(
@@ -369,27 +403,47 @@ pub async fn update_status(
         Err(_) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error("数据库错误")),
     };
 
-    let current: Result<(i64, String, String), _> = conn.query_row(
-        "SELECT version, status, current_handler FROM parts_orders WHERE id = ?1",
+    let now = now_str();
+    let op_type = format!("status:{}", body.action);
+
+    let current: Result<(i64, String, String, String), _> = conn.query_row(
+        "SELECT version, status, current_handler, order_no FROM parts_orders WHERE id = ?1",
         params![id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     );
-    let (cur_version, cur_status, cur_handler) = match current {
+    let (cur_version, cur_status, cur_handler, order_no) = match current {
         Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(ApiResponse::<()>::error("备件申请单不存在")),
+        Err(_) => {
+            let _ = db::insert_outcome(&conn, &id, None, &op_type, false,
+                Some("not_found"), Some("单据不存在"),
+                &user.display_name, &user.role, Some(body.version), None, None, None, &now);
+            return HttpResponse::NotFound().json(ApiResponse::<()>::error("备件申请单不存在"));
+        }
     };
 
     if cur_version != body.version {
-        return HttpResponse::Conflict().json(ApiResponse::<()>::error(&format!(
-            "旧版本冲突：当前版本 v{}，请刷新后重试", cur_version
-        )));
+        let msg = format!("旧版本冲突：当前版本 v{}，请刷新后重试", cur_version);
+        let _ = db::insert_outcome(&conn, &id, Some(&order_no), &op_type, false,
+            Some("version_conflict"), Some(&msg),
+            &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+        return HttpResponse::Conflict().json(ApiResponse::<()>::error(&msg));
     }
 
+    let action = body.action.as_str();
+
     if user.role == "dispatcher" && cur_handler != user.display_name && cur_status != "待签收" {
-        return HttpResponse::Forbidden().json(ApiResponse::<()>::error("此单据当前不由您处理"));
+        let msg = "越权操作：此单据当前不由您处理";
+        let _ = db::insert_outcome(&conn, &id, Some(&order_no), &op_type, false,
+            Some("permission_denied"), Some(msg),
+            &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(msg));
     }
     if can_review_order(&user.role) && cur_status != "异常回传" {
-        return HttpResponse::Forbidden().json(ApiResponse::<()>::error("当前状态不允许复核操作"));
+        let msg = format!("状态冲突：当前状态 [{}] 不允许复核操作，仅 [异常回传] 可复核", cur_status);
+        let _ = db::insert_outcome(&conn, &id, Some(&order_no), &op_type, false,
+            Some("status_conflict"), Some(&msg),
+            &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&msg));
     }
 
     let evidence_count: i64 = match conn.query_row(
@@ -401,29 +455,46 @@ pub async fn update_status(
         Err(_) => 0,
     };
 
-    let action = body.action.as_str();
     if (action == "approve" || action == "complete_review") && evidence_count < 2 {
-        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(&format!(
-            "证据不足：至少需要 2 份证据材料（当前 {} 份），请补充备件申请、仓库出库或使用核销凭证",
-            evidence_count
-        )));
+        let msg = format!("证据不足：至少需要 2 份证据材料（当前 {} 份），请补充备件申请、仓库出库或使用核销凭证", evidence_count);
+        let _ = db::insert_outcome(&conn, &id, Some(&order_no), &op_type, false,
+            Some("evidence_insufficient"), Some(&msg),
+            &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(&msg));
     }
 
     let next_status = match get_next_status(action, &cur_status, &user.role) {
         Ok(s) => s,
-        Err(e) => return HttpResponse::BadRequest().json(ApiResponse::<()>::error(&e)),
+        Err(e) => {
+            let _ = db::insert_outcome(&conn, &id, Some(&order_no), &op_type, false,
+                Some("status_conflict"), Some(&e),
+                &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+            return HttpResponse::BadRequest().json(ApiResponse::<()>::error(&e));
+        }
     };
 
-    let now = now_str();
     let new_version = cur_version + 1;
     let new_handler = get_handler_for_next_status(&next_status).to_string();
 
     match conn.execute(
-        "UPDATE parts_orders SET status = ?1, current_handler = ?2, version = ?3, updated_at = ?4 WHERE id = ?5",
-        params![next_status, new_handler, new_version, now, id],
+        "UPDATE parts_orders SET status = ?1, current_handler = ?2, version = ?3, updated_at = ?4 WHERE id = ?5 AND version = ?6",
+        params![next_status, new_handler, new_version, now, id, cur_version],
     ) {
-        Ok(_) => {}
-        Err(e) => return map_err(e),
+        Ok(n) if n > 0 => {}
+        Ok(_) => {
+            let msg = "版本冲突：单据已被其他人修改，请刷新";
+            let _ = db::insert_outcome(&conn, &id, Some(&order_no), &op_type, false,
+                Some("version_conflict"), Some(msg),
+                &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+            return HttpResponse::Conflict().json(ApiResponse::<()>::error(msg));
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            let _ = db::insert_outcome(&conn, &id, Some(&order_no), &op_type, false,
+                Some("db_error"), Some(&msg),
+                &user.display_name, &user.role, Some(body.version), Some(cur_version), None, None, &now);
+            return map_err(e);
+        }
     }
 
     let action_name = match (action, user.role.as_str()) {
@@ -448,8 +519,15 @@ pub async fn update_status(
         params![id, action_name, cur_status, next_status, user.display_name, user.role, remark, new_version, now],
     );
 
+    let audit_id = conn.last_insert_rowid();
+
+    let _ = db::insert_outcome(&conn, &id, Some(&order_no), &op_type, true,
+        None, None,
+        &user.display_name, &user.role, Some(body.version), Some(new_version), Some(audit_id), None, &now);
+
     HttpResponse::Ok().json(ApiResponse::ok(serde_json::json!({
         "id": id,
+        "order_no": order_no,
         "status": next_status,
         "current_handler": new_handler,
         "version": new_version
@@ -471,6 +549,10 @@ pub async fn batch_process(
         Err(_) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error("数据库错误")),
     };
 
+    let batch_id = format!("batch-{}", Uuid::new_v4().simple());
+    let now = now_str();
+    let op_type = format!("batch:{}", body.action);
+
     let mut results: Vec<BatchResultItem> = Vec::new();
     let action = body.action.as_str();
 
@@ -484,6 +566,9 @@ pub async fn batch_process(
         let (cur_version, cur_status, cur_handler, order_no) = match current {
             Ok(v) => v,
             Err(_) => {
+                let _ = db::insert_outcome(&conn, &item.id, None, &op_type, false,
+                    Some("not_found"), Some("单据不存在"),
+                    &user.display_name, &user.role, Some(item.version), None, None, Some(&batch_id), &now);
                 results.push(BatchResultItem {
                     id: item.id.clone(),
                     order_no: "未知".to_string(),
@@ -496,11 +581,15 @@ pub async fn batch_process(
         };
 
         if item.version != cur_version {
+            let msg = format!("旧版本冲突：当前版本 v{}，您提交 v{}", cur_version, item.version);
+            let _ = db::insert_outcome(&conn, &item.id, Some(&order_no), &op_type, false,
+                Some("version_conflict"), Some(&msg),
+                &user.display_name, &user.role, Some(item.version), Some(cur_version), None, Some(&batch_id), &now);
             results.push(BatchResultItem {
                 id: item.id.clone(),
                 order_no: order_no.clone(),
                 success: false,
-                reason: Some(format!("旧版本冲突：当前版本 v{}，您提交 v{}", cur_version, item.version)),
+                reason: Some(msg),
                 reason_code: Some("version_conflict".to_string()),
             });
             continue;
@@ -514,22 +603,30 @@ pub async fn batch_process(
         };
 
         if !status_allowed {
+            let msg = format!("状态冲突：当前状态 [{}] 不允许角色 [{}] 执行此操作", cur_status, user.role);
+            let _ = db::insert_outcome(&conn, &item.id, Some(&order_no), &op_type, false,
+                Some("status_conflict"), Some(&msg),
+                &user.display_name, &user.role, Some(item.version), Some(cur_version), None, Some(&batch_id), &now);
             results.push(BatchResultItem {
                 id: item.id.clone(),
                 order_no: order_no.clone(),
                 success: false,
-                reason: Some(format!("状态冲突：当前状态 [{}] 不允许角色 [{}] 执行此操作", cur_status, user.role)),
+                reason: Some(msg),
                 reason_code: Some("status_conflict".to_string()),
             });
             continue;
         }
 
         if user.role == "dispatcher" && cur_handler != user.display_name {
+            let msg = format!("越权操作：当前处理人是 [{}]，不是您", cur_handler);
+            let _ = db::insert_outcome(&conn, &item.id, Some(&order_no), &op_type, false,
+                Some("permission_denied"), Some(&msg),
+                &user.display_name, &user.role, Some(item.version), Some(cur_version), None, Some(&batch_id), &now);
             results.push(BatchResultItem {
                 id: item.id.clone(),
                 order_no: order_no.clone(),
                 success: false,
-                reason: Some(format!("越权操作：当前处理人是 [{}]，不是您", cur_handler)),
+                reason: Some(msg),
                 reason_code: Some("permission_denied".to_string()),
             });
             continue;
@@ -542,11 +639,15 @@ pub async fn batch_process(
         ).unwrap_or(0);
 
         if (action == "approve" || action == "complete_review") && evidence_count < 2 {
+            let msg = format!("证据不足：需要至少 2 份证据（当前 {} 份）", evidence_count);
+            let _ = db::insert_outcome(&conn, &item.id, Some(&order_no), &op_type, false,
+                Some("evidence_insufficient"), Some(&msg),
+                &user.display_name, &user.role, Some(item.version), Some(cur_version), None, Some(&batch_id), &now);
             results.push(BatchResultItem {
                 id: item.id.clone(),
                 order_no: order_no.clone(),
                 success: false,
-                reason: Some(format!("证据不足：需要至少 2 份证据（当前 {} 份）", evidence_count)),
+                reason: Some(msg),
                 reason_code: Some("evidence_insufficient".to_string()),
             });
             continue;
@@ -555,6 +656,9 @@ pub async fn batch_process(
         let next_status = match get_next_status(action, &cur_status, &user.role) {
             Ok(s) => s,
             Err(e) => {
+                let _ = db::insert_outcome(&conn, &item.id, Some(&order_no), &op_type, false,
+                    Some("status_conflict"), Some(&e),
+                    &user.display_name, &user.role, Some(item.version), Some(cur_version), None, Some(&batch_id), &now);
                 results.push(BatchResultItem {
                     id: item.id.clone(),
                     order_no: order_no.clone(),
@@ -566,13 +670,13 @@ pub async fn batch_process(
             }
         };
 
-        let now = now_str();
+        let item_now = now_str();
         let new_version = cur_version + 1;
         let new_handler = get_handler_for_next_status(&next_status).to_string();
 
         match conn.execute(
             "UPDATE parts_orders SET status = ?1, current_handler = ?2, version = ?3, updated_at = ?4 WHERE id = ?5 AND version = ?6",
-            params![next_status, new_handler, new_version, now, item.id, cur_version],
+            params![next_status, new_handler, new_version, item_now, item.id, cur_version],
         ) {
             Ok(n) if n > 0 => {
                 let action_name = match (action, user.role.as_str()) {
@@ -592,8 +696,12 @@ pub async fn batch_process(
                     "INSERT INTO audit_trail (parts_order_id, action, from_status, to_status,
                         operator, operator_role, remark, version, created_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![item.id, action_name, cur_status, next_status, user.display_name, user.role, remark, new_version, now],
+                    params![item.id, action_name, cur_status, next_status, user.display_name, user.role, remark, new_version, item_now],
                 );
+                let audit_id = conn.last_insert_rowid();
+                let _ = db::insert_outcome(&conn, &item.id, Some(&order_no), &op_type, true,
+                    None, None,
+                    &user.display_name, &user.role, Some(item.version), Some(new_version), Some(audit_id), Some(&batch_id), &item_now);
                 results.push(BatchResultItem {
                     id: item.id.clone(),
                     order_no: order_no.clone(),
@@ -603,20 +711,28 @@ pub async fn batch_process(
                 });
             }
             Ok(_) => {
+                let msg = "版本冲突：单据已被其他人修改，请刷新";
+                let _ = db::insert_outcome(&conn, &item.id, Some(&order_no), &op_type, false,
+                    Some("version_conflict"), Some(msg),
+                    &user.display_name, &user.role, Some(item.version), Some(cur_version), None, Some(&batch_id), &now);
                 results.push(BatchResultItem {
                     id: item.id.clone(),
                     order_no: order_no.clone(),
                     success: false,
-                    reason: Some("版本冲突：单据已被其他人修改，请刷新".to_string()),
+                    reason: Some(msg.to_string()),
                     reason_code: Some("version_conflict".to_string()),
                 });
             }
             Err(e) => {
+                let msg = e.to_string();
+                let _ = db::insert_outcome(&conn, &item.id, Some(&order_no), &op_type, false,
+                    Some("db_error"), Some(&msg),
+                    &user.display_name, &user.role, Some(item.version), Some(cur_version), None, Some(&batch_id), &now);
                 results.push(BatchResultItem {
                     id: item.id.clone(),
                     order_no: order_no.clone(),
                     success: false,
-                    reason: Some(e.to_string()),
+                    reason: Some(msg),
                     reason_code: Some("db_error".to_string()),
                 });
             }
@@ -626,12 +742,62 @@ pub async fn batch_process(
     let success_count = results.iter().filter(|r| r.success).count();
     let failed_count = results.len() - success_count;
 
-    HttpResponse::Ok().json(ApiResponse::ok(BatchProcessResponse {
-        total: results.len(),
-        success_count,
-        failed_count,
-        results,
-    }))
+    HttpResponse::Ok().json(ApiResponse::ok(serde_json::json!({
+        "total": results.len(),
+        "success_count": success_count,
+        "failed_count": failed_count,
+        "batch_id": batch_id,
+        "results": results,
+    })))
+}
+
+pub async fn get_operation_outcomes(
+    _req: HttpRequest,
+    state: web::Data<AppState>,
+    path: web::Path<String>,
+) -> HttpResponse {
+    let id = path.into_inner();
+    let conn = match state.db.lock() {
+        Ok(c) => c,
+        Err(_) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error("数据库错误")),
+    };
+
+    let mut stmt = match conn.prepare(
+        "SELECT id, parts_order_id, order_no, operation_type, success, reason_code, reason,
+            operator, operator_role, version_submitted, version_current, audit_trail_id, batch_id, created_at
+         FROM operation_outcomes
+         WHERE parts_order_id = ?1
+         ORDER BY created_at DESC, id DESC
+         LIMIT 50"
+    ) {
+        Ok(s) => s,
+        Err(e) => return map_err(e),
+    };
+
+    let rows = stmt.query_map(params![id], |row| Ok(OperationOutcome {
+        id: row.get(0)?,
+        parts_order_id: row.get(1)?,
+        order_no: row.get(2)?,
+        operation_type: row.get(3)?,
+        success: row.get::<_, i64>(4)? == 1,
+        reason_code: row.get(5)?,
+        reason: row.get(6)?,
+        operator: row.get(7)?,
+        operator_role: row.get(8)?,
+        version_submitted: row.get(9)?,
+        version_current: row.get(10)?,
+        audit_trail_id: row.get(11)?,
+        batch_id: row.get(12)?,
+        created_at: row.get(13)?,
+    }));
+
+    match rows {
+        Ok(iter) => {
+            let list: Vec<OperationOutcome> = iter.filter_map(|r| r.ok()).collect();
+            HttpResponse::Ok().json(ApiResponse::ok(list))
+        }
+        Err(e) => map_err(e),
+    }
 }
 
 pub async fn get_audit_trail(

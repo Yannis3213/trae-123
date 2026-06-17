@@ -1,12 +1,12 @@
 import { useSignal, computed } from "@preact/signals";
 import { useEffect } from "preact/hooks";
-import type { PartsOrder, AuditTrail, Evidence, User } from "../types.ts";
+import type { PartsOrder, AuditTrail, Evidence, User, OperationOutcome } from "../types.ts";
 import {
   STATUS_COLORS, WARNING_COLORS, WARNING_LABELS,
-  ROLE_LABELS, EVIDENCE_TYPE_LABELS,
+  ROLE_LABELS, EVIDENCE_TYPE_LABELS, OUTCOME_REASON_LABELS, OUTCOME_TYPE_LABELS,
 } from "../types.ts";
 import {
-  getPartsOrder, getAuditTrail, getEvidence,
+  getPartsOrder, getAuditTrail, getEvidence, listOperationOutcomes,
   updateStatus, updatePartsOrder, createEvidence,
 } from "../api.ts";
 
@@ -31,6 +31,7 @@ export default function OrderDetail(props: Props) {
   const order = useSignal<PartsOrder | null>(null);
   const audits = useSignal<AuditTrail[]>([]);
   const evidences = useSignal<Evidence[]>([]);
+  const outcomes = useSignal<OperationOutcome[]>([]);
   const loading = useSignal(true);
   const user = useSignal<User | null>(getUser());
   const showCorrect = useSignal(false);
@@ -56,14 +57,16 @@ export default function OrderDetail(props: Props) {
   async function load() {
     loading.value = true;
     try {
-      const [o, a, e] = await Promise.all([
+      const [o, a, e, t] = await Promise.all([
         getPartsOrder(props.id),
         getAuditTrail(props.id),
         getEvidence(props.id),
+        listOperationOutcomes(props.id),
       ]);
       if (o.success && o.data) order.value = o.data;
       if (a.success && a.data) audits.value = a.data;
       if (e.success && e.data) evidences.value = e.data;
+      if (t.success && t.data) outcomes.value = t.data;
     } finally {
       loading.value = false;
     }
@@ -397,6 +400,71 @@ export default function OrderDetail(props: Props) {
                       )}
                     </div>
                     {a.remark && <div class="remark">💬 {a.remark}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div class="card" id="outcomes">
+          <div class="card-header">
+            <h3>📋 操作回执（可追溯失败原因）</h3>
+            <span style={{ fontSize: 12, color: "#64748b" }}>共 {outcomes.value.length} 条</span>
+          </div>
+          <div class="card-body">
+            {outcomes.value.length === 0 ? (
+              <div class="empty-state">暂无操作回执记录</div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {outcomes.value.map(t => (
+                  <div key={t.id} style={{
+                    padding: "10px 12px", borderRadius: 6,
+                    border: `1px solid ${t.success ? "#a7f3d0" : "#fecaca"}`,
+                    background: t.success ? "#f0fdf4" : "#fef2f2",
+                  }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                      <div>
+                        <span style={{
+                          display: "inline-block", padding: "1px 6px", marginRight: 6,
+                          borderRadius: 4, fontWeight: 600, fontSize: 12,
+                          background: t.success ? "#10b981" : "#dc2626",
+                          color: "white"
+                        }}>
+                          {t.success ? "✅ 成功" : "❌ 失败"}
+                        </span>
+                        <span style={{ fontWeight: 500 }}>
+                          {OUTCOME_TYPE_LABELS[t.operation_type] || t.operation_type}
+                        </span>
+                        {t.reason_code && (
+                          <span style={{
+                            display: "inline-block", marginLeft: 6, fontSize: 12,
+                            color: "#991b1b", background: "#fee2e2", padding: "1px 6px", borderRadius: 3
+                          }}>
+                            {OUTCOME_REASON_LABELS[t.reason_code] || t.reason_code}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 11, color: "#64748b" }}>
+                        {new Date(t.created_at).toLocaleString("zh-CN")}
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 12, color: "#475569", marginTop: 4, display: "flex", flexWrap: "wrap", gap: 12 }}>
+                      <span>👤 {t.operator}（{ROLE_LABELS[t.operator_role] || t.operator_role}）</span>
+                      {t.version_submitted !== undefined && (
+                        <span>📌 提交版本 v{t.version_submitted} / 当前 v{t.version_current}</span>
+                      )}
+                      {t.batch_id && <span style={{ fontFamily: "monospace" }}>🗂 批次：{t.batch_id.slice(0, 18)}…</span>}
+                      {t.audit_trail_id && <span>🔗 关联审计 #{t.audit_trail_id}</span>}
+                    </div>
+                    {t.reason && (
+                      <div style={{
+                        fontSize: 12, color: "#b91c1c", marginTop: 6,
+                        padding: "4px 8px", background: "#fee2e2", borderRadius: 3
+                      }}>
+                        {t.reason}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

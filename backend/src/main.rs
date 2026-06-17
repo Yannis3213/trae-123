@@ -43,6 +43,7 @@ async fn main() -> std::io::Result<()> {
                     .route("/parts-orders/batch", web::post().to(handlers::batch_process))
                     .route("/parts-orders/{id}/audit", web::get().to(handlers::get_audit_trail))
                     .route("/parts-orders/{id}/evidence", web::get().to(handlers::get_evidence))
+                    .route("/parts-orders/{id}/outcomes", web::get().to(handlers::get_operation_outcomes))
                     .route("/dashboard/queue", web::get().to(handlers::get_month_end_queue))
                     .route("/evidence", web::post().to(handlers::create_evidence))
             )

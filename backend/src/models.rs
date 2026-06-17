@@ -140,6 +140,33 @@ pub struct Evidence {
     pub created_at: String,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct OperationOutcome {
+    pub id: i64,
+    pub parts_order_id: String,
+    pub order_no: Option<String>,
+    pub operation_type: String,
+    pub success: bool,
+    pub reason_code: Option<String>,
+    pub reason: Option<String>,
+    pub operator: String,
+    pub operator_role: String,
+    pub version_submitted: Option<i64>,
+    pub version_current: Option<i64>,
+    pub audit_trail_id: Option<i64>,
+    pub batch_id: Option<String>,
+    pub created_at: String,
+}
+
+pub const OUTCOME_REASON_LABELS: &[(&str, &str)] = &[
+    ("evidence_insufficient", "证据不足"),
+    ("permission_denied", "越权操作"),
+    ("version_conflict", "旧版本冲突"),
+    ("status_conflict", "状态冲突"),
+    ("not_found", "单据不存在"),
+    ("db_error", "数据库错误"),
+    ("invalid_action", "无效操作"),
+];
 #[derive(Debug, Deserialize)]
 pub struct CreateEvidenceRequest {
     pub parts_order_id: String,

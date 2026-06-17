@@ -1,7 +1,7 @@
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
-import type { PartsOrder, User, BatchProcessResponse } from "../types.ts";
-import { STATUS_COLORS, WARNING_COLORS, WARNING_LABELS, ROLE_LABELS } from "../types.ts";
+import type { PartsOrder, User, BatchProcessResponse, BatchResultItem } from "../types.ts";
+import { STATUS_COLORS, WARNING_COLORS, WARNING_LABELS, ROLE_LABELS, OUTCOME_REASON_LABELS } from "../types.ts";
 import { listPartsOrders, batchProcess, createPartsOrder } from "../api.ts";
 
 function getUser(): User | null {
@@ -28,6 +28,7 @@ export default function OrdersList() {
   const showCreate = useSignal(false);
   const showBatchResult = useSignal(false);
   const batchResult = useSignal<BatchProcessResponse | null>(null);
+  const lastFailures = useSignal<Map<string, BatchResultItem>>(new Map());
 
   const formTitle = useSignal("");
   const formCustomer = useSignal("");
@@ -112,6 +113,10 @@ export default function OrdersList() {
       const d: BatchProcessResponse = resp.data;
       batchResult.value = d;
       showBatchResult.value = true;
+      // 把失败条目挂到 lastFailures，列表行显示
+      const m = new Map<string, BatchResultItem>();
+      d.results.forEach(r => { if (!r.success) m.set(r.id, r); });
+      lastFailures.value = m;
       showToast(
         `批量处理完成：成功 ${d.success_count} 条，失败 ${d.failed_count} 条`,
         d.failed_count === 0 ? "success" : "info"
@@ -218,6 +223,7 @@ export default function OrdersList() {
               </thead>
               <tbody>
                 {visibleOrders.map(o => (
+                  <>
                   <tr key={o.id}>
                     <td class="checkbox-cell">
                       {actions.length > 0 && (
@@ -248,6 +254,40 @@ export default function OrdersList() {
                       <a class="order-link" href={`/orders/${o.id}`}>查看 / 处理</a>
                     </td>
                   </tr>
+                  {lastFailures.value.has(o.id) && (() => {
+                    const f = lastFailures.value.get(o.id)!;
+                    return (
+                      <tr key={o.id + "-fail"} style={{ background: "#fef2f2" }}>
+                        <td></td>
+                        <td colSpan={9} style={{ padding: "6px 12px", fontSize: 12 }}>
+                          <span style={{
+                            display: "inline-block", padding: "1px 6px", marginRight: 6,
+                            background: "#fee2e2", color: "#dc2626", borderRadius: 4, fontWeight: 600
+                          }}>
+                            {OUTCOME_REASON_LABELS[f.reason_code || ""] || "批量处理失败"}
+                          </span>
+                          <span style={{ color: "#b91c1c" }}>{f.reason}</span>
+                          <a href={`/orders/${o.id}#outcomes`}
+                             style={{ marginLeft: 10, color: "#1d4ed8", textDecoration: "underline" }}>
+                            查看回执 →
+                          </a>
+                          <button
+                            onClick={() => {
+                              const m = new Map(lastFailures.value);
+                              m.delete(o.id);
+                              lastFailures.value = m;
+                            }}
+                            style={{
+                              marginLeft: 10, background: "none", border: "none",
+                              color: "#94a3b8", cursor: "pointer", fontSize: 14
+                            }}
+                            title="忽略此提示"
+                          >×</button>
+                        </td>
+                      </tr>
+                    );
+                  })()}
+                  </>
                 ))}
               </tbody>
             </table>
