@@ -29,6 +29,16 @@ func addAuditNote(appID, operatorID int64, operatorName, noteType, content strin
 	`, appID, operatorID, noteType, content)
 }
 
+func checkReadOnly(app *models.Application) error {
+	if app.IsArchived || app.FlowPhase == "archived" {
+		return echo.NewHTTPError(http.StatusBadRequest, "已归档的申请不可操作，仅可追加审计备注")
+	}
+	if app.FlowPhase == "reviewed" {
+		return echo.NewHTTPError(http.StatusBadRequest, "已复核的申请不可回退，请先与复核负责人确认")
+	}
+	return nil
+}
+
 func SubmitApplication(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	userID := middleware.GetUserID(c)
@@ -40,7 +50,10 @@ func SubmitApplication(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
 	}
 
-	// 权限：登记员只能提交自己的草稿/退回补正申请
+	if err := checkReadOnly(app); err != nil {
+		return err
+	}
+
 	if userRole == "registrar" && app.CreatedBy != userID {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "只能提交自己创建的申请"})
 	}
@@ -95,7 +108,10 @@ func ReturnForCorrection(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
 	}
 
-	// 只允许从待签收或异常回传阶段退回补正
+	if err := checkReadOnly(app); err != nil {
+		return err
+	}
+
 	if app.Status != "pending_receive" && app.Status != "exception" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前主状态不允许退回补正"})
 	}
@@ -147,6 +163,10 @@ func ApproveApplication(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
 	}
 
+	if err := checkReadOnly(app); err != nil {
+		return err
+	}
+
 	if app.FlowPhase != "submitted" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前流程阶段不允许审核"})
 	}
@@ -190,6 +210,10 @@ func ReceiveApplication(c echo.Context) error {
 	app, err := getAppByID(id)
 	if err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if err := checkReadOnly(app); err != nil {
+		return err
 	}
 
 	if app.Status != "pending_receive" && app.Status != "exception" {
@@ -243,12 +267,10 @@ func MarkException(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
 	}
 
-	if app.IsArchived || app.FlowPhase == "archived" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "已归档的申请不可标记异常，仅可追加审计备注"})
+	if err := checkReadOnly(app); err != nil {
+		return err
 	}
-	if app.FlowPhase == "reviewed" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "已复核的申请不可回退异常，请先与复核负责人确认"})
-	}
+
 	if app.Status != "pending_receive" && app.Status != "received" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前主状态不允许标记异常"})
 	}
@@ -295,6 +317,10 @@ func ReviewApplication(c echo.Context) error {
 	app, err := getAppByID(id)
 	if err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if app.IsArchived || app.FlowPhase == "archived" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "已归档的申请不可操作，仅可追加审计备注"})
 	}
 
 	if app.Status != "received" {
@@ -345,6 +371,10 @@ func ArchiveApplication(c echo.Context) error {
 	app, err := getAppByID(id)
 	if err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if app.IsArchived || app.FlowPhase == "archived" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "已归档的申请不可重复操作"})
 	}
 
 	if app.FlowPhase != "reviewed" {
@@ -404,6 +434,12 @@ func BatchProcess(c echo.Context) error {
 		if err != nil {
 			result.Failed = append(result.Failed, id)
 			result.Reasons[id] = "申请不存在"
+			continue
+		}
+
+		if app.IsArchived || app.FlowPhase == "archived" || app.FlowPhase == "reviewed" {
+			result.Failed = append(result.Failed, id)
+			result.Reasons[id] = "已复核/已归档的申请不可操作"
 			continue
 		}
 

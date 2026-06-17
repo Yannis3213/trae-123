@@ -458,6 +458,8 @@ func seedAuditNotes(appIDs map[string]int64, userIDs map[string]int64) {
 		{"IL-2026-0006", "supervisor1", "exception", "逾期60天，已发三次催还函，对方馆回应读者离校未归还"},
 		{"IL-2026-0006", "reviewer1", "note", "建议启动赔偿流程，按图书原价3倍赔偿"},
 		{"IL-2026-0008", "reviewer1", "archive", "流程完整，资料齐全，同意归档"},
+		{"IL-2026-0008", "reviewer1", "manual", "月底对账完成，归档后状态不可回退，仅可追加本审计备注"},
+		{"IL-2026-0005", "reviewer1", "review", "复核通过，待归档确认。已复核状态不可回退异常"},
 	}
 
 	for _, n := range notes {

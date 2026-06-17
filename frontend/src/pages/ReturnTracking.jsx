@@ -35,18 +35,17 @@ export default function ReturnTracking({ user, onViewDetail }) {
     loadData()
   })
 
+  const isAppReadOnly = (app) =>
+    app.is_archived || app.flow_phase === 'archived' || app.flow_phase === 'reviewed'
+
   const canQuickReceive = (app) =>
+    !isAppReadOnly(app) &&
     user.role === 'supervisor' &&
-    !app.is_archived &&
-    app.flow_phase !== 'archived' &&
-    app.flow_phase !== 'reviewed' &&
     (app.status === 'pending_receive' || app.status === 'exception')
 
   const canQuickException = (app) =>
+    !isAppReadOnly(app) &&
     (user.role === 'supervisor' || user.role === 'reviewer') &&
-    !app.is_archived &&
-    app.flow_phase !== 'archived' &&
-    app.flow_phase !== 'reviewed' &&
     (app.status === 'pending_receive' || app.status === 'received')
 
   const executeQuick = async () => {
@@ -210,23 +209,29 @@ export default function ReturnTracking({ user, onViewDetail }) {
                         >
                           详情
                         </button>
-                        {canQuickReceive(app) && (
-                          <button
-                            class="link-btn"
-                            style="color: #10b981;"
-                            onClick={() => openAction(app.id, 'receive')}
-                          >
-                            签收
-                          </button>
-                        )}
-                        {canQuickException(app) && (
-                          <button
-                            class="link-btn"
-                            style="color: #ef4444; margin-left: 4px;"
-                            onClick={() => openAction(app.id, 'exception')}
-                          >
-                            异常
-                          </button>
+                        {isAppReadOnly(app) ? (
+                          <span style="font-size: 11px; color: #9ca3af; padding: 2px 6px; background: #f3f4f6; border-radius: 4px;">🔒 只读</span>
+                        ) : (
+                          <>
+                            {canQuickReceive(app) && (
+                              <button
+                                class="link-btn"
+                                style="color: #10b981;"
+                                onClick={() => openAction(app.id, 'receive')}
+                              >
+                                签收
+                              </button>
+                            )}
+                            {canQuickException(app) && (
+                              <button
+                                class="link-btn"
+                                style="color: #ef4444; margin-left: 4px;"
+                                onClick={() => openAction(app.id, 'exception')}
+                              >
+                                异常
+                              </button>
+                            )}
+                          </>
                         )}
                       </td>
                     </tr>

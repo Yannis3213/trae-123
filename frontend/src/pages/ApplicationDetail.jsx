@@ -63,36 +63,36 @@ export default function ApplicationDetail({ id, user, onBack }) {
   const app = () => application()
   const statusDisp = createMemo(() => getStatusDisplay(app()))
   const isOwner = createMemo(() => user.id === app()?.created_by)
+  const isReadOnly = createMemo(() =>
+    app()?.is_archived || app()?.flow_phase === 'archived' || app()?.flow_phase === 'reviewed'
+  )
 
   const canEditDraft = createMemo(() =>
-    user.role === 'registrar' && isOwner() &&
+    !isReadOnly() && user.role === 'registrar' && isOwner() &&
     (app()?.flow_phase === 'draft' || app()?.flow_phase === 'correction')
   )
   const canSubmit = createMemo(() =>
-    user.role === 'registrar' && isOwner() &&
+    !isReadOnly() && user.role === 'registrar' && isOwner() &&
     (app()?.flow_phase === 'draft' || app()?.flow_phase === 'correction')
   )
   const canReturn = createMemo(() =>
+    !isReadOnly() &&
     (user.role === 'supervisor' || user.role === 'reviewer') &&
     (app()?.status === 'pending_receive' || app()?.status === 'exception') &&
     app()?.flow_phase === 'submitted'
   )
   const canReceive = createMemo(() =>
-    user.role === 'supervisor' &&
+    !isReadOnly() && user.role === 'supervisor' &&
     (app()?.status === 'pending_receive' || app()?.status === 'exception')
   )
   const canMarkException = createMemo(() =>
+    !isReadOnly() &&
     (user.role === 'supervisor' || user.role === 'reviewer') &&
-    !app()?.is_archived &&
-    app()?.flow_phase !== 'archived' &&
-    app()?.flow_phase !== 'reviewed' &&
     (app()?.status === 'pending_receive' || app()?.status === 'received')
   )
   const canMaintainException = createMemo(() =>
+    !isReadOnly() &&
     (user.role === 'supervisor' || user.role === 'reviewer') &&
-    !app()?.is_archived &&
-    app()?.flow_phase !== 'archived' &&
-    app()?.flow_phase !== 'reviewed' &&
     app()?.status === 'exception'
   )
   const canReview = createMemo(() =>
@@ -259,6 +259,11 @@ export default function ApplicationDetail({ id, user, onBack }) {
             </div>
           </div>
           <div class="action-buttons">
+            <Show when={isReadOnly()}>
+              <span style="display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; background: #f3f4f6; border-radius: 6px; font-size: 12px; color: #6b7280; border: 1px solid #e5e7eb;">
+                🔒 {app()?.flow_phase === 'archived' || app()?.is_archived ? '已归档·仅可追加审计备注' : '已复核·待归档，不可回退'}
+              </span>
+            </Show>
             {canSubmit() && (
               <button class="btn btn-primary btn-sm" onClick={() => setShowActionModal('submit')}>
                 提交申请

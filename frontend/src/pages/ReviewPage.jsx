@@ -68,6 +68,9 @@ export default function ReviewPage({ user, onViewDetail }) {
     { value: 'acquisitions', label: '采编部（李采编）' }
   ]
 
+  const isAppReadOnly = (app) =>
+    app.is_archived || app.flow_phase === 'archived'
+
   const phaseLabelOf = (app) => {
     switch (app.flow_phase) {
       case 'draft': return '草稿'
@@ -220,6 +223,9 @@ export default function ReviewPage({ user, onViewDetail }) {
                         >
                           {app.status === 'received' && app.flow_phase === 'submitted' ? '查看/复核' : '查看详情'}
                         </button>
+                        {isAppReadOnly(app) && (
+                          <span style="font-size: 11px; color: #9ca3af; margin-left: 6px; padding: 2px 6px; background: #f3f4f6; border-radius: 4px;">🔒 已归档</span>
+                        )}
                       </td>
                     </tr>
                   )

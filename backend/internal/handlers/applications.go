@@ -278,15 +278,15 @@ func UpdateApplication(c echo.Context) error {
 		if app.CreatedBy != userID {
 			return c.JSON(http.StatusForbidden, map[string]string{"error": "只能编辑自己创建的申请"})
 		}
+		if err := checkReadOnly(app); err != nil {
+			return err
+		}
 		if app.FlowPhase != "draft" && app.FlowPhase != "correction" {
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前流程阶段不允许修改"})
 		}
 	} else if userRole == "supervisor" {
-		if app.IsArchived || app.FlowPhase == "archived" {
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "已归档的申请不可修改，仅可追加审计备注"})
-		}
-		if app.FlowPhase == "reviewed" {
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "已复核的申请不可维护异常原因"})
+		if err := checkReadOnly(app); err != nil {
+			return err
 		}
 		if app.Status != "exception" {
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": "仅异常状态可维护异常原因"})
@@ -353,12 +353,10 @@ func UpdateExceptionReason(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
 	}
 
-	if app.IsArchived || app.FlowPhase == "archived" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "已归档的申请不可修改异常原因，仅可追加审计备注"})
+	if err := checkReadOnly(app); err != nil {
+		return err
 	}
-	if app.FlowPhase == "reviewed" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "已复核的申请不可维护异常原因"})
-	}
+
 	if app.Status != "exception" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "仅异常回传状态的申请可维护异常原因"})
 	}
