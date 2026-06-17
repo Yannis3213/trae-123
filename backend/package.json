@@ -1,0 +1,20 @@
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "description": "跨境电商-月底集中处理投放计划单系统 后端",
+  "main": "index.js",
+  "scripts": {
+    "dev": "node index.js",
+    "start": "node index.js",
+    "init-db": "node init-db.js",
+    "seed": "node seed.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.8",
+    "base64-js": "^1.5.1",
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^9.6.0",
+    "hono": "^4.12.25",
+    "jsonwebtoken": "^9.0.3"
+  }
+}
