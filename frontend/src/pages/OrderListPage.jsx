@@ -67,6 +67,25 @@ const roleLabels = {
   area_manager: '区域管理',
 }
 
+const welcomeTitles = {
+  registration_clerk: '您负责的登记单据',
+  store_clerk: '门店办理队列',
+  pharmacist: '用药提醒队列',
+  audit_supervisor: '全流程办理',
+  review_manager: '复核归档队列',
+  area_manager: '区域总览',
+}
+
+const storeOptions = [
+  { value: 'store_001', label: '北方大药房总店', area_id: 'area_north', area_name: '华北区域' },
+  { value: 'store_002', label: '北方大药房朝阳店', area_id: 'area_north', area_name: '华北区域' },
+  { value: 'store_003', label: '南方大药房总店', area_id: 'area_south', area_name: '华南区域' },
+  { value: 'store_004', label: '南方大药房天河店', area_id: 'area_south', area_name: '华南区域' },
+  { value: 'store_005', label: '东方大药房浦东店', area_id: 'area_east', area_name: '华东区域' },
+]
+
+const storeRoleList = ['registration_clerk', 'store_clerk', 'pharmacist']
+
 export default function OrderListPage() {
   const { user, hasRole } = useAuth()
   const [orders, setOrders] = useState([])
@@ -79,7 +98,7 @@ export default function OrderListPage() {
   const [warningStats, setWarningStats] = useState({ normal: 0, near_due: 0, overdue: 0, total: 0 })
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [batchResult, setBatchResult] = useState(null)
-  const [activeTab, setActiveTab] = useState('all')
+  const [activeTab, setActiveTab] = useState('my')
   const [actionLoading, setActionLoading] = useState(false)
 
   const [filters, setFilters] = useState({
@@ -89,16 +108,45 @@ export default function OrderListPage() {
     warning_level: '',
   })
 
+  const getDefaultStore = () => {
+    if (user && storeRoleList.includes(user.role) && user.store_id) {
+      const matched = storeOptions.find(s => s.value === user.store_id)
+      return {
+        store_id: user.store_id,
+        store_name: matched?.label || user.store_name || '',
+      }
+    }
+    return {
+      store_id: storeOptions[0]?.value || '',
+      store_name: storeOptions[0]?.label || '',
+    }
+  }
+
+  const defaultStore = getDefaultStore()
+
   const [formData, setFormData] = useState({
     member_id: '',
     member_name: '',
     member_phone: '',
-    store_id: 'store_001',
-    store_name: '北方大药房总店',
+    store_id: defaultStore.store_id,
+    store_name: defaultStore.store_name,
     diagnosis: '',
     medications: '',
     due_date: '',
   })
+
+  const isStoreLocked = user && storeRoleList.includes(user.role)
+
+  const availableStoreOptions = (() => {
+    if (!user) return storeOptions
+    if (storeRoleList.includes(user.role)) {
+      return storeOptions.filter(s => s.value === user.store_id)
+    }
+    if (user.role === 'area_manager' && user.area_id) {
+      return storeOptions.filter(s => s.area_id === user.area_id)
+    }
+    return storeOptions
+  })()
 
   const loadWarningStats = async () => {
     try {
@@ -249,12 +297,13 @@ export default function OrderListPage() {
     try {
       await orderApi.create(formData)
       setShowCreateModal(false)
+      const ds = getDefaultStore()
       setFormData({
         member_id: '',
         member_name: '',
         member_phone: '',
-        store_id: 'store_001',
-        store_name: '北方大药房总店',
+        store_id: ds.store_id,
+        store_name: ds.store_name,
         diagnosis: '',
         medications: '',
         due_date: '',
@@ -269,12 +318,17 @@ export default function OrderListPage() {
     }
   }
 
-  const queueLabel = activeTab === 'my' ? (roleLabels[user?.role] || '我的队列') : '全部单据'
+  const welcomeTitle = (() => {
+    if (user?.role === 'area_manager' && user?.area_name) {
+      return `${user.area_name}总览`
+    }
+    return welcomeTitles[user?.role] || '会员用药单管理'
+  })()
 
   return (
     <Layout>
       <div className="page-header">
-        <h2>会员用药单管理 - {queueLabel}</h2>
+        <h2>{welcomeTitle}</h2>
         {canCreate && (
           <button className="btn btn-primary" onClick={() => setShowCreateModal(true)} disabled={actionLoading}>
             + 新建用药单
@@ -288,7 +342,7 @@ export default function OrderListPage() {
           <div className="value">{warningStats.total}</div>
         </div>
         <div className="stat-card normal">
-          <div className="label">正常（>3天）</div>
+          <div className="label">正常（{'>'}3天）</div>
           <div className="value">{warningStats.normal}</div>
         </div>
         <div className="stat-card near-due">
@@ -454,6 +508,8 @@ export default function OrderListPage() {
                 />
               </th>
               <th>单据编号</th>
+              <th>区域</th>
+              <th>门店</th>
               <th>会员信息</th>
               <th>诊断</th>
               <th>当前阶段</th>
@@ -467,11 +523,11 @@ export default function OrderListPage() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan="10" className="loading">加载中...</td>
+                <td colSpan="12" className="loading">加载中...</td>
               </tr>
             ) : orders.length === 0 ? (
               <tr>
-                <td colSpan="10" className="empty-state">
+                <td colSpan="12" className="empty-state">
                   <div className="empty-state-icon" style={{ fontSize: '48px' }}>
                     {activeTab === 'my' ? '�' : '�📋'}
                   </div>
@@ -499,13 +555,12 @@ export default function OrderListPage() {
                     />
                   </td>
                   <td style={{ fontFamily: 'monospace' }}>{order.order_no}</td>
+                  <td>{order.area_name || '-'}</td>
+                  <td>{order.store_name || '-'}</td>
                   <td>
                     <div style={{ fontWeight: '500' }}>{order.member_name}</div>
                     <div style={{ fontSize: '12px', color: '#999' }}>
                       {order.member_phone} · {order.member_id}
-                    </div>
-                    <div style={{ fontSize: '12px', color: '#666' }}>
-                      {order.store_name}
                     </div>
                   </td>
                   <td style={{ maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={order.diagnosis}>
@@ -628,6 +683,26 @@ export default function OrderListPage() {
                     onChange={(e) => setFormData({ ...formData, member_phone: e.target.value })}
                     placeholder="请输入联系电话"
                   />
+                </div>
+                <div className="form-group">
+                  <label>门店 *{isStoreLocked && <span style={{ color: '#999', fontSize: '12px', marginLeft: '8px' }}>（已锁定为您所属门店）</span>}</label>
+                  <select
+                    value={formData.store_id}
+                    onChange={(e) => {
+                      const selected = storeOptions.find(s => s.value === e.target.value)
+                      setFormData({
+                        ...formData,
+                        store_id: e.target.value,
+                        store_name: selected?.label || '',
+                      })
+                    }}
+                    disabled={isStoreLocked}
+                    style={isStoreLocked ? { backgroundColor: '#f5f5f5', cursor: 'not-allowed' } : {}}
+                  >
+                    {availableStoreOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
                 </div>
                 <div className="form-group">
                   <label>诊断 *</label>

@@ -162,6 +162,15 @@ impl WarningLevel {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoreRegion {
+    pub store_id: String,
+    pub store_name: String,
+    pub area_id: String,
+    pub area_name: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MedicationOrder {
     pub id: Uuid,
     pub order_no: String,
@@ -170,6 +179,8 @@ pub struct MedicationOrder {
     pub member_phone: String,
     pub store_id: String,
     pub store_name: String,
+    pub area_id: String,
+    pub area_name: String,
     pub diagnosis: String,
     pub medications: String,
     pub status: MedicationOrderStatus,
@@ -178,10 +189,13 @@ pub struct MedicationOrder {
     pub created_by_name: String,
     pub assigned_to: Option<Uuid>,
     pub assigned_to_name: Option<String>,
+    pub responsible_person_id: Option<Uuid>,
+    pub responsible_person_name: Option<String>,
     pub purchase_info: Option<String>,
     pub reminder_info: Option<String>,
     pub followup_info: Option<String>,
     pub due_date: NaiveDate,
+    pub stage_timeout_at: Option<DateTime<Utc>>,
     pub warning_level: WarningLevel,
     pub version: i32,
     pub created_at: DateTime<Utc>,
@@ -240,11 +254,12 @@ pub struct AuditRemark {
     pub id: Uuid,
     pub order_id: Uuid,
     pub action: String,
-    pub from_status: String,
-    pub to_status: String,
+    pub from_status: Option<String>,
+    pub to_status: Option<String>,
     pub remark: String,
     pub operator_id: Uuid,
     pub operator_name: String,
+    pub context_info: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -276,6 +291,7 @@ pub struct ProcessingRecord {
     pub operator_id: Uuid,
     pub operator_name: String,
     pub detail: Option<String>,
+    pub context_info: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -287,6 +303,8 @@ pub struct ExceptionRecord {
     pub description: String,
     pub reported_by: Uuid,
     pub reported_by_name: String,
+    pub responsible_person_id: Option<Uuid>,
+    pub responsible_person_name: Option<String>,
     pub resolved: bool,
     pub resolution: Option<String>,
     pub created_at: DateTime<Utc>,

@@ -56,9 +56,25 @@ export default function OrderDetailPage({ id }) {
   const [showFollowupModal, setShowFollowupModal] = useState(false)
   const [actionLoading, setActionLoading] = useState(false)
   const [error, setError] = useState('')
+  const [forbidden, setForbidden] = useState(false)
+
+  const storeRoleList = ['registration_clerk', 'store_clerk', 'pharmacist']
+
+  const canAccess = (order) => {
+    if (!order || !user) return false
+    if (user.role === 'review_manager') return true
+    if (user.role === 'area_manager' || user.role === 'audit_supervisor') {
+      return order.area_id === user.area_id
+    }
+    if (storeRoleList.includes(user.role)) {
+      return order.store_id === user.store_id
+    }
+    return true
+  }
 
   const loadDetail = async () => {
     setLoading(true)
+    setForbidden(false)
     try {
       const [orderData, auditData, recordsData, attachmentsData, exceptionsData] = await Promise.all([
         orderApi.getDetail(id),
@@ -77,6 +93,9 @@ export default function OrderDetailPage({ id }) {
       setFollowupInfo(orderData.followup_info || '')
     } catch (err) {
       console.error('加载详情失败:', err)
+      if (err.response?.status === 403) {
+        setForbidden(true)
+      }
     } finally {
       setLoading(false)
     }
@@ -281,23 +300,44 @@ export default function OrderDetailPage({ id }) {
     return 'pending'
   }
 
-  const canSubmit = hasRole('registration_clerk') && 
+  const hasAccess = canAccess(order)
+
+  const canSubmit = hasAccess && hasRole('registration_clerk') && 
     (order?.status === 'pending_submit' || order?.status === 'returned')
-  const canStartPurchase = hasRole(['audit_supervisor', 'store_clerk']) && order?.status === 'submitted'
-  const canCompletePurchase = hasRole(['audit_supervisor', 'store_clerk']) && order?.status === 'in_purchase'
-  const canStartReminder = hasRole(['pharmacist', 'audit_supervisor']) && order?.status === 'purchase_completed'
-  const canCompleteReminder = hasRole(['pharmacist', 'audit_supervisor']) && order?.status === 'in_reminder'
-  const canStartFollowup = hasRole(['audit_supervisor', 'store_clerk']) && order?.status === 'reminder_completed'
-  const canCompleteFollowup = hasRole(['audit_supervisor', 'store_clerk']) && order?.status === 'in_followup'
-  const canReturn = hasRole(['audit_supervisor', 'review_manager']) && 
+  const canStartPurchase = hasAccess && hasRole(['audit_supervisor', 'store_clerk']) && order?.status === 'submitted'
+  const canCompletePurchase = hasAccess && hasRole(['audit_supervisor', 'store_clerk']) && order?.status === 'in_purchase'
+  const canStartReminder = hasAccess && hasRole(['pharmacist', 'audit_supervisor']) && order?.status === 'purchase_completed'
+  const canCompleteReminder = hasAccess && hasRole(['pharmacist', 'audit_supervisor']) && order?.status === 'in_reminder'
+  const canStartFollowup = hasAccess && hasRole(['audit_supervisor', 'store_clerk']) && order?.status === 'reminder_completed'
+  const canCompleteFollowup = hasAccess && hasRole(['audit_supervisor', 'store_clerk']) && order?.status === 'in_followup'
+  const canReturn = hasAccess && hasRole(['audit_supervisor', 'review_manager']) && 
     ['submitted', 'in_purchase', 'purchase_completed', 'in_reminder', 'reminder_completed', 'in_followup', 'followup_completed', 'reviewing'].includes(order?.status)
-  const canReview = hasRole('review_manager') && order?.status === 'followup_completed'
-  const canArchive = hasRole('review_manager') && order?.status === 'reviewing'
+  const canReview = hasAccess && hasRole('review_manager') && order?.status === 'followup_completed'
+  const canArchive = hasAccess && hasRole('review_manager') && order?.status === 'reviewing'
 
   if (loading) {
     return (
       <Layout>
         <div className="loading">加载中...</div>
+      </Layout>
+    )
+  }
+
+  if (forbidden) {
+    return (
+      <Layout>
+        <div className="empty-state" style={{ minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#fafafa' }}>
+          <div style={{ fontSize: '72px', marginBottom: '16px' }}>🔒</div>
+          <div style={{ fontSize: '18px', fontWeight: '500', color: '#333', marginBottom: '8px' }}>
+            您无权查看该门店/区域的单据
+          </div>
+          <div style={{ color: '#999', marginBottom: '24px' }}>
+            该单据属于其他门店或区域，请联系管理员获取权限
+          </div>
+          <button className="btn btn-primary" onClick={() => route('/orders')}>
+            ← 返回列表
+          </button>
+        </div>
       </Layout>
     )
   }
@@ -327,14 +367,21 @@ export default function OrderDetailPage({ id }) {
           <span className={`warning-tag warning-${order.warning_level}`} style={{ marginLeft: '8px' }}>
             {warningLabels[order.warning_level]}
           </span>
+          {!hasAccess && (
+            <span className="status-tag status-returned" style={{ marginLeft: '8px' }}>
+              🔒 只读
+            </span>
+          )}
         </h2>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button className="btn btn-default" onClick={loadDetail}>
             刷新
           </button>
-          <button className="btn btn-default" onClick={() => setShowRemarkModal(true)}>
-            添加备注
-          </button>
+          {hasAccess && (
+            <button className="btn btn-default" onClick={() => setShowRemarkModal(true)}>
+              添加备注
+            </button>
+          )}
         </div>
       </div>
 
@@ -583,62 +630,72 @@ export default function OrderDetailPage({ id }) {
           <div className="action-panel">
             <h3>操作</h3>
             <div className="action-buttons">
-              {canSubmit && (
-                <button className="btn btn-primary" onClick={() => { setRemark(''); setShowRemarkModal(true) }} disabled={actionLoading}>
-                  {order.status === 'returned' ? '重新提交' : '提交'}
-                </button>
-              )}
-              {canStartPurchase && (
-                <button className="btn btn-primary" onClick={handleStartPurchase} disabled={actionLoading}>
-                  开始购药
-                </button>
-              )}
-              {canCompletePurchase && (
-                <button className="btn btn-success" onClick={() => setShowPurchaseModal(true)} disabled={actionLoading}>
-                  完成购药
-                </button>
-              )}
-              {canStartReminder && (
-                <button className="btn btn-primary" onClick={handleStartReminder} disabled={actionLoading}>
-                  开始用药提醒
-                </button>
-              )}
-              {canCompleteReminder && (
-                <button className="btn btn-success" onClick={() => setShowReminderModal(true)} disabled={actionLoading}>
-                  完成用药提醒
-                </button>
-              )}
-              {canStartFollowup && (
-                <button className="btn btn-primary" onClick={handleStartFollowup} disabled={actionLoading}>
-                  开始回访登记
-                </button>
-              )}
-              {canCompleteFollowup && (
-                <button className="btn btn-success" onClick={() => setShowFollowupModal(true)} disabled={actionLoading}>
-                  完成回访登记
-                </button>
-              )}
-              {canReturn && (
-                <button className="btn btn-warning" onClick={() => setShowReturnModal(true)} disabled={actionLoading}>
-                  退回
-                </button>
-              )}
-              {canReview && (
-                <button className="btn btn-primary" onClick={handleReview} disabled={actionLoading}>
-                  开始复核
-                </button>
-              )}
-              {canArchive && (
-                <button className="btn btn-success" onClick={handleArchive} disabled={actionLoading}>
-                  归档
-                </button>
-              )}
-              {!canSubmit && !canStartPurchase && !canCompletePurchase && !canStartReminder &&
-               !canCompleteReminder && !canStartFollowup && !canCompleteFollowup &&
-               !canReturn && !canReview && !canArchive && (
-                <div style={{ color: '#999', fontSize: '13px', textAlign: 'center' }}>
-                  您当前角色无可用操作
+              {!hasAccess ? (
+                <div style={{ color: '#999', fontSize: '13px', textAlign: 'center', padding: '16px 0' }}>
+                  <div style={{ fontSize: '32px', marginBottom: '8px' }}>🔒</div>
+                  <div>您无权操作此单据</div>
+                  <div style={{ fontSize: '12px', marginTop: '4px' }}>该单据不属于您的门店/区域</div>
                 </div>
+              ) : (
+                <>
+                  {canSubmit && (
+                    <button className="btn btn-primary" onClick={() => { setRemark(''); setShowRemarkModal(true) }} disabled={actionLoading}>
+                      {order.status === 'returned' ? '重新提交' : '提交'}
+                    </button>
+                  )}
+                  {canStartPurchase && (
+                    <button className="btn btn-primary" onClick={handleStartPurchase} disabled={actionLoading}>
+                      开始购药
+                    </button>
+                  )}
+                  {canCompletePurchase && (
+                    <button className="btn btn-success" onClick={() => setShowPurchaseModal(true)} disabled={actionLoading}>
+                      完成购药
+                    </button>
+                  )}
+                  {canStartReminder && (
+                    <button className="btn btn-primary" onClick={handleStartReminder} disabled={actionLoading}>
+                      开始用药提醒
+                    </button>
+                  )}
+                  {canCompleteReminder && (
+                    <button className="btn btn-success" onClick={() => setShowReminderModal(true)} disabled={actionLoading}>
+                      完成用药提醒
+                    </button>
+                  )}
+                  {canStartFollowup && (
+                    <button className="btn btn-primary" onClick={handleStartFollowup} disabled={actionLoading}>
+                      开始回访登记
+                    </button>
+                  )}
+                  {canCompleteFollowup && (
+                    <button className="btn btn-success" onClick={() => setShowFollowupModal(true)} disabled={actionLoading}>
+                      完成回访登记
+                    </button>
+                  )}
+                  {canReturn && (
+                    <button className="btn btn-warning" onClick={() => setShowReturnModal(true)} disabled={actionLoading}>
+                      退回
+                    </button>
+                  )}
+                  {canReview && (
+                    <button className="btn btn-primary" onClick={handleReview} disabled={actionLoading}>
+                      开始复核
+                    </button>
+                  )}
+                  {canArchive && (
+                    <button className="btn btn-success" onClick={handleArchive} disabled={actionLoading}>
+                      归档
+                    </button>
+                  )}
+                  {!canSubmit && !canStartPurchase && !canCompletePurchase && !canStartReminder &&
+                   !canCompleteReminder && !canStartFollowup && !canCompleteFollowup &&
+                   !canReturn && !canReview && !canArchive && (
+                    <div style={{ color: '#999', fontSize: '13px', textAlign: 'center' }}>
+                      您当前角色无可用操作
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
