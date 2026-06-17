@@ -1,0 +1,27 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import AppShell from '../../components/AppShell';
+import ComplaintDetail from '../../components/ComplaintDetail';
+
+export function getStaticPaths() {
+  return [
+    { params: { id: '1' } },
+    { params: { id: '2' } },
+    { params: { id: '3' } },
+    { params: { id: '4' } },
+    { params: { id: '5' } },
+  ];
+}
+
+const { id } = Astro.params;
+const complaintId = parseInt(id as string, 10);
+---
+
+<BaseLayout>
+  <AppShell activeMenu="complaints" client:load />
+  <div style="margin-left: 220px; margin-top: -65px; padding: 0;">
+    <div class="container">
+      <ComplaintDetail id={complaintId} client:load />
+    </div>
+  </div>
+</BaseLayout>

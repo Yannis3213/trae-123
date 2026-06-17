@@ -1,0 +1,14 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import AppShell from '../components/AppShell';
+import BatchImport from '../components/BatchImport';
+---
+
+<BaseLayout>
+  <AppShell activeMenu="import" client:load />
+  <div style="margin-left: 220px; margin-top: -65px; padding: 0;">
+    <div class="container">
+      <BatchImport client:load />
+    </div>
+  </div>
+</BaseLayout>

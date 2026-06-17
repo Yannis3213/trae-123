@@ -1,0 +1,14 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import AppShell from '../components/AppShell';
+import ComplaintList from '../components/ComplaintList';
+---
+
+<BaseLayout>
+  <AppShell activeMenu="complaints" client:load />
+  <div style="margin-left: 220px; margin-top: -65px; padding: 0;">
+    <div class="container">
+      <ComplaintList client:load />
+    </div>
+  </div>
+</BaseLayout>
