@@ -1,0 +1,716 @@
+<script>
+  import { goto } from '$app/navigation';
+  import { page } from '$app/stores';
+  import { user, toast } from '$lib/stores';
+  import { api, formatDate, formatDateTime, formatAmount } from '$lib/api';
+  import { onMount } from 'svelte';
+
+  let app = null;
+  let loading = true;
+  let activeTab = 'info';
+  let remark = '';
+  let showActionModal = false;
+  let currentAction = '';
+  let actionRemark = '';
+
+  let supplierData = {
+    supplier_contact: '',
+    supplier_phone: '',
+    bank_name: '',
+    bank_account: '',
+    contract_no: '',
+    settlement_items: '',
+  };
+  let supplierEditing = false;
+
+  let invoiceData = {
+    invoice_no: '',
+    invoice_amount: null,
+    invoice_date: null,
+    invoice_type: '',
+    mismatch_reason: '',
+  };
+  let invoiceEditing = false;
+
+  let paymentData = {
+    request_no: '',
+    payee_name: '',
+    payment_amount: null,
+    payment_method: '',
+    payment_date: null,
+    evidence_complete: false,
+  };
+  let paymentEditing = false;
+
+  $: appId = $page.params.id;
+
+  onMount(() => {
+    loadDetail();
+  });
+
+  async function loadDetail() {
+    loading = true;
+    try {
+      app = await api.get(`/applications/${appId}`);
+      if (app.supplier_settlement) {
+        supplierData = { ...app.supplier_settlement };
+      }
+      if (app.invoice_verification) {
+        invoiceData = { ...app.invoice_verification };
+      }
+      if (app.payment_request) {
+        paymentData = { ...app.payment_request };
+      }
+    } catch (err) {
+      toast.error(err.message || '加载失败');
+    } finally {
+      loading = false;
+    }
+  }
+
+  function openAction(action) {
+    currentAction = action;
+    actionRemark = '';
+    showActionModal = true;
+  }
+
+  function closeAction() {
+    showActionModal = false;
+    currentAction = '';
+    actionRemark = '';
+  }
+
+  async function confirmAction() {
+    let status = '';
+    if (currentAction === 'accept') status = 'accepted';
+    else if (currentAction === 'approve') status = 'approved';
+    else if (currentAction === 'material_missing') status = 'material_missing';
+    else if (currentAction === 'return') status = 'returned';
+    else if (currentAction === 'supplement') status = 'pending';
+
+    if (!status) {
+      closeAction();
+      return;
+    }
+
+    try {
+      const result = await api.put(`/applications/${appId}/status`, {
+        status,
+        remark: actionRemark,
+        version: app.version,
+      });
+      toast.success('操作成功');
+      app = result;
+      closeAction();
+    } catch (err) {
+      if (err.status === 409) {
+        toast.error('并发冲突：数据已被他人修改，请刷新后重试');
+      } else {
+        toast.error(err.message || '操作失败');
+      }
+    }
+  }
+
+  async function saveSupplier() {
+    try {
+      await api.put(`/supplier/${appId}`, supplierData);
+      toast.success('供应商结算信息已保存');
+      supplierEditing = false;
+      loadDetail();
+    } catch (err) {
+      toast.error(err.message || '保存失败');
+    }
+  }
+
+  async function verifySupplier() {
+    try {
+      await api.post(`/supplier/${appId}/verify`);
+      toast.success('核对成功');
+      loadDetail();
+    } catch (err) {
+      toast.error(err.message || '核对失败');
+    }
+  }
+
+  async function saveInvoice() {
+    try {
+      await api.put(`/invoice/${appId}`, invoiceData);
+      toast.success('发票核对信息已保存');
+      invoiceEditing = false;
+      loadDetail();
+    } catch (err) {
+      toast.error(err.message || '保存失败');
+    }
+  }
+
+  async function verifyInvoice() {
+    try {
+      await api.post(`/invoice/${appId}/verify`, { remark: invoiceData.mismatch_reason });
+      toast.success('发票核对成功');
+      loadDetail();
+    } catch (err) {
+      toast.error(err.message || '核对失败');
+    }
+  }
+
+  async function savePayment() {
+    try {
+      await api.put(`/payment/${appId}`, paymentData);
+      toast.success('付款申请信息已保存');
+      paymentEditing = false;
+      loadDetail();
+    } catch (err) {
+      toast.error(err.message || '保存失败');
+    }
+  }
+
+  async function approvePayment() {
+    try {
+      await api.post(`/payment/${appId}/approve`);
+      toast.success('付款审批通过');
+      loadDetail();
+    } catch (err) {
+      toast.error(err.message || '审批失败');
+    }
+  }
+
+  function getStatusClass(status) {
+    return `badge badge-${status}`;
+  }
+
+  const actionLabels = {
+    accept: '接单',
+    approve: '验收通过',
+    material_missing: '标记缺材料',
+    return: '退回',
+    supplement: '补正材料',
+  };
+
+  $: canAccept = $user?.role === 'guide_supervisor' && app?.status === 'pending';
+  $: canProcess = $user?.role === 'guide_supervisor' && app?.status === 'accepted';
+  $: canMarkMissing = $user?.role === 'guide_supervisor' && ['pending', 'accepted'].includes(app?.status);
+  $: canReturn = $user?.role === 'guide_supervisor' && app?.status !== 'approved';
+  $: canApprove = $user?.role === 'operation_head' && app?.status === 'accepted';
+  $: canSupplement = ($user?.role === 'guide_supervisor' || $user?.role === 'operation_specialist') && app?.status === 'material_missing';
+  $: canSupplierEdit = ['supplier_settlement', 'operation_specialist', 'guide_supervisor'].includes($user?.role);
+  $: canSupplierVerify = ['supplier_settlement', 'operation_head'].includes($user?.role);
+  $: canInvoiceEdit = ['invoice_verification', 'operation_specialist', 'guide_supervisor'].includes($user?.role);
+  $: canInvoiceVerify = ['invoice_verification', 'operation_head'].includes($user?.role);
+  $: canPaymentEdit = ['payment_application', 'operation_specialist', 'guide_supervisor'].includes($user?.role);
+  $: canPaymentApprove = ['payment_application', 'operation_head'].includes($user?.role);
+
+  const tabs = [
+    { id: 'info', label: '基本信息', icon: '📋' },
+    { id: 'supplier', label: '供应商结算', icon: '🏢' },
+    { id: 'invoice', label: '发票核对', icon: '🧾' },
+    { id: 'payment', label: '付款申请', icon: '💰' },
+    { id: 'attachments', label: '附件', icon: '📎' },
+    { id: 'logs', label: '处理轨迹', icon: '📜' },
+  ];
+</script>
+
+<div class="page-header">
+  <div style="display: flex; align-items: center; gap: 12px;">
+    <button on:click={() => goto('/applications')}>← 返回</button>
+    <div>
+      <h1 style="display: flex; align-items: center; gap: 12px;">
+        {app?.application_no}
+        {#if app}
+          <span class={getStatusClass(app.status)}>{app.status_display}</span>
+        {/if}
+      </h1>
+      {#if app?.audit_remark}
+        <p style="color: var(--danger); font-size: 12px; margin-top: 4px;">
+          ⚠️ 审计备注：{app.audit_remark}
+        </p>
+      {/if}
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 8px;">
+    {#if canAccept}
+      <button class="primary" on:click={() => openAction('accept')}>接单</button>
+    {/if}
+    {#if canMarkMissing}
+      <button class="warning" on:click={() => openAction('material_missing')}>标记缺材料</button>
+    {/if}
+    {#if canReturn}
+      <button class="danger" on:click={() => openAction('return')}>退回</button>
+    {/if}
+    {#if canSupplement}
+      <button class="warning" on:click={() => openAction('supplement')}>补正材料</button>
+    {/if}
+    {#if canApprove}
+      <button class="success" on:click={() => openAction('approve')}>验收通过</button>
+    {/if}
+  </div>
+</div>
+
+{#if app?.is_overdue}
+  <div class="supplement-banner" style="background: linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%); border-color: #ec4899;">
+    <span class="text" style="color: #9d174d;">
+      ⏰ 该申请单已超过截止日期（{formatDate(app.due_date)}），请尽快处理
+    </span>
+  </div>
+{/if}
+
+{#if app?.status === 'material_missing'}
+  <div class="supplement-banner">
+    <span class="text">
+      📝 该申请单材料不齐全，<strong>补正入口已开启</strong>，补正后将返回待接单状态
+    </span>
+    {#if canSupplement}
+      <button class="warning" on:click={() => openAction('supplement')}>立即补正</button>
+    {/if}
+  </div>
+{/if}
+
+{#if app?.has_concurrency_conflict}
+  <div class="supplement-banner" style="background: linear-gradient(135deg, #fee2e2 0%, #fecaca 100%); border-color: #ef4444;">
+    <span class="text" style="color: #991b1b;">
+      ⚠️ 检测到并发冲突，数据可能已被修改，请刷新页面后再操作
+    </span>
+    <button class="danger" on:click={loadDetail}>刷新数据</button>
+  </div>
+{/if}
+
+{#if loading}
+  <div class="card" style="text-align: center; padding: 60px;">加载中...</div>
+{:else if app}
+
+  <div class="tabs">
+    {#each tabs as tab}
+      <div class="tab {activeTab === tab.id ? 'active' : ''}" on:click={() => activeTab = tab.id}>
+        {tab.icon} {tab.label}
+      </div>
+    {/each}
+  </div>
+
+  {#if activeTab === 'info'}
+    <div class="card">
+      <div class="detail-section">
+        <h3>基本信息</h3>
+        <div class="info-grid">
+          <div class="info-item">
+            <span class="label">申请单号</span>
+            <span class="value">{app.application_no}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">供应商名称</span>
+            <span class="value">{app.supplier_name}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">团号</span>
+            <span class="value">{app.travel_group_no || '-'}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">结算类型</span>
+            <span class="value">{app.settlement_type}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">结算金额</span>
+            <span class="value" style="color: var(--danger); font-size: 18px;">
+              {app.currency} {formatAmount(app.total_amount)}
+            </span>
+          </div>
+          <div class="info-item">
+            <span class="label">当前状态</span>
+            <span class="value">
+              <span class={getStatusClass(app.status)}>{app.status_display}</span>
+            </span>
+          </div>
+          <div class="info-item">
+            <span class="label">截止日期</span>
+            <span class="value">
+              {formatDate(app.due_date)}
+              {#if app.is_overdue}
+                <span class="badge badge-overdue" style="margin-left: 6px;">已逾期</span>
+              {/if}
+            </span>
+          </div>
+          <div class="info-item">
+            <span class="label">版本号</span>
+            <span class="value">v{app.version}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <h3>责任追溯</h3>
+        <div class="info-grid">
+          <div class="info-item">
+            <span class="label">初始队列 · 计调专员</span>
+            <span class="value">{app.created_by || '-'}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">处理中段 · 导游主管</span>
+            <span class="value">{app.guide_supervisor || '-'}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">最终意见 · 运营负责人</span>
+            <span class="value">{app.operation_head || '-'}</span>
+          </div>
+          <div class="info-item">
+            <span class="label">创建时间</span>
+            <span class="value">{formatDateTime(app.created_at)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <h3>备注</h3>
+        <p style="color: var(--gray-700); line-height: 1.6;">
+          {app.remark || '暂无备注'}
+        </p>
+      </div>
+    </div>
+  {/if}
+
+  {#if activeTab === 'supplier'}
+    <div class="card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <h3 style="margin: 0;">供应商结算信息</h3>
+        <div style="display: flex; gap: 8px;">
+          {#if supplierEditing}
+            <button on:click={() => { supplierEditing = false; supplierData = { ...app.supplier_settlement }; }}>
+              取消
+            </button>
+            <button class="primary" on:click={saveSupplier}>保存</button>
+          {:else if canSupplierEdit}
+            <button on:click={() => supplierEditing = true}>编辑</button>
+          {/if}
+          {#if canSupplierVerify && !app.supplier_settlement?.verified}
+            <button class="success" on:click={verifySupplier}>核对</button>
+          {/if}
+        </div>
+      </div>
+
+      {#if app.supplier_settlement?.verified}
+        <div style="background: #d1fae5; color: #065f46; padding: 8px 12px; border-radius: 6px; margin-bottom: 16px;">
+          ✅ 已核对 by {app.supplier_settlement.verified_by}
+          （{formatDateTime(app.supplier_settlement.verified_at)}）
+        </div>
+      {/if}
+
+      <div class="info-grid">
+        <div class="info-item">
+          <span class="label">供应商联系人</span>
+          {#if supplierEditing}
+            <input bind:value={supplierData.supplier_contact} />
+          {:else}
+            <span class="value">{app.supplier_settlement?.supplier_contact || '-'}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">联系电话</span>
+          {#if supplierEditing}
+            <input bind:value={supplierData.supplier_phone} />
+          {:else}
+            <span class="value">{app.supplier_settlement?.supplier_phone || '-'}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">开户银行</span>
+          {#if supplierEditing}
+            <input bind:value={supplierData.bank_name} />
+          {:else}
+            <span class="value">{app.supplier_settlement?.bank_name || '-'}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">银行账号</span>
+          {#if supplierEditing}
+            <input bind:value={supplierData.bank_account} />
+          {:else}
+            <span class="value">{app.supplier_settlement?.bank_account || '-'}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">合同编号</span>
+          {#if supplierEditing}
+            <input bind:value={supplierData.contract_no} />
+          {:else}
+            <span class="value">{app.supplier_settlement?.contract_no || '-'}</span>
+          {/if}
+        </div>
+      </div>
+
+      <div class="detail-section" style="margin-top: 16px;">
+        <h3>结算明细</h3>
+        {#if supplierEditing}
+          <textarea bind:value={supplierData.settlement_items} rows="4" style="width: 100%;"></textarea>
+        {:else}
+          <pre style="white-space: pre-wrap; color: var(--gray-700); font-family: inherit;">
+{app.supplier_settlement?.settlement_items || '暂无明细'}
+          </pre>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  {#if activeTab === 'invoice'}
+    <div class="card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <h3 style="margin: 0;">发票核对信息</h3>
+        <div style="display: flex; gap: 8px;">
+          {#if invoiceEditing}
+            <button on:click={() => { invoiceEditing = false; invoiceData = { ...app.invoice_verification }; }}>
+              取消
+            </button>
+            <button class="primary" on:click={saveInvoice}>保存</button>
+          {:else if canInvoiceEdit}
+            <button on:click={() => invoiceEditing = true}>编辑</button>
+          {/if}
+          {#if canInvoiceVerify && !app.invoice_verification?.verified}
+            <button class="success" on:click={verifyInvoice}>核对</button>
+          {/if}
+        </div>
+      </div>
+
+      {#if app.invoice_verification?.verified}
+        <div style="background: #d1fae5; color: #065f46; padding: 8px 12px; border-radius: 6px; margin-bottom: 16px;">
+          ✅ 已核对 by {app.invoice_verification.verified_by}
+          （{formatDateTime(app.invoice_verification.verified_at)}）
+        </div>
+      {/if}
+
+      <div class="info-grid">
+        <div class="info-item">
+          <span class="label">发票号码</span>
+          {#if invoiceEditing}
+            <input bind:value={invoiceData.invoice_no} />
+          {:else}
+            <span class="value">{app.invoice_verification?.invoice_no || '-'}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">发票金额</span>
+          {#if invoiceEditing}
+            <input type="number" bind:value={invoiceData.invoice_amount} />
+          {:else}
+            <span class="value">
+              {app.invoice_verification?.invoice_amount ? '¥' + formatAmount(app.invoice_verification.invoice_amount) : '-'}
+            </span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">开票日期</span>
+          {#if invoiceEditing}
+            <input type="date" bind:value={invoiceData.invoice_date} />
+          {:else}
+            <span class="value">{formatDate(app.invoice_verification?.invoice_date)}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">发票类型</span>
+          {#if invoiceEditing}
+            <input bind:value={invoiceData.invoice_type} placeholder="增值税专用发票" />
+          {:else}
+            <span class="value">{app.invoice_verification?.invoice_type || '-'}</span>
+          {/if}
+        </div>
+      </div>
+
+      <div class="detail-section" style="margin-top: 16px;">
+        <h3>核对说明</h3>
+        {#if invoiceEditing}
+          <textarea bind:value={invoiceData.mismatch_reason} rows="3" style="width: 100%;" placeholder="如金额不符，请填写原因"></textarea>
+        {:else}
+          <p style="color: var(--gray-700);">
+            {app.invoice_verification?.mismatch_reason || '暂无核对说明'}
+          </p>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  {#if activeTab === 'payment'}
+    <div class="card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <h3 style="margin: 0;">付款申请信息</h3>
+        <div style="display: flex; gap: 8px;">
+          {#if paymentEditing}
+            <button on:click={() => { paymentEditing = false; paymentData = { ...app.payment_request }; }}>
+              取消
+            </button>
+            <button class="primary" on:click={savePayment}>保存</button>
+          {:else if canPaymentEdit}
+            <button on:click={() => paymentEditing = true}>编辑</button>
+          {/if}
+          {#if canPaymentApprove && app.payment_request?.status !== 'approved'}
+            <button class="success" on:click={approvePayment}>审批通过</button>
+          {/if}
+        </div>
+      </div>
+
+      {#if app.payment_request?.status === 'approved'}
+        <div style="background: #d1fae5; color: #065f46; padding: 8px 12px; border-radius: 6px; margin-bottom: 16px;">
+          ✅ 已审批 by {app.payment_request.approved_by}
+          （{formatDateTime(app.payment_request.approved_at)}）
+        </div>
+      {/if}
+
+      <div class="info-grid">
+        <div class="info-item">
+          <span class="label">付款申请单号</span>
+          {#if paymentEditing}
+            <input bind:value={paymentData.request_no} />
+          {:else}
+            <span class="value">{app.payment_request?.request_no || '-'}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">收款方</span>
+          {#if paymentEditing}
+            <input bind:value={paymentData.payee_name} />
+          {:else}
+            <span class="value">{app.payment_request?.payee_name || '-'}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">付款金额</span>
+          {#if paymentEditing}
+            <input type="number" bind:value={paymentData.payment_amount} />
+          {:else}
+            <span class="value" style="color: var(--danger);">
+              {app.payment_request?.payment_amount ? '¥' + formatAmount(app.payment_request.payment_amount) : '-'}
+            </span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">付款方式</span>
+          {#if paymentEditing}
+            <input bind:value={paymentData.payment_method} placeholder="银行转账" />
+          {:else}
+            <span class="value">{app.payment_request?.payment_method || '-'}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">计划付款日期</span>
+          {#if paymentEditing}
+            <input type="date" bind:value={paymentData.payment_date} />
+          {:else}
+            <span class="value">{formatDate(app.payment_request?.payment_date)}</span>
+          {/if}
+        </div>
+        <div class="info-item">
+          <span class="label">证据齐全</span>
+          {#if paymentEditing}
+            <input type="checkbox" bind:checked={paymentData.evidence_complete} />
+          {:else}
+            <span class="value">
+              {app.payment_request?.evidence_complete ? '✅ 是' : '❌ 否'}
+            </span>
+          {/if}
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if activeTab === 'attachments'}
+    <div class="card">
+      <h3 style="margin-bottom: 16px;">附件列表</h3>
+      {#if app.attachments?.length > 0}
+        <table>
+          <thead>
+            <tr>
+              <th>文件名</th>
+              <th>类型</th>
+              <th>大小</th>
+              <th>上传人</th>
+              <th>上传时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each app.attachments as att}
+              <tr>
+                <td>📎 {att.file_name}</td>
+                <td>{att.file_type || '-'}</td>
+                <td>{Math.round(att.file_size / 1024)} KB</td>
+                <td>{att.uploaded_by || '-'}</td>
+                <td>{formatDateTime(att.created_at)}</td>
+                <td><button style="padding: 4px 10px; font-size: 12px;">查看</button></td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {:else}
+        <p style="text-align: center; color: var(--gray-500); padding: 40px;">
+          暂无附件
+        </p>
+      {/if}
+    </div>
+  {/if}
+
+  {#if activeTab === 'logs'}
+    <div class="card">
+      <h3 style="margin-bottom: 16px;">处理轨迹</h3>
+      {#if app.operation_logs?.length > 0}
+        <div class="timeline">
+          {#each app.operation_logs as log}
+            <div class="timeline-item">
+              <div class="timeline-time">{formatDateTime(log.created_at)}</div>
+              <div class="timeline-content">
+                <strong>{log.action_display}</strong>
+                {#if log.operator}
+                  <span style="color: var(--gray-500); margin: 0 8px;">
+                    由 {log.operator}（{log.operator_role}）
+                  </span>
+                {/if}
+                {#if log.old_status || log.new_status}
+                  <span style="color: var(--gray-500);">
+                    {#if log.old_status}[{log.old_status}]{/if}
+                    {#if log.old_status && log.new_status} → {/if}
+                    {#if log.new_status}[{log.new_status}]{/if}
+                  </span>
+                {/if}
+                {#if log.remark}
+                  <p style="color: var(--gray-600); margin-top: 4px;">{log.remark}</p>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p style="text-align: center; color: var(--gray-500); padding: 40px;">
+          暂无操作记录
+        </p>
+      {/if}
+    </div>
+  {/if}
+{/if}
+
+{#if showActionModal}
+  <div class="modal-overlay" on:click|self={closeAction}>
+    <div class="modal" style="max-width: 480px;">
+      <div class="modal-header">
+        <h3>确认{actionLabels[currentAction] || '操作'}</h3>
+        <button class="close-btn" on:click={closeAction}>×</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin-bottom: 12px;">
+          确定要对申请单 <strong>{app?.application_no}</strong> 执行
+          <strong>{actionLabels[currentAction]}</strong> 操作吗？
+        </p>
+        <div class="form-group">
+          <label>备注</label>
+          <textarea
+            bind:value={actionRemark}
+            rows="3"
+            placeholder="请输入操作备注（可选）"
+          ></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button on:click={closeAction}>取消</button>
+        <button
+          class="{currentAction === 'approve' ? 'success' : currentAction === 'return' ? 'danger' : 'primary'}"
+          on:click={confirmAction}
+        >
+          确认
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
