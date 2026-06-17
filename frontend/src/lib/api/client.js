@@ -70,10 +70,10 @@ export const api = {
 			method: 'DELETE'
 		}),
 	
-	batchUpdate: (ids, action, remark = '') =>
+	batchUpdate: (ids, action, remark = '', evidenceFiles = [], exceptionReason = '') =>
 		request('/registrations/batch-update', {
 			method: 'POST',
-			body: JSON.stringify({ ids, action, remark })
+			body: JSON.stringify({ ids, action, remark, evidence_files: evidenceFiles, exception_reason: exceptionReason })
 		}),
 	
 	getStatistics: () => request('/statistics'),

@@ -267,13 +267,12 @@ func GetRegistration(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
-		"registration":     reg,
-		"urgency_group":    reg.GetUrgencyGroup(),
-		"audit_logs":       auditLogs,
-		"corrections":      corrections,
-		"evidence_files":   evidenceFiles,
-		"batch_results":    batchResults,
-		"batch_operations": batchOps,
+		"registration":   reg,
+		"urgency_group":  reg.GetUrgencyGroup(),
+		"audit_logs":     processAuditLogs(auditLogs),
+		"corrections":    processCorrections(corrections),
+		"evidence_files": evidenceFiles,
+		"batch_results":  processBatchResults(batchResults, batchOps),
 	})
 }
 
@@ -492,6 +491,97 @@ func mergeEvidenceJSON(existing, newStr string) string {
 	}
 	b, _ := json.Marshal(merged)
 	return string(b)
+}
+
+func parseEvidenceJSON(evStr string) []map[string]interface{} {
+	if evStr == "" {
+		return []map[string]interface{}{}
+	}
+	var files []map[string]interface{}
+	if err := json.Unmarshal([]byte(evStr), &files); err != nil {
+		return []map[string]interface{}{}
+	}
+	return files
+}
+
+func processCorrections(corrections []models.CorrectionRecord) []fiber.Map {
+	result := make([]fiber.Map, len(corrections))
+	for i, c := range corrections {
+		result[i] = fiber.Map{
+			"id":               c.ID,
+			"registration_id":  c.RegistrationID,
+			"reason":           c.Reason,
+			"initiator_id":     c.InitiatorID,
+			"initiator_name":   c.InitiatorName,
+			"is_resolved":      c.IsResolved,
+			"resolved_at":      c.ResolvedAt,
+			"resolution_note":  c.ResolutionNote,
+			"evidence_files":   parseEvidenceJSON(c.EvidenceFiles),
+			"exception_reason": c.ExceptionReason,
+			"created_at":       c.CreatedAt,
+			"updated_at":       c.UpdatedAt,
+		}
+	}
+	return result
+}
+
+func processAuditLogs(logs []models.AuditLog) []fiber.Map {
+	result := make([]fiber.Map, len(logs))
+	for i, l := range logs {
+		result[i] = fiber.Map{
+			"id":                 l.ID,
+			"registration_id":    l.RegistrationID,
+			"action":             l.Action,
+			"from_status":        l.FromStatus,
+			"to_status":          l.ToStatus,
+			"from_line":          l.FromLine,
+			"to_line":            l.ToLine,
+			"operator_id":        l.OperatorID,
+			"operator_name":      l.OperatorName,
+			"operator_role":      l.OperatorRole,
+			"remark":             l.Remark,
+			"evidence_files":     parseEvidenceJSON(l.EvidenceFiles),
+			"exception_reason":   l.ExceptionReason,
+			"batch_operation_id": l.BatchOperationID,
+			"created_at":         l.CreatedAt,
+		}
+	}
+	return result
+}
+
+func processBatchResults(results []models.BatchResult, ops []models.BatchOperation) []fiber.Map {
+	opMap := make(map[uuid.UUID]models.BatchOperation)
+	for _, op := range ops {
+		opMap[op.ID] = op
+	}
+
+	result := make([]fiber.Map, len(results))
+	for i, br := range results {
+		op := opMap[br.BatchOperationID]
+		result[i] = fiber.Map{
+			"id":                 br.ID,
+			"batch_operation_id": br.BatchOperationID,
+			"batch_operation_no": op.BatchNo,
+			"registration_id":    br.RegistrationID,
+			"registration_no":    br.RegistrationNo,
+			"action":             op.Action,
+			"status":             op.Status,
+			"success":            br.Success,
+			"remark":             op.Remark,
+			"error_message":      br.ErrorMessage,
+			"evidence_files":     parseEvidenceJSON(br.EvidenceFiles),
+			"batch_evidence":     parseEvidenceJSON(op.EvidenceFiles),
+			"exception_reason":   op.ExceptionReason,
+			"operator_name":      op.OperatorName,
+			"operator_role":      op.OperatorRole,
+			"total_count":        op.TotalCount,
+			"success_count":      op.SuccessCount,
+			"fail_count":         op.FailCount,
+			"created_at":         br.CreatedAt,
+			"finished_at":        op.FinishedAt,
+		}
+	}
+	return result
 }
 
 func GetStatistics(c *fiber.Ctx) error {

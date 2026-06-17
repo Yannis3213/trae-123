@@ -38,6 +38,22 @@
 	};
 	let batchLoading = false;
 	let refreshTimer = null;
+	let showBatchModal = false;
+	let batchAction = '';
+	let batchForm = {
+		remark: '',
+		evidence_files: [],
+		exception_reason: '',
+		has_exception: false
+	};
+	let newBatchEvidence = {
+		file_name: '',
+		file_url: '',
+		evidence_type: 'other',
+		description: '',
+		is_exception: false,
+		exception_note: ''
+	};
 	
 	const lineConfigs = [
 		{ key: 'registration', label: '赛事报名单登记', icon: '📝', color: '#3b82f6' },
@@ -109,10 +125,64 @@
 	
 	async function handleBatchDispatch() {
 		if (selectedIds.size === 0) return;
+		batchAction = 'dispatch';
+		resetBatchForm();
+		showBatchModal = true;
+	}
+	
+	async function handleBatchArchive() {
+		if (selectedIds.size === 0) return;
+		batchAction = 'archive';
+		resetBatchForm();
+		showBatchModal = true;
+	}
+
+	function addBatchEvidence() {
+		if (!newBatchEvidence.file_name.trim()) return;
+		batchForm.evidence_files = [...batchForm.evidence_files, { ...newBatchEvidence, file_size: 0, file_type: '' }];
+		newBatchEvidence = {
+			file_name: '',
+			file_url: '',
+			evidence_type: 'other',
+			description: '',
+			is_exception: false,
+			exception_note: ''
+		};
+	}
+
+	function removeBatchEvidence(idx) {
+		batchForm.evidence_files = batchForm.evidence_files.filter((_, i) => i !== idx);
+	}
+
+	function resetBatchForm() {
+		batchForm = {
+			remark: '',
+			evidence_files: [],
+			exception_reason: '',
+			has_exception: false
+		};
+		newBatchEvidence = {
+			file_name: '',
+			file_url: '',
+			evidence_type: 'other',
+			description: '',
+			is_exception: false,
+			exception_note: ''
+		};
+	}
+
+	async function submitBatch() {
 		batchLoading = true;
 		try {
-			await api.batchUpdate(Array.from(selectedIds), 'dispatch');
+			await api.batchUpdate(
+				Array.from(selectedIds),
+				batchAction,
+				batchForm.remark,
+				batchForm.evidence_files,
+				batchForm.has_exception ? batchForm.exception_reason : ''
+			);
 			selectedIds = new Set();
+			showBatchModal = false;
 			loadData();
 		} catch (e) {
 			alert(e.message);
@@ -120,19 +190,10 @@
 			batchLoading = false;
 		}
 	}
-	
-	async function handleBatchArchive() {
-		if (selectedIds.size === 0) return;
-		batchLoading = true;
-		try {
-			await api.batchUpdate(Array.from(selectedIds), 'archive');
-			selectedIds = new Set();
-			loadData();
-		} catch (e) {
-			alert(e.message);
-		} finally {
-			batchLoading = false;
-		}
+
+	function cancelBatch() {
+		showBatchModal = false;
+		resetBatchForm();
 	}
 	
 	function addEvidence() {
@@ -516,6 +577,100 @@
 				<div class="modal-footer">
 					<button class="btn-default" on:click={() => showCreateModal = false}>取消</button>
 					<button class="btn-primary" on:click={handleCreate}>创建</button>
+				</div>
+			</div>
+		</div>
+	{/if}
+
+	{#if showBatchModal}
+		<div class="modal-overlay" on:click={cancelBatch}>
+			<div class="modal modal-wide" on:click|stopPropagation>
+				<div class="modal-header">
+					<h3>{batchAction === 'dispatch' ? '批量派发' : '批量归档'} ({selectedIds.size}条)</h3>
+					<button class="close-btn" on:click={cancelBatch}>×</button>
+				</div>
+				<div class="modal-body">
+					<div class="form-group">
+						<label>备注</label>
+						<textarea bind:value={batchForm.remark} rows="2" placeholder="请输入操作备注说明"></textarea>
+					</div>
+
+					<div class="section-title">证据材料</div>
+					<div class="evidence-list">
+						{#if batchForm.evidence_files.length === 0}
+							<div class="empty-hint">暂未添加证据材料</div>
+						{:else}
+							{#each batchForm.evidence_files as ev, idx}
+								<div class="evidence-item">
+									<span class="evidence-type-tag">{evidenceTypeLabels[ev.evidence_type] || ev.evidence_type}</span>
+									<span class="evidence-name">{ev.file_name}</span>
+									{#if ev.is_exception}
+										<span class="evidence-exception-tag">异常</span>
+									{/if}
+									<span class="evidence-desc">{ev.description}</span>
+									<button class="remove-btn" on:click={() => removeBatchEvidence(idx)}>×</button>
+								</div>
+							{/each}
+						{/if}
+					</div>
+
+					<div class="add-evidence-form">
+						<div class="form-row">
+							<div class="form-group">
+								<label>文件名称</label>
+								<input type="text" bind:value={newBatchEvidence.file_name} placeholder="如：批量审批表.pdf" />
+							</div>
+							<div class="form-group">
+								<label>证据类型</label>
+								<select bind:value={newBatchEvidence.evidence_type}>
+									{#each Object.entries(evidenceTypeLabels) as [key, label]}
+										<option value={key}>{label}</option>
+									{/each}
+								</select>
+							</div>
+						</div>
+						<div class="form-row">
+							<div class="form-group">
+								<label>描述</label>
+								<input type="text" bind:value={newBatchEvidence.description} placeholder="证据说明" />
+							</div>
+							<div class="form-group checkbox-group">
+								<label class="checkbox-label">
+									<input type="checkbox" bind:checked={newBatchEvidence.is_exception} />
+									标记为异常材料
+								</label>
+							</div>
+						</div>
+						{#if newBatchEvidence.is_exception}
+							<div class="form-group">
+								<label>异常说明</label>
+								<input type="text" bind:value={newBatchEvidence.exception_note} placeholder="请说明异常情况" />
+							</div>
+						{/if}
+						<button class="btn-secondary" on:click={addBatchEvidence}>+ 添加证据</button>
+					</div>
+
+					<div class="section-title">异常登记</div>
+					<div class="form-row">
+						<div class="form-group checkbox-group">
+							<label class="checkbox-label">
+								<input type="checkbox" bind:checked={batchForm.has_exception} />
+								存在异常情况
+							</label>
+						</div>
+					</div>
+					{#if batchForm.has_exception}
+						<div class="form-group">
+							<label>异常原因</label>
+							<textarea bind:value={batchForm.exception_reason} rows="2" placeholder="请详细说明异常原因"></textarea>
+						</div>
+					{/if}
+				</div>
+				<div class="modal-footer">
+					<button class="btn-default" on:click={cancelBatch}>取消</button>
+					<button class="btn-primary" on:click={submitBatch} disabled={batchLoading}>
+						{batchLoading ? '处理中...' : '确认提交'}
+					</button>
 				</div>
 			</div>
 		</div>

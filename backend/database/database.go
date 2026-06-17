@@ -294,6 +294,217 @@ func seedData() {
 		}
 	}
 
+	var correctionCount int64
+	DB.Model(&models.CorrectionRecord{}).Count(&correctionCount)
+	if correctionCount == 0 {
+		var regs []models.Registration
+		DB.Where("registration_no IN ?", []string{"BM202406002"}).Find(&regs)
+		for _, reg := range regs {
+			reg2CorrectionEvidence := toJSON([]map[string]string{
+				{"name": "队员身份证扫描件.zip", "url": "/evidence/BM202406002_ids.zip", "type": "application/zip", "size": "2.4MB"},
+			})
+			correction := models.CorrectionRecord{
+				RegistrationID:  reg.ID,
+				Reason:          "队伍审核资料不齐，缺少3名队员身份证复印件",
+				InitiatorName:   "张登记",
+				IsResolved:      false,
+				EvidenceFiles:   reg2CorrectionEvidence,
+				ExceptionReason: "缺少3名队员身份证扫描件",
+				CreatedAt:       now.AddDate(0, 0, -1),
+				UpdatedAt:       now.AddDate(0, 0, -1),
+			}
+			DB.Create(&correction)
+		}
+	}
+
+	var auditCount int64
+	DB.Model(&models.AuditLog{}).Count(&auditCount)
+	if auditCount == 0 {
+		var regs []models.Registration
+		DB.Find(&regs)
+		regMap := make(map[string]models.Registration)
+		for _, r := range regs {
+			regMap[r.RegistrationNo] = r
+		}
+
+		if r, ok := regMap["BM202406001"]; ok {
+			auditLogs := []models.AuditLog{
+				{
+					RegistrationID: r.ID,
+					Action:         "create",
+					FromStatus:     "",
+					ToStatus:       models.StatusPendingDispatch,
+					FromLine:       "",
+					ToLine:         models.LineRegistration,
+					OperatorName:   "张登记",
+					OperatorRole:   models.RoleRegistrationClerk,
+					Remark:         "场馆前台建单",
+					EvidenceFiles: toJSON([]map[string]string{
+						{"name": "报名登记表.pdf", "url": "/evidence/BM202406001_registration.pdf", "type": "application/pdf"},
+						{"name": "队伍名单.xlsx", "url": "/evidence/BM202406001_team.xlsx", "type": "application/vnd.ms-excel"},
+					}),
+					ExceptionReason: "报名单中队长联系方式缺失，需要补录",
+					CreatedAt:       r.CreatedAt,
+				},
+			}
+			for _, al := range auditLogs {
+				DB.Create(&al)
+			}
+		}
+
+		if r, ok := regMap["BM202406002"]; ok {
+			reg2Evidence := toJSON([]map[string]string{
+				{"name": "报名登记表.pdf", "url": "/evidence/BM202406002_registration.pdf", "type": "application/pdf"},
+			})
+			reg2TeamEvidence := toJSON([]map[string]string{
+				{"name": "队伍资质审核结果报告.pdf", "url": "/evidence/BM202406002_team_audit.pdf", "type": "application/pdf"},
+			})
+			reg2CorrectionEvidence := toJSON([]map[string]string{
+				{"name": "队员身份证扫描件.zip", "url": "/evidence/BM202406002_ids.zip", "type": "application/zip"},
+			})
+
+			auditLogs := []models.AuditLog{
+				{
+					RegistrationID: r.ID,
+					Action:         "create",
+					FromStatus:     "",
+					ToStatus:       models.StatusPendingDispatch,
+					FromLine:       "",
+					ToLine:         models.LineRegistration,
+					OperatorName:   "张登记",
+					OperatorRole:   models.RoleRegistrationClerk,
+					Remark:         "场馆前台建单",
+					EvidenceFiles:  reg2Evidence,
+					CreatedAt:      r.CreatedAt,
+				},
+				{
+					RegistrationID: r.ID,
+					Action:         "dispatch",
+					FromStatus:     models.StatusPendingDispatch,
+					ToStatus:       models.StatusProcessing,
+					FromLine:       models.LineRegistration,
+					ToLine:         models.LineVerification,
+					OperatorName:   "李主管",
+					OperatorRole:   models.RoleAuditSupervisor,
+					Remark:         "主管派发核验",
+					CreatedAt:      now.AddDate(0, 0, -4),
+				},
+				{
+					RegistrationID: r.ID,
+					Action:         "verify_team",
+					FromStatus:     models.StatusProcessing,
+					ToStatus:       models.StatusProcessing,
+					FromLine:       models.LineVerification,
+					ToLine:         models.LineVerification,
+					OperatorName:   "李主管",
+					OperatorRole:   models.RoleAuditSupervisor,
+					Remark:         "队伍审核通过",
+					EvidenceFiles:  reg2TeamEvidence,
+					CreatedAt:      now.AddDate(0, 0, -2),
+				},
+				{
+					RegistrationID:  r.ID,
+					Action:          "request_correction",
+					FromStatus:      models.StatusProcessing,
+					ToStatus:        models.StatusProcessing,
+					FromLine:        models.LineVerification,
+					ToLine:          models.LineVerification,
+					OperatorName:    "张登记",
+					OperatorRole:    models.RoleRegistrationClerk,
+					Remark:          "发起补正",
+					EvidenceFiles:   reg2CorrectionEvidence,
+					ExceptionReason: "缺少3名队员身份证",
+					CreatedAt:       now.AddDate(0, 0, -1),
+				},
+			}
+			for _, al := range auditLogs {
+				DB.Create(&al)
+			}
+		}
+
+		if r, ok := regMap["BM202406003"]; ok {
+			reg3Evidence := toJSON([]map[string]string{
+				{"name": "报名登记表.pdf", "url": "/evidence/BM202406003_registration.pdf", "type": "application/pdf"},
+			})
+			reg3TeamEvidence := toJSON([]map[string]string{
+				{"name": "队伍资质审核表.pdf", "url": "/evidence/BM202406003_team_audit.pdf", "type": "application/pdf"},
+			})
+			reg3ScheduleEvidence := toJSON([]map[string]string{
+				{"name": "赛程安排表.pdf", "url": "/evidence/BM202406003_schedule.pdf", "type": "application/pdf"},
+				{"name": "分组情况.png", "url": "/evidence/BM202406003_groups.png", "type": "image/png"},
+			})
+
+			auditLogs := []models.AuditLog{
+				{
+					RegistrationID: r.ID,
+					Action:         "create",
+					FromStatus:     "",
+					ToStatus:       models.StatusPendingDispatch,
+					FromLine:       "",
+					ToLine:         models.LineRegistration,
+					OperatorName:   "张登记",
+					OperatorRole:   models.RoleRegistrationClerk,
+					Remark:         "场馆前台建单",
+					EvidenceFiles:  reg3Evidence,
+					CreatedAt:      r.CreatedAt,
+				},
+				{
+					RegistrationID: r.ID,
+					Action:         "dispatch",
+					FromStatus:     models.StatusPendingDispatch,
+					ToStatus:       models.StatusProcessing,
+					FromLine:       models.LineRegistration,
+					ToLine:         models.LineVerification,
+					OperatorName:   "李主管",
+					OperatorRole:   models.RoleAuditSupervisor,
+					Remark:         "主管派发核验",
+					CreatedAt:      now.AddDate(0, 0, -17),
+				},
+				{
+					RegistrationID: r.ID,
+					Action:         "verify_team",
+					FromStatus:     models.StatusProcessing,
+					ToStatus:       models.StatusProcessing,
+					FromLine:       models.LineVerification,
+					ToLine:         models.LineVerification,
+					OperatorName:   "李主管",
+					OperatorRole:   models.RoleAuditSupervisor,
+					Remark:         "队伍审核通过",
+					EvidenceFiles:  reg3TeamEvidence,
+					CreatedAt:      now.AddDate(0, 0, -15),
+				},
+				{
+					RegistrationID: r.ID,
+					Action:         "verify_schedule",
+					FromStatus:     models.StatusProcessing,
+					ToStatus:       models.StatusProcessing,
+					FromLine:       models.LineVerification,
+					ToLine:         models.LineVerification,
+					OperatorName:   "李主管",
+					OperatorRole:   models.RoleAuditSupervisor,
+					Remark:         "赛程发布完成",
+					EvidenceFiles:  reg3ScheduleEvidence,
+					CreatedAt:      now.AddDate(0, 0, -12),
+				},
+				{
+					RegistrationID: r.ID,
+					Action:         "submit_for_archive",
+					FromStatus:     models.StatusProcessing,
+					ToStatus:       models.StatusProcessing,
+					FromLine:       models.LineVerification,
+					ToLine:         models.LineArchiving,
+					OperatorName:   "李主管",
+					OperatorRole:   models.RoleAuditSupervisor,
+					Remark:         "提交复核归档",
+					CreatedAt:      now.AddDate(0, 0, -10),
+				},
+			}
+			for _, al := range auditLogs {
+				DB.Create(&al)
+			}
+		}
+	}
+
 	var batchCount int64
 	DB.Model(&models.BatchOperation{}).Count(&batchCount)
 	if batchCount == 0 {

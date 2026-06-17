@@ -409,7 +409,7 @@
 										<div class="correction-evidence">
 											<strong>补正证据：</strong>
 											{#each corr.evidence_files as ef}
-												<span class="mini-ev-tag">{ef.file_name}</span>
+												<span class="mini-ev-tag">{ef.file_name || ef.name}</span>
 											{/each}
 										</div>
 									{/if}
@@ -438,52 +438,52 @@
 					</div>
 					<div class="audit-timeline">
 						{#each detail.audit_logs as log}
-							<div class="timeline-item">
-								<div class="timeline-dot"></div>
-								<div class="timeline-content">
-									<div class="timeline-header">
-										<span class="action-text">
-											{getActionLabel(log.action)}
-											{#if log.batch_operation_id}
-												<span class="batch-mini-tag">批量</span>
+									<div class="timeline-item">
+										<div class="timeline-dot"></div>
+										<div class="timeline-content">
+											<div class="timeline-header">
+												<span class="action-text">
+													{getActionLabel(log.action)}
+													{#if log.batch_operation_id}
+														<span class="batch-mini-tag">批量</span>
+													{/if}
+												</span>
+												<span class="time-text">{formatDate(log.created_at)}</span>
+											</div>
+											<div class="timeline-detail">
+												操作人：{log.operator_name} ({roleLabels[log.operator_role] || log.operator_role})
+											</div>
+											{#if log.from_status && log.to_status && log.from_status !== log.to_status}
+												<div class="timeline-detail">
+													状态：{statusLabels[log.from_status]} → {statusLabels[log.to_status]}
+												</div>
 											{/if}
-										</span>
-										<span class="time-text">{formatDate(log.created_at)}</span>
+											{#if log.from_line && log.to_line && log.from_line !== log.to_line}
+												<div class="timeline-detail">
+													业务线：{lineLabels[log.from_line]} → {lineLabels[log.to_line]}
+												</div>
+											{/if}
+											{#if log.remark}
+												<div class="timeline-remark">
+													备注：{log.remark}
+												</div>
+											{/if}
+											{#if log.evidence_files && log.evidence_files.length > 0}
+												<div class="timeline-evidence">
+													📎 证据：
+													{#each log.evidence_files as ef}
+														<span class="mini-ev-tag">{ef.file_name || ef.name}</span>
+													{/each}
+												</div>
+											{/if}
+											{#if log.exception_reason}
+												<div class="timeline-exception">
+													⚠️ 异常：{log.exception_reason}
+												</div>
+											{/if}
+										</div>
 									</div>
-									<div class="timeline-detail">
-										操作人：{log.operator_name} ({roleLabels[log.operator_role] || log.operator_role})
-									</div>
-									{#if log.from_status && log.to_status && log.from_status !== log.to_status}
-										<div class="timeline-detail">
-											状态：{statusLabels[log.from_status]} → {statusLabels[log.to_status]}
-										</div>
-									{/if}
-									{#if log.from_line && log.to_line && log.from_line !== log.to_line}
-										<div class="timeline-detail">
-											业务线：{lineLabels[log.from_line]} → {lineLabels[log.to_line]}
-										</div>
-									{/if}
-									{#if log.remark}
-										<div class="timeline-remark">
-											备注：{log.remark}
-										</div>
-									{/if}
-									{#if log.evidence_files && log.evidence_files.length > 0}
-										<div class="timeline-evidence">
-											📎 证据：
-											{#each log.evidence_files as ef}
-												<span class="mini-ev-tag">{ef.file_name}</span>
-											{/each}
-										</div>
-									{/if}
-									{#if log.exception_reason}
-										<div class="timeline-exception">
-											⚠️ 异常：{log.exception_reason}
-										</div>
-									{/if}
-								</div>
-							</div>
-						{/each}
+								{/each}
 					</div>
 				</div>
 				
@@ -501,11 +501,37 @@
 									</div>
 									<div class="br-detail">操作：{actionLabels[br.action] || br.action}</div>
 									<div class="br-detail">办理时间：{formatDate(br.created_at)}</div>
+									<div class="br-detail">处理人：{br.operator_name} ({roleLabels[br.operator_role] || br.operator_role})</div>
+									<div class="br-detail">进度：成功 {br.success_count} / 共 {br.total_count} 条</div>
 									{#if br.remark}
 										<div class="br-detail">备注：{br.remark}</div>
 									{/if}
-									{#if br.error_message}
-										<div class="br-error">失败原因：{br.error_message}</div>
+									{#if br.batch_evidence && br.batch_evidence.length > 0}
+										<div class="br-evidence">
+											📎 批量证据：
+											{#each br.batch_evidence as ef}
+												<span class="mini-ev-tag">{ef.file_name || ef.name}</span>
+											{/each}
+										</div>
+									{/if}
+									{#if br.evidence_files && br.evidence_files.length > 0}
+										<div class="br-evidence">
+											📎 本条证据：
+											{#each br.evidence_files as ef}
+												<span class="mini-ev-tag">{ef.file_name || ef.name}</span>
+											{/each}
+										</div>
+									{/if}
+									{#if br.exception_reason}
+										<div class="br-exception">
+											⚠️ 批量异常：{br.exception_reason}
+										</div>
+									{/if}
+									{#if br.success === false && br.error_message}
+										<div class="br-error">❌ 失败原因：{br.error_message}</div>
+									{/if}
+									{#if br.success === true}
+										<div class="br-success">✅ 办理成功</div>
 									{/if}
 								</div>
 							{/each}
@@ -1490,6 +1516,30 @@
 		margin-top: 4px;
 		padding: 4px 8px;
 		background: #fef2f2;
+		border-radius: 4px;
+	}
+
+	.br-evidence {
+		font-size: 12px;
+		color: #374151;
+		margin-top: 4px;
+	}
+
+	.br-exception {
+		font-size: 12px;
+		color: #d97706;
+		margin-top: 4px;
+		padding: 4px 8px;
+		background: #fffbeb;
+		border-radius: 4px;
+	}
+
+	.br-success {
+		font-size: 12px;
+		color: #059669;
+		margin-top: 4px;
+		padding: 4px 8px;
+		background: #ecfdf5;
 		border-radius: 4px;
 	}
 
