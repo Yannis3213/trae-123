@@ -6,13 +6,13 @@ import type {
   OrderAttachment,
   AuditLog,
   User,
-  OrderStatus,
 } from '../utils/types';
 import {
   STATUS_LABELS,
   SERVICE_TYPE_LABELS,
   PRIORITY_LABELS,
   ROLE_LABELS,
+  ACTION_PHASE_LABELS,
 } from '../utils/types';
 
 @customElement('order-detail-page')
@@ -31,8 +31,6 @@ export class OrderDetailPage extends LitElement {
   @state() statusRemark: string = '';
   @state() rejectReason: string = '';
   @state() resultText: string = '';
-
-  @state() showCorrectModal: boolean = false;
 
   static styles = css`
     :host { display: block; }
@@ -97,6 +95,48 @@ export class OrderDetailPage extends LitElement {
     }
     .field-label { color: #6b7280; }
     .field-value { color: #1f2937; text-align: right; max-width: 60%; word-break: break-all; }
+    .audit-extended {
+      margin-top: 6px;
+      padding: 8px 10px;
+      background: #f9fafb;
+      border-radius: 4px;
+      font-size: 12px;
+      line-height: 1.7;
+    }
+    .audit-extended .ex-row {
+      display: flex;
+    }
+    .audit-extended .ex-label {
+      color: #6b7280;
+      width: 80px;
+      flex-shrink: 0;
+    }
+    .audit-extended .ex-value {
+      color: #1f2937;
+      flex: 1;
+    }
+    .diff-snapshot-tag {
+      display: inline-block;
+      background: #fef3c7;
+      color: #92400e;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      margin-right: 4px;
+      margin-bottom: 2px;
+    }
+    .phase-tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 500;
+      margin-left: 6px;
+    }
+    .phase-correction { background: #fef3c7; color: #92400e; }
+    .phase-processing { background: #dbeafe; color: #1e40af; }
+    .phase-review { background: #dcfce7; color: #166534; }
+    .phase-reject { background: #fee2e2; color: #991b1b; }
   `;
 
   async firstUpdated() {
@@ -133,15 +173,13 @@ export class OrderDetailPage extends LitElement {
     const status = this.order.status;
 
     switch (action) {
-      case 'correct':
+      case 'correction':
         return role === 'check_in_agent' && (status === 'verification_failed' || status === 'pending_verification');
-      case 'process':
+      case 'processing':
         return role === 'baggage_supervisor' && status === 'pending_verification';
       case 'reject':
         return role === 'baggage_supervisor' && status === 'pending_verification';
-      case 'review_pass':
-        return role === 'station_manager' && status === 'pending_verification';
-      case 'review_reject':
+      case 'review':
         return role === 'station_manager' && status === 'pending_verification';
       default:
         return false;
@@ -163,42 +201,12 @@ export class OrderDetailPage extends LitElement {
   async submitStatusAction() {
     if (!this.order) return;
 
-    let newStatus: OrderStatus | null = null;
-    let remark = this.statusRemark || undefined;
-    let rejectReason: string | undefined;
-    let result: string | undefined;
-
-    switch (this.statusAction) {
-      case 'correct':
-        newStatus = 'pending_verification';
-        remark = remark || '完成数据补正，重新提交核验';
-        break;
-      case 'process':
-        newStatus = 'pending_verification';
-        remark = remark || '办理完成，提交复核';
-        break;
-      case 'reject':
-        newStatus = 'verification_failed';
-        rejectReason = this.rejectReason || '信息不符，退回补正';
-        break;
-      case 'review_pass':
-        newStatus = 'verification_completed';
-        result = this.resultText || '复核通过，核验完成';
-        break;
-      case 'review_reject':
-        newStatus = 'verification_failed';
-        rejectReason = this.rejectReason || '复核不通过，退回';
-        break;
-    }
-
-    if (!newStatus) return;
-
     try {
-      await api.updateOrderStatus(this.order.id, {
-        new_status: newStatus,
-        remark,
-        reject_reason: rejectReason,
-        result,
+      await api.executeAction(this.order.id, {
+        action_type: this.statusAction,
+        remark: this.statusRemark || undefined,
+        reject_reason: this.rejectReason || undefined,
+        result: this.resultText || undefined,
       });
       this.closeStatusModal();
       await this.loadDetail();
@@ -207,26 +215,19 @@ export class OrderDetailPage extends LitElement {
     }
   }
 
-  openCorrectModal() {
-    this.showCorrectModal = true;
+  getPhaseClass(phase: string | null): string {
+    const map: Record<string, string> = {
+      correction: 'phase-correction',
+      processing: 'phase-processing',
+      review: 'phase-review',
+      reject: 'phase-reject',
+    };
+    return phase ? (map[phase] || '') : '';
   }
 
-  closeCorrectModal() {
-    this.showCorrectModal = false;
-  }
-
-  async handleCorrect() {
-    if (!this.order) return;
-    try {
-      await api.updateOrderStatus(this.order.id, {
-        new_status: 'pending_verification',
-        remark: '完成数据补正',
-      });
-      this.closeCorrectModal();
-      await this.loadDetail();
-    } catch (e: any) {
-      alert(e.message || '操作失败');
-    }
+  getPhaseLabel(phase: string | null): string {
+    if (!phase) return '';
+    return (ACTION_PHASE_LABELS as any)[phase] || phase;
   }
 
   getStatusBannerClass(status: string): string {
@@ -256,10 +257,22 @@ export class OrderDetailPage extends LitElement {
               <strong>办理结果：</strong>${this.order.result}
             </div>
           ` : ''}
+          ${this.order.last_action_phase ? html`
+            <div style="margin-top: 8px; font-size: 12px; opacity: 0.85;">
+              最近操作: ${this.getPhaseLabel(this.order.last_action_phase)}
+              · ${this.order.last_action_by || '-'}
+              · ${this.order.last_action_at ? formatDate(this.order.last_action_at) : ''}
+            </div>
+          ` : ''}
         </div>
         <div style="text-align: right;">
           <div style="font-size: 12px;">当前处理人</div>
           <div style="font-size: 14px; font-weight: 600;">${this.order.current_handler}</div>
+          ${this.order.current_handler_role ? html`
+            <div style="font-size: 11px; opacity: 0.85;">
+              ${ROLE_LABELS[this.order.current_handler_role as keyof typeof ROLE_LABELS] || this.order.current_handler_role}
+            </div>
+          ` : ''}
           <div style="font-size: 11px; margin-top: 4px; opacity: 0.8;">
             版本 v${this.order.version} | 更新于 ${formatDate(this.order.updated_at)}
           </div>
@@ -271,26 +284,25 @@ export class OrderDetailPage extends LitElement {
   renderSidebar() {
     if (!this.order) return html``;
 
-    const canCorrect = this.canDoAction('correct');
-    const canProcess = this.canDoAction('process');
+    const canCorrection = this.canDoAction('correction');
+    const canProcessing = this.canDoAction('processing');
     const canReject = this.canDoAction('reject');
-    const canReviewPass = this.canDoAction('review_pass');
-    const canReviewReject = this.canDoAction('review_reject');
+    const canReview = this.canDoAction('review');
 
-    const hasAction = canCorrect || canProcess || canReject || canReviewPass || canReviewReject;
+    const hasAction = canCorrection || canProcessing || canReject || canReview;
 
     return html`
       <div class="detail-sidebar">
         <div class="card">
           <div class="detail-section-title" style="margin-bottom: 16px;">操作</div>
           <div class="action-section">
-            ${canCorrect ? html`
-              <button class="btn btn-warning" @click=${() => this.openStatusModal('correct')}>
+            ${canCorrection ? html`
+              <button class="btn btn-warning" @click=${() => this.openStatusModal('correction')}>
                 补正
               </button>
             ` : ''}
-            ${canProcess ? html`
-              <button class="btn btn-primary" @click=${() => this.openStatusModal('process')}>
+            ${canProcessing ? html`
+              <button class="btn btn-primary" @click=${() => this.openStatusModal('processing')}>
                 办理
               </button>
             ` : ''}
@@ -299,14 +311,9 @@ export class OrderDetailPage extends LitElement {
                 退回
               </button>
             ` : ''}
-            ${canReviewPass ? html`
-              <button class="btn btn-success" @click=${() => this.openStatusModal('review_pass')}>
+            ${canReview ? html`
+              <button class="btn btn-success" @click=${() => this.openStatusModal('review')}>
                 复核通过
-              </button>
-            ` : ''}
-            ${canReviewReject ? html`
-              <button class="btn btn-danger" @click=${() => this.openStatusModal('review_reject')}>
-                复核退回
               </button>
             ` : ''}
             ${!hasAction ? html`
@@ -431,6 +438,16 @@ export class OrderDetailPage extends LitElement {
             <span class="detail-label">审计备注</span>
             <span class="detail-value">${this.order.audit_remark || '暂无'}</span>
           </div>
+          ${this.order.difference_fields.length > 0 ? html`
+            <div class="detail-item" style="grid-column: 1 / -1;">
+              <span class="detail-label">差异字段</span>
+              <span class="detail-value">
+                ${this.order.difference_fields.map(f => html`
+                  <span class="diff-snapshot-tag">${f}</span>
+                `)}
+              </span>
+            </div>
+          ` : ''}
         </div>
       </div>
     `;
@@ -458,7 +475,7 @@ export class OrderDetailPage extends LitElement {
         </div>
         <div class="diff-compare">
           <div class="diff-panel online">
-            <div class="diff-panel-title">📊 线上数据</div>
+            <div class="diff-panel-title">线上数据</div>
             ${Array.from(allKeys).map(key => html`
               <div class="diff-field-row ${diffSet.has(key) ? 'has-diff' : ''}">
                 <span class="field-label">${key}</span>
@@ -467,7 +484,7 @@ export class OrderDetailPage extends LitElement {
             `)}
           </div>
           <div class="diff-panel import">
-            <div class="diff-panel-title">📥 导入数据</div>
+            <div class="diff-panel-title">导入数据</div>
             ${Array.from(allKeys).map(key => html`
               <div class="diff-field-row ${diffSet.has(key) ? 'has-diff' : ''}">
                 <span class="field-label">${key}</span>
@@ -489,6 +506,16 @@ export class OrderDetailPage extends LitElement {
     if (val === null || val === undefined) return '-';
     if (typeof val === 'boolean') return val ? '是' : '否';
     return String(val);
+  }
+
+  parseDifferenceSnapshot(snapshot: string | null): string[] {
+    if (!snapshot) return [];
+    try {
+      const arr = JSON.parse(snapshot);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return snapshot.split(',').map(s => s.trim()).filter(Boolean);
+    }
   }
 
   renderAttachments() {
@@ -522,7 +549,9 @@ export class OrderDetailPage extends LitElement {
         <div class="detail-section-title">审计轨迹</div>
         ${this.auditLogs.length === 0
           ? html`<div class="text-muted">暂无审计记录</div>`
-          : this.auditLogs.map(log => html`
+          : this.auditLogs.map(log => {
+            const diffFields = this.parseDifferenceSnapshot(log.difference_fields_snapshot);
+            return html`
             <div class="audit-log-item">
               <div class="audit-log-header">
                 <span class="audit-log-operator">
@@ -530,25 +559,62 @@ export class OrderDetailPage extends LitElement {
                   <span style="font-weight: normal; font-size: 12px; margin-left: 6px;">
                     (${ROLE_LABELS[log.operator_role as keyof typeof ROLE_LABELS] || log.operator_role})
                   </span>
+                  ${log.operator_id ? html`
+                    <span style="font-weight: normal; font-size: 11px; color: #6b7280; margin-left: 6px;">
+                      ID: ${log.operator_id.substring(0, 8)}
+                    </span>
+                  ` : ''}
+                  ${log.action_phase ? html`
+                    <span class="phase-tag ${this.getPhaseClass(log.action_phase)}">
+                      ${this.getPhaseLabel(log.action_phase)}
+                    </span>
+                  ` : ''}
                 </span>
                 <span class="audit-log-time">${formatDate(log.created_at)}</span>
               </div>
               <div class="audit-log-content">
-                ${log.action === 'status_change'
-                  ? html`
+                ${log.old_status || log.new_status ? html`
+                  <div>
                     状态变更：
                     ${log.old_status ? STATUS_LABELS[log.old_status as keyof typeof STATUS_LABELS] : '-'}
                     →
                     ${log.new_status ? STATUS_LABELS[log.new_status as keyof typeof STATUS_LABELS] : '-'}
-                  `
-                  : log.action === 'data_update'
-                    ? '更新了单据数据'
-                    : log.action
-                }
+                  </div>
+                ` : ''}
                 ${log.remark ? html`<div style="margin-top: 4px; color: #6b7280;">备注：${log.remark}</div>` : ''}
               </div>
+              ${log.old_handler || log.new_handler || log.reject_reason || log.process_result || diffFields.length > 0 ? html`
+                <div class="audit-extended">
+                  ${log.old_handler || log.new_handler ? html`
+                    <div class="ex-row">
+                      <span class="ex-label">处理人变更:</span>
+                      <span class="ex-value">${log.old_handler || '-'} → ${log.new_handler || '-'}</span>
+                    </div>
+                  ` : ''}
+                  ${log.reject_reason ? html`
+                    <div class="ex-row">
+                      <span class="ex-label">退回原因:</span>
+                      <span class="ex-value" style="color: #991b1b;">${log.reject_reason}</span>
+                    </div>
+                  ` : ''}
+                  ${log.process_result ? html`
+                    <div class="ex-row">
+                      <span class="ex-label">办理结果:</span>
+                      <span class="ex-value" style="color: #166534;">${log.process_result}</span>
+                    </div>
+                  ` : ''}
+                  ${diffFields.length > 0 ? html`
+                    <div class="ex-row">
+                      <span class="ex-label">差异字段快照:</span>
+                      <span class="ex-value">
+                        ${diffFields.map(f => html`<span class="diff-snapshot-tag">${f}</span>`)}
+                      </span>
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
             </div>
-          `)
+          `})
         }
       </div>
     `;
@@ -558,16 +624,15 @@ export class OrderDetailPage extends LitElement {
     if (!this.showStatusModal) return html``;
 
     const actionLabels: Record<string, string> = {
-      correct: '补正',
-      process: '办理',
+      correction: '补正',
+      processing: '办理',
       reject: '退回',
-      review_pass: '复核通过',
-      review_reject: '复核退回',
+      review: '复核通过',
     };
 
     const label = actionLabels[this.statusAction] || '操作';
-    const isRejectAction = this.statusAction === 'reject' || this.statusAction === 'review_reject';
-    const isPassAction = this.statusAction === 'review_pass';
+    const isRejectAction = this.statusAction === 'reject';
+    const isPassAction = this.statusAction === 'review';
 
     return html`
       <div class="modal-overlay" @click=${this.closeStatusModal}>
@@ -619,7 +684,7 @@ export class OrderDetailPage extends LitElement {
           <div class="modal-footer">
             <button class="btn btn-secondary" @click=${this.closeStatusModal}>取消</button>
             <button
-              class=${`btn ${isRejectAction || this.statusAction === 'review_reject' ? 'btn-danger' : 'btn-primary'}`}
+              class=${`btn ${isRejectAction ? 'btn-danger' : 'btn-primary'}`}
               @click=${this.submitStatusAction}
               ?disabled=${isRejectAction && !this.rejectReason.trim()}
             >

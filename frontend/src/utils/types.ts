@@ -13,6 +13,8 @@ export type ServiceType = 'special_passenger' | 'service_reservation' | 'arrival
 
 export type Priority = 'high' | 'medium' | 'low';
 
+export type ActionPhase = 'correction' | 'processing' | 'review' | 'reject';
+
 export interface SpecialServiceOrder {
   id: string;
   order_no: string;
@@ -25,6 +27,7 @@ export interface SpecialServiceOrder {
   deadline: string;
   status: OrderStatus;
   current_handler: string;
+  current_handler_role: string;
   responsible_person: string;
   abnormal_tags: string[];
   import_source: string;
@@ -34,6 +37,9 @@ export interface SpecialServiceOrder {
   result: string | null;
   reject_reason: string | null;
   audit_remark: string | null;
+  last_action_phase: string | null;
+  last_action_by: string | null;
+  last_action_at: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -54,10 +60,17 @@ export interface AuditLog {
   order_id: string;
   operator: string;
   operator_role: string;
+  operator_id: string;
   action: string;
+  action_phase: string | null;
   old_status: string | null;
   new_status: string | null;
+  old_handler: string | null;
+  new_handler: string | null;
   remark: string | null;
+  reject_reason: string | null;
+  process_result: string | null;
+  difference_fields_snapshot: string | null;
   created_at: string;
 }
 
@@ -66,12 +79,24 @@ export interface BatchResultItem {
   order_no: string;
   status: string;
   message: string;
+  reject_reason: string | null;
+  process_result: string | null;
+  difference_fields: string[];
+  operator: string;
+  operator_role: string;
+  action_phase: string;
 }
 
 export interface BatchResult {
+  batch_id: string;
+  batch_no: string;
   total: number;
   success: number;
   failed: number;
+  operator: string;
+  operator_role: string;
+  action_phase: string;
+  created_at: string;
   items: BatchResultItem[];
 }
 
@@ -123,4 +148,11 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   check_in_agent: '值机员',
   baggage_supervisor: '行李主管',
   station_manager: '站点经理',
+};
+
+export const ACTION_PHASE_LABELS: Record<ActionPhase, string> = {
+  correction: '补正',
+  processing: '办理',
+  review: '复核',
+  reject: '退回',
 };

@@ -23,25 +23,29 @@ export class AppRoot extends LitElement {
 
   async firstUpdated() {
     const savedUser = localStorage.getItem('currentUser');
-    if (savedUser) {
+    const savedToken = localStorage.getItem('auth_token');
+    if (savedUser && savedToken) {
       try {
         this.currentUser = JSON.parse(savedUser);
         this.currentPage = 'list';
       } catch (e) {
         localStorage.removeItem('currentUser');
+        localStorage.removeItem('auth_token');
       }
     }
   }
 
-  handleLogin(user: User) {
+  handleLogin(user: User, token: string) {
     this.currentUser = user;
     localStorage.setItem('currentUser', JSON.stringify(user));
+    localStorage.setItem('auth_token', token);
     this.currentPage = 'list';
   }
 
   handleLogout() {
     this.currentUser = null;
     localStorage.removeItem('currentUser');
+    localStorage.removeItem('auth_token');
     this.currentPage = 'login';
   }
 
@@ -87,7 +91,7 @@ export class AppRoot extends LitElement {
 
   render() {
     if (this.currentPage === 'login') {
-      return html`<login-page @login=${(e: CustomEvent) => this.handleLogin(e.detail.user)}></login-page>`;
+      return html`<login-page @login=${(e: CustomEvent) => this.handleLogin(e.detail.user, e.detail.token)}></login-page>`;
     }
 
     return html`

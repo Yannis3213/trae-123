@@ -10,13 +10,26 @@ import type {
 
 const API_BASE = '/api';
 
+function getAuthToken(): string | null {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    return window.localStorage.getItem('auth_token');
+  }
+  return null;
+}
+
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> || {}),
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
   const res = await fetch(`${API_BASE}${url}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
     ...options,
+    headers,
   });
 
   const data = await res.json() as ApiResponse<T>;
@@ -54,24 +67,28 @@ export const api = {
   getOrderDetail: (id: string) =>
     request<OrderDetailResponse>(`/orders/${id}`),
 
-  updateOrderStatus: (id: string, data: {
-    new_status: string;
+  executeAction: (id: string, data: {
+    action_type: string;
     remark?: string;
     reject_reason?: string;
     result?: string;
   }) =>
-    request<void>(`/orders/${id}/status`, {
+    request<{ order: SpecialServiceOrder; operator: string; operator_role: string }>(`/orders/${id}/action`, {
       method: 'POST',
       body: JSON.stringify(data),
     }),
 
-  batchUpdateStatus: (orderIds: string[], newStatus: string, remark?: string) =>
-    request<BatchResult>('/orders/batch/status', {
+  batchExecuteAction: (orderIds: string[], actionType: string, data?: {
+    remark?: string;
+    reject_reason?: string;
+    result?: string;
+  }) =>
+    request<BatchResult>('/orders/batch/action', {
       method: 'POST',
       body: JSON.stringify({
         order_ids: orderIds,
-        new_status: newStatus,
-        remark,
+        action_type: actionType,
+        ...(data || {}),
       }),
     }),
 

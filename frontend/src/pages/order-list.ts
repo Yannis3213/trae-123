@@ -1,8 +1,11 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state, property } from 'lit/decorators.js';
 import { api, formatDate } from '../utils/api';
-import type { SpecialServiceOrder, Statistics, User } from '../utils/types';
-import { STATUS_LABELS, SERVICE_TYPE_LABELS, PRIORITY_LABELS } from '../utils/types';
+import type { SpecialServiceOrder, Statistics, User, BatchResult } from '../utils/types';
+import {
+  STATUS_LABELS, SERVICE_TYPE_LABELS, PRIORITY_LABELS,
+  ACTION_PHASE_LABELS, ROLE_LABELS
+} from '../utils/types';
 
 @customElement('order-list-page')
 export class OrderListPage extends LitElement {
@@ -12,8 +15,7 @@ export class OrderListPage extends LitElement {
   @state() statistics: Statistics = { total: 0, pending: 0, failed: 0, completed: 0 };
   @state() loading: boolean = false;
   @state() selectedIds: Set<string> = new Set();
-  @state() showBatchModal: boolean = false;
-  @state() batchResult: any = null;
+  @state() batchResult: BatchResult | null = null;
   @state() showBatchResult: boolean = false;
 
   @state() filterStatus: string = '';
@@ -37,6 +39,31 @@ export class OrderListPage extends LitElement {
       display: flex;
       align-items: center;
       justify-content: space-between;
+    }
+    .batch-result-detail {
+      padding: 8px 12px;
+      margin-top: 6px;
+      background: #f9fafb;
+      border-radius: 4px;
+      font-size: 12px;
+      line-height: 1.7;
+    }
+    .batch-result-detail .label {
+      color: #6b7280;
+      display: inline-block;
+      width: 72px;
+    }
+    .diff-tags {
+      display: inline-flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .diff-tag {
+      background: #fef3c7;
+      color: #92400e;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11px;
     }
   `;
 
@@ -125,38 +152,31 @@ export class OrderListPage extends LitElement {
     if (!role) return false;
 
     switch (action) {
-      case 'correct':
+      case 'correction':
         return role === 'check_in_agent';
-      case 'process':
+      case 'processing':
         return role === 'baggage_supervisor';
       case 'review':
+      case 'reject':
         return role === 'station_manager';
       default:
         return false;
     }
   }
 
-  async handleBatchAction(action: string) {
+  async handleBatchAction(actionType: string) {
     if (this.selectedIds.size === 0) return;
 
-    const newStatusMap: Record<string, string> = {
-      correct: 'pending_verification',
-      process: 'pending_verification',
-      review: 'verification_completed',
-    };
-
-    const newStatus = newStatusMap[action];
-    if (!newStatus) return;
-
     try {
-      const result = await api.batchUpdateStatus(
+      const result = await api.batchExecuteAction(
         Array.from(this.selectedIds),
-        newStatus,
-        `批量${action === 'correct' ? '补正' : action === 'process' ? '办理' : '复核'}`
+        actionType,
+        {
+          remark: `批量${ACTION_PHASE_LABELS[actionType as keyof typeof ACTION_PHASE_LABELS] || ''}`
+        }
       );
       this.batchResult = result;
       this.showBatchResult = true;
-      this.showBatchModal = false;
       this.selectedIds.clear();
       await Promise.all([
         this.loadStatistics(),
@@ -164,6 +184,7 @@ export class OrderListPage extends LitElement {
       ]);
     } catch (e) {
       console.error('Batch action failed', e);
+      alert((e as Error).message || '批量操作失败');
     }
   }
 
@@ -188,6 +209,14 @@ export class OrderListPage extends LitElement {
       low: 'tag-low',
     };
     return map[priority] || '';
+  }
+
+  getItemStatusClass(status: string) {
+    return status === 'success' ? 'tag-completed' : 'tag-failed';
+  }
+
+  getItemStatusLabel(status: string) {
+    return status === 'success' ? '成功' : '失败';
   }
 
   renderStats() {
@@ -264,9 +293,10 @@ export class OrderListPage extends LitElement {
   renderBatchBar() {
     if (this.selectedIds.size === 0) return html``;
 
-    const canCorrect = this.canDoAction('correct');
-    const canProcess = this.canDoAction('process');
+    const canCorrect = this.canDoAction('correction');
+    const canProcess = this.canDoAction('processing');
     const canReview = this.canDoAction('review');
+    const canReject = this.canDoAction('reject');
 
     return html`
       <div class="batch-bar">
@@ -275,18 +305,23 @@ export class OrderListPage extends LitElement {
         </span>
         <div class="flex gap-2">
           ${canCorrect ? html`
-            <button class="btn btn-warning btn-sm" @click=${() => this.handleBatchAction('correct')}>
+            <button class="btn btn-warning btn-sm" @click=${() => this.handleBatchAction('correction')}>
               批量补正
             </button>
           ` : ''}
           ${canProcess ? html`
-            <button class="btn btn-primary btn-sm" @click=${() => this.handleBatchAction('process')}>
+            <button class="btn btn-primary btn-sm" @click=${() => this.handleBatchAction('processing')}>
               批量办理
             </button>
           ` : ''}
           ${canReview ? html`
             <button class="btn btn-success btn-sm" @click=${() => this.handleBatchAction('review')}>
               批量复核通过
+            </button>
+          ` : ''}
+          ${canReject ? html`
+            <button class="btn btn-danger btn-sm" @click=${() => this.handleBatchAction('reject')}>
+              批量退回
             </button>
           ` : ''}
         </div>
@@ -341,7 +376,9 @@ export class OrderListPage extends LitElement {
                     <td><span class="tag ${this.getPriorityClass(order.priority)}">${PRIORITY_LABELS[order.priority]}</span></td>
                     <td><span class="tag ${this.getStatusClass(order.status)}">${STATUS_LABELS[order.status]}</span></td>
                     <td>${order.responsible_person}</td>
-                    <td>${order.current_handler}</td>
+                    <td>${order.current_handler}
+                      ${order.current_handler_role ? html`<br><span class="text-sm text-muted">${ROLE_LABELS[order.current_handler_role as keyof typeof ROLE_LABELS] || order.current_handler_role}</span>` : ''}
+                    </td>
                     <td>${formatDate(order.deadline)}</td>
                     <td>
                       ${order.abnormal_tags.map(tag => html`
@@ -395,12 +432,18 @@ export class OrderListPage extends LitElement {
 
     return html`
       <div class="modal-overlay" @click=${this.closeBatchResult}>
-        <div class="modal" @click=${(e: Event) => e.stopPropagation()}>
+        <div class="modal" style="max-width: 760px;" @click=${(e: Event) => e.stopPropagation()}>
           <div class="modal-header">
-            <h3 class="modal-title">批量操作结果</h3>
+            <h3 class="modal-title">批量操作结果 - ${ACTION_PHASE_LABELS[this.batchResult.action_phase as keyof typeof ACTION_PHASE_LABELS] || this.batchResult.action_phase}</h3>
             <span class="modal-close" @click=${this.closeBatchResult}>×</span>
           </div>
           <div style="margin-bottom: 16px;">
+            <div style="font-size: 13px; color: #6b7280; margin-bottom: 12px;">
+              操作人: <strong style="color: #111827;">${this.batchResult.operator}</strong>
+              (${ROLE_LABELS[this.batchResult.operator_role as keyof typeof ROLE_LABELS] || this.batchResult.operator_role})
+              · 时间: ${formatDate(this.batchResult.created_at)}
+              · 批次号: <code style="background:#f3f4f6;padding:2px 6px;border-radius:3px;">${this.batchResult.batch_no}</code>
+            </div>
             <div style="display: flex; gap: 16px; margin-bottom: 16px;">
               <div style="flex: 1; text-align: center; padding: 12px; background: #f3f4f6; border-radius: 6px;">
                 <div style="font-size: 24px; font-weight: 700;">${this.batchResult.total}</div>
@@ -416,10 +459,31 @@ export class OrderListPage extends LitElement {
               </div>
             </div>
           </div>
-          <div style="max-height: 300px; overflow-y: auto;">
-            ${this.batchResult.items.map((item: any) => html`
-              <div class="batch-result-item ${item.status}">
-                <strong>${item.order_no}</strong> - ${item.message}
+          <div style="max-height: 400px; overflow-y: auto;">
+            ${this.batchResult.items.map(item => html`
+              <div class="batch-result-item ${item.status}" style="padding: 10px 12px;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                  <span class="tag ${this.getItemStatusClass(item.status)}">${this.getItemStatusLabel(item.status)}</span>
+                  <strong>${item.order_no}</strong>
+                  <span class="text-sm text-muted">${item.message}</span>
+                </div>
+                <div class="batch-result-detail">
+                  ${item.reject_reason ? html`<div><span class="label">退回原因:</span>${item.reject_reason}</div>` : ''}
+                  ${item.process_result ? html`<div><span class="label">办理结果:</span>${item.process_result}</div>` : ''}
+                  ${item.difference_fields && item.difference_fields.length > 0 ? html`
+                    <div>
+                      <span class="label">差异字段:</span>
+                      <span class="diff-tags">
+                        ${item.difference_fields.map(f => html`<span class="diff-tag">${f}</span>`)}
+                      </span>
+                    </div>
+                  ` : ''}
+                  <div>
+                    <span class="label">真实审计人:</span>
+                    ${item.operator} (${ROLE_LABELS[item.operator_role as keyof typeof ROLE_LABELS] || item.operator_role})
+                    · ${ACTION_PHASE_LABELS[item.action_phase as keyof typeof ACTION_PHASE_LABELS] || item.action_phase}
+                  </div>
+                </div>
               </div>
             `)}
           </div>

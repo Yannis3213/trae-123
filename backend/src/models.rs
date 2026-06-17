@@ -35,6 +35,22 @@ impl UserRole {
             UserRole::StationManager => "station_manager",
         }
     }
+
+    pub fn display_name(&self) -> &str {
+        match self {
+            UserRole::CheckInAgent => "值机员",
+            UserRole::BaggageSupervisor => "行李主管",
+            UserRole::StationManager => "站点经理",
+        }
+    }
+
+    pub fn next_handler_display_name(&self) -> &str {
+        match self {
+            UserRole::CheckInAgent => "行李主管-待办理",
+            UserRole::BaggageSupervisor => "站点经理-待复核",
+            UserRole::StationManager => "已完成",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -142,6 +158,56 @@ impl Priority {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionPhase {
+    Correction,
+    Processing,
+    Review,
+    Reject,
+}
+
+impl ActionPhase {
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "correction" => Some(ActionPhase::Correction),
+            "processing" => Some(ActionPhase::Processing),
+            "review" => Some(ActionPhase::Review),
+            "reject" => Some(ActionPhase::Reject),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            ActionPhase::Correction => "correction",
+            ActionPhase::Processing => "processing",
+            ActionPhase::Review => "review",
+            ActionPhase::Reject => "reject",
+        }
+    }
+
+    pub fn display_name(&self) -> &str {
+        match self {
+            ActionPhase::Correction => "补正",
+            ActionPhase::Processing => "办理",
+            ActionPhase::Review => "复核",
+            ActionPhase::Reject => "退回",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthToken {
+    pub token: String,
+    pub user_id: Uuid,
+    pub username: String,
+    pub role: UserRole,
+    pub display_name: String,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpecialServiceOrder {
     pub id: Uuid,
@@ -155,6 +221,7 @@ pub struct SpecialServiceOrder {
     pub deadline: DateTime<Utc>,
     pub status: OrderStatus,
     pub current_handler: String,
+    pub current_handler_role: String,
     pub responsible_person: String,
     pub abnormal_tags: Vec<String>,
     pub import_source: String,
@@ -164,6 +231,9 @@ pub struct SpecialServiceOrder {
     pub result: Option<String>,
     pub reject_reason: Option<String>,
     pub audit_remark: Option<String>,
+    pub last_action_phase: Option<String>,
+    pub last_action_by: Option<String>,
+    pub last_action_at: Option<String>,
     pub version: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -186,18 +256,62 @@ pub struct AuditLog {
     pub order_id: Uuid,
     pub operator: String,
     pub operator_role: String,
+    pub operator_id: String,
     pub action: String,
+    pub action_phase: Option<String>,
     pub old_status: Option<String>,
     pub new_status: Option<String>,
+    pub old_handler: Option<String>,
+    pub new_handler: Option<String>,
+    pub remark: Option<String>,
+    pub reject_reason: Option<String>,
+    pub process_result: Option<String>,
+    pub difference_fields_snapshot: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchOperationRecord {
+    pub id: Uuid,
+    pub batch_no: String,
+    pub operator: String,
+    pub operator_role: String,
+    pub action_phase: String,
+    pub new_status: String,
+    pub total_count: i32,
+    pub success_count: i32,
+    pub failed_count: i32,
     pub remark: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchOperationItem {
+    pub id: Uuid,
+    pub batch_id: Uuid,
+    pub order_id: Uuid,
+    pub order_no: String,
+    pub status: String,
+    pub message: String,
+    pub reject_reason: Option<String>,
+    pub process_result: Option<String>,
+    pub difference_fields: Option<String>,
+    pub operator: String,
+    pub operator_role: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchResult {
+    pub batch_id: String,
+    pub batch_no: String,
     pub total: i32,
     pub success: i32,
     pub failed: i32,
+    pub operator: String,
+    pub operator_role: String,
+    pub action_phase: String,
+    pub created_at: String,
     pub items: Vec<BatchResultItem>,
 }
 
@@ -207,6 +321,12 @@ pub struct BatchResultItem {
     pub order_no: String,
     pub status: String,
     pub message: String,
+    pub reject_reason: Option<String>,
+    pub process_result: Option<String>,
+    pub difference_fields: Vec<String>,
+    pub operator: String,
+    pub operator_role: String,
+    pub action_phase: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -221,7 +341,16 @@ pub struct OrderListQuery {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct StatusUpdateRequest {
-    pub new_status: String,
+    pub action_type: String,
+    pub remark: Option<String>,
+    pub reject_reason: Option<String>,
+    pub result: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BatchUpdateRequest {
+    pub order_ids: Vec<String>,
+    pub action_type: String,
     pub remark: Option<String>,
     pub reject_reason: Option<String>,
     pub result: Option<String>,
