@@ -19,7 +19,8 @@ export type AuditAction =
   | 'fix'
   | 'abnormal'
   | 'save_verification'
-  | 'save_feedback';
+  | 'save_feedback'
+  | 'timeout_disposal';
 
 @Entity('audit_logs')
 export class AuditLog {
@@ -48,6 +49,7 @@ export class AuditLog {
       'abnormal',
       'save_verification',
       'save_feedback',
+      'timeout_disposal',
     ],
   })
   action: AuditAction;

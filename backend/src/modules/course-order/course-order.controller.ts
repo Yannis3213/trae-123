@@ -94,4 +94,13 @@ export class CourseOrderController {
   ) {
     return this.courseOrderService.saveFeedback(id, operatorId, data);
   }
+
+  @Post(':id/handle-timeout')
+  handleTimeout(
+    @Param('id') id: string,
+    @Body('operatorId') operatorId: string,
+    @Body('disposal') disposal: string,
+  ) {
+    return this.courseOrderService.handleTimeout(id, operatorId, disposal);
+  }
 }

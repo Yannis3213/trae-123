@@ -17,6 +17,12 @@ export interface ReviewResult {
   feedbackIssues: string[];
 }
 
+export interface ResponsibleInfo {
+  role: UserRole | '';
+  name: string;
+  reason: string;
+}
+
 @Injectable()
 export class CourseOrderService {
   constructor(
@@ -27,13 +33,6 @@ export class CourseOrderService {
     @InjectRepository(AuditLog) private auditRepo: Repository<AuditLog>,
     @InjectRepository(User) private userRepo: Repository<User>,
   ) {}
-
-  private validateRole(operatorId: string, allowedRoles: UserRole[]) {
-    const user = this.userRepo.findOneBy({ id: operatorId });
-    if (!user) {
-      throw new ForbiddenException('操作人不存在');
-    }
-  }
 
   private async getOperator(operatorId: string) {
     const operator = await this.userRepo.findOneBy({ id: operatorId });
@@ -57,6 +56,20 @@ export class CourseOrderService {
         `当前状态【${this.getStatusText(order.status)}】不可执行此操作，需要：${allowedStatuses.map((s) => this.getStatusText(s)).join('、')}`,
       );
     }
+  }
+
+  private checkNode(order: any, allowedNodes: string[]) {
+    if (!allowedNodes.includes(order.currentNode)) {
+      throw new BadRequestException(
+        `当前节点【${this.getNodeLabel(order.currentNode)}】不可执行此操作，需要在：${allowedNodes.map((n) => this.getNodeLabel(n)).join('、')}阶段办理`,
+      );
+    }
+  }
+
+  private canSkipNodeCheck(operator: User, order: any): boolean {
+    if (operator.role === 'manager') return true;
+    if (order.status === 'completed') return true;
+    return false;
   }
 
   async findAll(status?: OrderStatus, role?: string, userId?: string) {
@@ -107,25 +120,159 @@ export class CourseOrderService {
 
   private enrichOrder(order: CourseOrder) {
     const { warningLevel, daysLeft } = this.calculateWarning(order);
+    const responsibleInfo = this.calculateResponsiblePerson(order);
+    const timeoutReason = this.calculateNodeTimeoutReason(order, warningLevel);
     return {
       ...order,
       warningLevel,
       daysLeft,
       statusText: this.getStatusText(order.status),
       warningText: this.getWarningText(warningLevel),
+      nodeLabel: this.getNodeLabel(order.currentNode),
+      responsibleInfo,
+      timeoutReason,
     };
   }
 
   private enrichOrderWithDetail(order: CourseOrder) {
     const enriched = this.enrichOrder(order);
     const reviewResult = this.validateOrderForReview(order);
+    const responsibleInfo = enriched.responsibleInfo;
     return {
       ...enriched,
       reviewResult,
       canReview: order.status === 'reviewing',
-      canSubmit: order.status === 'pending_fix',
+      canSubmit: order.status === 'pending_fix' && order.currentNode === 'booking',
       canComplete: order.status === 'reviewing',
+      canSaveVerification: this.canSaveVerificationByRoleAndNode(responsibleInfo.role as UserRole, order.status as OrderStatus, order.currentNode),
+      canSaveFeedback: this.canSaveFeedbackByRoleAndNode(responsibleInfo.role as UserRole, order.status as OrderStatus, order.currentNode),
+      canHandleTimeout: this.canHandleTimeout(responsibleInfo.role as UserRole, order),
     };
+  }
+
+  private canSaveVerificationByRoleAndNode(role: UserRole, status: OrderStatus, currentNode: string): boolean {
+    if (role !== 'supervisor') return false;
+    if (status === 'completed') return false;
+    if (status === 'pending_fix') {
+      return currentNode === 'verification' || currentNode === 'booking';
+    }
+    if (status === 'reviewing') {
+      return currentNode === 'verification' || currentNode === 'feedback';
+    }
+    return false;
+  }
+
+  private canSaveFeedbackByRoleAndNode(role: UserRole, status: OrderStatus, currentNode: string): boolean {
+    if (!['supervisor', 'consultant'].includes(role)) return false;
+    if (status === 'completed') return false;
+    if (status === 'pending_fix') {
+      return currentNode === 'feedback' || currentNode === 'verification';
+    }
+    if (status === 'reviewing') {
+      return currentNode === 'feedback' || currentNode === 'verification';
+    }
+    return false;
+  }
+
+  private canHandleTimeout(role: UserRole, order: any): boolean {
+    if (!['supervisor', 'manager'].includes(role)) return false;
+    return order.warningLevel === 'overdue' || order.warningLevel === 'warning';
+  }
+
+  calculateResponsiblePerson(order: CourseOrder): ResponsibleInfo {
+    const { warningLevel } = this.calculateWarning(order);
+    const node = order.currentNode;
+    const status = order.status;
+
+    if (status === 'completed') {
+      return {
+        role: 'manager',
+        name: order.manager?.name || '',
+        reason: '已办结，门店经理最终确认',
+      };
+    }
+
+    if (warningLevel === 'overdue') {
+      if (node === 'booking' || status === 'pending_fix') {
+        return {
+          role: 'consultant',
+          name: order.consultant?.name || '',
+          reason: '待补正阶段逾期，会籍顾问负责跟进',
+        };
+      }
+      if (node === 'verification') {
+        return {
+          role: 'supervisor',
+          name: order.supervisor?.name || '',
+          reason: '核销阶段逾期，私教主管负责处置',
+        };
+      }
+      if (node === 'feedback') {
+        return {
+          role: 'supervisor',
+          name: order.supervisor?.name || '',
+          reason: '反馈阶段逾期，私教主管负责跟进',
+        };
+      }
+    }
+
+    if (node === 'booking') {
+      return {
+        role: 'consultant',
+        name: order.consultant?.name || '',
+        reason: '预约阶段，会籍顾问负责',
+      };
+    }
+    if (node === 'verification') {
+      return {
+        role: 'supervisor',
+        name: order.supervisor?.name || '',
+        reason: '核销阶段，私教主管负责',
+      };
+    }
+    if (node === 'feedback') {
+      return {
+        role: 'supervisor',
+        name: order.supervisor?.name || '',
+        reason: '反馈阶段，私教主管负责',
+      };
+    }
+    if (node === 'completed') {
+      return {
+        role: 'manager',
+        name: order.manager?.name || '',
+        reason: '办结阶段，门店经理负责',
+      };
+    }
+
+    return { role: '', name: '', reason: '' };
+  }
+
+  calculateNodeTimeoutReason(order: CourseOrder, warningLevel: WarningLevel): string {
+    if (warningLevel === 'normal') return '';
+    const node = order.currentNode;
+
+    if (warningLevel === 'overdue') {
+      const reasons: Record<string, string> = {
+        booking: '预约材料提交逾期，会籍顾问未在时限内提交完整材料',
+        verification: '课时核销逾期，私教主管未在预约后3天内核销',
+        feedback: '训练反馈逾期，私教主管未在核销后及时提交反馈',
+        completed: '',
+      };
+      return reasons[node] || '办理超时';
+    }
+
+    if (warningLevel === 'warning') {
+      const reasons: Record<string, string> = {
+        booking: '预约阶段即将到期，请会籍顾问尽快提交复核',
+        verification: '核销阶段即将到期，请私教主管尽快办理核销',
+        feedback: '反馈阶段即将到期，请私教主管尽快提交反馈',
+        completed: '',
+      };
+      return reasons[node] || '即将到期';
+    }
+
+    return '';
   }
 
   private calculateWarning(order: CourseOrder): {
@@ -172,6 +319,16 @@ export class CourseOrderService {
       manager: '门店经理',
     };
     return map[role] || role;
+  }
+
+  private getNodeLabel(node: string): string {
+    const map: Record<string, string> = {
+      booking: '私教预约',
+      verification: '课时核销',
+      feedback: '训练反馈',
+      completed: '办结',
+    };
+    return map[node] || node;
   }
 
   validateOrderForReview(order: CourseOrder): ReviewResult {
@@ -248,6 +405,7 @@ export class CourseOrderService {
 
     this.checkRole(operator, ['consultant']);
     this.checkStatus(order, ['pending_fix']);
+    this.checkNode(order, ['booking']);
 
     const reviewResult = this.validateOrderForReview(order as any);
 
@@ -255,6 +413,7 @@ export class CourseOrderService {
       id: orderId,
       status: 'reviewing' as OrderStatus,
       currentNode: 'verification',
+      supervisorId: order.supervisor?.id || operatorId,
     });
 
     await this.createAuditLog({
@@ -306,7 +465,9 @@ export class CourseOrderService {
     await this.orderRepo.save({
       id: orderId,
       status: 'pending_fix' as OrderStatus,
+      currentNode: 'booking',
       fixRemark: reason,
+      nodeTimeoutReason: `主管退回：${reason}`,
     });
 
     await this.createAuditLog({
@@ -345,6 +506,7 @@ export class CourseOrderService {
       status: 'completed' as OrderStatus,
       managerId: operatorId,
       currentNode: 'completed',
+      responsiblePerson: operator.name,
     });
 
     await this.createAuditLog({
@@ -397,7 +559,7 @@ export class CourseOrderService {
     });
 
     return {
-      ...this.enrichOrderWithDetail(await this.findOne(orderId) as any),
+      ...(await this.findOne(orderId) as any),
       reviewResult,
     };
   }
@@ -408,6 +570,7 @@ export class CourseOrderService {
 
     this.checkRole(operator, ['consultant']);
     this.checkStatus(order, ['pending_fix']);
+    this.checkNode(order, ['booking']);
 
     if (fixData.booking) {
       const booking = order.bookings?.[0];
@@ -444,6 +607,10 @@ export class CourseOrderService {
 
     this.checkRole(operator, ['supervisor']);
     this.checkStatus(order, ['pending_fix', 'reviewing']);
+
+    if (order.status === 'pending_fix' && order.currentNode === 'booking') {
+      throw new BadRequestException('待补正阶段不可直接办理核销，请先完成预约材料并提交复核');
+    }
 
     const isOverdue = order.warningLevel === 'overdue';
 
@@ -514,6 +681,7 @@ export class CourseOrderService {
       await this.orderRepo.save({
         id: orderId,
         auditRemark: abnormalReason,
+        nodeTimeoutReason: '课时核销超过3天时限',
       });
 
       await this.createAuditLog({
@@ -541,6 +709,13 @@ export class CourseOrderService {
 
     this.checkRole(operator, ['supervisor', 'consultant']);
     this.checkStatus(order, ['pending_fix', 'reviewing']);
+
+    if (order.status === 'pending_fix' && order.currentNode === 'booking') {
+      throw new BadRequestException('待补正阶段不可直接提交反馈，请先完成预约和核销');
+    }
+    if (order.currentNode === 'booking') {
+      throw new BadRequestException('预约阶段不可提交反馈，请先办理核销');
+    }
 
     const existing = order.feedbacks?.[0];
     if (existing) {
@@ -578,6 +753,9 @@ export class CourseOrderService {
     });
 
     const hasEvidenceIssues = !data.hasPhotoEvidence || !data.hasVideoEvidence || !data.satisfactionScore || !data.trainingContent;
+    const isOverdue = order.warningLevel === 'overdue';
+    const isAbnormal = hasEvidenceIssues || isOverdue;
+
     const desc = hasEvidenceIssues
       ? `训练反馈已保存（存在证据缺失）`
       : `训练反馈已保存，满意度${data.satisfactionScore || 0}分`;
@@ -587,18 +765,19 @@ export class CourseOrderService {
       action: 'save_feedback',
       actionName: '保存训练反馈',
       description: desc,
-      abnormalReason: hasEvidenceIssues ? '训练反馈证据不完整' : '',
+      abnormalReason: hasEvidenceIssues ? '训练反馈证据不完整' : (isOverdue ? '反馈阶段逾期提交' : ''),
       operatorId,
       operatorName: operator.name,
       operatorRole: operator.role,
       fromStatus: order.status,
       toStatus: order.status,
       nodeName: '训练反馈',
-      isAbnormal: hasEvidenceIssues,
+      isAbnormal,
     });
 
-    if (hasEvidenceIssues) {
+    if (hasEvidenceIssues || isOverdue) {
       const issues: string[] = [];
+      if (isOverdue) issues.push('反馈阶段逾期提交');
       if (!data.hasPhotoEvidence) issues.push('缺少照片证据');
       if (!data.hasVideoEvidence) issues.push('缺少视频证据');
       if (!data.satisfactionScore) issues.push('未填写满意度');
@@ -608,13 +787,14 @@ export class CourseOrderService {
       await this.orderRepo.save({
         id: orderId,
         auditRemark: abnormalReason,
+        nodeTimeoutReason: isOverdue ? '训练反馈提交超期' : order.nodeTimeoutReason,
       });
 
       await this.createAuditLog({
         orderId,
         action: 'abnormal',
-        actionName: '反馈证据拦截',
-        description: '训练反馈证据不完整，异常已拦截进审计备注',
+        actionName: '反馈异常拦截',
+        description: '训练反馈存在异常，已拦截进审计备注',
         abnormalReason,
         operatorId,
         operatorName: operator.name,
@@ -625,6 +805,51 @@ export class CourseOrderService {
         isAbnormal: true,
       });
     }
+
+    return this.findOne(orderId);
+  }
+
+  async handleTimeout(orderId: string, operatorId: string, disposal: string) {
+    const order = await this.findOne(orderId);
+    const operator = await this.getOperator(operatorId);
+
+    this.checkRole(operator, ['supervisor', 'manager']);
+
+    const isOverdue = order.warningLevel === 'overdue';
+    const isWarning = order.warningLevel === 'warning';
+
+    if (!isOverdue && !isWarning) {
+      throw new BadRequestException('该课程单未逾期或临期，无需处置');
+    }
+
+    const timeoutReason = this.calculateNodeTimeoutReason(order as any, order.warningLevel as WarningLevel);
+
+    await this.createAuditLog({
+      orderId,
+      action: 'timeout_disposal',
+      actionName: isOverdue ? '逾期处置' : '临期处置',
+      description: `${this.getRoleLabel(operator.role)}执行${isOverdue ? '逾期' : '临期'}处置：${disposal}`,
+      abnormalReason: timeoutReason,
+      operatorId,
+      operatorName: operator.name,
+      operatorRole: operator.role,
+      fromStatus: order.status,
+      toStatus: order.status,
+      nodeName: order.currentNode,
+      isAbnormal: true,
+    });
+
+    const currentAuditRemark = order.auditRemark || '';
+    const newRemark = currentAuditRemark
+      ? `${currentAuditRemark}；已处置：${disposal}`
+      : `已处置：${disposal}`;
+
+    await this.orderRepo.save({
+      id: orderId,
+      auditRemark: newRemark,
+      nodeTimeoutReason: timeoutReason,
+      responsiblePerson: operator.name,
+    });
 
     return this.findOne(orderId);
   }

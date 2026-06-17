@@ -86,6 +86,9 @@ export class CourseOrder {
   @Column({ default: '' })
   responsiblePerson: string;
 
+  @Column({ type: 'text', default: '' })
+  nodeTimeoutReason: string;
+
   @OneToMany(() => CourseBooking, (booking) => booking.order, {
     cascade: true,
   })

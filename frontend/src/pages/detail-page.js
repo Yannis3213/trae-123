@@ -16,6 +16,8 @@ export class DetailPage extends LitElement {
       showFeedbackDialog: { type: Boolean },
       feedbackForm: { type: Object },
       showAbnormalEntry: { type: Boolean },
+      showTimeoutDialog: { type: Boolean },
+      timeoutDisposal: { type: String },
     };
   }
 
@@ -35,6 +37,8 @@ export class DetailPage extends LitElement {
       hasPhotoEvidence: false, hasVideoEvidence: false, evidenceRemark: '',
     };
     this.showAbnormalEntry = false;
+    this.showTimeoutDialog = false;
+    this.timeoutDisposal = '';
   }
 
   static get styles() {
@@ -57,6 +61,9 @@ export class DetailPage extends LitElement {
       .abnormal-banner { background: linear-gradient(135deg, #fef0f0 0%, #fde2e2 100%); border-left: 4px solid #f56c6c; padding: 12px 16px; border-radius: 4px; margin-bottom: 16px; }
       .abnormal-banner h4 { color: #f56c6c; margin-bottom: 8px; font-size: 14px; }
       .abnormal-banner ul { color: #f56c6c; margin-left: 20px; font-size: 13px; }
+      .timeout-banner { background: linear-gradient(135deg, #fdf6ec 0%, #faecd8 100%); border-left: 4px solid #e6a23c; padding: 12px 16px; border-radius: 4px; margin-bottom: 16px; }
+      .timeout-banner h4 { color: #e6a23c; margin-bottom: 8px; font-size: 14px; }
+      .timeout-banner p { color: #e6a23c; font-size: 13px; margin: 4px 0; }
       .process-flow { display: flex; justify-content: space-between; margin-bottom: 24px; position: relative; }
       .process-flow::before { content: ''; position: absolute; top: 15px; left: 10%; right: 10%; height: 2px; background: #e4e7ed; z-index: 0; }
       .flow-node { position: relative; z-index: 1; text-align: center; flex: 1; }
@@ -70,12 +77,37 @@ export class DetailPage extends LitElement {
       .checkbox-item { display: flex; align-items: center; gap: 8px; }
       .abnormal-entry-btn { background: #fef0f0; color: #f56c6c; border: 1px solid #fbc4c4; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-size: 14px; }
       .abnormal-entry-btn:hover { background: #fde2e2; }
+      .timeout-btn { background: #fdf6ec; color: #e6a23c; border: 1px solid #f5dab1; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-size: 14px; }
+      .timeout-btn:hover { background: #faecd8; }
+      .timeout-btn.danger { background: #fef0f0; color: #f56c6c; border-color: #fbc4c4; }
+      .timeout-btn.danger:hover { background: #fde2e2; }
       .section-action-bar { display: flex; justify-content: flex-end; margin-top: 12px; }
       .form-row { display: flex; gap: 12px; margin-bottom: 12px; }
       .form-row .form-item { flex: 1; margin-bottom: 0; }
       .star-select { display: flex; gap: 4px; }
       .star-btn { background: none; border: none; font-size: 20px; cursor: pointer; padding: 0; color: #dcdfe6; }
       .star-btn.active { color: #f7ba2a; }
+      .responsible-card {
+        background: linear-gradient(135deg, #ecf5ff 0%, #d9ecff 100%);
+        border-radius: 8px; padding: 16px; margin-bottom: 16px;
+      }
+      .responsible-card.warning {
+        background: linear-gradient(135deg, #fdf6ec 0%, #faecd8 100%);
+      }
+      .responsible-card.danger {
+        background: linear-gradient(135deg, #fef0f0 0%, #fde2e2 100%);
+      }
+      .responsible-header {
+        display: flex; align-items: center; justify-content: space-between;
+        margin-bottom: 8px;
+      }
+      .responsible-title { font-size: 14px; font-weight: 500; color: #606266; }
+      .responsible-name { font-size: 18px; font-weight: 600; color: #303133; }
+      .responsible-reason { font-size: 12px; color: #909399; margin-top: 4px; }
+      .node-tag {
+        display: inline-block; padding: 2px 8px; border-radius: 10px;
+        font-size: 12px; background: #ecf5ff; color: #409eff;
+      }
     `;
   }
 
@@ -96,14 +128,37 @@ export class DetailPage extends LitElement {
 
   goBack() { window.location.hash = '#/'; }
 
-  get canSubmit() { return this.currentUser?.role === 'consultant' && this.order?.status === 'pending_fix'; }
+  get canSubmit() {
+    return this.currentUser?.role === 'consultant'
+      && this.order?.status === 'pending_fix'
+      && this.order?.currentNode === 'booking';
+  }
   get canSupervisorReview() { return this.currentUser?.role === 'supervisor' && this.order?.status === 'reviewing'; }
   get canReturn() { return this.currentUser?.role === 'supervisor' && this.order?.status === 'reviewing'; }
-  get canFix() { return this.currentUser?.role === 'consultant' && this.order?.status === 'pending_fix'; }
+  get canFix() {
+    return this.currentUser?.role === 'consultant'
+      && this.order?.status === 'pending_fix'
+      && this.order?.currentNode === 'booking';
+  }
   get canComplete() { return this.currentUser?.role === 'manager' && this.order?.status === 'reviewing'; }
-  get canSaveVerification() { return this.currentUser?.role === 'supervisor' && (this.order?.status === 'pending_fix' || this.order?.status === 'reviewing'); }
-  get canSaveFeedback() { return (this.currentUser?.role === 'supervisor' || this.currentUser?.role === 'consultant') && (this.order?.status === 'pending_fix' || this.order?.status === 'reviewing'); }
+  get canSaveVerification() {
+    if (this.currentUser?.role !== 'supervisor') return false;
+    if (this.order?.status === 'completed') return false;
+    if (this.order?.status === 'pending_fix' && this.order?.currentNode === 'booking') return false;
+    return this.order?.status === 'pending_fix' || this.order?.status === 'reviewing';
+  }
+  get canSaveFeedback() {
+    if (!['supervisor', 'consultant'].includes(this.currentUser?.role)) return false;
+    if (this.order?.status === 'completed') return false;
+    if (this.order?.currentNode === 'booking') return false;
+    return this.order?.status === 'pending_fix' || this.order?.status === 'reviewing';
+  }
+  get canHandleTimeout() {
+    if (!['supervisor', 'manager'].includes(this.currentUser?.role)) return false;
+    return this.order?.warningLevel === 'overdue' || this.order?.warningLevel === 'warning';
+  }
   get hasAbnormal() { return this.order?.auditRemark || this.order?.reviewResult?.abnormalReasons?.length > 0; }
+  get hasTimeout() { return this.order?.warningLevel === 'overdue' || this.order?.warningLevel === 'warning'; }
 
   get flowNodes() {
     const status = this.order?.status;
@@ -127,6 +182,12 @@ export class DetailPage extends LitElement {
       }
       return { ...node, done, active };
     });
+  }
+
+  getResponsibleCardClass() {
+    if (this.order?.warningLevel === 'overdue') return 'danger';
+    if (this.order?.warningLevel === 'warning') return 'warning';
+    return '';
   }
 
   openFixDialog() {
@@ -257,6 +318,25 @@ export class DetailPage extends LitElement {
     } catch (e) { alert('操作失败'); }
   }
 
+  openTimeoutDialog() {
+    this.timeoutDisposal = '';
+    this.showTimeoutDialog = true;
+  }
+
+  closeTimeoutDialog() { this.showTimeoutDialog = false; }
+
+  async handleTimeoutDisposal() {
+    if (!this.timeoutDisposal.trim()) { alert('请填写处置措施'); return; }
+    try {
+      const res = await fetch(`/api/course-orders/${this.orderId}/handle-timeout`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operatorId: this.currentUser?.id, disposal: this.timeoutDisposal }),
+      });
+      if (res.ok) { alert('处置记录已保存'); this.showTimeoutDialog = false; this.loadDetail(); }
+      else { const err = await res.json(); alert(err.message || '处置失败'); }
+    } catch (e) { alert('操作失败'); }
+  }
+
   render() {
     if (this.loading) return html`<div class="empty">加载中...</div>`;
     if (!this.order) return html`<div class="empty">未找到课程单</div>`;
@@ -264,6 +344,8 @@ export class DetailPage extends LitElement {
     const booking = this.order.bookings?.[0];
     const verification = this.order.verifications?.[0];
     const feedback = this.order.feedbacks?.[0];
+    const isOverdue = this.order.warningLevel === 'overdue';
+    const isWarning = this.order.warningLevel === 'warning';
 
     return html`
       <div class="breadcrumb">
@@ -282,10 +364,34 @@ export class DetailPage extends LitElement {
           ${this.canSupervisorReview ? html`<button class="btn btn-primary" @click="${this.handleSupervisorReview}">复核校验</button>` : ''}
           ${this.canReturn ? html`<button class="btn btn-danger" @click="${this.openReturnDialog}">退回补正</button>` : ''}
           ${this.canComplete ? html`<button class="btn btn-success" @click="${this.handleComplete}">确认办结</button>` : ''}
+          ${this.canHandleTimeout ? html`
+            <button class="timeout-btn ${isOverdue ? 'danger' : ''}" @click="${this.openTimeoutDialog}">
+              ${isOverdue ? '逾期处置' : '临期处置'}
+            </button>` : ''}
           <button class="abnormal-entry-btn" @click="${() => (this.showAbnormalEntry = !this.showAbnormalEntry)}">
             ${this.showAbnormalEntry ? '隐藏异常入口' : '异常入口'}
           </button>
         </div>
+      </div>
+
+      <div class="responsible-card ${this.getResponsibleCardClass()}">
+        <div class="responsible-header">
+          <span class="responsible-title">责任归属</span>
+          <span class="node-tag">当前节点：${this.order.nodeLabel}</span>
+        </div>
+        <div class="responsible-name">
+          ${this.order.responsibleInfo?.name || '暂无'}
+          <span style="font-size: 14px; font-weight: normal; margin-left: 8px; color: #909399;">
+            （${this.getRoleLabel(this.order.responsibleInfo?.role)}）
+          </span>
+        </div>
+        <div class="responsible-reason">
+          ${this.order.responsibleInfo?.reason || '无'}
+        </div>
+        ${this.order.timeoutReason ? html`
+          <div style="margin-top: 8px; font-size: 12px; color: ${isOverdue ? '#f56c6c' : '#e6a23c'};">
+            ⚠️ ${this.order.timeoutReason}
+          </div>` : ''}
       </div>
 
       ${this.showAbnormalEntry ? html`
@@ -314,6 +420,16 @@ export class DetailPage extends LitElement {
           <p style="color: #f56c6c; font-size: 13px;">${this.order.auditRemark || '点击「异常入口」查看详情'}</p>
         </div>` : ''}
 
+      ${this.hasTimeout && !this.hasAbnormal ? html`
+        <div class="timeout-banner">
+          <h4>⏰ ${isOverdue ? '已逾期' : '临期提醒'}</h4>
+          <p>${this.order.timeoutReason || (isOverdue ? '该课程单已超过截止日期' : '该课程单即将到期，请尽快处理')}</p>
+          ${this.canHandleTimeout ? html`
+            <button class="timeout-btn ${isOverdue ? 'danger' : ''}" style="margin-top: 8px;" @click="${this.openTimeoutDialog}">
+              立即处置
+            </button>` : ''}
+        </div>` : ''}
+
       <div class="card">
         <h3 class="section-title">流程状态</h3>
         <div class="process-flow">
@@ -330,10 +446,6 @@ export class DetailPage extends LitElement {
           <span class="tag ${this.getWarningTagClass(this.order.warningLevel)}" style="font-size: 14px; padding: 4px 12px; margin-left: 8px;">
             ${this.order.warningText} (${this.order.daysLeft >= 0 ? `剩余${this.order.daysLeft}天` : `逾期${Math.abs(this.order.daysLeft)}天`})
           </span>
-          ${this.order.responsiblePerson ? html`
-            <span class="tag tag-info" style="font-size: 14px; padding: 4px 12px; margin-left: 8px;">
-              责任人：${this.order.responsiblePerson}
-            </span>` : ''}
         </div>
       </div>
 
@@ -351,7 +463,7 @@ export class DetailPage extends LitElement {
           <div class="detail-item"><span class="detail-label">会籍顾问：</span><span class="detail-value">${this.order.consultant?.name || '-'}</span></div>
           <div class="detail-item"><span class="detail-label">私教主管：</span><span class="detail-value">${this.order.supervisor?.name || '-'}</span></div>
           <div class="detail-item"><span class="detail-label">门店经理：</span><span class="detail-value">${this.order.manager?.name || '-'}</span></div>
-          <div class="detail-item"><span class="detail-label">责任人：</span><span class="detail-value">${this.order.responsiblePerson || '-'}</span></div>
+          <div class="detail-item"><span class="detail-label">当前节点：</span><span class="detail-value"><span class="node-tag">${this.order.nodeLabel}</span></span></div>
         </div>
       </div>
 
@@ -392,6 +504,10 @@ export class DetailPage extends LitElement {
             ${verification.remark ? html`<div style="margin-top: 12px; font-size: 12px; color: #909399;">备注：${verification.remark}</div>` : ''}
           ` : html`<div class="empty" style="padding: 30px 0;">暂无核销记录${this.canSaveVerification ? '，请办理' : ''}</div>`}
           ${this.canSaveVerification ? html`<div class="section-action-bar"><button class="btn btn-primary btn-sm" @click="${this.openVerificationDialog}">${verification ? '修改核销' : '办理核销'}</button></div>` : ''}
+          ${!this.canSaveVerification && this.order?.status === 'pending_fix' && this.order?.currentNode === 'booking' ? html`
+            <div style="margin-top: 8px; font-size: 12px; color: #e6a23c;">
+              ⚠️ 待补正阶段不可直接办理核销，请先提交复核
+            </div>` : ''}
         </div>
 
         <div class="card">
@@ -411,6 +527,10 @@ export class DetailPage extends LitElement {
             ${feedback.evidenceRemark ? html`<div style="margin-top: 8px; font-size: 12px; color: #909399;">证据备注：${feedback.evidenceRemark}</div>` : ''}
           ` : html`<div class="empty" style="padding: 30px 0;">暂无反馈记录${this.canSaveFeedback ? '，请办理' : ''}</div>`}
           ${this.canSaveFeedback ? html`<div class="section-action-bar"><button class="btn btn-primary btn-sm" @click="${this.openFeedbackDialog}">${feedback ? '修改反馈' : '办理反馈'}</button></div>` : ''}
+          ${!this.canSaveFeedback && this.order?.currentNode === 'booking' ? html`
+            <div style="margin-top: 8px; font-size: 12px; color: #e6a23c;">
+              ⚠️ 预约阶段不可提交反馈，请先办理核销
+            </div>` : ''}
         </div>
       </div>
 
@@ -526,6 +646,31 @@ export class DetailPage extends LitElement {
             <div class="dialog-footer">
               <button class="btn" @click="${this.closeFeedbackDialog}">取消</button>
               <button class="btn btn-primary" @click="${this.handleSaveFeedback}">保存反馈</button>
+            </div>
+          </div>
+        </div>` : ''}
+
+      ${this.showTimeoutDialog ? html`
+        <div class="dialog-mask" @click="${this.closeTimeoutDialog}">
+          <div class="dialog" @click="${(e) => e.stopPropagation()}">
+            <div class="dialog-title">
+              ${isOverdue ? '逾期处置' : '临期处置'} - ${this.order.orderNo}
+            </div>
+            <div class="timeout-banner" style="${isOverdue ? 'background:#fef0f0;border-color:#fbc4c4;' : ''}">
+              <p><strong>当前节点：</strong>${this.order.nodeLabel}</p>
+              <p><strong>责任人：</strong>${this.order.responsibleInfo?.name || '-'}</p>
+              <p><strong>超时原因：</strong>${this.order.timeoutReason || '无'}</p>
+            </div>
+            <div style="margin-bottom: 8px; color: #606266; font-size: 14px;">处置措施：</div>
+            <textarea
+              class="form-textarea"
+              .value="${this.timeoutDisposal}"
+              @input="${(e) => (this.timeoutDisposal = e.target.value)}"
+              placeholder="请填写处置措施，如：已电话通知责任人、已安排加班跟进、已协调其他人员支援..."
+            ></textarea>
+            <div class="dialog-footer">
+              <button class="btn" @click="${this.closeTimeoutDialog}">取消</button>
+              <button class="btn btn-primary" @click="${this.handleTimeoutDisposal}">确认处置</button>
             </div>
           </div>
         </div>` : ''}

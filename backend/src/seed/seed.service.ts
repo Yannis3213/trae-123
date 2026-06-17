@@ -54,37 +54,50 @@ export class SeedService implements OnModuleInit {
         orderNo: 'PT202512001', memberName: '陈明', memberPhone: '13800001001',
         courseName: '私教基础课程(24节)', totalSessions: 24, remainingSessions: 20,
         amount: 7200, status: 'completed' as const, consultant, supervisor, manager,
-        type: 'normal',
+        currentNode: 'completed', type: 'normal',
+        deadlineDays: 30,
       },
       {
         orderNo: 'PT202512002', memberName: '李婷', memberPhone: '13800001002',
         courseName: '减脂塑形课程(12节)', totalSessions: 12, remainingSessions: 8,
         amount: 3600, status: 'reviewing' as const, consultant, supervisor, manager: null,
-        type: 'reviewing',
+        currentNode: 'verification', type: 'warning',
+        deadlineDays: 1,
       },
       {
         orderNo: 'PT202512003', memberName: '王强', memberPhone: '13800001003',
         courseName: '增肌训练课程(36节)', totalSessions: 36, remainingSessions: 30,
         amount: 10800, status: 'pending_fix' as const, consultant, supervisor: null, manager: null,
-        type: 'missing_materials',
+        currentNode: 'booking', type: 'missing_materials',
+        deadlineDays: 2,
       },
       {
         orderNo: 'PT202512004', memberName: '赵丽', memberPhone: '13800001004',
         courseName: '康复训练课程(20节)', totalSessions: 20, remainingSessions: 15,
         amount: 6000, status: 'pending_fix' as const, consultant, supervisor, manager: null,
-        type: 'overdue',
+        currentNode: 'verification', type: 'verification_overdue',
+        deadlineDays: -2,
       },
       {
         orderNo: 'PT202512005', memberName: '孙浩', memberPhone: '13800001005',
         courseName: '拳击私教课程(16节)', totalSessions: 16, remainingSessions: 12,
         amount: 4800, status: 'pending_fix' as const, consultant, supervisor, manager: null,
-        type: 'returned_fix',
+        currentNode: 'booking', type: 'returned_overdue',
+        deadlineDays: -1,
       },
       {
         orderNo: 'PT202512006', memberName: '周敏', memberPhone: '13800001006',
         courseName: '瑜伽私教课程(10节)', totalSessions: 10, remainingSessions: 5,
         amount: 3000, status: 'reviewing' as const, consultant, supervisor, manager: null,
-        type: 'status_conflict',
+        currentNode: 'feedback', type: 'feedback_overdue',
+        deadlineDays: -3,
+      },
+      {
+        orderNo: 'PT202512007', memberName: '吴昊', memberPhone: '13800001007',
+        courseName: '功能训练课程(18节)', totalSessions: 18, remainingSessions: 14,
+        amount: 5400, status: 'reviewing' as const, consultant, supervisor, manager: null,
+        currentNode: 'verification', type: 'handled_timeout',
+        deadlineDays: -1,
       },
     ];
 
@@ -101,11 +114,12 @@ export class SeedService implements OnModuleInit {
         consultantId: data.consultant?.id,
         supervisorId: data.supervisor?.id,
         managerId: data.manager?.id,
-        currentNode: this.getCurrentNode(data.type),
-        deadline: this.getDeadline(data.type),
-        responsiblePerson: this.getResponsiblePerson(data.type),
+        currentNode: data.currentNode,
+        deadline: dayjs().add(data.deadlineDays, 'day').toDate(),
+        responsiblePerson: this.getResponsiblePerson(data.type, data.consultant, data.supervisor, data.manager),
         auditRemark: this.getAuditRemark(data.type),
         fixRemark: this.getFixRemark(data.type),
+        nodeTimeoutReason: this.getNodeTimeoutReason(data.type),
       });
       const savedOrder = await this.orderRepo.save(order);
 
@@ -116,96 +130,101 @@ export class SeedService implements OnModuleInit {
     }
   }
 
-  private getCurrentNode(type: string): string {
+  private getResponsiblePerson(type: string, consultant: User, supervisor: User, manager: User): string {
     const map: Record<string, string> = {
-      normal: 'completed', reviewing: 'verification', missing_materials: 'booking',
-      overdue: 'verification', returned_fix: 'booking', status_conflict: 'feedback',
-    };
-    return map[type] || 'booking';
-  }
-
-  private getDeadline(type: string): Date {
-    const now = dayjs();
-    const map: Record<string, number> = {
-      normal: 30, reviewing: 2, missing_materials: 1, overdue: -2, returned_fix: 1, status_conflict: -1,
-    };
-    return now.add(map[type] || 7, 'day').toDate();
-  }
-
-  private getResponsiblePerson(type: string): string {
-    const map: Record<string, string> = {
-      normal: '', reviewing: '李主管', missing_materials: '张会籍',
-      overdue: '李主管', returned_fix: '张会籍', status_conflict: '李主管',
+      normal: manager?.name || '',
+      warning: supervisor?.name || '',
+      missing_materials: consultant?.name || '',
+      verification_overdue: supervisor?.name || '',
+      returned_overdue: consultant?.name || '',
+      feedback_overdue: supervisor?.name || '',
+      handled_timeout: supervisor?.name || '',
     };
     return map[type] || '';
   }
 
   private getAuditRemark(type: string): string {
     const map: Record<string, string> = {
-      normal: '', reviewing: '',
+      normal: '',
+      warning: '',
       missing_materials: '预约材料缺失：缺少健康声明书、身份证复印件',
-      overdue: '课时核销逾期2天，超时未核销',
-      returned_fix: '私教主管退回：预约时间冲突、教练安排不合理',
-      status_conflict: '训练反馈证据缺失：缺少照片和视频证据，与已核销状态冲突',
+      verification_overdue: '课时核销逾期2天，责任人：李主管',
+      returned_overdue: '退回后再次逾期：预约材料补正超时，责任人：张会籍',
+      feedback_overdue: '训练反馈逾期3天，缺少照片视频证据，责任人：李主管',
+      handled_timeout: '已处置：已电话通知责任人，安排明日加班办理核销',
     };
     return map[type] || '';
   }
 
   private getFixRemark(type: string): string {
     const map: Record<string, string> = {
-      returned_fix: '已补正预约材料，重新提交中',
+      returned_overdue: '主管退回：预约时间冲突，教练安排不合理；退回后再次逾期未补正',
       missing_materials: '待补正健康声明书和身份证复印件',
     };
     return map[type] || '';
   }
 
+  private getNodeTimeoutReason(type: string): string {
+    const map: Record<string, string> = {
+      warning: '核销阶段即将到期，请私教主管尽快办理核销',
+      verification_overdue: '课时核销逾期，私教主管未在预约后3天内核销',
+      returned_overdue: '退回补正后再次逾期，会籍顾问未按时补正材料',
+      feedback_overdue: '训练反馈逾期，私教主管未在核销后及时提交反馈',
+      handled_timeout: '核销阶段逾期，已处置跟进',
+    };
+    return map[type] || '';
+  }
+
   private async createBooking(order: CourseOrder, type: string, consultant: User) {
+    const isComplete = type !== 'missing_materials' && type !== 'returned_overdue';
     const booking = this.bookingRepo.create({
       orderId: order.id,
       bookingTime: dayjs().subtract(5, 'day').toDate(),
       coachName: '刘教练',
       venue: '一号私教室',
-      hasContract: type !== 'missing_materials',
-      hasIdCard: type !== 'missing_materials',
-      hasHealthDeclaration: type !== 'missing_materials',
-      materialRemark: type === 'missing_materials' ? '缺少健康声明书和身份证复印件' : '材料齐全',
+      hasContract: isComplete,
+      hasIdCard: isComplete,
+      hasHealthDeclaration: isComplete,
+      materialRemark: isComplete ? '材料齐全' : '缺少健康声明书和身份证复印件',
       operatorId: consultant?.id,
-      isComplete: type !== 'missing_materials' && type !== 'returned_fix',
+      isComplete,
     });
     await this.bookingRepo.save(booking);
   }
 
   private async createVerification(order: CourseOrder, type: string, supervisor: User, consultant: User) {
-    if (type === 'missing_materials' || type === 'returned_fix') return;
+    const noVerificationTypes = ['missing_materials', 'returned_overdue', 'warning'];
+    if (noVerificationTypes.includes(type)) return;
 
-    const isOverdue = type === 'overdue';
+    const isOverdue = type === 'verification_overdue' || type === 'feedback_overdue' || type === 'handled_timeout';
     const verification = this.verificationRepo.create({
       orderId: order.id,
       verificationTime: dayjs().subtract(isOverdue ? 5 : 2, 'day').toDate(),
       sessionsUsed: 4,
       coachName: '刘教练',
-      signatureImage: isOverdue ? '' : 'signature_001.png',
+      signatureImage: isOverdue && type === 'verification_overdue' ? '' : 'signature_001.png',
       status: isOverdue ? 'overdue' : 'normal',
-      remark: isOverdue ? '课时核销逾期3天，未按时提交核销记录' : '核销正常',
+      remark: isOverdue ? '课时核销逾期提交' : '核销正常',
       operatorId: supervisor?.id,
     });
     await this.verificationRepo.save(verification);
   }
 
   private async createFeedback(order: CourseOrder, type: string, supervisor: User, consultant: User) {
-    if (type === 'missing_materials' || type === 'returned_fix') return;
+    const noFeedbackTypes = ['missing_materials', 'returned_overdue', 'warning', 'verification_overdue', 'handled_timeout'];
+    if (noFeedbackTypes.includes(type)) return;
 
-    const isConflict = type === 'status_conflict';
+    const hasIssue = type === 'feedback_overdue' || type === 'status_conflict';
     const feedback = this.feedbackRepo.create({
       orderId: order.id,
       trainingDate: dayjs().subtract(3, 'day').toDate(),
       trainingDuration: 60,
-      trainingContent: isConflict ? '' : '核心力量训练 + 有氧燃脂',
-      satisfactionScore: isConflict ? 0 : 5,
-      memberComment: isConflict ? '' : '训练效果很好，教练很专业',
-      hasPhotoEvidence: !isConflict,
-      hasVideoEvidence: !isConflict,
-      evidenceRemark: isConflict ? '缺少训练照片和视频证据' : '证据材料齐全',
+      trainingContent: hasIssue ? '' : '核心力量训练 + 有氧燃脂',
+      satisfactionScore: hasIssue ? 0 : 5,
+      memberComment: hasIssue ? '' : '训练效果很好，教练很专业',
+      hasPhotoEvidence: !hasIssue,
+      hasVideoEvidence: !hasIssue,
+      evidenceRemark: hasIssue ? '缺少训练照片和视频证据' : '证据材料齐全',
       operatorId: supervisor?.id,
     });
     await this.feedbackRepo.save(feedback);
@@ -230,114 +249,13 @@ export class SeedService implements OnModuleInit {
       },
     ];
 
-    if (type === 'missing_materials') {
-      logs.push({
-        orderId: order.id, action: 'abnormal', actionName: '材料缺失异常',
-        description: '复核时发现预约材料不完整',
-        abnormalReason: '缺少健康声明书、身份证复印件，合同未签字',
-        operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
-        fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '私教预约', isAbnormal: true,
-      });
-    }
-
-    if (type === 'overdue') {
-      logs.push(
-        {
-          orderId: order.id, action: 'save_verification', actionName: '保存课时核销',
-          description: '私教主管提交课时核销（已逾期）',
-          abnormalReason: '课时核销超过3天时限',
-          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
-          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '课时核销', isAbnormal: true,
-        },
-        {
-          orderId: order.id, action: 'abnormal', actionName: '核销逾期异常',
-          description: '课时核销超过规定时限',
-          abnormalReason: '课时核销逾期2天，未在预约后3天内核销',
-          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
-          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '课时核销', isAbnormal: true,
-        },
-      );
-    }
-
-    if (type === 'returned_fix') {
-      logs.push(
-        {
-          orderId: order.id, action: 'review', actionName: '提交复核',
-          description: '提交私教主管复核',
-          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
-          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: false,
-        },
-        {
-          orderId: order.id, action: 'return', actionName: '退回补正',
-          description: '私教主管审核不通过，退回会籍顾问补正',
-          abnormalReason: '预约时间冲突、教练安排不合理',
-          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
-          fromStatus: 'reviewing', toStatus: 'pending_fix', nodeName: '私教预约', isAbnormal: true,
-        },
-        {
-          orderId: order.id, action: 'fix', actionName: '补正材料',
-          description: '会籍顾问补正材料中...',
-          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
-          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '私教预约', isAbnormal: false,
-        },
-      );
-    }
-
-    if (type === 'reviewing') {
-      logs.push(
-        {
-          orderId: order.id, action: 'review', actionName: '提交复核',
-          description: '提交私教主管复核',
-          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
-          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: false,
-        },
-        {
-          orderId: order.id, action: 'save_verification', actionName: '保存课时核销',
-          description: '私教主管保存课时核销记录',
-          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
-          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: false,
-        },
-      );
-    }
-
-    if (type === 'status_conflict') {
-      logs.push(
-        {
-          orderId: order.id, action: 'review', actionName: '提交复核',
-          description: '提交私教主管复核',
-          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
-          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: false,
-        },
-        {
-          orderId: order.id, action: 'save_verification', actionName: '保存课时核销',
-          description: '私教主管保存课时核销记录',
-          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
-          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: false,
-        },
-        {
-          orderId: order.id, action: 'save_feedback', actionName: '保存训练反馈',
-          description: '保存训练反馈（证据缺失）',
-          abnormalReason: '缺少训练照片和视频证据',
-          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
-          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '训练反馈', isAbnormal: true,
-        },
-        {
-          orderId: order.id, action: 'abnormal', actionName: '状态冲突异常',
-          description: '训练反馈与核销记录状态不一致',
-          abnormalReason: '训练反馈缺少照片视频证据，与已核销状态冲突',
-          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
-          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '训练反馈', isAbnormal: true,
-        },
-      );
-    }
-
     if (type === 'normal') {
       logs.push(
         {
           orderId: order.id, action: 'review', actionName: '提交复核',
           description: '提交私教主管复核',
           operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
-          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: false,
+          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '提交复核', isAbnormal: false,
         },
         {
           orderId: order.id, action: 'save_verification', actionName: '保存课时核销',
@@ -352,10 +270,145 @@ export class SeedService implements OnModuleInit {
           fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '训练反馈', isAbnormal: false,
         },
         {
-          orderId: order.id, action: 'complete', actionName: '门店经理确认办结',
+          orderId: order.id, action: 'complete', actionName: '确认办结',
           description: '门店经理确认办结，流程结束',
           operatorId: manager?.id, operatorName: manager?.name, operatorRole: 'manager',
           fromStatus: 'reviewing', toStatus: 'completed', nodeName: '办结', isAbnormal: false,
+        },
+      );
+    }
+
+    if (type === 'warning') {
+      logs.push(
+        {
+          orderId: order.id, action: 'review', actionName: '提交复核',
+          description: '提交私教主管复核（临期，剩余1天）',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '提交复核', isAbnormal: false,
+        },
+      );
+    }
+
+    if (type === 'missing_materials') {
+      logs.push(
+        {
+          orderId: order.id, action: 'abnormal', actionName: '材料缺失异常',
+          description: '复核时发现预约材料不完整',
+          abnormalReason: '缺少健康声明书、身份证复印件，合同未签字',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '私教预约', isAbnormal: true,
+        },
+      );
+    }
+
+    if (type === 'verification_overdue') {
+      logs.push(
+        {
+          orderId: order.id, action: 'review', actionName: '提交复核',
+          description: '提交私教主管复核',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '提交复核', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'abnormal', actionName: '核销逾期拦截',
+          description: '课时核销超过规定时限，异常已拦截进审计备注',
+          abnormalReason: '课时核销逾期2天，责任人：李主管',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'reviewing', toStatus: 'pending_fix', nodeName: '课时核销', isAbnormal: true,
+        },
+        {
+          orderId: order.id, action: 'save_verification', actionName: '保存课时核销',
+          description: '课时核销已保存（逾期状态），核销4节',
+          abnormalReason: '课时核销逾期，已标记异常',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '课时核销', isAbnormal: true,
+        },
+      );
+    }
+
+    if (type === 'returned_overdue') {
+      logs.push(
+        {
+          orderId: order.id, action: 'review', actionName: '提交复核',
+          description: '提交私教主管复核',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '提交复核', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'return', actionName: '退回补正',
+          description: '私教主管审核不通过，退回会籍顾问补正',
+          abnormalReason: '预约时间冲突、教练安排不合理',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'reviewing', toStatus: 'pending_fix', nodeName: '退回补正', isAbnormal: true,
+        },
+        {
+          orderId: order.id, action: 'fix', actionName: '补正材料',
+          description: '会籍顾问补正材料中（退回后逾期未完成）',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '私教预约', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'abnormal', actionName: '再次逾期异常',
+          description: '退回补正后再次逾期，会籍顾问未按时补正',
+          abnormalReason: '退回后再次逾期：预约材料补正超时，责任人：张会籍',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '私教预约', isAbnormal: true,
+        },
+      );
+    }
+
+    if (type === 'feedback_overdue') {
+      logs.push(
+        {
+          orderId: order.id, action: 'review', actionName: '提交复核',
+          description: '提交私教主管复核',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '提交复核', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'save_verification', actionName: '保存课时核销',
+          description: '私教主管保存课时核销记录',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'save_feedback', actionName: '保存训练反馈',
+          description: '训练反馈已保存（存在证据缺失，逾期提交）',
+          abnormalReason: '训练反馈证据不完整；反馈阶段逾期提交',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '训练反馈', isAbnormal: true,
+        },
+        {
+          orderId: order.id, action: 'abnormal', actionName: '反馈逾期拦截',
+          description: '训练反馈逾期且证据不完整，异常已拦截进审计备注',
+          abnormalReason: '训练反馈异常：反馈阶段逾期提交；缺少照片证据；缺少视频证据，责任人：李主管',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '训练反馈', isAbnormal: true,
+        },
+      );
+    }
+
+    if (type === 'handled_timeout') {
+      logs.push(
+        {
+          orderId: order.id, action: 'review', actionName: '提交复核',
+          description: '提交私教主管复核',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '提交复核', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'abnormal', actionName: '核销逾期拦截',
+          description: '课时核销超过规定时限',
+          abnormalReason: '课时核销逾期1天，责任人：李主管',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: true,
+        },
+        {
+          orderId: order.id, action: 'timeout_disposal', actionName: '逾期处置',
+          description: '私教主管执行逾期处置：已电话通知责任人，安排明日加班办理核销',
+          abnormalReason: '核销阶段逾期，私教主管未在预约后3天内核销',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: true,
         },
       );
     }
