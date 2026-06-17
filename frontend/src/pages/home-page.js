@@ -11,6 +11,10 @@ export class HomePage extends LitElement {
       showTimeoutDialog: { type: Boolean },
       timeoutOrder: { type: Object },
       timeoutDisposal: { type: String },
+      showConflictDialog: { type: Boolean },
+      conflictOrder: { type: Object },
+      conflictAction: { type: String },
+      conflictRemark: { type: String },
     };
   }
 
@@ -23,6 +27,10 @@ export class HomePage extends LitElement {
     this.showTimeoutDialog = false;
     this.timeoutOrder = null;
     this.timeoutDisposal = '';
+    this.showConflictDialog = false;
+    this.conflictOrder = null;
+    this.conflictAction = '';
+    this.conflictRemark = '';
   }
 
   static get styles() {
@@ -69,6 +77,64 @@ export class HomePage extends LitElement {
         border-color: #fbc4c4;
       }
       .timeout-action.danger:hover { background: #fde2e2; }
+      .conflict-tag {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font-size: 12px;
+        background: #fef0f0;
+        color: #f56c6c;
+        border: 1px solid #fbc4c4;
+      }
+      .abnormal-tag {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font-size: 12px;
+        background: #fdf6ec;
+        color: #e6a23c;
+        border: 1px solid #f5dab1;
+      }
+      .normal-tag {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font-size: 12px;
+        background: #f0f9eb;
+        color: #67c23a;
+        border: 1px solid #c2e7b0;
+      }
+      .conflict-action {
+        background: #fef0f0;
+        color: #f56c6c;
+        border: 1px solid #fbc4c4;
+        padding: 4px 12px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .conflict-action:hover { background: #fde2e2; }
+      .conflict-info {
+        background: #fef0f0;
+        border: 1px solid #fbc4c4;
+        border-radius: 4px;
+        padding: 12px;
+        margin-bottom: 16px;
+        font-size: 13px;
+        color: #606266;
+      }
+      .form-radio-group { display: flex; flex-direction: column; gap: 8px; }
+      .form-radio {
+        display: flex; align-items: center; gap: 8px;
+        cursor: pointer; font-size: 14px; color: #606266;
+      }
+      .form-radio input { cursor: pointer; }
+      .btn-danger {
+        background: #f56c6c; color: #fff; border: 1px solid #f56c6c;
+        padding: 8px 16px; border-radius: 4px; cursor: pointer;
+      }
+      .btn-danger:hover { background: #f78989; }
+      .btn-danger:disabled { background: #f0b6b6; border-color: #f0b6b6; cursor: not-allowed; }
       .dialog-mask {
         position: fixed; top: 0; left: 0; right: 0; bottom: 0;
         background: rgba(0,0,0,0.5); display: flex; align-items: center;
@@ -172,6 +238,73 @@ export class HomePage extends LitElement {
     return order.warningLevel === 'overdue' || order.warningLevel === 'warning';
   }
 
+  canResolveConflict(order) {
+    if (!this.currentUser) return false;
+    const role = this.currentUser.role;
+    const node = order.currentNode;
+    if (role === 'manager') return true;
+    if (role === 'supervisor' && (node === 'verification' || node === 'feedback')) return true;
+    if (role === 'consultant' && node === 'booking') return true;
+    return false;
+  }
+
+  getAllowedConflictActions(order) {
+    if (!this.currentUser) return [];
+    const role = this.currentUser.role;
+    const node = order.currentNode;
+    const actions = [];
+    if (role === 'manager') {
+      actions.push(
+        { value: 'reset_to_booking', label: '重置节点到私教预约' },
+        { value: 'fix_records', label: '补录缺失记录' },
+        { value: 'void_order', label: '作废订单' },
+      );
+    } else if (role === 'supervisor' && (node === 'verification' || node === 'feedback')) {
+      actions.push({ value: 'fix_records', label: '补录缺失记录' });
+    } else if (role === 'consultant' && node === 'booking') {
+      actions.push({ value: 'fix_records', label: '补录缺失记录' });
+    }
+    return actions;
+  }
+
+  openConflictDialog(order) {
+    this.conflictOrder = order;
+    this.conflictAction = '';
+    this.conflictRemark = '';
+    this.showConflictDialog = true;
+  }
+
+  closeConflictDialog() {
+    this.showConflictDialog = false;
+    this.conflictOrder = null;
+    this.conflictAction = '';
+    this.conflictRemark = '';
+  }
+
+  async handleResolveConflict() {
+    if (!this.conflictOrder || !this.conflictAction) return;
+    try {
+      const response = await fetch(`/api/course-orders/${this.conflictOrder.id}/resolve-conflict`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          operatorId: this.currentUser.id,
+          action: this.conflictAction,
+          remark: this.conflictRemark,
+        }),
+      });
+      if (response.ok) {
+        this.closeConflictDialog();
+        await this.loadOrders();
+      } else {
+        const data = await response.json();
+        alert(data.message || '处置失败');
+      }
+    } catch (e) {
+      alert('网络错误，请稍后重试');
+    }
+  }
+
   render() {
     return html`
       <div class="page-header">
@@ -236,6 +369,7 @@ export class HomePage extends LitElement {
                     <th>当前节点</th>
                     <th>状态</th>
                     <th>预警级别</th>
+                    <th>异常</th>
                     <th>责任人</th>
                     <th>审计备注</th>
                     <th>截止日期</th>
@@ -251,6 +385,13 @@ export class HomePage extends LitElement {
                       <td>${this.getStatusTag(order.status)}</td>
                       <td>${this.getWarningTag(order.warningLevel, order.daysLeft)}</td>
                       <td>
+                        ${order.statusConflict?.hasConflict
+                          ? html`<span class="conflict-tag" title="${order.statusConflict.reasons?.join('；') || ''}">状态冲突</span>`
+                          : order.auditRemark
+                          ? html`<span class="abnormal-tag" title="${order.auditRemark}">有异常</span>`
+                          : html`<span class="normal-tag">正常</span>`}
+                      </td>
+                      <td>
                         <div class="responsible-cell">
                           <span class="responsible-name">${order.responsibleInfo?.name || '-'}</span>
                           <span class="responsible-reason">${order.responsibleInfo?.reason || ''}</span>
@@ -263,6 +404,13 @@ export class HomePage extends LitElement {
                       <td>
                         <div class="action-group">
                           <button class="link-btn" @click="${() => this.goToDetail(order.id)}">详情</button>
+                          ${order.statusConflict?.hasConflict && this.canResolveConflict(order) ? html`
+                            <button
+                              class="conflict-action"
+                              @click="${() => this.openConflictDialog(order)}"
+                            >
+                              冲突处置
+                            </button>` : ''}
                           ${this.canHandleTimeout(order) ? html`
                             <button
                               class="timeout-action ${order.warningLevel === 'overdue' ? 'danger' : ''}"
@@ -301,6 +449,50 @@ export class HomePage extends LitElement {
             <div class="dialog-footer">
               <button class="btn" @click="${this.closeTimeoutDialog}">取消</button>
               <button class="btn btn-primary" @click="${this.handleTimeoutDisposal}">确认处置</button>
+            </div>
+          </div>
+        </div>` : ''}
+
+      ${this.showConflictDialog && this.conflictOrder ? html`
+        <div class="dialog-mask" @click="${this.closeConflictDialog}">
+          <div class="dialog" @click="${(e) => e.stopPropagation()}">
+            <div class="dialog-title">
+              状态冲突处置 - ${this.conflictOrder.orderNo}
+            </div>
+            <div class="conflict-info">
+              <p style="margin: 4px 0;"><strong>当前节点：</strong>${this.conflictOrder.nodeLabel}</p>
+              <p style="margin: 4px 0;"><strong>当前状态：</strong>${this.conflictOrder.statusText}</p>
+              <p style="margin: 4px 0;"><strong>责任人：</strong>${this.conflictOrder.responsibleInfo?.name || '-'}</p>
+              <p style="margin: 8px 0 4px; font-weight: bold;">冲突原因：</p>
+              <ul style="margin: 0; padding-left: 20px; color: #f56c6c; font-size: 13px;">
+                ${this.conflictOrder.statusConflict?.reasons?.map(r => html`<li style="margin-bottom: 4px;">${r}</li>`)}
+              </ul>
+            </div>
+            <div style="margin: 16px 0 8px; color: #606266; font-size: 14px;">处置方式：</div>
+            <div class="form-radio-group">
+              ${this.getAllowedConflictActions(this.conflictOrder).map(opt => html`
+                <label class="form-radio">
+                  <input
+                    type="radio"
+                    name="conflictAction"
+                    .value="${opt.value}"
+                    .checked="${this.conflictAction === opt.value}"
+                    @change="${(e) => (this.conflictAction = e.target.value)}"
+                  />
+                  <span>${opt.label}</span>
+                </label>
+              `)}
+            </div>
+            <div style="margin: 12px 0 8px; color: #606266; font-size: 14px;">处置说明：</div>
+            <textarea
+              class="form-textarea"
+              .value="${this.conflictRemark}"
+              @input="${(e) => (this.conflictRemark = e.target.value)}"
+              placeholder="请填写处置说明或补录说明..."
+            ></textarea>
+            <div class="dialog-footer">
+              <button class="btn" @click="${this.closeConflictDialog}">取消</button>
+              <button class="btn btn-danger" @click="${this.handleResolveConflict}" ?disabled="${!this.conflictAction}">确认处置</button>
             </div>
           </div>
         </div>` : ''}

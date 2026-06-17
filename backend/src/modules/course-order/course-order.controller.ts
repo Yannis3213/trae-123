@@ -26,8 +26,11 @@ export class CourseOrderController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.courseOrderService.findOne(id);
+  findOne(
+    @Param('id') id: string,
+    @Query('operatorId') operatorId?: string,
+  ) {
+    return this.courseOrderService.findOne(id, operatorId);
   }
 
   @Get(':id/audit-logs')
@@ -102,5 +105,15 @@ export class CourseOrderController {
     @Body('disposal') disposal: string,
   ) {
     return this.courseOrderService.handleTimeout(id, operatorId, disposal);
+  }
+
+  @Post(':id/resolve-conflict')
+  resolveConflict(
+    @Param('id') id: string,
+    @Body('operatorId') operatorId: string,
+    @Body('action') action: 'reset_to_booking' | 'fix_records' | 'void_order',
+    @Body('remark') remark: string,
+  ) {
+    return this.courseOrderService.resolveConflict(id, operatorId, action, remark);
   }
 }

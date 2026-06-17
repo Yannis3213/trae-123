@@ -89,6 +89,12 @@ export class CourseOrder {
   @Column({ type: 'text', default: '' })
   nodeTimeoutReason: string;
 
+  @Column({ default: false })
+  statusConflict: boolean;
+
+  @Column({ type: 'text', default: '' })
+  statusConflictReason: string;
+
   @OneToMany(() => CourseBooking, (booking) => booking.order, {
     cascade: true,
   })

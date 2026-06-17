@@ -66,6 +66,16 @@ export class CourseOrderService {
     }
   }
 
+  private checkStatusConflict(order: any, operation: string) {
+    const conflict = this.detectStatusConflict(order);
+    if (conflict.hasConflict) {
+      const reasons = conflict.reasons.map((r, i) => `${i + 1}. ${r}`).join('；');
+      throw new BadRequestException(
+        `状态冲突阻断${operation}：${reasons}。请先处置状态冲突后再办理。`,
+      );
+    }
+  }
+
   private canSkipNodeCheck(operator: User, order: any): boolean {
     if (operator.role === 'manager') return true;
     if (order.status === 'completed') return true;
@@ -94,7 +104,7 @@ export class CourseOrderService {
     return orders.map((order) => this.enrichOrder(order));
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, operatorId?: string) {
     const order = await this.orderRepo
       .createQueryBuilder('order')
       .leftJoinAndSelect('order.bookings', 'bookings')
@@ -115,13 +125,22 @@ export class CourseOrderService {
       throw new NotFoundException('课程单不存在');
     }
 
-    return this.enrichOrderWithDetail(order);
+    let operatorRole: UserRole | undefined;
+    if (operatorId) {
+      const operator = await this.userRepo.findOneBy({ id: operatorId });
+      if (operator) {
+        operatorRole = operator.role;
+      }
+    }
+
+    return this.enrichOrderWithDetail(order, operatorRole);
   }
 
   private enrichOrder(order: CourseOrder) {
     const { warningLevel, daysLeft } = this.calculateWarning(order);
     const responsibleInfo = this.calculateResponsiblePerson(order);
     const timeoutReason = this.calculateNodeTimeoutReason(order, warningLevel);
+    const statusConflictInfo = this.detectStatusConflict(order);
     return {
       ...order,
       warningLevel,
@@ -131,22 +150,27 @@ export class CourseOrderService {
       nodeLabel: this.getNodeLabel(order.currentNode),
       responsibleInfo,
       timeoutReason,
+      statusConflictInfo,
+      statusConflict: statusConflictInfo,
     };
   }
 
-  private enrichOrderWithDetail(order: CourseOrder) {
+  private enrichOrderWithDetail(order: CourseOrder, operatorRole?: UserRole) {
     const enriched = this.enrichOrder(order);
     const reviewResult = this.validateOrderForReview(order);
     const responsibleInfo = enriched.responsibleInfo;
+    const role = operatorRole || responsibleInfo.role;
     return {
       ...enriched,
       reviewResult,
-      canReview: order.status === 'reviewing',
-      canSubmit: order.status === 'pending_fix' && order.currentNode === 'booking',
-      canComplete: order.status === 'reviewing',
-      canSaveVerification: this.canSaveVerificationByRoleAndNode(responsibleInfo.role as UserRole, order.status as OrderStatus, order.currentNode),
-      canSaveFeedback: this.canSaveFeedbackByRoleAndNode(responsibleInfo.role as UserRole, order.status as OrderStatus, order.currentNode),
-      canHandleTimeout: this.canHandleTimeout(responsibleInfo.role as UserRole, order),
+      canReview: order.status === 'reviewing' && !enriched.statusConflictInfo.hasConflict,
+      canSubmit: order.status === 'pending_fix' && order.currentNode === 'booking' && !enriched.statusConflictInfo.hasConflict,
+      canComplete: order.status === 'reviewing' && order.currentNode === 'completed' && !enriched.statusConflictInfo.hasConflict,
+      canSaveVerification: this.canSaveVerificationByRoleAndNode(role as UserRole, order.status as OrderStatus, order.currentNode) && !enriched.statusConflictInfo.hasConflict,
+      canSaveFeedback: this.canSaveFeedbackByRoleAndNode(role as UserRole, order.status as OrderStatus, order.currentNode) && !enriched.statusConflictInfo.hasConflict,
+      canHandleTimeout: this.canHandleTimeout(role as UserRole, order) && !enriched.statusConflictInfo.hasConflict,
+      canResolveConflict: this.canResolveConflict(role as UserRole, order, enriched.statusConflictInfo),
+      statusConflict: enriched.statusConflictInfo,
     };
   }
 
@@ -168,6 +192,35 @@ export class CourseOrderService {
   private canHandleTimeout(role: UserRole, order: any): boolean {
     if (!['supervisor', 'manager'].includes(role)) return false;
     return order.warningLevel === 'overdue' || order.warningLevel === 'warning';
+  }
+
+  private canResolveConflict(
+    role: UserRole,
+    order: any,
+    statusConflict: { hasConflict: boolean; reasons: string[] },
+  ): { canResolve: boolean; allowedActions: string[] } {
+    if (!statusConflict.hasConflict) {
+      return { canResolve: false, allowedActions: [] };
+    }
+
+    const allowedActions: string[] = [];
+
+    if (role === 'manager') {
+      allowedActions.push('reset_to_booking', 'fix_records', 'void_order');
+    } else if (role === 'supervisor') {
+      if (order.currentNode === 'verification' || order.currentNode === 'feedback') {
+        allowedActions.push('fix_records');
+      }
+    } else if (role === 'consultant') {
+      if (order.currentNode === 'booking') {
+        allowedActions.push('fix_records');
+      }
+    }
+
+    return {
+      canResolve: allowedActions.length > 0,
+      allowedActions,
+    };
   }
 
   calculateResponsiblePerson(order: CourseOrder): ResponsibleInfo {
@@ -285,6 +338,73 @@ export class CourseOrderService {
     }
 
     return '';
+  }
+
+  detectStatusConflict(order: any): {
+    hasConflict: boolean;
+    reasons: string[];
+  } {
+    const reasons: string[] = [];
+    const status = order.status;
+    const node = order.currentNode;
+    const hasBooking = order.bookings && order.bookings.length > 0;
+    const hasVerification = order.verifications && order.verifications.length > 0;
+    const hasFeedback = order.feedbacks && order.feedbacks.length > 0;
+
+    if (status === 'pending_fix') {
+      if (node !== 'booking') {
+        reasons.push(`状态冲突：状态为【待补正】但节点为【${this.getNodeLabel(node)}】，待补正仅可在【私教预约】节点`);
+      }
+    }
+    if (status === 'reviewing') {
+      if (node === 'booking') {
+        reasons.push('状态冲突：状态为【复核中】但节点仍在【私教预约】，复核中应已进入核销或反馈阶段');
+      }
+    }
+    if (status === 'completed') {
+      if (node !== 'completed') {
+        reasons.push(`状态冲突：状态为【办结】但节点为【${this.getNodeLabel(node)}】，办结节点应标记为已完成`);
+      }
+      if (!hasBooking || !hasVerification || !hasFeedback) {
+        const missing: string[] = [];
+        if (!hasBooking) missing.push('预约记录');
+        if (!hasVerification) missing.push('核销记录');
+        if (!hasFeedback) missing.push('反馈记录');
+        reasons.push(`记录缺失：办结状态缺少${missing.join('、')}，三段记录不完整`);
+      }
+    }
+
+    if (node === 'verification' && !hasBooking) {
+      reasons.push('记录冲突：已进入【课时核销】节点但缺少【私教预约】记录');
+    }
+    if (node === 'feedback' && !hasVerification) {
+      reasons.push('记录冲突：已进入【训练反馈】节点但缺少【课时核销】记录');
+    }
+    if (node === 'feedback' && !hasBooking) {
+      reasons.push('记录冲突：已进入【训练反馈】节点但缺少【私教预约】记录');
+    }
+
+    if (hasVerification && node === 'booking') {
+      reasons.push('进度超前：已有【课时核销】记录但节点仍在【私教预约】');
+    }
+    if (hasFeedback && node === 'booking') {
+      reasons.push('进度超前：已有【训练反馈】记录但节点仍在【私教预约】');
+    }
+    if (hasFeedback && node === 'verification') {
+      reasons.push('进度超前：已有【训练反馈】记录但节点仍在【课时核销】');
+    }
+
+    const dbHasConflict = typeof order.statusConflict === 'boolean'
+      ? order.statusConflict
+      : false;
+    const dbReason = order.statusConflictReason || '';
+
+    return {
+      hasConflict: reasons.length > 0 || dbHasConflict,
+      reasons: dbHasConflict && dbReason
+        ? [...reasons, dbReason].filter(Boolean)
+        : reasons,
+    };
   }
 
   private calculateWarning(order: CourseOrder): {
@@ -418,6 +538,7 @@ export class CourseOrderService {
     this.checkRole(operator, ['consultant']);
     this.checkStatus(order, ['pending_fix']);
     this.checkNode(order, ['booking']);
+    this.checkStatusConflict(order, '提交复核');
 
     const reviewResult = this.validateOrderForReview(order as any);
 
@@ -506,6 +627,7 @@ export class CourseOrderService {
 
     this.checkRole(operator, ['manager']);
     this.checkStatus(order, ['reviewing']);
+    this.checkStatusConflict(order, '办结确认');
 
     const reviewResult = this.validateOrderForReview(order as any);
 
@@ -583,6 +705,7 @@ export class CourseOrderService {
     this.checkRole(operator, ['consultant']);
     this.checkStatus(order, ['pending_fix']);
     this.checkNode(order, ['booking']);
+    this.checkStatusConflict(order, '补正材料');
 
     if (fixData.booking) {
       const booking = order.bookings?.[0];
@@ -619,6 +742,7 @@ export class CourseOrderService {
 
     this.checkRole(operator, ['supervisor']);
     this.checkStatus(order, ['pending_fix', 'reviewing']);
+    this.checkStatusConflict(order, '保存核销');
 
     if (order.currentNode === 'booking') {
       throw new BadRequestException(
@@ -729,6 +853,7 @@ export class CourseOrderService {
 
     this.checkRole(operator, ['supervisor', 'consultant']);
     this.checkStatus(order, ['pending_fix', 'reviewing']);
+    this.checkStatusConflict(order, '保存反馈');
 
     if (order.currentNode === 'booking') {
       throw new BadRequestException(
@@ -844,6 +969,7 @@ export class CourseOrderService {
     const operator = await this.getOperator(operatorId);
 
     this.checkRole(operator, ['supervisor', 'manager']);
+    this.checkStatusConflict(order, '超时处置');
 
     const isOverdue = order.warningLevel === 'overdue';
     const isWarning = order.warningLevel === 'warning';
@@ -882,6 +1008,109 @@ export class CourseOrderService {
     });
 
     return this.findOne(orderId);
+  }
+
+  async resolveConflict(
+    orderId: string,
+    operatorId: string,
+    action: 'reset_to_booking' | 'fix_records' | 'void_order',
+    remark: string,
+  ) {
+    const order = await this.findOne(orderId);
+    const operator = await this.getOperator(operatorId);
+    const conflict = this.detectStatusConflict(order);
+
+    if (!conflict.hasConflict) {
+      throw new BadRequestException('该课程单无状态冲突，无需处置');
+    }
+
+    const resolveResult = this.canResolveConflict(
+      operator.role,
+      order,
+      conflict,
+    );
+    if (!resolveResult.canResolve || !resolveResult.allowedActions.includes(action)) {
+      throw new BadRequestException(
+        `您没有权限执行【${this.getConflictActionLabel(action)}】处置，` +
+        `当前角色仅可执行：${resolveResult.allowedActions.map(a => this.getConflictActionLabel(a)).join('、')}`,
+      );
+    }
+
+    const conflictReasons = conflict.reasons.join('；');
+    let newStatus = order.status;
+    let newNode = order.currentNode;
+    let newAuditRemark = order.auditRemark || '';
+    let newResponsible = order.responsiblePerson;
+    let actionName = '';
+    let description = '';
+
+    switch (action) {
+      case 'reset_to_booking':
+        newStatus = 'pending_fix';
+        newNode = 'booking';
+        newResponsible = order.consultant?.name || '';
+        actionName = '重置节点';
+        description = `门店经理执行状态冲突处置：重置到【私教预约】节点，${remark ? '备注：' + remark : ''}`;
+        newAuditRemark = newAuditRemark
+          ? `${newAuditRemark}；状态冲突已重置：${conflictReasons}`
+          : `状态冲突已重置：${conflictReasons}`;
+        break;
+
+      case 'fix_records':
+        newAuditRemark = newAuditRemark
+          ? `${newAuditRemark}；状态冲突已补录：${conflictReasons}；${remark ? '补录说明：' + remark : ''}`
+          : `状态冲突已补录：${conflictReasons}；${remark ? '补录说明：' + remark : ''}`;
+        actionName = '补录记录';
+        description = `${this.getRoleLabel(operator.role)}执行状态冲突处置：补录缺失记录，${remark ? '备注：' + remark : ''}`;
+        break;
+
+      case 'void_order':
+        newStatus = 'pending_fix';
+        newNode = 'booking';
+        newResponsible = order.consultant?.name || '';
+        newAuditRemark = newAuditRemark
+          ? `${newAuditRemark}；订单已作废：${conflictReasons}；${remark ? '作废原因：' + remark : ''}`
+          : `订单已作废：${conflictReasons}；${remark ? '作废原因：' + remark : ''}`;
+        actionName = '作废订单';
+        description = `门店经理执行状态冲突处置：作废订单，${remark ? '备注：' + remark : ''}`;
+        break;
+    }
+
+    await this.orderRepo.save({
+      id: orderId,
+      status: newStatus,
+      currentNode: newNode,
+      responsiblePerson: newResponsible,
+      auditRemark: newAuditRemark,
+      statusConflict: false,
+      statusConflictReason: '',
+    });
+
+    await this.createAuditLog({
+      orderId,
+      action: 'resolve_conflict',
+      actionName,
+      description,
+      abnormalReason: conflictReasons,
+      operatorId,
+      operatorName: operator.name,
+      operatorRole: operator.role,
+      fromStatus: order.status,
+      toStatus: newStatus,
+      nodeName: order.currentNode,
+      isAbnormal: true,
+    });
+
+    return this.findOne(orderId);
+  }
+
+  private getConflictActionLabel(action: string): string {
+    const map: Record<string, string> = {
+      reset_to_booking: '重置节点',
+      fix_records: '补录记录',
+      void_order: '作废订单',
+    };
+    return map[action] || action;
   }
 
   private async createAuditLog(data: Partial<AuditLog>) {

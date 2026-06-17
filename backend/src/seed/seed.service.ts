@@ -99,6 +99,27 @@ export class SeedService implements OnModuleInit {
         currentNode: 'verification', type: 'handled_timeout',
         deadlineDays: -1,
       },
+      {
+        orderNo: 'PT202512008', memberName: '郑浩', memberPhone: '13800001008',
+        courseName: '拉伸康复课程(12节)', totalSessions: 12, remainingSessions: 8,
+        amount: 3600, status: 'pending_fix' as const, consultant, supervisor, manager: null,
+        currentNode: 'verification', type: 'conflict_pending_verification',
+        deadlineDays: -2,
+      },
+      {
+        orderNo: 'PT202512009', memberName: '钱芳', memberPhone: '13800001009',
+        courseName: '产后恢复课程(20节)', totalSessions: 20, remainingSessions: 15,
+        amount: 8000, status: 'reviewing' as const, consultant, supervisor, manager: null,
+        currentNode: 'booking', type: 'conflict_reviewing_booking',
+        deadlineDays: 1,
+      },
+      {
+        orderNo: 'PT202512010', memberName: '冯磊', memberPhone: '13800001010',
+        courseName: '青少年体能课程(24节)', totalSessions: 24, remainingSessions: 18,
+        amount: 7200, status: 'reviewing' as const, consultant, supervisor, manager: null,
+        currentNode: 'feedback', type: 'conflict_missing_verification',
+        deadlineDays: -1,
+      },
     ];
 
     for (const data of ordersData) {
@@ -120,6 +141,8 @@ export class SeedService implements OnModuleInit {
         auditRemark: this.getAuditRemark(data.type),
         fixRemark: this.getFixRemark(data.type),
         nodeTimeoutReason: this.getNodeTimeoutReason(data.type),
+        statusConflict: this.getStatusConflict(data.type).hasConflict,
+        statusConflictReason: this.getStatusConflict(data.type).reason,
       });
       const savedOrder = await this.orderRepo.save(order);
 
@@ -139,6 +162,9 @@ export class SeedService implements OnModuleInit {
       returned_overdue: consultant?.name || '',
       feedback_overdue: supervisor?.name || '',
       handled_timeout: supervisor?.name || '',
+      conflict_pending_verification: supervisor?.name || '',
+      conflict_reviewing_booking: consultant?.name || '',
+      conflict_missing_verification: supervisor?.name || '',
     };
     return map[type] || '';
   }
@@ -152,6 +178,9 @@ export class SeedService implements OnModuleInit {
       returned_overdue: '退回后再次逾期：预约材料补正超时，责任人：张会籍',
       feedback_overdue: '训练反馈逾期3天，缺少照片视频证据，责任人：李主管',
       handled_timeout: '已处置：已电话通知责任人，安排明日加班办理核销',
+      conflict_pending_verification: '状态冲突：待补正但节点在核销阶段，需先处置',
+      conflict_reviewing_booking: '状态冲突：复核中但节点仍在预约阶段，节点未推进',
+      conflict_missing_verification: '状态冲突：已到反馈阶段但缺少核销记录，记录不完整',
     };
     return map[type] || '';
   }
@@ -160,6 +189,8 @@ export class SeedService implements OnModuleInit {
     const map: Record<string, string> = {
       returned_overdue: '主管退回：预约时间冲突，教练安排不合理；退回后再次逾期未补正',
       missing_materials: '待补正健康声明书和身份证复印件',
+      conflict_pending_verification: '状态异常：待补正阶段，但节点已推进到核销，需门店经理处置',
+      conflict_reviewing_booking: '状态异常：已提交复核，但节点未正常推进到核销阶段',
     };
     return map[type] || '';
   }
@@ -171,8 +202,26 @@ export class SeedService implements OnModuleInit {
       returned_overdue: '退回补正后再次逾期，会籍顾问未按时补正材料',
       feedback_overdue: '训练反馈逾期，私教主管未在核销后及时提交反馈',
       handled_timeout: '核销阶段逾期，已处置跟进',
+      conflict_pending_verification: '状态冲突导致逾期，核销阶段节点异常，需先处置状态冲突',
+      conflict_missing_verification: '反馈阶段逾期且缺少核销记录，存在记录缺失',
     };
     return map[type] || '';
+  }
+
+  private getStatusConflict(type: string): { hasConflict: boolean; reason: string } {
+    const map: Record<string, { hasConflict: boolean; reason: string }> = {
+      normal: { hasConflict: false, reason: '' },
+      warning: { hasConflict: false, reason: '' },
+      missing_materials: { hasConflict: false, reason: '' },
+      verification_overdue: { hasConflict: false, reason: '' },
+      returned_overdue: { hasConflict: false, reason: '' },
+      feedback_overdue: { hasConflict: false, reason: '' },
+      handled_timeout: { hasConflict: false, reason: '' },
+      conflict_pending_verification: { hasConflict: true, reason: '状态冲突：状态为【待补正】但节点为【课时核销】，状态与节点不一致，需先处置冲突才能继续办理' },
+      conflict_reviewing_booking: { hasConflict: true, reason: '状态冲突：状态为【复核中】但节点为【私教预约】，节点未正常推进，存在流程异常' },
+      conflict_missing_verification: { hasConflict: true, reason: '记录冲突：已进入【训练反馈】节点但缺少【课时核销】记录，三段记录不完整' },
+    };
+    return map[type] || { hasConflict: false, reason: '' };
   }
 
   private async createBooking(order: CourseOrder, type: string, consultant: User) {
@@ -193,7 +242,7 @@ export class SeedService implements OnModuleInit {
   }
 
   private async createVerification(order: CourseOrder, type: string, supervisor: User, consultant: User) {
-    const noVerificationTypes = ['missing_materials', 'returned_overdue', 'warning'];
+    const noVerificationTypes = ['missing_materials', 'returned_overdue', 'warning', 'conflict_missing_verification'];
     if (noVerificationTypes.includes(type)) return;
 
     const isOverdue = type === 'verification_overdue' || type === 'feedback_overdue' || type === 'handled_timeout';
@@ -211,7 +260,7 @@ export class SeedService implements OnModuleInit {
   }
 
   private async createFeedback(order: CourseOrder, type: string, supervisor: User, consultant: User) {
-    const noFeedbackTypes = ['missing_materials', 'returned_overdue', 'warning', 'verification_overdue', 'handled_timeout'];
+    const noFeedbackTypes = ['missing_materials', 'returned_overdue', 'warning', 'verification_overdue', 'handled_timeout', 'conflict_pending_verification', 'conflict_reviewing_booking', 'conflict_missing_verification'];
     if (noFeedbackTypes.includes(type)) return;
 
     const hasIssue = type === 'feedback_overdue' || type === 'status_conflict';
@@ -409,6 +458,97 @@ export class SeedService implements OnModuleInit {
           abnormalReason: '核销阶段逾期，私教主管未在预约后3天内核销',
           operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
           fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '课时核销', isAbnormal: true,
+        },
+      );
+    }
+
+    if (type === 'conflict_pending_verification') {
+      logs.push(
+        {
+          orderId: order.id, action: 'create', actionName: '创建课程单',
+          description: '创建私教课程单',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: '', toStatus: 'pending_fix', nodeName: '创建', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'submit', actionName: '提交预约',
+          description: '提交私教预约材料',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '私教预约', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'review', actionName: '提交复核',
+          description: '提交私教主管复核，节点推进到核销阶段',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '提交复核', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'abnormal', actionName: '材料缺失异常',
+          description: '复核时发现预约材料不完整，状态退回待补正但节点未回退',
+          abnormalReason: '缺少健康声明书、身份证复印件；状态异常：待补正但节点在核销',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'reviewing', toStatus: 'pending_fix', nodeName: '课时核销', isAbnormal: true,
+        },
+        {
+          orderId: order.id, action: 'save_verification', actionName: '保存课时核销',
+          description: '私教主管在异常状态下保存了核销记录',
+          abnormalReason: '状态为待补正但节点异常停留在核销阶段',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '课时核销', isAbnormal: true,
+        },
+      );
+    }
+
+    if (type === 'conflict_reviewing_booking') {
+      logs.push(
+        {
+          orderId: order.id, action: 'create', actionName: '创建课程单',
+          description: '创建私教课程单',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: '', toStatus: 'pending_fix', nodeName: '创建', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'submit', actionName: '提交预约',
+          description: '提交私教预约材料（材料完整）',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '私教预约', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'review', actionName: '提交复核',
+          description: '提交私教主管复核，状态更新为复核中但节点未正常推进',
+          abnormalReason: '系统异常：状态已更新为复核中，但节点未推进到核销阶段',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '私教预约', isAbnormal: true,
+        },
+      );
+    }
+
+    if (type === 'conflict_missing_verification') {
+      logs.push(
+        {
+          orderId: order.id, action: 'create', actionName: '创建课程单',
+          description: '创建私教课程单',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: '', toStatus: 'pending_fix', nodeName: '创建', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'submit', actionName: '提交预约',
+          description: '提交私教预约材料',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'pending_fix', nodeName: '私教预约', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'review', actionName: '提交复核',
+          description: '提交私教主管复核',
+          operatorId: consultant?.id, operatorName: consultant?.name, operatorRole: 'consultant',
+          fromStatus: 'pending_fix', toStatus: 'reviewing', nodeName: '提交复核', isAbnormal: false,
+        },
+        {
+          orderId: order.id, action: 'abnormal', actionName: '记录丢失异常',
+          description: '系统异常：核销记录丢失，已到反馈阶段但缺少核销记录',
+          abnormalReason: '记录冲突：已进入训练反馈节点但缺少课时核销记录，三段记录不完整',
+          operatorId: supervisor?.id, operatorName: supervisor?.name, operatorRole: 'supervisor',
+          fromStatus: 'reviewing', toStatus: 'reviewing', nodeName: '训练反馈', isAbnormal: true,
         },
       );
     }
