@@ -127,10 +127,10 @@ export default component$(() => {
         store.result = res.data;
         if (store.result.failure_count === 0) {
           alert(`批量处理成功，共处理 ${store.result.success_count} 条任务`);
-          loadTasks();
         } else {
           alert(`批量处理完成：成功 ${store.result.success_count} 条，失败 ${store.result.failure_count} 条`);
         }
+        loadTasks();
       } else {
         alert(res.message || '批量处理失败');
       }
@@ -278,7 +278,12 @@ export default component$(() => {
                       <td>{task.current_handler_name || '-'}</td>
                       <td>
                         {task.ophthalmologist_processed ? (
-                          <span class="text-green-600 font-medium">✓ 已处理</span>
+                          <div>
+                            <div class="text-green-600 font-medium">✓ 已处理</div>
+                            {task.ophthalmologist_processed_at && (
+                              <div class="text-xs text-gray-500">{formatDate(task.ophthalmologist_processed_at)}</div>
+                            )}
+                          </div>
                         ) : (
                           <span class="text-gray-400">待处理</span>
                         )}
@@ -291,18 +296,32 @@ export default component$(() => {
                       </td>
                       <td>
                         {task.is_overdue && (
-                          <div class="text-red-600 text-sm">逾期单据无法批量处理</div>
+                          <div class="text-red-600 text-sm">
+                            <Link href={`/tasks/${task.id}#anomalies`} class="text-red-600 hover:underline">
+                              逾期单据无法批量处理 →
+                            </Link>
+                          </div>
                         )}
                         {task.missing_evidence.length > 0 && (
                           <div class="text-red-600 text-sm">
-                            缺：{task.missing_evidence.map((e: string) => evidenceLabels[e] || e).join('、')}
+                            <Link href={`/tasks/${task.id}#anomalies`} class="text-red-600 hover:underline">
+                              缺：{task.missing_evidence.map((e: string) => evidenceLabels[e] || e).join('、')} →
+                            </Link>
                           </div>
                         )}
                         {task.sub_status === 'returned_for_correction' && (
-                          <div class="text-yellow-600 text-sm">退回补正</div>
+                          <div class="text-yellow-600 text-sm">
+                            <Link href={`/tasks/${task.id}#anomalies`} class="text-yellow-600 hover:underline">
+                              退回补正 →
+                            </Link>
+                          </div>
                         )}
                         {task.sub_status === 'status_conflict' && (
-                          <div class="text-purple-600 text-sm">状态冲突</div>
+                          <div class="text-purple-600 text-sm">
+                            <Link href={`/tasks/${task.id}#anomalies`} class="text-purple-600 hover:underline">
+                              状态冲突 →
+                            </Link>
+                          </div>
                         )}
                       </td>
                       <td>

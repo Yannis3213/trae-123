@@ -319,6 +319,8 @@ pub struct BatchFailureItem {
     pub patient_name: String,
     pub cause_type: String,
     pub cause_detail: String,
+    pub log_id: Option<Uuid>,
+    pub anomaly_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -204,6 +204,8 @@ export interface BatchFailureItem {
   patient_name: string;
   cause_type: string;
   cause_detail: string;
+  log_id?: string;
+  anomaly_id?: string;
 }
 
 export interface BatchProcessResponse {

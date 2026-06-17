@@ -91,6 +91,20 @@ export default component$(() => {
       return;
     }
     loadTask();
+
+    const hash = window.location.hash.replace('#', '');
+    if (hash && ['basic', 'attachments', 'logs', 'anomalies'].includes(hash)) {
+      store.activeTab = hash;
+    }
+
+    const handleHashChange = () => {
+      const newHash = window.location.hash.replace('#', '');
+      if (newHash && ['basic', 'attachments', 'logs', 'anomalies'].includes(newHash)) {
+        store.activeTab = newHash;
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
   });
 
   const formatDate = (dateStr: string) => {

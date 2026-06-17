@@ -107,7 +107,7 @@ fn insert_processing_log(
     new_sub_status: Option<TaskSubStatus>,
     remark: Option<String>,
     version: Option<i32>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Uuid, Box<dyn std::error::Error>> {
     let log_id = Uuid::new_v4();
     conn.execute(
         "INSERT INTO processing_logs (
@@ -130,7 +130,7 @@ fn insert_processing_log(
             Utc::now().to_rfc3339(),
         ],
     )?;
-    Ok(())
+    Ok(log_id)
 }
 
 fn insert_anomaly_cause(
@@ -140,7 +140,7 @@ fn insert_anomaly_cause(
     cause_detail: &str,
     operator: &UserInfo,
     version: Option<i32>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Uuid, Box<dyn std::error::Error>> {
     let anomaly_id = Uuid::new_v4();
     conn.execute(
         "INSERT INTO anomaly_causes (
@@ -158,7 +158,7 @@ fn insert_anomaly_cause(
             Utc::now().to_rfc3339(),
         ],
     )?;
-    Ok(())
+    Ok(anomaly_id)
 }
 
 fn get_task_by_id(
@@ -595,7 +595,7 @@ pub fn create_task(
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
-    insert_processing_log(
+    let _ = insert_processing_log(
         &conn,
         task_id,
         &auth.user,
@@ -610,7 +610,7 @@ pub fn create_task(
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
     if !missing.is_empty() {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::MissingMaterials,
@@ -643,7 +643,7 @@ pub fn update_evidence(
     let task = get_task_by_id(&conn, task_id).map_err(|_| not_found_response("随访任务不存在"))?;
 
     if task.version != req.version {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::StatusConflict,
@@ -681,7 +681,7 @@ pub fn update_evidence(
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
-    insert_processing_log(
+    let _ = insert_processing_log(
         &conn,
         task_id,
         &auth.user,
@@ -717,7 +717,7 @@ pub fn process_task(
     let task = get_task_by_id(&conn, task_id).map_err(|_| not_found_response("随访任务不存在"))?;
 
     if task.version != req.version {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::StatusConflict,
@@ -730,7 +730,7 @@ pub fn process_task(
     }
 
     if task.status != TaskStatus::PendingVerification {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::StatusMismatch,
@@ -747,7 +747,7 @@ pub fn process_task(
 
     let missing = check_missing_evidence(&task.evidence_json);
     if !missing.is_empty() {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::MissingMaterials,
@@ -763,7 +763,7 @@ pub fn process_task(
     }
 
     if task.sub_status == TaskSubStatus::Overdue {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::Overdue,
@@ -776,7 +776,7 @@ pub fn process_task(
     }
 
     if task.sub_status == TaskSubStatus::StatusConflict {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::StatusConflict,
@@ -809,7 +809,7 @@ pub fn process_task(
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
-    insert_processing_log(
+    let _ = insert_processing_log(
         &conn,
         task_id,
         &auth.user,
@@ -845,7 +845,7 @@ pub fn verify_task(
     let task = get_task_by_id(&conn, task_id).map_err(|_| not_found_response("随访任务不存在"))?;
 
     if task.version != req.version {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::StatusConflict,
@@ -858,7 +858,7 @@ pub fn verify_task(
     }
 
     if task.status != TaskStatus::PendingVerification {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::StatusMismatch,
@@ -878,7 +878,7 @@ pub fn verify_task(
     }
 
     if task.sub_status == TaskSubStatus::Overdue {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::Overdue,
@@ -909,7 +909,7 @@ pub fn verify_task(
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
-    insert_processing_log(
+    let _ = insert_processing_log(
         &conn,
         task_id,
         &auth.user,
@@ -945,7 +945,7 @@ pub fn reject_task(
     let task = get_task_by_id(&conn, task_id).map_err(|_| not_found_response("随访任务不存在"))?;
 
     if task.version != req.version {
-        insert_anomaly_cause(
+        let _ = insert_anomaly_cause(
             &conn,
             task_id,
             AnomalyType::StatusConflict,
@@ -981,7 +981,7 @@ pub fn reject_task(
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
-    insert_processing_log(
+    let _ = insert_processing_log(
         &conn,
         task_id,
         &auth.user,
@@ -995,7 +995,7 @@ pub fn reject_task(
     )
     .map_err(|e| bad_request_response(&e.to_string()))?;
 
-    insert_anomaly_cause(
+    let _ = insert_anomaly_cause(
         &conn,
         task_id,
         AnomalyType::ReturnedForCorrection,
@@ -1042,6 +1042,8 @@ pub fn batch_process(
                     patient_name: "未知".to_string(),
                     cause_type: "status_mismatch".to_string(),
                     cause_detail: "随访任务不存在".to_string(),
+                    log_id: None,
+                    anomaly_id: None,
                 });
             }
         }
@@ -1059,6 +1061,8 @@ pub fn batch_process(
                 patient_name: "未知".to_string(),
                 cause_type: "status_mismatch".to_string(),
                 cause_detail: "随访任务不存在".to_string(),
+                log_id: None,
+                anomaly_id: None,
             });
             continue;
         }
@@ -1066,7 +1070,7 @@ pub fn batch_process(
         let task = task_result.unwrap();
 
         if task.version != *item_version {
-            insert_anomaly_cause(
+            let anomaly_id = insert_anomaly_cause(
                 &conn,
                 task.id,
                 AnomalyType::StatusConflict,
@@ -1076,7 +1080,7 @@ pub fn batch_process(
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
-            insert_processing_log(
+            let log_id = insert_processing_log(
                 &conn,
                 task.id,
                 &auth.user,
@@ -1096,12 +1100,14 @@ pub fn batch_process(
                 patient_name: task.patient_name.clone(),
                 cause_type: "status_conflict".to_string(),
                 cause_detail: "数据版本冲突，请刷新后重试".to_string(),
+                log_id: Some(log_id),
+                anomaly_id: Some(anomaly_id),
             });
             continue;
         }
 
         if task.sub_status == TaskSubStatus::Overdue {
-            insert_anomaly_cause(
+            let anomaly_id = insert_anomaly_cause(
                 &conn,
                 task.id,
                 AnomalyType::Overdue,
@@ -1111,7 +1117,7 @@ pub fn batch_process(
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
-            insert_processing_log(
+            let log_id = insert_processing_log(
                 &conn,
                 task.id,
                 &auth.user,
@@ -1131,13 +1137,15 @@ pub fn batch_process(
                 patient_name: task.patient_name.clone(),
                 cause_type: "overdue".to_string(),
                 cause_detail: "逾期单据不能整批放行，需单独处理".to_string(),
+                log_id: Some(log_id),
+                anomaly_id: Some(anomaly_id),
             });
             continue;
         }
 
         if task.sub_status == TaskSubStatus::MissingMaterials {
             let missing = check_missing_evidence(&task.evidence_json);
-            insert_anomaly_cause(
+            let anomaly_id = insert_anomaly_cause(
                 &conn,
                 task.id,
                 AnomalyType::MissingMaterials,
@@ -1147,7 +1155,7 @@ pub fn batch_process(
             )
             .map_err(|e| bad_request_response(&e.to_string()))?;
 
-            insert_processing_log(
+            let log_id = insert_processing_log(
                 &conn,
                 task.id,
                 &auth.user,
@@ -1167,12 +1175,14 @@ pub fn batch_process(
                 patient_name: task.patient_name.clone(),
                 cause_type: "missing_materials".to_string(),
                 cause_detail: format!("材料不完整，缺少：{}", missing.join("、")),
+                log_id: Some(log_id),
+                anomaly_id: Some(anomaly_id),
             });
             continue;
         }
 
         if task.sub_status == TaskSubStatus::StatusConflict {
-            insert_processing_log(
+            let log_id = insert_processing_log(
                 &conn,
                 task.id,
                 &auth.user,
@@ -1192,12 +1202,14 @@ pub fn batch_process(
                 patient_name: task.patient_name.clone(),
                 cause_type: "status_conflict".to_string(),
                 cause_detail: "状态冲突，批量自动跳过，请单独处理".to_string(),
+                log_id: Some(log_id),
+                anomaly_id: None,
             });
             continue;
         }
 
         if task.status != TaskStatus::PendingVerification {
-            insert_anomaly_cause(
+            let anomaly_id = insert_anomaly_cause(
                 &conn,
                 task.id,
                 AnomalyType::StatusMismatch,
@@ -1213,12 +1225,14 @@ pub fn batch_process(
                 patient_name: task.patient_name.clone(),
                 cause_type: "status_mismatch".to_string(),
                 cause_detail: format!("当前状态为{}，无法复核收口", task.status),
+                log_id: None,
+                anomaly_id: Some(anomaly_id),
             });
             continue;
         }
 
         if task.sub_status == TaskSubStatus::ReturnedForCorrection {
-            insert_processing_log(
+            let log_id = insert_processing_log(
                 &conn,
                 task.id,
                 &auth.user,
@@ -1238,6 +1252,8 @@ pub fn batch_process(
                 patient_name: task.patient_name.clone(),
                 cause_type: "returned_for_correction".to_string(),
                 cause_detail: "退回补正中，无法批量处理".to_string(),
+                log_id: Some(log_id),
+                anomaly_id: None,
             });
             continue;
         }
@@ -1253,6 +1269,8 @@ pub fn batch_process(
                 patient_name: task.patient_name.clone(),
                 cause_type: "status_mismatch".to_string(),
                 cause_detail: "眼科医生尚未办理，无法复核收口".to_string(),
+                log_id: None,
+                anomaly_id: None,
             });
             continue;
         }
@@ -1283,11 +1301,13 @@ pub fn batch_process(
                 patient_name: task.patient_name.clone(),
                 cause_type: "status_mismatch".to_string(),
                 cause_detail: "更新失败，请重试".to_string(),
+                log_id: None,
+                anomaly_id: None,
             });
             continue;
         }
 
-        insert_processing_log(
+        let _ = insert_processing_log(
             &conn,
             task.id,
             &auth.user,
