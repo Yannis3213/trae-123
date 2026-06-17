@@ -57,6 +57,13 @@ export default function OrderDetailPage({ id }) {
   const [actionLoading, setActionLoading] = useState(false)
   const [error, setError] = useState('')
   const [forbidden, setForbidden] = useState(false)
+  const [showEditModal, setShowEditModal] = useState(false)
+  const [editForm, setEditForm] = useState({
+    diagnosis: '',
+    medications: '',
+    member_phone: '',
+    due_date: '',
+  })
 
   const storeRoleList = ['registration_clerk', 'store_clerk', 'pharmacist']
 
@@ -289,6 +296,32 @@ export default function OrderDetailPage({ id }) {
     }
   }
 
+  const handleEditSave = async () => {
+    setActionLoading(true)
+    try {
+      await orderApi.updateOrder(id, {
+        diagnosis: editForm.diagnosis,
+        medications: editForm.medications,
+        member_phone: editForm.member_phone,
+        due_date: editForm.due_date,
+        version: order.version,
+      })
+      setShowEditModal(false)
+      setError('')
+      loadDetail()
+    } catch (err) {
+      if (err.response?.status === 403) {
+        setError('您无权修改该门店/区域的单据')
+      } else if (err.response?.status === 409) {
+        setError('并发冲突，请刷新后重试')
+      } else {
+        setError(err.response?.data?.error || '保存失败')
+      }
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
   const getStageStatus = (stage) => {
     if (!order) return 'pending'
     const stageOrder = ['registration', 'purchase', 'reminder', 'followup', 'review', 'archived']
@@ -302,6 +335,8 @@ export default function OrderDetailPage({ id }) {
 
   const hasAccess = canAccess(order)
 
+  const canEdit = hasAccess && hasRole('registration_clerk') && 
+    (order?.status === 'pending_submit' || order?.status === 'returned' || order?.status === 'draft')
   const canSubmit = hasAccess && hasRole('registration_clerk') && 
     (order?.status === 'pending_submit' || order?.status === 'returned')
   const canStartPurchase = hasAccess && hasRole(['audit_supervisor', 'store_clerk']) && order?.status === 'submitted'
@@ -638,6 +673,20 @@ export default function OrderDetailPage({ id }) {
                 </div>
               ) : (
                 <>
+                  {canEdit && (
+                    <button className="btn btn-default" onClick={() => {
+                      setEditForm({
+                        diagnosis: order.diagnosis || '',
+                        medications: order.medications || '',
+                        member_phone: order.member_phone || '',
+                        due_date: order.due_date || '',
+                      })
+                      setError('')
+                      setShowEditModal(true)
+                    }} disabled={actionLoading}>
+                      补正修改
+                    </button>
+                  )}
                   {canSubmit && (
                     <button className="btn btn-primary" onClick={() => { setRemark(''); setShowRemarkModal(true) }} disabled={actionLoading}>
                       {order.status === 'returned' ? '重新提交' : '提交'}
@@ -892,6 +941,63 @@ export default function OrderDetailPage({ id }) {
               </button>
               <button className="btn btn-success" onClick={handleCompleteFollowup} disabled={actionLoading}>
                 {actionLoading ? '处理中...' : '确认完成'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showEditModal && (
+        <div className="modal-overlay" onClick={() => setShowEditModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>补正修改</h3>
+              <button className="modal-close" onClick={() => setShowEditModal(false)}>×</button>
+            </div>
+            <div className="modal-body">
+              <div className="form-group">
+                <label>诊断</label>
+                <input
+                  type="text"
+                  value={editForm.diagnosis}
+                  onChange={(e) => setEditForm({ ...editForm, diagnosis: e.target.value })}
+                  placeholder="请输入诊断"
+                />
+              </div>
+              <div className="form-group">
+                <label>用药信息</label>
+                <textarea
+                  value={editForm.medications}
+                  onChange={(e) => setEditForm({ ...editForm, medications: e.target.value })}
+                  placeholder="请输入用药信息"
+                  rows={4}
+                />
+              </div>
+              <div className="form-group">
+                <label>联系电话</label>
+                <input
+                  type="tel"
+                  value={editForm.member_phone}
+                  onChange={(e) => setEditForm({ ...editForm, member_phone: e.target.value })}
+                  placeholder="请输入联系电话"
+                />
+              </div>
+              <div className="form-group">
+                <label>到期日期</label>
+                <input
+                  type="date"
+                  value={editForm.due_date}
+                  onChange={(e) => setEditForm({ ...editForm, due_date: e.target.value })}
+                />
+              </div>
+              {error && <div className="error-message">{error}</div>}
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-default" onClick={() => { setShowEditModal(false); setError('') }}>
+                取消
+              </button>
+              <button className="btn btn-primary" onClick={handleEditSave} disabled={actionLoading}>
+                {actionLoading ? '保存中...' : '保存'}
               </button>
             </div>
           </div>

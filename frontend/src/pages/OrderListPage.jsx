@@ -455,11 +455,47 @@ export default function OrderListPage() {
           {batchResult.failed_orders?.length > 0 && (
             <div style={{ marginTop: '8px', fontSize: '13px' }}>
               <strong>失败明细：</strong>
-              {batchResult.failed_orders.map((f, idx) => (
-                <div key={idx}>
-                  • {f.order_no}: {f.reason}
-                </div>
-              ))}
+              {batchResult.failed_orders.map((f, idx) => {
+                const reason = f.reason || ''
+                let tagColor, tagBg, tagIcon, tagLabel
+                if (reason.includes('无权限') || reason.includes('门店/区域') || reason.includes('越权')) {
+                  tagColor = '#ff4d4f'
+                  tagBg = '#fff1f0'
+                  tagIcon = '🔒'
+                  tagLabel = '无权限'
+                } else if (reason.includes('状态') || reason.includes('不可')) {
+                  tagColor = '#faad14'
+                  tagBg = '#fffbe6'
+                  tagIcon = '⚠️'
+                  tagLabel = '状态不满足'
+                } else if (reason.includes('冲突') || reason.includes('version')) {
+                  tagColor = '#fa8c16'
+                  tagBg = '#fff7e6'
+                  tagIcon = '⚡'
+                  tagLabel = '并发冲突'
+                } else {
+                  tagColor = '#8c8c8c'
+                  tagBg = '#f5f5f5'
+                  tagIcon = '❌'
+                  tagLabel = '失败'
+                }
+                return (
+                  <div key={idx} style={{ padding: '4px 0' }}>
+                    <span style={{
+                      display: 'inline-block',
+                      padding: '1px 8px',
+                      borderRadius: '4px',
+                      fontSize: '12px',
+                      marginRight: '8px',
+                      color: tagColor,
+                      background: tagBg,
+                    }}>
+                      {tagIcon} {tagLabel}
+                    </span>
+                    • {f.order_no}: {reason}
+                  </div>
+                )
+              })}
             </div>
           )}
         </div>

@@ -50,6 +50,9 @@ export const orderApi = {
   update: (id, data) =>
     api.put(`/orders/${id}`, data).then((res) => res.data),
 
+  updateOrder: (id, data) =>
+    api.put(`/orders/${id}`, data).then((res) => res.data),
+
   submit: (id, data) =>
     api.post(`/orders/${id}/submit`, data).then((res) => res.data),
 

@@ -724,6 +724,10 @@ pub async fn update_order(
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
 
+    if let Err(resp) = check_scope_access(&conn, &id, &user, "修改补正") {
+        return resp;
+    }
+
     let current_status = match check_version_and_get_status(&conn, &id, body.version) {
         Ok((s, _)) => s,
         Err(resp) => return resp,
@@ -1787,6 +1791,7 @@ fn batch_op_submit(
     ).map_err(|_| "单据不存在".to_string())?;
 
     if !can_access_order(user, &order_store, &order_area) {
+        log_unauthorized_access(conn, order_id, "批量提交", user, &order_store, &order_area);
         return Err("无门店/区域权限".to_string());
     }
 
@@ -1797,14 +1802,29 @@ fn batch_op_submit(
     conn.execute(
         r#"UPDATE medication_orders
            SET status = 'submitted', current_stage = 'purchase',
+               responsible_person_id = ?1, responsible_person_name = ?2,
                version = version + 1, updated_at = datetime('now'),
                submitted_at = COALESCE(submitted_at, datetime('now'))
-           WHERE id = ?1"#,
-        params![order_id.to_string()],
+           WHERE id = ?3"#,
+        params![user.id.to_string(), user.name, order_id.to_string()],
     ).map_err(|_| "更新失败".to_string())?;
 
-    let action = if current_status == "returned" { "批量重新提交" } else { "批量提交" };
-    add_audit_remark(conn, order_id, action, Some(&current_status), Some("submitted"), remark, &user.id, &user.name)
+    let is_resubmit = current_status == "returned";
+    let action = if is_resubmit { "批量重新提交" } else { "批量提交" };
+    let ctx = if is_resubmit {
+        Some(serde_json::json!({
+            "resubmit": true,
+            "batch": true,
+            "previous_status": "returned",
+            "remark": remark
+        }).to_string())
+    } else {
+        Some(serde_json::json!({
+            "batch": true,
+            "remark": remark
+        }).to_string())
+    };
+    add_audit_remark_with_ctx(conn, order_id, action, Some(&current_status), Some("submitted"), remark, &user.id, &user.name, ctx.as_deref())
         .map_err(|_| "审计记录失败".to_string())?;
     add_processing_record(conn, order_id, "registration", "batch_submit", &user.id, &user.name, Some(remark))
         .ok();
@@ -1824,6 +1844,7 @@ fn batch_op_start_purchase(
     ).map_err(|_| "单据不存在".to_string())?;
 
     if !can_access_order(user, &order_store, &order_area) {
+        log_unauthorized_access(conn, order_id, "批量开始购药", user, &order_store, &order_area);
         return Err("无门店/区域权限".to_string());
     }
 
@@ -1831,16 +1852,26 @@ fn batch_op_start_purchase(
         return Err("当前状态不可开始购药".to_string());
     }
 
+    let timeout_at = (Utc::now() + chrono::Duration::hours(24)).to_rfc3339();
+    let ctx = serde_json::json!({
+        "batch": true,
+        "assigned_to": user.name
+    }).to_string();
+
     conn.execute(
         r#"UPDATE medication_orders
            SET status = 'in_purchase', current_stage = 'purchase',
                assigned_to = ?1, assigned_to_name = ?2,
+               responsible_person_id = ?3, responsible_person_name = ?4,
+               stage_timeout_at = ?5,
                version = version + 1, updated_at = datetime('now')
-           WHERE id = ?3"#,
-        params![user.id.to_string(), user.name, order_id.to_string()],
+           WHERE id = ?6"#,
+        params![user.id.to_string(), user.name,
+                user.id.to_string(), user.name,
+                timeout_at, order_id.to_string()],
     ).map_err(|_| "更新失败".to_string())?;
 
-    add_audit_remark(conn, order_id, "批量开始购药", Some(&current_status), Some("in_purchase"), "批量分配购药任务", &user.id, &user.name)
+    add_audit_remark_with_ctx(conn, order_id, "批量开始购药", Some(&current_status), Some("in_purchase"), "批量分配购药任务", &user.id, &user.name, Some(&ctx))
         .map_err(|_| "审计记录失败".to_string())?;
     add_processing_record(conn, order_id, "purchase", "batch_start", &user.id, &user.name, Some("批量分配购药"))
         .ok();
@@ -1861,6 +1892,7 @@ fn batch_op_return(
     ).map_err(|_| "单据不存在".to_string())?;
 
     if !can_access_order(user, &order_store, &order_area) {
+        log_unauthorized_access(conn, order_id, "批量退回", user, &order_store, &order_area);
         return Err("无门店/区域权限".to_string());
     }
 
@@ -1875,6 +1907,13 @@ fn batch_op_return(
         return Err("当前状态不可退回".to_string());
     }
 
+    let ctx = serde_json::json!({
+        "batch": true,
+        "return_reason": remark,
+        "returned_by_id": user.id.to_string(),
+        "returned_by_name": user.name
+    }).to_string();
+
     conn.execute(
         r#"UPDATE medication_orders
            SET status = 'returned', current_stage = 'registration',
@@ -1883,11 +1922,11 @@ fn batch_op_return(
         params![order_id.to_string()],
     ).map_err(|_| "更新失败".to_string())?;
 
-    add_audit_remark(conn, order_id, "批量退回", Some(&current_status), Some("returned"), remark, &user.id, &user.name)
+    add_audit_remark_with_ctx(conn, order_id, "批量退回", Some(&current_status), Some("returned"), remark, &user.id, &user.name, Some(&ctx))
         .map_err(|_| "审计记录失败".to_string())?;
-    add_processing_record(conn, order_id, "registration", "batch_return", &user.id, &user.name, Some(remark))
+    add_processing_record_with_ctx(conn, order_id, "registration", "batch_return", &user.id, &user.name, Some(remark), Some(&ctx))
         .ok();
-    add_exception_record(conn, order_id, "returned", remark, &user.id, &user.name)
+    add_exception_record_with_responsible(conn, order_id, "returned", remark, &user.id, &user.name, Some(&user.id), Some(&user.name))
         .ok();
 
     Ok(())
@@ -1906,6 +1945,7 @@ fn batch_op_archive(
     ).map_err(|_| "单据不存在".to_string())?;
 
     if !can_access_order(user, &order_store, &order_area) {
+        log_unauthorized_access(conn, order_id, "批量归档", user, &order_store, &order_area);
         return Err("无门店/区域权限".to_string());
     }
 
@@ -1913,16 +1953,22 @@ fn batch_op_archive(
         return Err("当前状态不可归档".to_string());
     }
 
+    let ctx = serde_json::json!({
+        "batch": true,
+        "archived_by": user.name
+    }).to_string();
+
     conn.execute(
         r#"UPDATE medication_orders
            SET status = 'archived', current_stage = 'archived',
+               responsible_person_id = ?1, responsible_person_name = ?2,
                version = version + 1, updated_at = datetime('now'),
                archived_at = datetime('now')
-           WHERE id = ?1"#,
-        params![order_id.to_string()],
+           WHERE id = ?3"#,
+        params![user.id.to_string(), user.name, order_id.to_string()],
     ).map_err(|_| "更新失败".to_string())?;
 
-    add_audit_remark(conn, order_id, "批量归档", Some(&current_status), Some("archived"), remark, &user.id, &user.name)
+    add_audit_remark_with_ctx(conn, order_id, "批量归档", Some(&current_status), Some("archived"), remark, &user.id, &user.name, Some(&ctx))
         .map_err(|_| "审计记录失败".to_string())?;
     add_processing_record(conn, order_id, "review", "batch_archive", &user.id, &user.name, Some(remark))
         .ok();
