@@ -53,6 +53,22 @@ func toJSON(v interface{}) string {
 	return string(b)
 }
 
+func mergeEvidenceJSONDB(existing, newStr string) string {
+	var existingFiles, newFiles []map[string]interface{}
+	if existing != "" {
+		json.Unmarshal([]byte(existing), &existingFiles)
+	}
+	if newStr != "" {
+		json.Unmarshal([]byte(newStr), &newFiles)
+	}
+	merged := append(existingFiles, newFiles...)
+	if len(merged) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(merged)
+	return string(b)
+}
+
 func seedData() {
 	var userCount int64
 	DB.Model(&models.User{}).Count(&userCount)
@@ -194,6 +210,33 @@ func seedData() {
 		UpdatedAt:          overdue,
 	})
 
+	reg4Evidence := toJSON([]map[string]string{
+		{"name": "报名登记表.pdf", "url": "/evidence/BM202406004_registration.pdf", "type": "application/pdf", "size": "276KB"},
+		{"name": "队伍资质证明.pdf", "url": "/evidence/BM202406004_qualification.pdf", "type": "application/pdf", "size": "412KB"},
+	})
+
+	demoRegistrations = append(demoRegistrations, models.Registration{
+		RegistrationNo:     "BM202406004",
+		EventName:          "羽毛球锦标赛",
+		TeamName:           "飞跃队",
+		ContactPerson:      "孙教练",
+		ContactPhone:       "13800138004",
+		Venue:              "羽毛球馆",
+		Status:             models.StatusPendingDispatch,
+		CurrentLine:        models.LineRegistration,
+		TeamAuditPassed:    false,
+		SchedulePublished:  false,
+		HasCorrection:      false,
+		EvidenceFiles:      reg4Evidence,
+		EvidenceCount:      2,
+		HasException:       false,
+		DueDate:            &dueLater,
+		CreatedByName:      "张登记",
+		CurrentHandlerName: "张登记",
+		CreatedAt:          now.AddDate(0, 0, -1),
+		UpdatedAt:          now.AddDate(0, 0, -1),
+	})
+
 	if regCount == 0 {
 		for _, reg := range demoRegistrations {
 			DB.Create(&reg)
@@ -285,6 +328,23 @@ func seedData() {
 					FileSize: 159744, FileType: "application/pdf", EvidenceType: models.EvidenceOther,
 					Description: "场馆经理复核确认归档", UploaderName: "王复核",
 					CreatedAt: overdue,
+				},
+			)
+		}
+
+		if r, ok := regMap["BM202406004"]; ok {
+			evidences = append(evidences,
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "报名登记表.pdf", FileURL: "/evidence/BM202406004_registration.pdf",
+					FileSize: 282624, FileType: "application/pdf", EvidenceType: models.EvidenceRegistration,
+					Description: "赛事报名登记表原件", UploaderName: "张登记",
+					CreatedAt: r.CreatedAt,
+				},
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "队伍资质证明.pdf", FileURL: "/evidence/BM202406004_qualification.pdf",
+					FileSize: 421888, FileType: "application/pdf", EvidenceType: models.EvidenceTeamAudit,
+					Description: "队伍资质证明文件", UploaderName: "张登记",
+					CreatedAt: r.CreatedAt,
 				},
 			)
 		}
@@ -560,6 +620,141 @@ func seedData() {
 					CreatedAt:        overdue,
 				}
 				DB.Create(&auditLog)
+			}
+		}
+
+		// 添加部分成功/失败的批量派发记录
+		var regsPartial []models.Registration
+		DB.Where("registration_no IN ?", []string{"BM202406001", "BM202406002", "BM202406004"}).Find(&regsPartial)
+		regPartialMap := make(map[string]models.Registration)
+		for _, r := range regsPartial {
+			regPartialMap[r.RegistrationNo] = r
+		}
+
+		if len(regsPartial) >= 2 {
+			batchCreatedAt := now.AddDate(0, 0, -1).Add(time.Hour * 10)
+			batchFinishedAt := batchCreatedAt.Add(time.Minute * 15)
+			dispatchEvidence := toJSON([]map[string]string{
+				{"name": "批量派发审批单.pdf", "url": "/evidence/batch_dispatch_20240616.pdf", "type": "application/pdf"},
+			})
+
+			batchOpPartial := models.BatchOperation{
+				BatchNo:         generateBatchNo(),
+				Action:          "dispatch",
+				TotalCount:      3,
+				SuccessCount:    2,
+				FailCount:       1,
+				Status:          models.BatchPartial,
+				OperatorName:    "李主管",
+				OperatorRole:    models.RoleAuditSupervisor,
+				Remark:          "6月16日批量派发，共3个报名单，2个成功1个失败",
+				EvidenceFiles:   dispatchEvidence,
+				ExceptionReason: "其中1个报名单存在未解决补正，未完成派发",
+				CreatedAt:       batchCreatedAt,
+				FinishedAt:      &batchFinishedAt,
+			}
+			DB.Create(&batchOpPartial)
+
+			// BM202406001：成功
+			if reg, ok := regPartialMap["BM202406001"]; ok {
+				reg1Result := models.BatchResult{
+					BatchOperationID: batchOpPartial.ID,
+					RegistrationID:   reg.ID,
+					RegistrationNo:   reg.RegistrationNo,
+					Success:          true,
+					EvidenceFiles:    dispatchEvidence,
+					CreatedAt:        batchCreatedAt,
+				}
+				DB.Create(&reg1Result)
+
+				auditLog1 := models.AuditLog{
+					RegistrationID:   reg.ID,
+					Action:           "dispatch(批量)",
+					FromStatus:       models.StatusPendingDispatch,
+					ToStatus:         models.StatusProcessing,
+					FromLine:         models.LineRegistration,
+					ToLine:           models.LineVerification,
+					OperatorName:     "李主管",
+					OperatorRole:     models.RoleAuditSupervisor,
+					Remark:           "批量派发核验，审核主管审批通过",
+					EvidenceFiles:    dispatchEvidence,
+					ExceptionReason:  "",
+					BatchOperationID: batchOpPartial.ID,
+					CreatedAt:        batchCreatedAt,
+				}
+				DB.Create(&auditLog1)
+			}
+
+			// BM202406004：成功
+			if reg, ok := regPartialMap["BM202406004"]; ok {
+				reg4Result := models.BatchResult{
+					BatchOperationID: batchOpPartial.ID,
+					RegistrationID:   reg.ID,
+					RegistrationNo:   reg.RegistrationNo,
+					Success:          true,
+					EvidenceFiles:    dispatchEvidence,
+					CreatedAt:        batchCreatedAt,
+				}
+				DB.Create(&reg4Result)
+
+				auditLog4 := models.AuditLog{
+					RegistrationID:   reg.ID,
+					Action:           "dispatch(批量)",
+					FromStatus:       models.StatusPendingDispatch,
+					ToStatus:         models.StatusProcessing,
+					FromLine:         models.LineRegistration,
+					ToLine:           models.LineVerification,
+					OperatorName:     "李主管",
+					OperatorRole:     models.RoleAuditSupervisor,
+					Remark:           "批量派发核验，资料齐全",
+					EvidenceFiles:    dispatchEvidence,
+					ExceptionReason:  "",
+					BatchOperationID: batchOpPartial.ID,
+					CreatedAt:        batchCreatedAt,
+				}
+				DB.Create(&auditLog4)
+
+				// 更新 BM202406004 的状态
+				reg.Status = models.StatusProcessing
+				reg.CurrentLine = models.LineVerification
+				reg.CurrentHandlerName = "李主管"
+				reg.UpdatedAt = batchCreatedAt
+				reg.BatchProcessed = true
+				reg.BatchOperationID = batchOpPartial.ID
+				reg.EvidenceFiles = mergeEvidenceJSONDB(reg.EvidenceFiles, dispatchEvidence)
+				reg.EvidenceCount += 1
+				DB.Save(&reg)
+			}
+
+			// BM202406002：失败（存在未解决补正）
+			if reg, ok := regPartialMap["BM202406002"]; ok {
+				reg2Result := models.BatchResult{
+					BatchOperationID: batchOpPartial.ID,
+					RegistrationID:   reg.ID,
+					RegistrationNo:   reg.RegistrationNo,
+					Success:          false,
+					ErrorMessage:     "存在未解决补正，不可派发",
+					CreatedAt:        batchCreatedAt,
+				}
+				DB.Create(&reg2Result)
+
+				// 失败不更新报名单状态，但记录审计轨迹
+				auditLog2 := models.AuditLog{
+					RegistrationID:   reg.ID,
+					Action:           "dispatch(批量)",
+					FromStatus:       models.StatusProcessing,
+					ToStatus:         models.StatusProcessing,
+					FromLine:         models.LineVerification,
+					ToLine:           models.LineVerification,
+					OperatorName:     "李主管",
+					OperatorRole:     models.RoleAuditSupervisor,
+					Remark:           "批量派发失败",
+					EvidenceFiles:    dispatchEvidence,
+					ExceptionReason:  "存在未解决补正，不可派发",
+					BatchOperationID: batchOpPartial.ID,
+					CreatedAt:        batchCreatedAt,
+				}
+				DB.Create(&auditLog2)
 			}
 		}
 	}

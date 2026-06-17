@@ -12,6 +12,18 @@ import (
 	"github.com/google/uuid"
 )
 
+var statusLabels = map[string]string{
+	"pending_dispatch": "待派发",
+	"processing":       "处理中",
+	"closed":           "已关闭",
+}
+
+var lineLabels = map[string]string{
+	"registration": "赛事报名单登记",
+	"verification": "过程核验",
+	"archiving":    "复核归档",
+}
+
 type CreateRegistrationRequest struct {
 	EventName       string            `json:"event_name"`
 	TeamName        string            `json:"team_name"`
@@ -706,14 +718,15 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 		result := database.DB.First(&reg, "id = ?", id)
 		if result.Error != nil {
 			failCount++
-			errors = append(errors, fmt.Sprintf("%s: 报名单不存在", id))
+			errMsg := "报名单不存在"
+			errors = append(errors, fmt.Sprintf("%s: %s", id, errMsg))
 			batchResult := models.BatchResult{
 				ID:               uuid.New(),
 				BatchOperationID: batchOp.ID,
 				RegistrationID:   uuid.MustParse(id),
 				RegistrationNo:   "",
 				Success:          false,
-				ErrorMessage:     "报名单不存在",
+				ErrorMessage:     errMsg,
 				CreatedAt:        time.Now(),
 			}
 			database.DB.Create(&batchResult)
@@ -723,6 +736,7 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 		oldStatus := reg.Status
 		oldLine := reg.CurrentLine
 		canProceed := true
+		failReason := ""
 		evRegJSON := ""
 
 		switch req.Action {
@@ -732,9 +746,17 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 					"error": "只有审核主管可以批量派发",
 				})
 			}
-			if reg.Status != models.StatusPendingDispatch {
+			if reg.Status == models.StatusClosed {
+				failReason = "报名单已关闭，不可派发"
+			} else if reg.Status != models.StatusPendingDispatch {
+				failReason = fmt.Sprintf("状态不支持派发（当前：%s）", statusLabels[string(reg.Status)])
+			} else if reg.HasCorrection {
+				failReason = "存在未解决补正，不可派发"
+			}
+
+			if failReason != "" {
 				failCount++
-				errors = append(errors, fmt.Sprintf("%s: 状态不支持派发", reg.RegistrationNo))
+				errors = append(errors, fmt.Sprintf("%s: %s", reg.RegistrationNo, failReason))
 				canProceed = false
 			} else {
 				reg.Status = models.StatusProcessing
@@ -755,9 +777,21 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 					"error": "只有复核负责人可以批量归档",
 				})
 			}
-			if reg.CurrentLine != models.LineArchiving {
+			if reg.Status == models.StatusClosed {
+				failReason = "报名单已关闭，不可重复归档"
+			} else if reg.CurrentLine != models.LineArchiving {
+				failReason = fmt.Sprintf("不在归档线（当前：%s）", lineLabels[string(reg.CurrentLine)])
+			} else if reg.HasCorrection {
+				failReason = "存在未解决补正，不可归档"
+			} else if !reg.TeamAuditPassed {
+				failReason = "队伍审核未通过，不可归档"
+			} else if !reg.SchedulePublished {
+				failReason = "赛程未发布，不可归档"
+			}
+
+			if failReason != "" {
 				failCount++
-				errors = append(errors, fmt.Sprintf("%s: 不在归档线", reg.RegistrationNo))
+				errors = append(errors, fmt.Sprintf("%s: %s", reg.RegistrationNo, failReason))
 				canProceed = false
 			} else {
 				closeTime := time.Now()
@@ -805,7 +839,7 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 				RegistrationID:   reg.ID,
 				RegistrationNo:   reg.RegistrationNo,
 				Success:          false,
-				ErrorMessage:     errors[len(errors)-1],
+				ErrorMessage:     failReason,
 				CreatedAt:        time.Now(),
 			}
 			database.DB.Create(&batchResult)

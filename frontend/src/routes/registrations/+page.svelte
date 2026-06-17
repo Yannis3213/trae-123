@@ -1,7 +1,7 @@
 <script>
 	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api, statusLabels, lineLabels, urgencyLabels, evidenceTypeLabels } from '$lib/api/client.js';
+	import { api, statusLabels, lineLabels, urgencyLabels, evidenceTypeLabels, actionLabels, roleLabels } from '$lib/api/client.js';
 	import { auth } from '$lib/stores/auth.js';
 	
 	let loading = true;
@@ -10,6 +10,23 @@
 	let urgencyFilter = '';
 	let statusFilter = '';
 	let showCreateModal = false;
+	let selectedIds = [];
+	let showBatchModal = false;
+	let batchAction = '';
+	let batchForm = {
+		remark: '',
+		evidence_files: [],
+		exception_reason: '',
+		has_exception: false
+	};
+	let newBatchEvidence = {
+		file_name: '',
+		file_url: '',
+		evidence_type: 'other',
+		description: '',
+		is_exception: false,
+		exception_note: ''
+	};
 	let createForm = {
 		event_name: '',
 		team_name: '',
@@ -156,6 +173,123 @@
 	function canCreate() {
 		return $auth.user?.role === 'registration_clerk';
 	}
+
+	function canBatchDispatch(item) {
+		return $auth.user?.role === 'audit_supervisor' && item.status === 'pending_dispatch';
+	}
+
+	function canBatchArchive(item) {
+		if ($auth.user?.role !== 'venue_reviewer') return false;
+		if (item.current_line !== 'archiving') return false;
+		if (item.status === 'closed') return false;
+		if (item.has_correction) return false;
+		if (!item.team_audit_passed || !item.schedule_published) return false;
+		return true;
+	}
+
+	function isItemSelectable(item) {
+		return canBatchDispatch(item) || canBatchArchive(item);
+	}
+
+	function toggleSelect(item, e) {
+		e.stopPropagation();
+		if (!isItemSelectable(item)) return;
+		if (selectedIds.includes(item.id)) {
+			selectedIds = selectedIds.filter(id => id !== item.id);
+		} else {
+			selectedIds = [...selectedIds, item.id];
+		}
+	}
+
+	function selectAll(e) {
+		e.stopPropagation();
+		const selectable = registrations.filter(isItemSelectable);
+		if (selectedIds.length === selectable.length) {
+			selectedIds = [];
+		} else {
+			selectedIds = selectable.map(item => item.id);
+		}
+	}
+
+	$: dispatchableCount = registrations.filter(canBatchDispatch).length;
+	$: archiveableCount = registrations.filter(canBatchArchive).length;
+	$: selectedDispatchable = selectedIds.filter(id => registrations.find(r => r.id === id)?.status === 'pending_dispatch').length;
+	$: selectedArchiveable = selectedIds.filter(id => {
+		const r = registrations.find(r => r.id === id);
+		return r && canBatchArchive(r);
+	}).length;
+	$: canShowBatchDispatch = selectedDispatchable > 0 && $auth.user?.role === 'audit_supervisor';
+	$: canShowBatchArchive = selectedArchiveable > 0 && $auth.user?.role === 'venue_reviewer';
+
+	function handleBatchDispatch() {
+		batchAction = 'dispatch';
+		showBatchModal = true;
+	}
+
+	function handleBatchArchive() {
+		batchAction = 'archive';
+		showBatchModal = true;
+	}
+
+	function addBatchEvidence() {
+		if (!newBatchEvidence.file_name.trim()) return;
+		batchForm.evidence_files = [...batchForm.evidence_files, { ...newBatchEvidence, file_size: 0, file_type: '' }];
+		newBatchEvidence = {
+			file_name: '',
+			file_url: '',
+			evidence_type: 'other',
+			description: '',
+			is_exception: false,
+			exception_note: ''
+		};
+	}
+
+	function removeBatchEvidence(idx) {
+		batchForm.evidence_files = batchForm.evidence_files.filter((_, i) => i !== idx);
+	}
+
+	function resetBatchForm() {
+		batchForm = {
+			remark: '',
+			evidence_files: [],
+			exception_reason: '',
+			has_exception: false
+		};
+		newBatchEvidence = {
+			file_name: '',
+			file_url: '',
+			evidence_type: 'other',
+			description: '',
+			is_exception: false,
+			exception_note: ''
+		};
+	}
+
+	async function submitBatch() {
+		try {
+			const idsToSubmit = batchAction === 'dispatch' ? selectedIds.filter(id => {
+				const r = registrations.find(r => r.id === id);
+				return r && canBatchDispatch(r);
+			}) : selectedIds.filter(id => {
+				const r = registrations.find(r => r.id === id);
+				return r && canBatchArchive(r);
+			});
+
+			await api.batchUpdate(idsToSubmit, batchAction, batchForm.remark, batchForm.evidence_files, batchForm.has_exception ? batchForm.exception_reason : '');
+			showBatchModal = false;
+			selectedIds = [];
+			resetBatchForm();
+			loadData();
+			alert('批量操作提交成功');
+		} catch (e) {
+			alert(e.message);
+		}
+	}
+
+	function cancelBatch() {
+		showBatchModal = false;
+		resetBatchForm();
+	}
 	
 	function goToDetail(id) {
 		goto(`/registrations/${id}`);
@@ -217,6 +351,19 @@
 		</div>
 		<div class="filter-result">
 			共 <strong>{registrations.length}</strong> 条
+			{#if selectedIds.length > 0}
+				<span class="selected-count">，已选 <strong>{selectedIds.length}</strong> 条</span>
+			{/if}
+			{#if canShowBatchDispatch}
+				<button class="btn-batch-dispatch" on:click={handleBatchDispatch}>
+					批量派发 ({selectedDispatchable})
+				</button>
+			{/if}
+			{#if canShowBatchArchive}
+				<button class="btn-batch-archive" on:click={handleBatchArchive}>
+					批量归档 ({selectedArchiveable})
+				</button>
+			{/if}
 		</div>
 	</div>
 	
@@ -232,6 +379,14 @@
 			<table class="data-table">
 				<thead>
 					<tr>
+						<th class="col-select">
+							<input type="checkbox" 
+								checked={selectedIds.length > 0 && selectedIds.length === registrations.filter(isItemSelectable).length}
+								indeterminate={selectedIds.length > 0 && selectedIds.length < registrations.filter(isItemSelectable).length}
+								on:change={selectAll}
+								disabled={registrations.filter(isItemSelectable).length === 0}
+							/>
+						</th>
 						<th>报名单号</th>
 						<th>赛事名称</th>
 						<th>队伍名称</th>
@@ -247,7 +402,14 @@
 				</thead>
 				<tbody>
 					{#each registrations as item (item.id)}
-						<tr on:click={() => goToDetail(item.id)}>
+						<tr class:row-disabled={!isItemSelectable(item)} on:click={() => goToDetail(item.id)}>
+							<td class="col-select" on:click|stopPropagation>
+								<input type="checkbox" 
+									checked={selectedIds.includes(item.id)}
+									disabled={!isItemSelectable(item)}
+									on:change={(e) => toggleSelect(item, e)}
+								/>
+							</td>
 							<td>
 								<span class="reg-no">{item.registration_no}</span>
 								{#if item.has_correction}
@@ -255,6 +417,9 @@
 								{/if}
 								{#if item.batch_processed}
 									<span class="batch-badge">批量</span>
+								{/if}
+								{#if !isItemSelectable(item) && item.status !== 'closed'}
+									<span class="lock-badge" title="不符合批量条件">🔒</span>
 								{/if}
 							</td>
 							<td>{item.event_name}</td>
@@ -423,6 +588,105 @@
 				<div class="modal-footer">
 					<button class="btn-default" on:click={() => showCreateModal = false}>取消</button>
 					<button class="btn-primary" on:click={handleCreate}>创建</button>
+				</div>
+			</div>
+		</div>
+	{/if}
+
+	{#if showBatchModal}
+		<div class="modal-overlay" on:click={cancelBatch}>
+			<div class="modal modal-wide" on:click|stopPropagation>
+				<div class="modal-header">
+					<h3>{batchAction === 'dispatch' ? '批量派发核验' : '批量归档'}</h3>
+					<button class="close-btn" on:click={cancelBatch}>×</button>
+				</div>
+				<div class="modal-body">
+					<div class="batch-info">
+						<span class="info-label">本次操作：</span>
+						<span class="info-value">
+							{batchAction === 'dispatch' ? `派发 ${selectedDispatchable} 条报名单到核验线` : `归档 ${selectedArchiveable} 条报名单`}
+						</span>
+					</div>
+
+					<div class="section-title">备注</div>
+					<div class="form-group">
+						<textarea bind:value={batchForm.remark} rows="2" placeholder="请输入操作备注（可选）"></textarea>
+					</div>
+
+					<div class="section-title">证据材料</div>
+					<div class="evidence-list">
+						{#if batchForm.evidence_files.length === 0}
+							<div class="empty-hint">暂未添加证据材料</div>
+						{:else}
+							{#each batchForm.evidence_files as ev, idx}
+								<div class="evidence-item">
+									<span class="evidence-type-tag">{evidenceTypeLabels[ev.evidence_type] || ev.evidence_type}</span>
+									<span class="evidence-name">{ev.file_name}</span>
+									{#if ev.is_exception}
+										<span class="evidence-exception-tag">异常</span>
+									{/if}
+									<span class="evidence-desc">{ev.description}</span>
+									<button class="remove-btn" on:click={() => removeBatchEvidence(idx)}>×</button>
+								</div>
+							{/each}
+						{/if}
+					</div>
+
+					<div class="add-evidence-form">
+						<div class="form-row">
+							<div class="form-group">
+								<label>文件名称</label>
+								<input type="text" bind:value={newBatchEvidence.file_name} placeholder="如：审批表.pdf" />
+							</div>
+							<div class="form-group">
+								<label>证据类型</label>
+								<select bind:value={newBatchEvidence.evidence_type}>
+									{#each Object.entries(evidenceTypeLabels) as [key, label]}
+										<option value={key}>{label}</option>
+									{/each}
+								</select>
+							</div>
+						</div>
+						<div class="form-row">
+							<div class="form-group">
+								<label>描述</label>
+								<input type="text" bind:value={newBatchEvidence.description} placeholder="证据说明" />
+							</div>
+							<div class="form-group checkbox-group">
+								<label class="checkbox-label">
+									<input type="checkbox" bind:checked={newBatchEvidence.is_exception} />
+									标记为异常材料
+								</label>
+							</div>
+						</div>
+						{#if newBatchEvidence.is_exception}
+							<div class="form-group">
+								<label>异常说明</label>
+								<input type="text" bind:value={newBatchEvidence.exception_note} placeholder="请说明异常情况" />
+							</div>
+						{/if}
+						<button class="btn-secondary" on:click={addBatchEvidence}>+ 添加证据</button>
+					</div>
+
+					<div class="section-title">异常登记</div>
+					<div class="form-row">
+						<div class="form-group checkbox-group">
+							<label class="checkbox-label">
+								<input type="checkbox" bind:checked={batchForm.has_exception} />
+								存在异常情况
+							</label>
+						</div>
+					</div>
+					{#if batchForm.has_exception}
+						<div class="form-group">
+							<label>异常原因</label>
+							<textarea bind:value={batchForm.exception_reason} rows="2" placeholder="请详细说明异常原因"></textarea>
+						</div>
+					{/if}
+				</div>
+				<div class="modal-footer">
+					<button class="btn-default" on:click={cancelBatch}>取消</button>
+					<button class="btn-primary" on:click={submitBatch}>确认{batchAction === 'dispatch' ? '派发' : '归档'}</button>
 				</div>
 			</div>
 		</div>
@@ -933,5 +1197,98 @@
 		padding: 2px 6px;
 		border-radius: 4px;
 		margin-left: 4px;
+	}
+
+	.col-select {
+		width: 40px;
+		text-align: center;
+	}
+
+	.col-select input[type="checkbox"] {
+		width: 16px;
+		height: 16px;
+		cursor: pointer;
+	}
+
+	.col-select input[type="checkbox"]:disabled {
+		cursor: not-allowed;
+		opacity: 0.4;
+	}
+
+	.row-disabled {
+		opacity: 0.6;
+	}
+
+	.row-disabled:hover {
+		background: #f7fafc !important;
+	}
+
+	.lock-badge {
+		margin-left: 4px;
+		font-size: 11px;
+		opacity: 0.7;
+	}
+
+	.selected-count {
+		margin-left: 8px;
+		color: #667eea;
+		font-weight: 500;
+	}
+
+	.selected-count strong {
+		color: #667eea;
+		font-size: 14px;
+	}
+
+	.btn-batch-dispatch,
+	.btn-batch-archive {
+		margin-left: 12px;
+		padding: 6px 14px;
+		border: none;
+		border-radius: 6px;
+		cursor: pointer;
+		font-size: 13px;
+		font-weight: 500;
+		transition: all 0.2s;
+	}
+
+	.btn-batch-dispatch {
+		background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+		color: white;
+	}
+
+	.btn-batch-dispatch:hover {
+		transform: translateY(-1px);
+		box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
+	}
+
+	.btn-batch-archive {
+		background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+		color: white;
+	}
+
+	.btn-batch-archive:hover {
+		transform: translateY(-1px);
+		box-shadow: 0 4px 12px rgba(16, 185, 129, 0.4);
+	}
+
+	.batch-info {
+		background: #f0f9ff;
+		border: 1px solid #e0f2fe;
+		border-radius: 8px;
+		padding: 12px 16px;
+		margin-bottom: 8px;
+	}
+
+	.info-label {
+		color: #64748b;
+		font-size: 13px;
+		font-weight: 500;
+	}
+
+	.info-value {
+		color: #0369a1;
+		font-size: 14px;
+		font-weight: 600;
 	}
 </style>
