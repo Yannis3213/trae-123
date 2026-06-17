@@ -1,0 +1,450 @@
+import { LitElement, html, css } from 'lit';
+import { customElement, state, property } from 'lit/decorators.js';
+import { api, formatDate } from '../utils/api';
+import type { SpecialServiceOrder, Statistics, User } from '../utils/types';
+import { STATUS_LABELS, SERVICE_TYPE_LABELS, PRIORITY_LABELS } from '../utils/types';
+
+@customElement('order-list-page')
+export class OrderListPage extends LitElement {
+  @property({ type: Object }) currentUser!: User;
+
+  @state() orders: SpecialServiceOrder[] = [];
+  @state() statistics: Statistics = { total: 0, pending: 0, failed: 0, completed: 0 };
+  @state() loading: boolean = false;
+  @state() selectedIds: Set<string> = new Set();
+  @state() showBatchModal: boolean = false;
+  @state() batchResult: any = null;
+  @state() showBatchResult: boolean = false;
+
+  @state() filterStatus: string = '';
+  @state() filterServiceType: string = '';
+  @state() filterPriority: string = '';
+  @state() filterKeyword: string = '';
+  @state() currentPage: number = 1;
+  @state() totalPages: number = 1;
+  @state() totalCount: number = 0;
+  pageSize = 10;
+
+  static styles = css`
+    :host { display: block; }
+    .checkbox-cell { width: 40px; }
+    .action-cell { width: 120px; }
+    .batch-bar {
+      background: #eff6ff;
+      padding: 12px 20px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+  `;
+
+  async firstUpdated() {
+    await Promise.all([
+      this.loadStatistics(),
+      this.loadOrders(),
+    ]);
+  }
+
+  async loadStatistics() {
+    try {
+      this.statistics = await api.getStatistics();
+    } catch (e) {
+      console.error('Failed to load statistics', e);
+    }
+  }
+
+  async loadOrders() {
+    try {
+      this.loading = true;
+      const params: Record<string, any> = {
+        page: this.currentPage,
+        page_size: this.pageSize,
+      };
+      if (this.filterStatus) params.status = this.filterStatus;
+      if (this.filterServiceType) params.service_type = this.filterServiceType;
+      if (this.filterPriority) params.priority = this.filterPriority;
+      if (this.filterKeyword) params.keyword = this.filterKeyword;
+
+      const result = await api.getOrders(params);
+      this.orders = result.list;
+      this.totalCount = result.total;
+      this.totalPages = Math.ceil(result.total / this.pageSize);
+    } catch (e) {
+      console.error('Failed to load orders', e);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  handleFilterChange(key: string, value: string) {
+    if (key === 'status') this.filterStatus = value;
+    if (key === 'serviceType') this.filterServiceType = value;
+    if (key === 'priority') this.filterPriority = value;
+    if (key === 'keyword') this.filterKeyword = value;
+    this.currentPage = 1;
+    this.selectedIds.clear();
+    this.loadOrders();
+  }
+
+  handlePageChange(page: number) {
+    if (page < 1 || page > this.totalPages) return;
+    this.currentPage = page;
+    this.loadOrders();
+  }
+
+  toggleSelect(id: string) {
+    const newSet = new Set(this.selectedIds);
+    if (newSet.has(id)) {
+      newSet.delete(id);
+    } else {
+      newSet.add(id);
+    }
+    this.selectedIds = newSet;
+  }
+
+  toggleSelectAll() {
+    if (this.selectedIds.size === this.orders.length) {
+      this.selectedIds = new Set();
+    } else {
+      this.selectedIds = new Set(this.orders.map(o => o.id));
+    }
+  }
+
+  handleViewDetail(orderId: string) {
+    this.dispatchEvent(new CustomEvent('view-detail', {
+      detail: { orderId },
+      bubbles: true,
+      composed: true,
+    }));
+  }
+
+  canDoAction(action: string): boolean {
+    const role = this.currentUser?.role;
+    if (!role) return false;
+
+    switch (action) {
+      case 'correct':
+        return role === 'check_in_agent';
+      case 'process':
+        return role === 'baggage_supervisor';
+      case 'review':
+        return role === 'station_manager';
+      default:
+        return false;
+    }
+  }
+
+  async handleBatchAction(action: string) {
+    if (this.selectedIds.size === 0) return;
+
+    const newStatusMap: Record<string, string> = {
+      correct: 'pending_verification',
+      process: 'pending_verification',
+      review: 'verification_completed',
+    };
+
+    const newStatus = newStatusMap[action];
+    if (!newStatus) return;
+
+    try {
+      const result = await api.batchUpdateStatus(
+        Array.from(this.selectedIds),
+        newStatus,
+        `批量${action === 'correct' ? '补正' : action === 'process' ? '办理' : '复核'}`
+      );
+      this.batchResult = result;
+      this.showBatchResult = true;
+      this.showBatchModal = false;
+      this.selectedIds.clear();
+      await Promise.all([
+        this.loadStatistics(),
+        this.loadOrders(),
+      ]);
+    } catch (e) {
+      console.error('Batch action failed', e);
+    }
+  }
+
+  closeBatchResult() {
+    this.showBatchResult = false;
+    this.batchResult = null;
+  }
+
+  getStatusClass(status: string) {
+    const map: Record<string, string> = {
+      pending_verification: 'tag-pending',
+      verification_failed: 'tag-failed',
+      verification_completed: 'tag-completed',
+    };
+    return map[status] || '';
+  }
+
+  getPriorityClass(priority: string) {
+    const map: Record<string, string> = {
+      high: 'tag-high',
+      medium: 'tag-medium',
+      low: 'tag-low',
+    };
+    return map[priority] || '';
+  }
+
+  renderStats() {
+    return html`
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-value">${this.statistics.total}</div>
+          <div class="stat-label">全部单据</div>
+        </div>
+        <div class="stat-card stat-pending">
+          <div class="stat-value">${this.statistics.pending}</div>
+          <div class="stat-label">待核验</div>
+        </div>
+        <div class="stat-card stat-failed">
+          <div class="stat-value">${this.statistics.failed}</div>
+          <div class="stat-label">核验失败</div>
+        </div>
+        <div class="stat-card stat-completed">
+          <div class="stat-value">${this.statistics.completed}</div>
+          <div class="stat-label">核验完成</div>
+        </div>
+      </div>
+    `;
+  }
+
+  renderFilters() {
+    return html`
+      <div class="filter-bar">
+        <select
+          .value=${this.filterStatus}
+          @change=${(e: Event) => this.handleFilterChange('status', (e.target as HTMLSelectElement).value)}
+        >
+          <option value="">全部状态</option>
+          <option value="pending_verification">待核验</option>
+          <option value="verification_failed">核验失败</option>
+          <option value="verification_completed">核验完成</option>
+        </select>
+
+        <select
+          .value=${this.filterServiceType}
+          @change=${(e: Event) => this.handleFilterChange('serviceType', (e.target as HTMLSelectElement).value)}
+        >
+          <option value="">全部服务类型</option>
+          <option value="special_passenger">特殊旅客</option>
+          <option value="service_reservation">服务预约</option>
+          <option value="arrival_transfer">到达交接</option>
+        </select>
+
+        <select
+          .value=${this.filterPriority}
+          @change=${(e: Event) => this.handleFilterChange('priority', (e.target as HTMLSelectElement).value)}
+        >
+          <option value="">全部优先级</option>
+          <option value="high">高</option>
+          <option value="medium">中</option>
+          <option value="low">低</option>
+        </select>
+
+        <input
+          type="text"
+          placeholder="搜索单号/旅客/航班..."
+          .value=${this.filterKeyword}
+          @input=${(e: Event) => this.handleFilterChange('keyword', (e.target as HTMLInputElement).value)}
+          style="width: 200px;"
+        />
+
+        <div style="flex: 1;"></div>
+
+        <span class="text-muted text-sm">共 ${this.totalCount} 条</span>
+      </div>
+    `;
+  }
+
+  renderBatchBar() {
+    if (this.selectedIds.size === 0) return html``;
+
+    const canCorrect = this.canDoAction('correct');
+    const canProcess = this.canDoAction('process');
+    const canReview = this.canDoAction('review');
+
+    return html`
+      <div class="batch-bar">
+        <span>
+          已选择 <strong>${this.selectedIds.size}</strong> 条单据
+        </span>
+        <div class="flex gap-2">
+          ${canCorrect ? html`
+            <button class="btn btn-warning btn-sm" @click=${() => this.handleBatchAction('correct')}>
+              批量补正
+            </button>
+          ` : ''}
+          ${canProcess ? html`
+            <button class="btn btn-primary btn-sm" @click=${() => this.handleBatchAction('process')}>
+              批量办理
+            </button>
+          ` : ''}
+          ${canReview ? html`
+            <button class="btn btn-success btn-sm" @click=${() => this.handleBatchAction('review')}>
+              批量复核通过
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  renderTable() {
+    return html`
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th class="checkbox-cell">
+                <input
+                  type="checkbox"
+                  .checked=${this.selectedIds.size === this.orders.length && this.orders.length > 0}
+                  @change=${this.toggleSelectAll}
+                />
+              </th>
+              <th>单据编号</th>
+              <th>旅客姓名</th>
+              <th>服务类型</th>
+              <th>航班信息</th>
+              <th>优先级</th>
+              <th>状态</th>
+              <th>责任人</th>
+              <th>当前处理人</th>
+              <th>截止时间</th>
+              <th>异常标签</th>
+              <th class="action-cell">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${this.loading
+              ? html`<tr><td colspan="12" style="text-align: center; padding: 40px; color: #6b7280;">加载中...</td></tr>`
+              : this.orders.length === 0
+                ? html`<tr><td colspan="12" style="text-align: center; padding: 40px; color: #6b7280;">暂无数据</td></tr>`
+                : this.orders.map(order => html`
+                  <tr>
+                    <td>
+                      <input
+                        type="checkbox"
+                        .checked=${this.selectedIds.has(order.id)}
+                        @change=${() => this.toggleSelect(order.id)}
+                      />
+                    </td>
+                    <td><strong>${order.order_no}</strong></td>
+                    <td>${order.passenger_name}</td>
+                    <td>${SERVICE_TYPE_LABELS[order.service_type]}</td>
+                    <td>${order.flight_no}<br><span class="text-sm text-muted">${order.flight_date}</span></td>
+                    <td><span class="tag ${this.getPriorityClass(order.priority)}">${PRIORITY_LABELS[order.priority]}</span></td>
+                    <td><span class="tag ${this.getStatusClass(order.status)}">${STATUS_LABELS[order.status]}</span></td>
+                    <td>${order.responsible_person}</td>
+                    <td>${order.current_handler}</td>
+                    <td>${formatDate(order.deadline)}</td>
+                    <td>
+                      ${order.abnormal_tags.map(tag => html`
+                        <span class="tag tag-abnormal">${tag}</span>
+                      `)}
+                    </td>
+                    <td>
+                      <button class="btn btn-secondary btn-sm" @click=${() => this.handleViewDetail(order.id)}>
+                        详情
+                      </button>
+                    </td>
+                  </tr>
+                `)
+            }
+          </tbody>
+        </table>
+
+        ${this.renderPagination()}
+      </div>
+    `;
+  }
+
+  renderPagination() {
+    if (this.totalPages <= 1) return html``;
+
+    const pages: number[] = [];
+    const maxVisible = 5;
+    let start = Math.max(1, this.currentPage - Math.floor(maxVisible / 2));
+    let end = Math.min(this.totalPages, start + maxVisible - 1);
+    start = Math.max(1, end - maxVisible + 1);
+
+    for (let i = start; i <= end; i++) {
+      pages.push(i);
+    }
+
+    return html`
+      <div class="pagination">
+        <button ?disabled=${this.currentPage === 1} @click=${() => this.handlePageChange(1)}>首页</button>
+        <button ?disabled=${this.currentPage === 1} @click=${() => this.handlePageChange(this.currentPage - 1)}>上一页</button>
+        ${pages.map(p => html`
+          <button class=${p === this.currentPage ? 'active' : ''} @click=${() => this.handlePageChange(p)}>${p}</button>
+        `)}
+        <button ?disabled=${this.currentPage === this.totalPages} @click=${() => this.handlePageChange(this.currentPage + 1)}>下一页</button>
+        <button ?disabled=${this.currentPage === this.totalPages} @click=${() => this.handlePageChange(this.totalPages)}>末页</button>
+      </div>
+    `;
+  }
+
+  renderBatchResultModal() {
+    if (!this.showBatchResult || !this.batchResult) return html``;
+
+    return html`
+      <div class="modal-overlay" @click=${this.closeBatchResult}>
+        <div class="modal" @click=${(e: Event) => e.stopPropagation()}>
+          <div class="modal-header">
+            <h3 class="modal-title">批量操作结果</h3>
+            <span class="modal-close" @click=${this.closeBatchResult}>×</span>
+          </div>
+          <div style="margin-bottom: 16px;">
+            <div style="display: flex; gap: 16px; margin-bottom: 16px;">
+              <div style="flex: 1; text-align: center; padding: 12px; background: #f3f4f6; border-radius: 6px;">
+                <div style="font-size: 24px; font-weight: 700;">${this.batchResult.total}</div>
+                <div class="text-sm text-muted">总计</div>
+              </div>
+              <div style="flex: 1; text-align: center; padding: 12px; background: #dcfce7; border-radius: 6px;">
+                <div style="font-size: 24px; font-weight: 700; color: #16a34a;">${this.batchResult.success}</div>
+                <div class="text-sm" style="color: #166534;">成功</div>
+              </div>
+              <div style="flex: 1; text-align: center; padding: 12px; background: #fee2e2; border-radius: 6px;">
+                <div style="font-size: 24px; font-weight: 700; color: #dc2626;">${this.batchResult.failed}</div>
+                <div class="text-sm" style="color: #991b1b;">失败</div>
+              </div>
+            </div>
+          </div>
+          <div style="max-height: 300px; overflow-y: auto;">
+            ${this.batchResult.items.map((item: any) => html`
+              <div class="batch-result-item ${item.status}">
+                <strong>${item.order_no}</strong> - ${item.message}
+              </div>
+            `)}
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-primary" @click=${this.closeBatchResult}>确定</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  render() {
+    return html`
+      <div class="page-header">
+        <h1 class="page-title">特殊服务单列表</h1>
+        <div class="text-sm text-muted">
+          导入来源: 批量导入 / 线上申请 | 当前身份: ${this.currentUser?.display_name}
+        </div>
+      </div>
+
+      ${this.renderStats()}
+      ${this.renderFilters()}
+      ${this.renderBatchBar()}
+      ${this.renderTable()}
+      ${this.renderBatchResultModal()}
+    `;
+  }
+}
