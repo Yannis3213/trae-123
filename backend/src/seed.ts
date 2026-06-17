@@ -393,7 +393,43 @@ async function seed() {
           processingResult: audit.processingResult,
           returnReason: audit.returnReason,
           remark: audit.remark,
+          batchResult: audit.batchResult || '',
+          batchError: audit.batchError || '',
           version: audit.version,
+        } as any);
+      }
+
+      if (a.chain === 'return') {
+        await auditRepo.save({
+          applicationId: saved.id,
+          action: '批量处理失败',
+          operatorRole: '招生顾问',
+          operator: '张招生',
+          fromStatus: '退回补正',
+          toStatus: '签收完成',
+          processingResult: '',
+          returnReason: '',
+          remark: '【批量处理失败】模拟批量场景；目标状态：签收完成；失败原因：当前状态「退回补正」下，招生顾问无权流转到「签收完成」；可执行操作：「待签收」(补正完成，重新签收)、「签收完成」(补正完成，签收转交教务主管)',
+          batchResult: '失败',
+          batchError: '当前状态「退回补正」下，招生顾问无权流转到「签收完成」；可执行操作：「待签收」(补正完成，重新签收)、「签收完成」(补正完成，签收转交教务主管)',
+          version: 0,
+        } as any);
+      }
+
+      if (a.chain === 'jiaowu') {
+        await auditRepo.save({
+          applicationId: saved.id,
+          action: '招生顾问签收完成',
+          operatorRole: '招生顾问',
+          operator: '张招生',
+          fromStatus: '待签收',
+          toStatus: '签收完成',
+          processingResult: '',
+          returnReason: '',
+          remark: '【批量处理】与 ZSZS2026061002 同批处理，批量签收完成',
+          batchResult: '成功',
+          batchError: '',
+          version: 2,
         } as any);
       }
     }

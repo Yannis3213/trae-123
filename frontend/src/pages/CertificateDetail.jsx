@@ -271,6 +271,8 @@ export default function CertificateDetail({ user, showToast, id }) {
                       <div class="audit-item" key={a.id}>
                         <div class="action">
                           {a.action}
+                          {a.batchResult === '成功' && <span class="tag tag-priority-中" style={{ marginLeft: 8, background: '#f0f9eb', color: '#67c23a' }}>批量成功</span>}
+                          {a.batchResult === '失败' && <span class="tag tag-priority-高" style={{ marginLeft: 8, background: '#fef0f0', color: '#f56c6c' }}>批量失败</span>}
                           <span style={{ marginLeft: 8 }}>
                             {a.fromStatus && (
                               <span class={`tag tag-status-${a.fromStatus}`} style={{ marginRight: 4 }}>{a.fromStatus}</span>
@@ -285,10 +287,11 @@ export default function CertificateDetail({ user, showToast, id }) {
                           <span class="tag tag-role" style={{ marginRight: 8 }}>{a.operator}（{a.operatorRole}）</span>
                           v{a.version} · {new Date(a.createdAt).toLocaleString('zh-CN')}
                         </div>
-                        {(a.processingResult || a.returnReason) && (
+                        {(a.processingResult || a.returnReason || a.batchError) && (
                           <div style={{ display: 'flex', gap: 8, margin: '4px 0', flexWrap: 'wrap' }}>
                             {a.processingResult && <span style={{ fontSize: 12, color: '#606266' }}>处理结果：<span class={`tag tag-status-${a.processingResult}`}>{a.processingResult}</span></span>}
                             {a.returnReason && <span style={{ fontSize: 12, color: '#f56c6c' }}>退回原因：{a.returnReason}</span>}
+                            {a.batchError && <span style={{ fontSize: 12, color: '#f56c6c' }}>批量失败原因：{a.batchError}</span>}
                           </div>
                         )}
                         {a.remark && <div class="remark">📝 {a.remark}</div>}

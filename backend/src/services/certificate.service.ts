@@ -293,6 +293,8 @@ export class CertificateService {
       processingResult: dto.processingResult || (isFinalConfirm ? '顺利办结' : '') || '',
       returnReason: dto.returnReason || '',
       remark: remarkPieces.join('；') || actionName,
+      batchResult: isBatch ? '成功' : '',
+      batchError: '',
       version: app.version,
     });
 
@@ -326,10 +328,10 @@ export class CertificateService {
 
   async batchProcess(ids: string[], dto: ProcessCertificateDto): Promise<{
     success: { id: string; applicationNo: string; toStatus: string }[];
-    failed: { id: string; applicationNo: string; error: string }[];
+    failed: { id: string; applicationNo: string; targetStatus: string; operator: string; operatorRole: Role; error: string }[];
   }> {
     const success: { id: string; applicationNo: string; toStatus: string }[] = [];
-    const failed: { id: string; applicationNo: string; error: string }[] = [];
+    const failed: { id: string; applicationNo: string; targetStatus: string; operator: string; operatorRole: Role; error: string }[] = [];
 
     for (const id of ids) {
       try {
@@ -343,11 +345,46 @@ export class CertificateService {
         success.push({ id, applicationNo: result.applicationNo, toStatus: result.status });
       } catch (e: any) {
         let applicationNo = id;
+        let currentStatus = '';
         try {
           const app = await this.appRepo.findOne({ where: { id } });
-          if (app) applicationNo = app.applicationNo;
+          if (app) {
+            applicationNo = app.applicationNo;
+            currentStatus = app.status;
+          }
         } catch (_) {}
-        failed.push({ id, applicationNo, error: e.message || '处理失败' });
+
+        const errorMsg = e.message || '处理失败';
+        failed.push({
+          id,
+          applicationNo,
+          targetStatus: dto.targetStatus,
+          operator: dto.operator,
+          operatorRole: dto.operatorRole,
+          error: errorMsg,
+        });
+
+        try {
+          const failRemarkPieces: string[] = ['【批量处理失败】'];
+          if (dto.auditRemark) failRemarkPieces.push(dto.auditRemark);
+          failRemarkPieces.push(`目标状态：${dto.targetStatus}`);
+          failRemarkPieces.push(`失败原因：${errorMsg}`);
+
+          await this.auditRepo.save({
+            applicationId: id,
+            action: '批量处理失败',
+            operatorRole: dto.operatorRole,
+            operator: dto.operator,
+            fromStatus: currentStatus,
+            toStatus: dto.targetStatus,
+            processingResult: '',
+            returnReason: dto.returnReason || '',
+            remark: failRemarkPieces.join('；'),
+            batchResult: '失败',
+            batchError: errorMsg,
+            version: 0,
+          } as any);
+        } catch (_auditErr) {}
       }
     }
     return { success, failed };

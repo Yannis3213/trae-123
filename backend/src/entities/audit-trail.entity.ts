@@ -39,6 +39,12 @@ export class AuditTrail {
   @Column({ default: '' })
   remark: string;
 
+  @Column({ default: '' })
+  batchResult: string;
+
+  @Column({ default: '' })
+  batchError: string;
+
   @Column({ default: 1 })
   version: number;
 

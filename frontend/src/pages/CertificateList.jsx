@@ -17,6 +17,7 @@ export default function CertificateList({ user, showToast }) {
   const [showCreate, setShowCreate] = useState(false);
   const [showProcess, setShowProcess] = useState(null);
   const [showBatchProcess, setShowBatchProcess] = useState(false);
+  const [batchResult, setBatchResult] = useState(null);
 
   const loadList = async () => {
     setLoading(true);
@@ -73,12 +74,13 @@ export default function CertificateList({ user, showToast }) {
       const res = await api.batchProcess(selected, payload);
       const successCount = res.success?.length || 0;
       const failedCount = res.failed?.length || 0;
-      const msg = `批量处理完成：成功 ${successCount} 条，失败 ${failedCount} 条`;
-      showToast(msg, failedCount === 0 ? 'success' : 'warning');
+      setBatchResult(res);
       setShowBatchProcess(false);
       setSelected([]);
       loadList();
       try { await api.refreshWarnings(); } catch (_) {}
+      const msg = `批量处理完成：成功 ${successCount} 条，失败 ${failedCount} 条`;
+      showToast(msg, failedCount === 0 ? 'success' : 'warning');
     } catch (e) {
       showToast(e.message, 'error');
     }
@@ -305,6 +307,101 @@ export default function CertificateList({ user, showToast }) {
             onClose={() => setShowBatchProcess(false)}
             onSuccess={handleBatchProcess}
           />
+        </Modal>
+      )}
+
+      {batchResult && (
+        <Modal
+          title={`批量处理结果：成功 ${batchResult.success?.length || 0} 条，失败 ${batchResult.failed?.length || 0} 条`}
+          onClose={() => setBatchResult(null)}
+          width={720}
+        >
+          <div style={{ maxHeight: '70vh', overflow: 'auto' }}>
+            {batchResult.success?.length > 0 && (
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#67c23a', marginBottom: 8 }}>
+                  ✅ 成功处理（{batchResult.success.length} 条）
+                </div>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: '#f5f7fa' }}>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>申请单号</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>流转后状态</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {batchResult.success.map((s) => (
+                      <tr key={s.id}>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          <button class="link-btn" onClick={() => { setBatchResult(null); route(`/cert/${s.id}`); }}>
+                            {s.applicationNo}
+                          </button>
+                        </td>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          <span class={`tag tag-status-${s.toStatus}`}>{s.toStatus}</span>
+                        </td>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          <button class="link-btn" onClick={() => { setBatchResult(null); route(`/cert/${s.id}`); }}>
+                            查看详情
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {batchResult.failed?.length > 0 && (
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#f56c6c', marginBottom: 8 }}>
+                  ❌ 处理失败（{batchResult.failed.length} 条）
+                </div>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: '#fef0f0' }}>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>申请单号</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>目标状态</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>操作者</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>失败原因</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {batchResult.failed.map((f) => (
+                      <tr key={f.id}>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          <button class="link-btn" onClick={() => { setBatchResult(null); route(`/cert/${f.id}`); }}>
+                            {f.applicationNo}
+                          </button>
+                        </td>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          <span class={`tag tag-status-${f.targetStatus}`}>{f.targetStatus}</span>
+                        </td>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          {f.operator}（{f.operatorRole}）
+                        </td>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5', color: '#f56c6c', maxWidth: 280 }}>
+                          {f.error}
+                        </td>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          <button class="link-btn" onClick={() => { setBatchResult(null); route(`/cert/${f.id}`); }}>
+                            查看详情
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+          <div class="modal-footer" style={{ padding: '12px 0 0', margin: '20px 0 0', borderTop: '1px solid #ebeef5', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button class="btn btn-primary" onClick={() => setBatchResult(null)}>
+              确定
+            </button>
+          </div>
         </Modal>
       )}
     </div>
