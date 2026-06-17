@@ -1,18 +1,19 @@
 import { create } from 'zustand';
 import { User, UserRole } from '@/types';
+import { api } from '@/utils/api';
 
 interface AuthState {
   token: string | null;
   user: User | null;
   login: (token: string, user: User) => void;
   logout: () => void;
-  switchRole: (role: UserRole) => void;
+  switchRole: (role: UserRole) => Promise<void>;
 }
 
-const DEMO_USERS: Record<UserRole, User> = {
-  front_desk: { id: 'u001', name: '张前台', role: 'front_desk' },
-  dentist: { id: 'u002', name: '李医生', role: 'dentist' },
-  director: { id: 'u003', name: '王院长', role: 'director' },
+const ROLE_USERNAME_MAP: Record<UserRole, string> = {
+  front_desk: 'frontdesk',
+  dentist: 'dentist',
+  director: 'director',
 };
 
 export const useAuthStore = create<AuthState>((set) => ({
@@ -28,11 +29,15 @@ export const useAuthStore = create<AuthState>((set) => ({
     localStorage.removeItem('user');
     set({ token: null, user: null });
   },
-  switchRole: (role) => {
-    const user = DEMO_USERS[role];
-    const token = `demo-${role}-${Date.now()}`;
-    localStorage.setItem('token', token);
-    localStorage.setItem('user', JSON.stringify(user));
-    set({ token, user });
+  switchRole: async (role) => {
+    const username = ROLE_USERNAME_MAP[role];
+    try {
+      const data = await api.login(username, '123456') as any;
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('user', JSON.stringify(data.user));
+      set({ token: data.token, user: data.user });
+    } catch (e) {
+      console.error('Role switch failed:', e);
+    }
   },
 }));

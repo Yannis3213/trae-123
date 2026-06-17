@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, RefreshCw, ChevronRight, BarChart3 } from 'lucide-react';
+import { Search, RefreshCw, ChevronRight, BarChart3, Plus } from 'lucide-react';
 import { api } from '@/utils/api';
 import { usePermission } from '@/hooks/usePermission';
 import { Appointment, AppointmentStatus, STATUS_LABELS, BatchResult } from '@/types';
@@ -9,6 +9,7 @@ import { WarningDot } from '@/components/WarningDot';
 import { EvidenceCard } from '@/components/EvidenceCard';
 import { StatusActionModal } from '@/components/StatusActionModal';
 import { BatchResultToast } from '@/components/BatchResultToast';
+import { CreateAppointmentModal } from '@/components/CreateAppointmentModal';
 
 export const AppointmentList: React.FC = () => {
   const navigate = useNavigate();
@@ -19,6 +20,7 @@ export const AppointmentList: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [searchText, setSearchText] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
   const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
   const [batchResults, setBatchResults] = useState<BatchResult[] | null>(null);
   const [batchLoading, setBatchLoading] = useState(false);
@@ -92,6 +94,22 @@ export const AppointmentList: React.FC = () => {
 
   const batchTargetStatus = userRole === 'dentist' ? 'transferred' : userRole === 'director' ? 'followed_up' : null;
 
+  const scheduleTotal = appointments.filter(a => (a.scheduleEvidence?.count ?? 0) > 0).length;
+  const arrivalTotal = appointments.filter(a => (a.arrivalEvidence?.count ?? 0) > 0).length;
+  const noShowTotal = appointments.filter(a => (a.noShowEvidence?.count ?? 0) > 0).length;
+
+  const handleEvidenceCardClick = (type: string) => {
+    const firstApt = appointments.find(a => {
+      if (type === 'schedule') return (a.scheduleEvidence?.count ?? 0) > 0;
+      if (type === 'arrival') return (a.arrivalEvidence?.count ?? 0) > 0;
+      if (type === 'no_show') return (a.noShowEvidence?.count ?? 0) > 0;
+      return false;
+    });
+    if (firstApt) {
+      navigate(`/appointment/${firstApt.id}?tab=evidences`);
+    }
+  };
+
   return (
     <div className="flex h-[calc(100vh-73px)]">
       <div className="flex-1 flex flex-col overflow-hidden">
@@ -127,6 +145,15 @@ export const AppointmentList: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
+              {userRole === 'front_desk' && (
+                <button
+                  onClick={() => setCreateModalOpen(true)}
+                  className="btn-primary flex items-center gap-2"
+                >
+                  <Plus className="w-4 h-4" />
+                  新建预约
+                </button>
+              )}
               {selectedIds.length > 0 && batchTargetStatus && (
                 <button
                   onClick={() => handleBatchAction(batchTargetStatus)}
@@ -271,29 +298,29 @@ export const AppointmentList: React.FC = () => {
           <EvidenceCard
             type="schedule"
             summary={{
-              count: appointments.filter(a => a.scheduleEvidence?.hasRequired).length,
+              count: scheduleTotal,
               lastUpdated: '',
-              hasRequired: appointments.some(a => a.scheduleEvidence?.hasRequired),
+              hasRequired: scheduleTotal > 0,
             }}
-            onClick={() => {}}
+            onClick={() => handleEvidenceCardClick('schedule')}
           />
           <EvidenceCard
             type="arrival"
             summary={{
-              count: appointments.filter(a => a.arrivalEvidence?.hasRequired).length,
+              count: arrivalTotal,
               lastUpdated: '',
-              hasRequired: appointments.some(a => a.arrivalEvidence?.hasRequired),
+              hasRequired: arrivalTotal > 0,
             }}
-            onClick={() => {}}
+            onClick={() => handleEvidenceCardClick('arrival')}
           />
           <EvidenceCard
             type="no_show"
             summary={{
-              count: appointments.filter(a => a.noShowEvidence?.hasRequired).length,
+              count: noShowTotal,
               lastUpdated: '',
-              hasRequired: appointments.some(a => a.noShowEvidence?.hasRequired),
+              hasRequired: noShowTotal > 0,
             }}
-            onClick={() => {}}
+            onClick={() => handleEvidenceCardClick('no_show')}
           />
         </div>
 
@@ -336,6 +363,12 @@ export const AppointmentList: React.FC = () => {
           onClose={() => setBatchResults(null)}
         />
       )}
+
+      <CreateAppointmentModal
+        isOpen={createModalOpen}
+        onClose={() => setCreateModalOpen(false)}
+        onSuccess={loadAppointments}
+      />
     </div>
   );
 };
