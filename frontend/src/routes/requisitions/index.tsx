@@ -1,6 +1,6 @@
 import { component$, useSignal, $, useTask$ } from '@builder.io/qwik';
+import { useLocation, useNavigate, Link } from '@builder.io/qwik-city';
 import { apiFetch } from '../../utils/api';
-import { Link } from '@builder.io/qwik-city';
 import type { Requisition } from '../../types';
 
 function statusBadgeClass(status: string): string {
@@ -67,21 +67,35 @@ const scenarioFilters = [
   { value: 'conflict', label: '状态冲突' },
 ];
 
+function buildSearch(status: string, scenario: string, search: string): string {
+  const params: string[] = [];
+  if (status) params.push(`status=${status}`);
+  if (scenario) params.push(`scenario=${scenario}`);
+  if (search.trim()) params.push(`search=${encodeURIComponent(search.trim())}`);
+  return params.length > 0 ? `?${params.join('&')}` : '';
+}
+
 export default component$(() => {
+  const loc = useLocation();
+  const nav = useNavigate();
+  const initialStatus = (loc.url.searchParams.get('status') || '');
+  const initialScenario = (loc.url.searchParams.get('scenario') || '');
+  const initialSearch = (loc.url.searchParams.get('search') || '');
+
   const requisitions = useSignal<Requisition[]>([]);
-  const filterStatus = useSignal('');
-  const filterScenario = useSignal('');
+  const filterStatus = useSignal(initialStatus);
+  const filterScenario = useSignal(initialScenario);
+  const searchInput = useSignal(initialSearch);
+  const searchValue = useSignal(initialSearch);
   const loading = useSignal(true);
 
   useTask$(async ({ track }) => {
     track(() => filterStatus.value);
     track(() => filterScenario.value);
+    track(() => searchValue.value);
     loading.value = true;
     try {
-      const params: string[] = [];
-      if (filterStatus.value) params.push(`status=${filterStatus.value}`);
-      if (filterScenario.value) params.push(`scenario=${filterScenario.value}`);
-      const query = params.length > 0 ? `?${params.join('&')}` : '';
+      const query = buildSearch(filterStatus.value, filterScenario.value, searchValue.value);
       const data = await apiFetch<Requisition[]>(`/requisitions${query}`);
       requisitions.value = data;
     } catch {
@@ -90,15 +104,79 @@ export default component$(() => {
     }
   });
 
+  const hasFilter = filterStatus.value || filterScenario.value || searchValue.value;
+
+  const onFilterChange = $(() => {
+    const path = buildSearch(filterStatus.value, filterScenario.value, searchInput.value);
+    nav(`/requisitions${path}`);
+    searchValue.value = searchInput.value;
+  });
+
+  const onClearFilter = $(() => {
+    filterStatus.value = '';
+    filterScenario.value = '';
+    searchInput.value = '';
+    searchValue.value = '';
+    nav('/requisitions');
+  });
+
   return (
     <div>
       <h1 class="page-title">备件领用单</h1>
+
+      {hasFilter && (
+        <div class="card" style="padding: 10px 16px; margin-bottom: 16px;">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span style="font-size: 13px; color: #555;">当前筛选：</span>
+            {filterStatus.value && (
+              <span class="badge badge-blue" style="font-size: 12px;">
+                状态：{statusLabel(filterStatus.value)}
+              </span>
+            )}
+            {filterScenario.value && (
+              <span class="badge badge-yellow" style="font-size: 12px;">
+                场景：{scenarioLabel(filterScenario.value)}
+              </span>
+            )}
+            {searchValue.value && (
+              <span class="badge badge-green" style="font-size: 12px;">
+                搜索："{searchValue.value}"
+              </span>
+            )}
+            <button class="btn btn-outline" style="padding: 3px 10px; font-size: 12px; margin-left: auto;" onClick$={onClearFilter}>
+              清除筛选
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div class="card" style="padding: 12px 16px; margin-bottom: 12px;">
+        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+          <input
+            type="text"
+            placeholder="搜索单号/备件名称/备件编码..."
+            value={searchInput.value}
+            onInput$={(e) => (searchInput.value = (e.target as HTMLInputElement).value)}
+            onKeyUp$={(e) => {
+              if ((e as KeyboardEvent).key === 'Enter') onFilterChange();
+            }}
+            style="padding: 7px 10px; border: 1px solid #ddd; border-radius: 4px; min-width: 280px; font-size: 13px;"
+          />
+          <button class="btn btn-primary" style="padding: 6px 14px; font-size: 13px;" onClick$={onFilterChange}>
+            搜索
+          </button>
+        </div>
+      </div>
+
       <div class="filter-bar">
         {statusFilters.map((f) => (
           <button
             key={f.value}
             class={`filter-btn ${filterStatus.value === f.value ? 'active' : ''}`}
-            onClick$={() => (filterStatus.value = f.value)}
+            onClick$={() => {
+              filterStatus.value = f.value;
+              nav(`/requisitions${buildSearch(filterStatus.value, filterScenario.value, searchInput.value)}`);
+            }}
           >
             {f.label}
           </button>
@@ -109,7 +187,10 @@ export default component$(() => {
           <button
             key={f.value}
             class={`filter-btn ${filterScenario.value === f.value ? 'active' : ''}`}
-            onClick$={() => (filterScenario.value = f.value)}
+            onClick$={() => {
+              filterScenario.value = f.value;
+              nav(`/requisitions${buildSearch(filterStatus.value, filterScenario.value, searchInput.value)}`);
+            }}
           >
             {f.label}
           </button>
@@ -138,7 +219,7 @@ export default component$(() => {
             <tbody>
               {requisitions.value.map((req) => (
                 <tr key={req.id}>
-                  <td>{req.requisition_no}</td>
+                  <td style="font-family: monospace; font-size: 12px;">{req.requisition_no}</td>
                   <td>{req.spare_part_name}</td>
                   <td style="font-family: monospace; font-size: 12px;">{req.spare_part_code}</td>
                   <td>{req.quantity}</td>

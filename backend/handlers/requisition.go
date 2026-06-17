@@ -21,6 +21,8 @@ func (h *RequisitionHandler) List(w http.ResponseWriter, r *http.Request) {
 	user := middleware.GetUserFromContext(r)
 	statusFilter := r.URL.Query().Get("status")
 	scenarioFilter := r.URL.Query().Get("scenario")
+	reqNoFilter := r.URL.Query().Get("requisition_no")
+	searchFilter := r.URL.Query().Get("search")
 
 	query := `SELECT r.id, r.requisition_no, r.station_id, r.applicant_id, r.status,
 		r.spare_part_name, r.spare_part_code, r.quantity, r.purpose, r.urgency, r.scenario,
@@ -32,18 +34,31 @@ func (h *RequisitionHandler) List(w http.ResponseWriter, r *http.Request) {
 	args := []interface{}{}
 
 	where := ""
+	addAnd := func() string {
+		if where == "" {
+			return " WHERE "
+		}
+		return " AND "
+	}
+
 	if statusFilter != "" {
-		where += " WHERE r.status = ?"
+		where += addAnd() + "r.status = ?"
 		args = append(args, statusFilter)
 	}
 	if scenarioFilter != "" {
-		if where == "" {
-			where += " WHERE r.scenario = ?"
-		} else {
-			where += " AND r.scenario = ?"
-		}
+		where += addAnd() + "r.scenario = ?"
 		args = append(args, scenarioFilter)
 	}
+	if reqNoFilter != "" {
+		where += addAnd() + "r.requisition_no = ?"
+		args = append(args, reqNoFilter)
+	}
+	if searchFilter != "" {
+		searchPattern := "%" + searchFilter + "%"
+		where += addAnd() + "(r.requisition_no LIKE ? OR r.spare_part_name LIKE ? OR r.spare_part_code LIKE ?)"
+		args = append(args, searchPattern, searchPattern, searchPattern)
+	}
+
 	query += where + " ORDER BY r.created_at DESC"
 
 	rows, err := h.DB.Query(query, args...)

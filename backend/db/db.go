@@ -138,6 +138,116 @@ func Migrate(db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("执行数据库迁移失败: %w", err)
 	}
+
+	if err := ensureColumn(db, "import_records", "skip_count", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+
+	if err := ensureColumn(db, "spare_part_applications", "requisition_no", "TEXT"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "maintenance_usages", "requisition_no", "TEXT"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "inventory_writebacks", "requisition_no", "TEXT"); err != nil {
+		return err
+	}
+
+	if err := backfillApplicationRequisitionNos(db); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func columnExists(db *sql.DB, table, column string) (bool, error) {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dfltValue sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dfltValue, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func ensureColumn(db *sql.DB, table, column, def string) error {
+	exists, err := columnExists(db, table, column)
+	if err != nil {
+		return fmt.Errorf("检查列 %s.%s 是否存在失败: %w", table, column, err)
+	}
+	if exists {
+		return nil
+	}
+	_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, def))
+	if err != nil {
+		return fmt.Errorf("为 %s 增加列 %s 失败: %w", table, column, err)
+	}
+	return nil
+}
+
+func backfillApplicationRequisitionNos(db *sql.DB) error {
+	partReqMap := map[string]string{}
+	rows, err := db.Query("SELECT requisition_no, spare_part_name FROM spare_part_requisitions")
+	if err != nil {
+		return fmt.Errorf("查询领用单映射失败: %w", err)
+	}
+	for rows.Next() {
+		var no, name string
+		if err := rows.Scan(&no, &name); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, ok := partReqMap[name]; !ok {
+			partReqMap[name] = no
+		}
+	}
+	rows.Close()
+
+	type rowItem struct {
+		id   int
+		name string
+	}
+
+	for _, table := range []string{"spare_part_applications", "maintenance_usages", "inventory_writebacks"} {
+		r, err := db.Query(fmt.Sprintf("SELECT id, part_name FROM %s WHERE requisition_no IS NULL OR requisition_no = ''", table))
+		if err != nil {
+			return fmt.Errorf("查询 %s 待回填数据失败: %w", table, err)
+		}
+		var items []rowItem
+		for r.Next() {
+			var it rowItem
+			if err := r.Scan(&it.id, &it.name); err != nil {
+				r.Close()
+				return err
+			}
+			items = append(items, it)
+		}
+		r.Close()
+
+		for _, it := range items {
+			if no, ok := partReqMap[it.name]; ok {
+				_, err := db.Exec(
+					fmt.Sprintf("UPDATE %s SET requisition_no = ? WHERE id = ?", table),
+					no, it.id,
+				)
+				if err != nil {
+					return fmt.Errorf("回填 %s requisition_no 失败: %w", table, err)
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -333,7 +443,7 @@ func Seed(db *sql.DB) error {
 
 	_, err = db.Exec(
 		`INSERT INTO import_records (batch_no, mode, total_count, success_count, fail_count, skip_count, status) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		"BATCH-2026-001", "create", 3, 2, 1, 0, "completed",
+		"BATCH-2026-001", "create", 5, 2, 3, 0, "completed",
 	)
 	if err != nil {
 		return fmt.Errorf("插入导入记录失败: %w", err)
@@ -349,7 +459,7 @@ func Seed(db *sql.DB) error {
 
 	_, err = db.Exec(
 		`INSERT INTO import_retry_records (import_record_id, row_data, error_message, retry_count, status) VALUES (?, ?, ?, ?, ?)`,
-		1, `{"requisition_no":"REQ-DUP-001","spare_part_name":"测试备件","spare_part_code":"TS-001","quantity":1}`, "领用单号 REQ-DUP-001 已存在，创建模式不允许重复", 1, "pending",
+		1, `{"requisition_no":"REQ-DUP-001","spare_part_name":"测试备件A","spare_part_code":"TS-001","quantity":1}`, "领用单号 REQ-DUP-001 已存在，创建模式不允许重复", 1, "pending",
 	)
 	if err != nil {
 		return fmt.Errorf("插入重试记录失败: %w", err)
@@ -380,6 +490,10 @@ func Seed(db *sql.DB) error {
 		{1, 0, "REQ-NEW-001", "create", "新增领用单成功", 1},
 		{1, 0, "REQ-NEW-002", "create", "新增领用单成功", 1},
 		{1, 0, "REQ-DUP-001", "create_failed", "领用单号已存在，创建模式不允许重复", 1},
+		{1, 0, "REQ-ERR-002", "create_failed", "数量必须大于0", 1},
+		{1, 0, "REQ-OK-003", "create_failed", "第一次导入失败数据库异常", 1},
+		{1, 0, "REQ-OK-003", "retry_failed", "第1次重试失败", 1},
+		{1, 0, "REQ-OK-003", "retry_success", "第2次重试成功", 1},
 		{2, 0, "REQ-2026-001", "conflict_skip", "领用单号已存在，冲突模式跳过", 1},
 		{2, 0, "REQ-2026-002", "conflict_skip", "领用单号已存在，冲突模式跳过", 1},
 		{2, 0, "REQ-CONF-001", "create", "新增领用单成功", 1},
