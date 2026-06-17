@@ -102,6 +102,10 @@ export interface ImportRow {
   errorMessage: string | null
   diffDetail: string | null
   isDuplicate: boolean
+  customerName: string | null
+  rawBatch: string | null
+  interceptTime: string | null
+  reason: string | null
 }
 
 export interface ComplaintFilters {
@@ -186,6 +190,10 @@ export interface CreateImportRowData {
   errorMessage?: string | null
   diffDetail?: string | null
   isDuplicate?: boolean
+  customerName?: string | null
+  rawBatch?: string | null
+  interceptTime?: string | null
+  reason?: string | null
 }
 
 export interface UpdateImportRowData {

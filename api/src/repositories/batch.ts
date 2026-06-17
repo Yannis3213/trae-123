@@ -26,6 +26,10 @@ function mapImportRow(row: any): ImportRow {
     errorMessage: row.error_message,
     diffDetail: row.diff_detail,
     isDuplicate: !!row.is_duplicate,
+    customerName: row.customer_name ?? null,
+    rawBatch: row.raw_batch ?? null,
+    interceptTime: row.intercept_time ?? null,
+    reason: row.reason ?? null,
   }
 }
 
@@ -61,9 +65,22 @@ export function createImportRow(data: CreateImportRowData): ImportRow {
   const id = uuid()
 
   db.prepare(`
-    INSERT INTO import_rows (id, batch_id, complaint_no, raw_data, status, error_message, diff_detail, is_duplicate)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, data.batchId, data.complaintNo, data.rawData, data.status, data.errorMessage ?? null, data.diffDetail ?? null, data.isDuplicate ? 1 : 0)
+    INSERT INTO import_rows (id, batch_id, complaint_no, raw_data, status, error_message, diff_detail, is_duplicate, customer_name, raw_batch, intercept_time, reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    data.batchId,
+    data.complaintNo,
+    data.rawData,
+    data.status,
+    data.errorMessage ?? null,
+    data.diffDetail ?? null,
+    data.isDuplicate ? 1 : 0,
+    data.customerName ?? null,
+    data.rawBatch ?? null,
+    data.interceptTime ?? null,
+    data.reason ?? null,
+  )
 
   const row = db.prepare('SELECT * FROM import_rows WHERE id = ?').get(id) as any
   return mapImportRow(row)
@@ -113,6 +130,21 @@ export function findDiffRows(batchId: string): ImportRow[] {
 export function findRowsByStatus(batchId: string, status: ImportRowStatus): ImportRow[] {
   const rows = db.prepare('SELECT * FROM import_rows WHERE batch_id = ? AND status = ? ORDER BY id ASC').all(batchId, status) as any[]
   return rows.map(mapImportRow)
+}
+
+export function updateRowAsDuplicate(id: string, reason: string): ImportRow | null {
+  db.prepare(`
+    UPDATE import_rows
+    SET status = 'duplicate',
+        is_duplicate = 1,
+        intercept_time = datetime('now'),
+        reason = ?
+    WHERE id = ?
+  `).run(reason, id)
+
+  const row = db.prepare('SELECT * FROM import_rows WHERE id = ?').get(id) as any
+  if (!row) return null
+  return mapImportRow(row)
 }
 
 export function markRowImported(id: string, complaintId: string): ImportRow | null {

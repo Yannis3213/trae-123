@@ -9,9 +9,12 @@ interface ImportRow {
   batchId: string;
   complaintNo: string;
   customerName: string;
+  rawBatch: string | null;
   rawData: string;
   status: 'success' | 'failed' | 'duplicate' | 'diff';
   errorMessage: string | null;
+  reason: string | null;
+  interceptTime: string | null;
   diffDetail: string | null;
   isDuplicate: boolean;
 }
@@ -33,8 +36,10 @@ interface DuplicateEntry {
   id: string;
   complaintNo: string;
   customerName: string;
-  originalBatchNo: string;
-  interceptedAt: string;
+  rawBatch: string | null;
+  originalBatchNo?: string;
+  interceptTime: string | null;
+  interceptedAt?: string;
   reason: string;
 }
 
@@ -247,12 +252,14 @@ export default function LedgerManager() {
                             <table className="w-full text-sm">
                               <thead>
                                 <tr className="border-b border-gray-200">
-                                  <th className="px-3 py-2 text-left text-gray-500 font-medium w-24"></th>
+                                  <th className="px-3 py-2 text-left text-gray-500 font-medium w-10"></th>
                                   <th className="px-3 py-2 text-left text-gray-500 font-medium">投诉单号</th>
                                   <th className="px-3 py-2 text-left text-gray-500 font-medium">客户姓名</th>
+                                  <th className="px-3 py-2 text-left text-gray-500 font-medium">原始批次</th>
                                   <th className="px-3 py-2 text-left text-gray-500 font-medium">状态</th>
-                                  <th className="px-3 py-2 text-left text-gray-500 font-medium">错误信息</th>
-                                  <th className="px-3 py-2 text-left text-gray-500 font-medium">操作</th>
+                                  <th className="px-3 py-2 text-left text-gray-500 font-medium">拦截时间</th>
+                                  <th className="px-3 py-2 text-left text-gray-500 font-medium">错误/拦截原因</th>
+                                  <th className="px-3 py-2 text-left text-gray-500 font-medium">差异详情</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -275,31 +282,41 @@ export default function LedgerManager() {
                                         </td>
                                         <td className="px-3 py-2 text-gray-700 font-mono">{d.complaintNo}</td>
                                         <td className="px-3 py-2 text-gray-800">{d.customerName || '-'}</td>
+                                        <td className="px-3 py-2 font-mono text-primary-700 text-xs">{d.rawBatch || '-'}</td>
                                         <td className="px-3 py-2">
                                           <span className={`inline-flex items-center gap-1 ${statusClass(d.status)}`}>
                                             {statusIcon(d.status)}
                                             {statusLabel(d.status)}
                                           </span>
                                         </td>
-                                        <td className="px-3 py-2 text-red-500 text-xs">{d.errorMessage || '-'}</td>
+                                        <td className="px-3 py-2 text-gray-500 text-xs">
+                                          {['duplicate', 'diff', 'success'].includes(d.status) ? (d.interceptTime || '-') : '-'}
+                                        </td>
+                                        <td className="px-3 py-2 text-red-500 text-xs">{d.errorMessage || d.reason || '-'}</td>
                                         <td className="px-3 py-2">
-                                          {d.status === 'diff' && (
-                                            <button
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleDiffExpand(d.id);
-                                              }}
-                                              className="inline-flex items-center gap-1 text-primary-600 hover:text-primary-800 text-xs"
-                                            >
-                                              <ArrowLeftRight className="w-3 h-3" />
-                                              查看差异
-                                            </button>
+                                          {d.diffDetail ? (
+                                            d.status === 'diff' ? (
+                                              <button
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  toggleDiffExpand(d.id);
+                                                }}
+                                                className="inline-flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800"
+                                              >
+                                                <ArrowLeftRight className="w-3 h-3" />
+                                                查看差异
+                                              </button>
+                                            ) : (
+                                              <span className="text-xs text-yellow-700 bg-yellow-50 px-2 py-1 rounded">{d.diffDetail}</span>
+                                            )
+                                          ) : (
+                                            <span className="text-gray-300">-</span>
                                           )}
                                         </td>
                                       </tr>
                                       {expandedDiffId === d.id && d.status === 'diff' && (
                                         <tr key={`${d.id}-diff`} className="bg-yellow-50/50">
-                                          <td colSpan={6} className="px-6 py-3">
+                                          <td colSpan={8} className="px-6 py-3">
                                             <div className="flex items-start gap-2">
                                               <AlertTriangle className="w-4 h-4 text-yellow-600 mt-0.5 flex-shrink-0" />
                                               <div>
@@ -316,7 +333,7 @@ export default function LedgerManager() {
                                   ))
                                 ) : (
                                   <tr>
-                                    <td colSpan={6} className="px-3 py-4 text-center text-gray-400">
+                                    <td colSpan={8} className="px-3 py-4 text-center text-gray-400">
                                       <Loader2 className="inline-block w-3 h-3 border-2 border-gray-300 border-t-primary-600 rounded-full animate-spin mr-2" />
                                       加载明细...
                                     </td>
@@ -345,6 +362,7 @@ export default function LedgerManager() {
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">投诉单号</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">客户姓名</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">原始批次</th>
+                  <th className="px-4 py-3 text-left text-gray-600 font-medium">状态</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">拦截时间</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">原因</th>
                 </tr>
@@ -352,14 +370,14 @@ export default function LedgerManager() {
               <tbody>
                 {duplicatesLoading ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-12 text-center text-gray-400">
+                    <td colSpan={6} className="px-4 py-12 text-center text-gray-400">
                       <Loader2 className="inline-block w-4 h-4 border-2 border-gray-300 border-t-primary-600 rounded-full animate-spin mr-2" />
                       加载中...
                     </td>
                   </tr>
                 ) : duplicates.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-12 text-center text-gray-400">暂无重复拦截记录</td>
+                    <td colSpan={6} className="px-4 py-12 text-center text-gray-400">暂无重复拦截记录</td>
                   </tr>
                 ) : (
                   duplicates.map((entry) => (
@@ -371,8 +389,14 @@ export default function LedgerManager() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-gray-800">{entry.customerName || '-'}</td>
-                      <td className="px-4 py-3 font-mono text-primary-700">{entry.originalBatchNo}</td>
-                      <td className="px-4 py-3 text-gray-500 text-xs">{entry.interceptedAt}</td>
+                      <td className="px-4 py-3 font-mono text-primary-700 text-xs">{entry.rawBatch || entry.originalBatchNo || '-'}</td>
+                      <td className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1 text-orange-600 font-medium">
+                          <Copy className="w-4 h-4" />
+                          重复
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-gray-500 text-xs">{entry.interceptTime || entry.interceptedAt || '-'}</td>
                       <td className="px-4 py-3 text-orange-600 text-xs">{entry.reason}</td>
                     </tr>
                   ))

@@ -64,11 +64,31 @@ export function submitComplaint(id: string, userId: string): ComplaintDetail {
   }
 
   const fromStatus = complaint.status
-  const toStatus = 'submitted' as const
+  const toStatus: 'resubmitted' | 'submitted' = fromStatus === 'returned' ? 'resubmitted' : 'submitted'
+
+  let newHandlerId = userId
+  if (fromStatus === 'returned') {
+    if (complaint.stage === 'liability_determination') {
+      const rec = db.prepare(`
+        SELECT operator_id FROM process_records
+        WHERE complaint_id = ? AND action = 'approve' AND to_stage = 'liability_determination'
+        ORDER BY created_at DESC LIMIT 1
+      `).get(id) as any
+      if (rec) newHandlerId = rec.operator_id
+    } else if (complaint.stage === 'return_visit_closure') {
+      const rec = db.prepare(`
+        SELECT operator_id FROM process_records
+        WHERE complaint_id = ? AND action = 'approve' AND to_stage = 'return_visit_closure'
+        ORDER BY created_at DESC LIMIT 1
+      `).get(id) as any
+      if (rec) newHandlerId = rec.operator_id
+    }
+  }
 
   const updated = complaintRepo.updateStatus(id, {
     status: toStatus,
     exceptionReason: null,
+    currentHandlerId: newHandlerId,
   }, complaint.version)
 
   if (!updated) throw new Error('提交失败，数据已被修改，请刷新后重试')
@@ -92,20 +112,32 @@ export function returnComplaint(id: string, userId: string, reason: string): Com
   if (!complaint) throw new Error('投诉单不存在')
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any
-  if (!user || user.role !== 'operations_supervisor') {
-    throw new Error('仅运营主管可退回投诉单')
+  if (!user) throw new Error('用户不存在')
+
+  if (complaint.stage === 'complaint_acceptance') {
+    if (user.role !== 'operations_supervisor') {
+      throw new Error('仅运营主管可退回投诉受理阶段')
+    }
+  } else if (complaint.stage === 'liability_determination') {
+    if (user.role !== 'operations_supervisor' && user.role !== 'branch_manager') {
+      throw new Error('仅运营主管或支行行长可退回责任认定阶段')
+    }
+  } else if (complaint.stage === 'return_visit_closure') {
+    if (user.role !== 'branch_manager') {
+      throw new Error('仅支行行长可退回回访销项阶段')
+    }
   }
 
-  if (complaint.status !== 'submitted') {
-    throw new Error('仅已提交的投诉单可退回')
+  if (complaint.status !== 'submitted' && complaint.status !== 'resubmitted') {
+    throw new Error('仅已提交或重新提交的投诉单可退回')
   }
+
+  const creatorId = db.prepare("SELECT operator_id FROM process_records WHERE complaint_id = ? AND action = 'create' ORDER BY created_at ASC LIMIT 1").get(id)?.operator_id ?? complaint.currentHandlerId
 
   const fromStatus = complaint.status
   const updated = complaintRepo.updateStatus(id, {
     status: 'returned',
-    currentHandlerId: complaint.stage === 'complaint_acceptance'
-      ? db.prepare("SELECT operator_id FROM process_records WHERE complaint_id = ? AND action = 'create' ORDER BY created_at ASC LIMIT 1").get(id)?.operator_id ?? complaint.currentHandlerId
-      : complaint.currentHandlerId,
+    currentHandlerId: creatorId,
   }, complaint.version)
 
   if (!updated) throw new Error('退回失败，数据已被修改，请刷新后重试')
@@ -187,7 +219,7 @@ export function resubmitComplaint(id: string, userId: string): ComplaintDetail {
   }
 
   const updated = complaintRepo.updateStatus(id, {
-    status: 'submitted',
+    status: 'resubmitted',
     exceptionReason: null,
   }, complaint.version)
 
@@ -200,7 +232,7 @@ export function resubmitComplaint(id: string, userId: string): ComplaintDetail {
     fromStage: complaint.stage,
     toStage: complaint.stage,
     fromStatus: 'returned',
-    toStatus: 'submitted',
+    toStatus: 'resubmitted',
     comment: '重新提交投诉单',
   })
 
@@ -211,8 +243,8 @@ export function approveToNextStage(id: string, userId: string): ComplaintDetail 
   const complaint = complaintRepo.findById(id)
   if (!complaint) throw new Error('投诉单不存在')
 
-  if (complaint.status !== 'submitted') {
-    throw new Error('仅已提交的投诉单可推进')
+  if (complaint.status !== 'submitted' && complaint.status !== 'resubmitted') {
+    throw new Error('仅已提交或重新提交的投诉单可推进')
   }
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any
@@ -233,8 +265,8 @@ export function approveToNextStage(id: string, userId: string): ComplaintDetail 
       action: 'approve',
       fromStage: 'complaint_acceptance',
       toStage: 'liability_determination',
-      fromStatus: 'submitted',
-      toStatus: 'submitted',
+      fromStatus: complaint.status,
+      toStatus: complaint.status,
       comment: '审核通过，进入责任认定阶段',
     })
 
@@ -260,8 +292,8 @@ export function approveToNextStage(id: string, userId: string): ComplaintDetail 
       action: 'approve',
       fromStage: 'liability_determination',
       toStage: 'return_visit_closure',
-      fromStatus: 'submitted',
-      toStatus: 'submitted',
+      fromStatus: complaint.status,
+      toStatus: complaint.status,
       comment: '审核通过，进入回访销项',
     })
 
@@ -278,8 +310,8 @@ export function updateLiabilityDetermination(id: string, userId: string, data: U
   if (complaint.stage !== 'liability_determination') {
     throw new Error('仅责任认定阶段可填写责任认定信息')
   }
-  if (complaint.status !== 'submitted') {
-    throw new Error('仅已提交状态可填写责任认定信息')
+  if (complaint.status !== 'submitted' && complaint.status !== 'resubmitted') {
+    throw new Error('仅已提交或重新提交的投诉单可填写责任认定信息')
   }
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any
@@ -314,8 +346,8 @@ export function updateReturnVisit(id: string, userId: string, data: UpdateReturn
   if (complaint.stage !== 'return_visit_closure') {
     throw new Error('仅回访销项阶段可填写回访信息')
   }
-  if (complaint.status !== 'submitted') {
-    throw new Error('仅已提交状态可填写回访信息')
+  if (complaint.status !== 'submitted' && complaint.status !== 'resubmitted') {
+    throw new Error('仅已提交或重新提交的投诉单可填写回访信息')
   }
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any
@@ -361,8 +393,8 @@ export function completeComplaint(id: string, userId: string): ComplaintDetail {
   if (complaint.stage !== 'return_visit_closure') {
     throw new Error('仅回访销项阶段可完成销项')
   }
-  if (complaint.status !== 'submitted') {
-    throw new Error('仅已提交的投诉单可完成销项')
+  if (complaint.status !== 'submitted' && complaint.status !== 'resubmitted') {
+    throw new Error('仅已提交或重新提交的投诉单可完成销项')
   }
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any
@@ -389,7 +421,7 @@ export function completeComplaint(id: string, userId: string): ComplaintDetail {
     action: 'complete',
     fromStage: 'return_visit_closure',
     toStage: 'return_visit_closure',
-    fromStatus: 'submitted',
+    fromStatus: complaint.status,
     toStatus: 'completed',
     comment: '回访销项完成',
   })

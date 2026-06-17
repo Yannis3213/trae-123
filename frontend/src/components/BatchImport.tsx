@@ -9,9 +9,12 @@ interface ImportRow {
   batchId: string;
   complaintNo: string;
   customerName: string;
+  rawBatch: string | null;
   rawData: string;
   status: 'success' | 'failed' | 'duplicate' | 'diff';
   errorMessage: string | null;
+  reason: string | null;
+  interceptTime: string | null;
   diffDetail: string | null;
   isDuplicate: boolean;
 }
@@ -28,6 +31,7 @@ interface ConfirmResult {
   imported: number;
   skipped: number;
   duplicates: number;
+  duplicateNos?: string[];
 }
 
 export default function BatchImport() {
@@ -149,7 +153,11 @@ export default function BatchImport() {
       if (!res.ok) throw new Error('确认导入失败');
       const result: ConfirmResult = await res.json();
       setConfirmResult(result);
-      alert(`导入成功！成功：${result.imported}，跳过：${result.skipped}，重复：${result.duplicates}`);
+      let msg = `导入成功！成功：${result.imported}，跳过：${result.skipped}，重复：${result.duplicates}`;
+      if (result.duplicateNos && result.duplicateNos.length > 0) {
+        msg += `\n重复单号：${result.duplicateNos.join('、')}\n可在台账管理中查看详情。`;
+      }
+      alert(msg);
     } catch (e: any) {
       alert(e.message || '确认导入失败');
     } finally {
@@ -325,8 +333,10 @@ export default function BatchImport() {
                 <tr className="bg-gray-50 border-b border-gray-200">
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">投诉单号</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">客户姓名</th>
+                  <th className="px-4 py-3 text-left text-gray-600 font-medium">原始批次</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">状态</th>
-                  <th className="px-4 py-3 text-left text-gray-600 font-medium">错误信息</th>
+                  <th className="px-4 py-3 text-left text-gray-600 font-medium">拦截时间</th>
+                  <th className="px-4 py-3 text-left text-gray-600 font-medium">错误/拦截原因</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">差异详情</th>
                 </tr>
               </thead>
@@ -335,13 +345,17 @@ export default function BatchImport() {
                   <tr key={row.id} className="border-b border-gray-100 hover:bg-gray-50">
                     <td className="px-4 py-3 font-mono text-gray-600">{row.complaintNo}</td>
                     <td className="px-4 py-3 text-gray-800">{row.customerName || '-'}</td>
+                    <td className="px-4 py-3 font-mono text-primary-700 text-xs">{row.rawBatch || '-'}</td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex items-center gap-1.5 font-medium ${statusClass(row.status)}`}>
                         {statusIcon(row.status)}
                         {statusLabel(row.status)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-red-500 text-xs">{row.errorMessage || '-'}</td>
+                    <td className="px-4 py-3 text-gray-500 text-xs">
+                      {['duplicate', 'diff', 'success'].includes(row.status) ? (row.interceptTime || '-') : '-'}
+                    </td>
+                    <td className="px-4 py-3 text-red-500 text-xs">{row.errorMessage || row.reason || '-'}</td>
                     <td className="px-4 py-3">
                       {row.diffDetail ? (
                         <span className="text-xs text-yellow-700 bg-yellow-50 px-2 py-1 rounded">{row.diffDetail}</span>

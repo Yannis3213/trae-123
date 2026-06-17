@@ -85,7 +85,11 @@ export function initSchema() {
       status TEXT NOT NULL CHECK(status IN ('success', 'failed', 'duplicate', 'diff', 'imported')),
       error_message TEXT,
       diff_detail TEXT,
-      is_duplicate INTEGER NOT NULL DEFAULT 0
+      is_duplicate INTEGER NOT NULL DEFAULT 0,
+      customer_name TEXT,
+      raw_batch TEXT,
+      intercept_time TEXT,
+      reason TEXT
     );
   `)
 
@@ -95,6 +99,10 @@ export function initSchema() {
   try { db.exec(`ALTER TABLE complaints ADD COLUMN visit_result TEXT`) } catch (e) {}
   try { db.exec(`ALTER TABLE complaints ADD COLUMN visit_satisfaction TEXT`) } catch (e) {}
   try { db.exec(`ALTER TABLE complaints ADD COLUMN audit_remark TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE import_rows ADD COLUMN customer_name TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE import_rows ADD COLUMN raw_batch TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE import_rows ADD COLUMN intercept_time TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE import_rows ADD COLUMN reason TEXT`) } catch (e) {}
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints(status);

@@ -20,18 +20,59 @@ interface ParsedRow {
   complaintContent: string
 }
 
+function normalizeKey(k: string): string {
+  return k.replace(/^\uFEFF/, '').trim()
+}
+
+function normalizeRow(row: Record<string, any>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const k of Object.keys(row)) {
+    out[normalizeKey(k)] = String(row[k] ?? '').trim()
+  }
+  return out
+}
+
 function parseFileBuffer(fileBuffer: Buffer, fileName: string): ParsedRow[] {
-  const workbook = XLSX.read(fileBuffer, { type: 'buffer' })
+  const isCsv = fileName.toLowerCase().endsWith('.csv')
+  let workbook: XLSX.WorkBook
+  if (isCsv) {
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(fileBuffer).replace(/^\uFEFF/, '')
+    workbook = XLSX.read(text, { type: 'string' })
+  } else {
+    workbook = XLSX.read(fileBuffer, { type: 'buffer' })
+  }
   const sheetName = workbook.SheetNames[0]
   const sheet = workbook.Sheets[sheetName]
-  const rows = XLSX.utils.sheet_to_json<Record<string, string>>(sheet)
+  const rows = XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' }) as any[][]
 
-  return rows.map((row) => ({
-    complaintNo: row['投诉单号'] ?? row['complaint_no'] ?? '',
-    customerName: row['客户姓名'] ?? row['customer_name'] ?? '',
-    customerPhone: row['客户电话'] ?? row['customer_phone'] ?? '',
-    complaintContent: row['投诉内容'] ?? row['complaint_content'] ?? '',
-  }))
+  if (rows.length === 0) return []
+
+  const headerRaw = rows[0].map((h: any) => normalizeKey(String(h ?? '')))
+  const findCol = (candidates: string[]) => {
+    for (const cand of candidates) {
+      const idx = headerRaw.findIndex(h => h === cand)
+      if (idx >= 0) return idx
+    }
+    return -1
+  }
+  const idxNo = findCol(['投诉单号', 'complaint_no', 'complaintNo'])
+  const idxName = findCol(['客户姓名', 'customer_name', 'customerName'])
+  const idxPhone = findCol(['客户电话', '客户手机号', 'customer_phone', 'customerPhone'])
+  const idxContent = findCol(['投诉内容', 'complaint_content', 'complaintContent'])
+
+  const result: ParsedRow[] = []
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i]
+    if (!row || row.every((v: any) => String(v ?? '').trim() === '')) continue
+    result.push({
+      complaintNo: idxNo >= 0 ? String(row[idxNo] ?? '').trim() : '',
+      customerName: idxName >= 0 ? String(row[idxName] ?? '').trim() : '',
+      customerPhone: idxPhone >= 0 ? String(row[idxPhone] ?? '').trim() : '',
+      complaintContent: idxContent >= 0 ? String(row[idxContent] ?? '').trim() : '',
+    })
+  }
+
+  return result
 }
 
 function validateRow(row: ParsedRow): string | null {
@@ -105,6 +146,8 @@ export function uploadAndParse(fileBuffer: Buffer, fileName: string, source: str
         rawData: JSON.stringify(row),
         status: 'failed',
         errorMessage: error,
+        customerName: row.customerName || '(空)',
+        rawBatch: batch.batchNo,
       })
       resultRows.push(created)
       continue
@@ -122,6 +165,9 @@ export function uploadAndParse(fileBuffer: Buffer, fileName: string, source: str
           status: 'diff',
           diffDetail: JSON.stringify(diff),
           isDuplicate: true,
+          customerName: row.customerName,
+          rawBatch: batch.batchNo,
+          reason: '字段与已有数据存在差异',
         })
         resultRows.push(created)
       } else {
@@ -132,6 +178,9 @@ export function uploadAndParse(fileBuffer: Buffer, fileName: string, source: str
           rawData: JSON.stringify(row),
           status: 'duplicate',
           isDuplicate: true,
+          customerName: row.customerName,
+          rawBatch: batch.batchNo,
+          reason: '与已有投诉单重复',
         })
         resultRows.push(created)
       }
@@ -144,6 +193,8 @@ export function uploadAndParse(fileBuffer: Buffer, fileName: string, source: str
       complaintNo: row.complaintNo,
       rawData: JSON.stringify(row),
       status: 'success',
+      customerName: row.customerName,
+      rawBatch: batch.batchNo,
     })
     resultRows.push(created)
   }
@@ -182,6 +233,7 @@ export function confirmImport(batchId: string, userId: string) {
 
   let imported = 0
   let skipped = 0
+  let concurrentDuplicateCount = 0
   const duplicates: string[] = []
 
   const result = db.transaction(() => {
@@ -191,7 +243,12 @@ export function confirmImport(batchId: string, userId: string) {
 
         const dupCheck = findComplaintByNo(data.complaintNo)
         if (dupCheck) {
+          batchRepo.updateRowAsDuplicate(
+            row.id,
+            `导入时并发冲突：投诉单号 ${data.complaintNo} 已存在于库中`,
+          )
           duplicates.push(data.complaintNo)
+          concurrentDuplicateCount++
           skipped++
           continue
         }
@@ -227,8 +284,8 @@ export function confirmImport(batchId: string, userId: string) {
     }
 
     db.prepare(`
-      UPDATE import_batches SET success_count = ? WHERE id = ?
-    `).run(imported, batchId)
+      UPDATE import_batches SET success_count = ?, duplicate_count = duplicate_count + ? WHERE id = ?
+    `).run(imported, concurrentDuplicateCount, batchId)
 
     return { imported, skipped, duplicates }
   })
