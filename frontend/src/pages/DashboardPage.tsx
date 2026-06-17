@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { GET } from "~/lib/api";
+import { GET, getCurrentUser } from "~/lib/api";
 
 type Stats = {
   total: number;
@@ -11,10 +11,15 @@ type Stats = {
   by_queue: Record<string, number>;
   incomplete_acceptance: number;
   incomplete_revisit: number;
+  incomplete_report: number;
   has_diff: number;
+  by_status_label: Record<string, number>;
+  by_priority_label: Record<string, number>;
+  by_queue_label: Record<string, number>;
 };
 
 export function DashboardPage() {
+  const user = getCurrentUser();
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -46,6 +51,7 @@ export function DashboardPage() {
   ];
 
   const alertCards = [
+    { label: "设施报修信息不齐", value: stats.incomplete_report, color: "bg-yellow-600" },
     { label: "师傅接单信息不齐", value: stats.incomplete_acceptance, color: "bg-orange-500" },
     { label: "验收回访信息不齐", value: stats.incomplete_revisit, color: "bg-red-500" },
     { label: "线上与导入差异", value: stats.has_diff, color: "bg-purple-600" },
@@ -55,7 +61,9 @@ export function DashboardPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900">工作台</h1>
-        <p className="text-gray-500 mt-1">维修工单统计概览</p>
+        <p className="text-gray-500 mt-1">
+          {user?.role_label || ""} · 维修工单统计概览
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -78,7 +86,7 @@ export function DashboardPage() {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {alertCards.map((c) => (
           <div key={c.label} className={`rounded-lg shadow p-5 text-white ${c.color}`}>
             <div className="text-sm opacity-90">{c.label}</div>
@@ -88,13 +96,13 @@ export function DashboardPage() {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white rounded-lg shadow border border-gray-200 p-5">
-          <div className="font-semibold text-gray-900 mb-4">按优先级分布</div>
+          <div className="font-semibold text-gray-900 mb-4">按状态分布</div>
           <div className="space-y-3">
-            {Object.entries(stats.by_priority).map(([k, v]) => (
+            {Object.entries(stats.by_status_label).map(([k, v]) => (
               <div key={k} className="flex items-center">
-                <div className="w-16 text-sm text-gray-600">{k}</div>
+                <div className="w-20 text-sm text-gray-600">{k}</div>
                 <div className="flex-1 h-6 bg-gray-100 rounded overflow-hidden">
                   <div
                     className="h-full bg-blue-500 rounded"
@@ -108,9 +116,27 @@ export function DashboardPage() {
         </div>
 
         <div className="bg-white rounded-lg shadow border border-gray-200 p-5">
+          <div className="font-semibold text-gray-900 mb-4">按优先级分布</div>
+          <div className="space-y-3">
+            {Object.entries(stats.by_priority_label).map(([k, v]) => (
+              <div key={k} className="flex items-center">
+                <div className="w-16 text-sm text-gray-600">{k}</div>
+                <div className="flex-1 h-6 bg-gray-100 rounded overflow-hidden">
+                  <div
+                    className="h-full bg-orange-500 rounded"
+                    style={{ width: `${stats.total ? (v / stats.total) * 100 : 0}%` }}
+                  />
+                </div>
+                <div className="w-12 text-right text-sm text-gray-700 font-medium">{v}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-lg shadow border border-gray-200 p-5">
           <div className="font-semibold text-gray-900 mb-4">按队列分布</div>
           <div className="space-y-3">
-            {Object.entries(stats.by_queue).map(([k, v]) => (
+            {Object.entries(stats.by_queue_label).map(([k, v]) => (
               <div key={k} className="flex items-center">
                 <div className="w-24 text-sm text-gray-600">{k}</div>
                 <div className="flex-1 h-6 bg-gray-100 rounded overflow-hidden">

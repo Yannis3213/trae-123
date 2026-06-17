@@ -192,6 +192,11 @@ class WorkOrderDiff(Base):
     field_label = Column(String(100))
     online_value = Column(Text)
     imported_value = Column(Text)
+    resolved = Column(Boolean, default=False)
+    resolved_by = Column(Integer, ForeignKey("users.id"))
+    resolved_at = Column(DateTime)
+    resolution = Column(String(50), default="pending")  # pending, keep_online, use_imported
+    resolution_note = Column(Text)
     created_at = Column(DateTime, default=datetime.now)
 
     work_order = relationship("WorkOrder", back_populates="diffs")

@@ -14,13 +14,13 @@ export function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const res = await POST<any>("/api/auth/login", { username, password });
-      if (res.success && res.token && res.user) {
-        localStorage.setItem("token", res.token);
-        localStorage.setItem("user", JSON.stringify(res.user));
+      const r = await POST<any>("/api/auth/login", { username, password });
+      if (r.token && r.user) {
+        localStorage.setItem("token", r.token);
+        localStorage.setItem("user", JSON.stringify(r.user));
         navigate({ to: "/dashboard", replace: true });
       } else {
-        setError(res.message || "登录失败");
+        setError("登录失败");
       }
     } catch (err: any) {
       setError(err.message || "登录失败");

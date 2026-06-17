@@ -5,20 +5,20 @@ from litestar import Litestar, get, post, put, Controller
 from litestar.config.cors import CORSConfig
 from litestar.params import Parameter
 from litestar.response import Response
-from litestar.status_codes import HTTP_400_BAD_REQUEST, HTTP_401_UNAUTHORIZED, HTTP_404_NOT_FOUND
+from litestar.status_codes import HTTP_400_BAD_REQUEST, HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN, HTTP_404_NOT_FOUND
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
 from .db import (
     get_session, User, WorkOrder, RepairReport, MasterAcceptance,
-    AcceptanceRevisit, AuditTrail, WorkOrderDiff, ImportBatch
+    AcceptanceRevisit, AuditTrail, WorkOrderDiff, ImportBatch, init_db
 )
 from .schemas import (
     LoginRequest, UserResponse, WorkOrderListItem, WorkOrderDetailResponse,
     RepairReportResponse, MasterAcceptanceResponse, AcceptanceRevisitResponse,
     AuditTrailResponse, WorkOrderDiffResponse, UpdateRepairReportRequest,
     UpdateMasterAcceptanceRequest, UpdateAcceptanceRevisitRequest,
-    WorkOrderTransitionRequest, BatchImportResult, StatsResponse,
+    WorkOrderTransitionRequest, ResolveDiffRequest, BatchImportResult, StatsResponse,
 )
 from .seed import seed_all
 
@@ -76,7 +76,38 @@ def get_user_name(db: Session, user_id: Optional[int]) -> Optional[str]:
     return u.name if u else None
 
 
+def get_current_user(db: Session, authorization: Optional[str]) -> Optional[User]:
+    if not authorization or not authorization.startswith("token_"):
+        return None
+    parts = authorization.split("_")
+    if len(parts) < 3:
+        return None
+    try:
+        user_id = int(parts[1])
+    except ValueError:
+        return None
+    return db.query(User).filter(User.id == user_id).first()
+
+
+def require_role(user: Optional[User], allowed_roles: List[str]) -> Optional[Response]:
+    if not user:
+        return Response(
+            content={"success": False, "message": "未登录或登录已过期"},
+            status_code=HTTP_401_UNAUTHORIZED,
+        )
+    if user.role not in allowed_roles:
+        return Response(
+            content={"success": False, "message": f"权限不足，需要角色: {', '.join([User.ROLE_LABELS.get(r, r) for r in allowed_roles])}"},
+            status_code=HTTP_403_FORBIDDEN,
+        )
+    return None
+
+
 def enrich_work_order(db: Session, wo: WorkOrder) -> Dict[str, Any]:
+    reporter_name = get_user_name(db, wo.reporter_id)
+    coordinator_name = get_user_name(db, wo.coordinator_id)
+    manager_name = get_user_name(db, wo.manager_id)
+
     data = {
         "id": wo.id,
         "order_no": wo.order_no,
@@ -95,15 +126,30 @@ def enrich_work_order(db: Session, wo: WorkOrder) -> Dict[str, Any]:
         "queue_label": WorkOrder.QUEUE_LABELS.get(wo.current_queue, wo.current_queue),
         "queue_owner": wo.queue_owner,
         "source_type": wo.source_type,
+        "source_label": "批量导入" if wo.source_type == "imported" else "线上录入",
         "has_diff": wo.has_diff,
-        "reporter_name": get_user_name(db, wo.reporter_id),
-        "coordinator_name": get_user_name(db, wo.coordinator_id),
-        "manager_name": get_user_name(db, wo.manager_id),
+        "reporter_id": wo.reporter_id,
+        "reporter_name": reporter_name,
+        "coordinator_id": wo.coordinator_id,
+        "coordinator_name": coordinator_name,
+        "manager_id": wo.manager_id,
+        "manager_name": manager_name,
+        "responsible_id": wo.reporter_id if wo.current_queue == "rental" else (
+            wo.coordinator_id if wo.current_queue == "coordination" else wo.manager_id
+        ),
+        "responsible_name": reporter_name if wo.current_queue == "rental" else (
+            coordinator_name if wo.current_queue == "coordination" else manager_name
+        ),
+        "responsible_role": User.ROLE_LABELS.get(User.ROLE_RENTAL_SPECIALIST) if wo.current_queue == "rental" else (
+            User.ROLE_LABELS.get(User.ROLE_MAINTENANCE_COORDINATOR) if wo.current_queue == "coordination"
+            else User.ROLE_LABELS.get(User.ROLE_STORE_MANAGER)
+        ),
     }
     if wo.import_batch_id:
         batch = db.query(ImportBatch).filter(ImportBatch.id == wo.import_batch_id).first()
         if batch:
             data["import_batch_no"] = batch.batch_no
+            data["imported_by_name"] = get_user_name(db, batch.imported_by)
 
     data["report_incomplete"] = not check_report_complete(wo.repair_report)
     data["acceptance_incomplete"] = not check_acceptance_complete(wo.master_acceptance)
@@ -141,14 +187,16 @@ class AuthController(Controller):
             )
         return Response(content={
             "success": True,
-            "token": f"token_{user.id}_{user.username}",
-            "user": UserResponse(
-                id=user.id,
-                username=user.username,
-                role=user.role,
-                name=user.name,
-                role_label=User.ROLE_LABELS.get(user.role, user.role),
-            ).model_dump(),
+            "data": {
+                "token": f"token_{user.id}_{user.username}",
+                "user": UserResponse(
+                    id=user.id,
+                    username=user.username,
+                    role=user.role,
+                    name=user.name,
+                    role_label=User.ROLE_LABELS.get(user.role, user.role),
+                ).model_dump(),
+            }
         })
 
     @get("/users")
@@ -162,6 +210,29 @@ class AuthController(Controller):
             role_label=User.ROLE_LABELS.get(u.role, u.role),
         ) for u in users]
 
+    @get("/me")
+    async def get_me(
+        self,
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
+        db: Session = next(get_session()),
+    ) -> Response:
+        user = get_current_user(db, authorization)
+        if not user:
+            return Response(
+                content={"success": False, "message": "未登录"},
+                status_code=HTTP_401_UNAUTHORIZED,
+            )
+        return Response(content={
+            "success": True,
+            "user": UserResponse(
+                id=user.id,
+                username=user.username,
+                role=user.role,
+                name=user.name,
+                role_label=User.ROLE_LABELS.get(user.role, user.role),
+            ).model_dump(),
+        })
+
 
 class WorkOrdersController(Controller):
     path = "/api/work-orders"
@@ -172,24 +243,52 @@ class WorkOrdersController(Controller):
         status: Optional[str] = Parameter(query="status", default=None),
         priority: Optional[str] = Parameter(query="priority", default=None),
         current_queue: Optional[str] = Parameter(query="current_queue", default=None),
-        coordinator_id: Optional[int] = Parameter(query="coordinator_id", default=None),
+        responsible_id: Optional[int] = Parameter(query="responsible_id", default=None),
         reporter_id: Optional[int] = Parameter(query="reporter_id", default=None),
+        coordinator_id: Optional[int] = Parameter(query="coordinator_id", default=None),
+        manager_id: Optional[int] = Parameter(query="manager_id", default=None),
         deadline_from: Optional[str] = Parameter(query="deadline_from", default=None),
         deadline_to: Optional[str] = Parameter(query="deadline_to", default=None),
         keyword: Optional[str] = Parameter(query="keyword", default=None),
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
         db: Session = next(get_session()),
-    ) -> List[WorkOrderListItem]:
+    ) -> Response:
+        user = get_current_user(db, authorization)
+        if not user:
+            return Response(
+                content={"success": False, "message": "未登录"},
+                status_code=HTTP_401_UNAUTHORIZED,
+            )
+
         q = db.query(WorkOrder)
+
+        if current_queue:
+            q = q.filter(WorkOrder.current_queue == current_queue)
+        else:
+            if user.role == User.ROLE_RENTAL_SPECIALIST:
+                q = q.filter(WorkOrder.current_queue == "rental")
+            elif user.role == User.ROLE_MAINTENANCE_COORDINATOR:
+                q = q.filter(WorkOrder.current_queue == "coordination")
+            elif user.role == User.ROLE_STORE_MANAGER:
+                q = q.filter(WorkOrder.current_queue == "management")
+
         if status:
             q = q.filter(WorkOrder.status == status)
         if priority:
             q = q.filter(WorkOrder.priority == priority)
-        if current_queue:
-            q = q.filter(WorkOrder.current_queue == current_queue)
-        if coordinator_id:
-            q = q.filter(WorkOrder.coordinator_id == coordinator_id)
+        if responsible_id:
+            if current_queue == "rental" or (not current_queue and user.role == User.ROLE_RENTAL_SPECIALIST):
+                q = q.filter(WorkOrder.reporter_id == responsible_id)
+            elif current_queue == "coordination" or (not current_queue and user.role == User.ROLE_MAINTENANCE_COORDINATOR):
+                q = q.filter(WorkOrder.coordinator_id == responsible_id)
+            else:
+                q = q.filter(WorkOrder.manager_id == responsible_id)
         if reporter_id:
             q = q.filter(WorkOrder.reporter_id == reporter_id)
+        if coordinator_id:
+            q = q.filter(WorkOrder.coordinator_id == coordinator_id)
+        if manager_id:
+            q = q.filter(WorkOrder.manager_id == manager_id)
         if deadline_from:
             q = q.filter(WorkOrder.deadline >= datetime.fromisoformat(deadline_from))
         if deadline_to:
@@ -208,15 +307,41 @@ class WorkOrdersController(Controller):
         for wo in orders:
             enriched = enrich_work_order(db, wo)
             result.append(WorkOrderListItem(**enriched))
-        return result
+        return Response(content={
+            "success": True,
+            "data": [r.model_dump() for r in result],
+        })
 
     @get("/stats")
-    async def stats(self, db: Session = next(get_session())) -> StatsResponse:
-        orders = db.query(WorkOrder).all()
+    async def stats(
+        self,
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
+        db: Session = next(get_session()),
+    ) -> Response:
+        user = get_current_user(db, authorization)
+        if not user:
+            return Response(
+                content={"success": False, "message": "未登录"},
+                status_code=HTTP_401_UNAUTHORIZED,
+            )
+
+        q = db.query(WorkOrder)
+        if user.role == User.ROLE_RENTAL_SPECIALIST:
+            q = q.filter(WorkOrder.current_queue == "rental")
+        elif user.role == User.ROLE_MAINTENANCE_COORDINATOR:
+            q = q.filter(WorkOrder.current_queue == "coordination")
+        elif user.role == User.ROLE_STORE_MANAGER:
+            q = q.filter(WorkOrder.current_queue == "management")
+
+        orders = q.all()
         s = StatsResponse()
         s.total = len(orders)
         by_priority: Dict[str, int] = {}
         by_queue: Dict[str, int] = {}
+        by_status_label: Dict[str, int] = {}
+        by_priority_label: Dict[str, int] = {}
+        by_queue_label: Dict[str, int] = {}
+
         for wo in orders:
             if wo.status == WorkOrder.STATUS_PENDING_DISPATCH:
                 s.pending_dispatch += 1
@@ -224,22 +349,53 @@ class WorkOrdersController(Controller):
                 s.in_progress += 1
             elif wo.status == WorkOrder.STATUS_CLOSED:
                 s.closed += 1
-            lbl = WorkOrder.PRIORITY_LABELS.get(wo.priority, wo.priority)
-            by_priority[lbl] = by_priority.get(lbl, 0) + 1
+
+            by_priority[wo.priority] = by_priority.get(wo.priority, 0) + 1
+            by_queue[wo.current_queue] = by_queue.get(wo.current_queue, 0) + 1
+
+            plbl = WorkOrder.PRIORITY_LABELS.get(wo.priority, wo.priority)
+            by_priority_label[plbl] = by_priority_label.get(plbl, 0) + 1
+
+            slbl = WorkOrder.STATUS_LABELS.get(wo.status, wo.status)
+            by_status_label[slbl] = by_status_label.get(slbl, 0) + 1
+
             qlbl = WorkOrder.QUEUE_LABELS.get(wo.current_queue, wo.current_queue)
-            by_queue[qlbl] = by_queue.get(qlbl, 0) + 1
+            by_queue_label[qlbl] = by_queue_label.get(qlbl, 0) + 1
+
             if wo.has_diff:
                 s.has_diff += 1
             if not check_acceptance_complete(wo.master_acceptance):
                 s.incomplete_acceptance += 1
             if not check_revisit_complete(wo.acceptance_revisit):
                 s.incomplete_revisit += 1
+            if not check_report_complete(wo.repair_report):
+                s.incomplete_report += 1
+
         s.by_priority = by_priority
         s.by_queue = by_queue
-        return s
+        s.by_status_label = by_status_label
+        s.by_priority_label = by_priority_label
+        s.by_queue_label = by_queue_label
+
+        return Response(content={
+            "success": True,
+            "data": s.model_dump(),
+        })
 
     @get("/{order_id:int}")
-    async def detail(self, order_id: int, db: Session = next(get_session())) -> Response:
+    async def detail(
+        self,
+        order_id: int,
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
+        db: Session = next(get_session()),
+    ) -> Response:
+        user = get_current_user(db, authorization)
+        if not user:
+            return Response(
+                content={"success": False, "message": "未登录"},
+                status_code=HTTP_401_UNAUTHORIZED,
+            )
+
         wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
         if not wo:
             return Response(content={"success": False, "message": "工单不存在"}, status_code=HTTP_404_NOT_FOUND)
@@ -253,7 +409,41 @@ class WorkOrdersController(Controller):
         enriched["audit_trails"] = [AuditTrailResponse.model_validate(t).model_dump() for t in trails]
 
         diffs = db.query(WorkOrderDiff).filter(WorkOrderDiff.work_order_id == wo.id).all()
-        enriched["diffs"] = [WorkOrderDiffResponse.model_validate(d).model_dump() for d in diffs]
+        enriched["diffs"] = []
+        for d in diffs:
+            d_dict = WorkOrderDiffResponse.model_validate(d).model_dump()
+            d_dict["resolved_by_name"] = get_user_name(db, d.resolved_by)
+            enriched["diffs"].append(d_dict)
+
+        enriched["allowed_actions"] = {
+            "can_dispatch": (
+                user.role == User.ROLE_RENTAL_SPECIALIST
+                and wo.status == WorkOrder.STATUS_PENDING_DISPATCH
+            ),
+            "can_close": (
+                user.role == User.ROLE_MAINTENANCE_COORDINATOR
+                and wo.status == WorkOrder.STATUS_IN_PROGRESS
+            ),
+            "can_revert": (
+                (user.role == User.ROLE_MAINTENANCE_COORDINATOR and wo.status == WorkOrder.STATUS_IN_PROGRESS)
+                or (user.role == User.ROLE_STORE_MANAGER and wo.status == WorkOrder.STATUS_CLOSED)
+            ),
+            "can_edit_report": (
+                user.role == User.ROLE_RENTAL_SPECIALIST
+                and wo.status == WorkOrder.STATUS_PENDING_DISPATCH
+            ),
+            "can_edit_acceptance": (
+                user.role == User.ROLE_MAINTENANCE_COORDINATOR
+                and wo.status == WorkOrder.STATUS_IN_PROGRESS
+            ),
+            "can_edit_revisit": (
+                user.role == User.ROLE_MAINTENANCE_COORDINATOR
+                and wo.status == WorkOrder.STATUS_IN_PROGRESS
+            ),
+            "can_resolve_diff": (
+                user.role in [User.ROLE_MAINTENANCE_COORDINATOR, User.ROLE_STORE_MANAGER]
+            ),
+        }
 
         return Response(content={"success": True, "data": WorkOrderDetailResponse(**enriched).model_dump()})
 
@@ -262,8 +452,16 @@ class WorkOrdersController(Controller):
         self,
         order_id: int,
         data: WorkOrderTransitionRequest,
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
         db: Session = next(get_session()),
     ) -> Response:
+        user = get_current_user(db, authorization)
+        if not user:
+            return Response(
+                content={"success": False, "message": "未登录"},
+                status_code=HTTP_401_UNAUTHORIZED,
+            )
+
         wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
         if not wo:
             return Response(content={"success": False, "message": "工单不存在"}, status_code=HTTP_404_NOT_FOUND)
@@ -272,6 +470,8 @@ class WorkOrdersController(Controller):
         target = data.target_status
 
         if old_status == WorkOrder.STATUS_PENDING_DISPATCH and target == WorkOrder.STATUS_IN_PROGRESS:
+            if err := require_role(user, [User.ROLE_RENTAL_SPECIALIST]):
+                return err
             if not check_report_complete(wo.repair_report):
                 return Response(
                     content={"success": False, "message": "设施报修信息不完整，工单停留在租务队列"},
@@ -280,10 +480,13 @@ class WorkOrdersController(Controller):
             wo.status = WorkOrder.STATUS_IN_PROGRESS
             wo.current_queue = "coordination"
             wo.queue_owner = User.ROLE_LABELS[User.ROLE_MAINTENANCE_COORDINATOR]
-            add_audit(db, wo.id, None, "系统", "dispatch", old_status, target,
-                      data.remark or "维修协调员派发工单，进入处理中队列")
+            wo.coordinator_id = user.id
+            add_audit(db, wo.id, user.id, user.name, "dispatch", old_status, target,
+                      data.remark or f"{user.name} 派发工单，进入处理中队列")
 
         elif old_status == WorkOrder.STATUS_IN_PROGRESS and target == WorkOrder.STATUS_CLOSED:
+            if err := require_role(user, [User.ROLE_MAINTENANCE_COORDINATOR]):
+                return err
             if not check_acceptance_complete(wo.master_acceptance):
                 return Response(
                     content={"success": False, "message": "师傅接单信息不完整，工单停留在协调队列"},
@@ -297,15 +500,28 @@ class WorkOrdersController(Controller):
             wo.status = WorkOrder.STATUS_CLOSED
             wo.current_queue = "management"
             wo.queue_owner = User.ROLE_LABELS[User.ROLE_STORE_MANAGER]
-            add_audit(db, wo.id, None, "系统", "close", old_status, target,
-                      data.remark or "门店经理确认关闭工单")
+            wo.manager_id = user.id
+            add_audit(db, wo.id, user.id, user.name, "close", old_status, target,
+                      data.remark or f"{user.name} 确认关闭工单")
 
         elif target == WorkOrder.STATUS_PENDING_DISPATCH:
+            if err := require_role(user, [User.ROLE_MAINTENANCE_COORDINATOR, User.ROLE_STORE_MANAGER]):
+                return err
+            if user.role == User.ROLE_MAINTENANCE_COORDINATOR and old_status != WorkOrder.STATUS_IN_PROGRESS:
+                return Response(
+                    content={"success": False, "message": "协调员仅可将处理中工单退回租务队列"},
+                    status_code=HTTP_400_BAD_REQUEST,
+                )
+            if user.role == User.ROLE_STORE_MANAGER and old_status != WorkOrder.STATUS_CLOSED:
+                return Response(
+                    content={"success": False, "message": "经理仅可将已关闭工单退回协调队列"},
+                    status_code=HTTP_400_BAD_REQUEST,
+                )
             wo.status = WorkOrder.STATUS_PENDING_DISPATCH
             wo.current_queue = "rental"
             wo.queue_owner = User.ROLE_LABELS[User.ROLE_RENTAL_SPECIALIST]
-            add_audit(db, wo.id, None, "系统", "revert", old_status, target,
-                      data.remark or "工单退回租务队列")
+            add_audit(db, wo.id, user.id, user.name, "revert", old_status, target,
+                      data.remark or f"{user.name} 退回工单至租务队列")
         else:
             return Response(
                 content={"success": False, "message": f"不支持的状态转换: {old_status} -> {target}"},
@@ -320,27 +536,43 @@ class WorkOrdersController(Controller):
         self,
         order_id: int,
         data: UpdateRepairReportRequest,
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
         db: Session = next(get_session()),
     ) -> Response:
+        user = get_current_user(db, authorization)
+        if err := require_role(user, [User.ROLE_RENTAL_SPECIALIST]):
+            return err
+
         wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
         if not wo:
             return Response(content={"success": False, "message": "工单不存在"}, status_code=HTTP_404_NOT_FOUND)
+        if wo.status != WorkOrder.STATUS_PENDING_DISPATCH:
+            return Response(
+                content={"success": False, "message": "仅待派发工单可编辑设施报修信息"},
+                status_code=HTTP_400_BAD_REQUEST,
+            )
 
         rr = wo.repair_report if wo.repair_report else RepairReport(work_order_id=wo.id)
         if not wo.repair_report:
             db.add(rr)
+            rr.reporter_id = user.id
 
         update_data = data.model_dump(exclude_unset=True)
+        user_exception_note = update_data.pop("exception_note", None)
         for k, v in update_data.items():
             setattr(rr, k, v)
 
-        if check_report_complete(rr):
+        if user_exception_note is not None:
+            rr.exception_note = user_exception_note
+        elif check_report_complete(rr):
             rr.exception_note = None
-        elif not rr.exception_note:
+        else:
             rr.exception_note = "设施报修信息不完整"
 
-        add_audit(db, wo.id, None, "系统", "update_report", wo.status, wo.status,
-                  "更新设施报修信息")
+        wo.reporter_id = user.id
+
+        add_audit(db, wo.id, user.id, user.name, "update_report", wo.status, wo.status,
+                  f"{user.name} 更新设施报修信息")
         db.commit()
         return Response(content={"success": True, "message": "设施报修信息更新成功"})
 
@@ -349,27 +581,42 @@ class WorkOrdersController(Controller):
         self,
         order_id: int,
         data: UpdateMasterAcceptanceRequest,
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
         db: Session = next(get_session()),
     ) -> Response:
+        user = get_current_user(db, authorization)
+        if err := require_role(user, [User.ROLE_MAINTENANCE_COORDINATOR]):
+            return err
+
         wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
         if not wo:
             return Response(content={"success": False, "message": "工单不存在"}, status_code=HTTP_404_NOT_FOUND)
+        if wo.status != WorkOrder.STATUS_IN_PROGRESS:
+            return Response(
+                content={"success": False, "message": "仅处理中工单可编辑师傅接单信息"},
+                status_code=HTTP_400_BAD_REQUEST,
+            )
 
         ma = wo.master_acceptance if wo.master_acceptance else MasterAcceptance(work_order_id=wo.id)
         if not wo.master_acceptance:
             db.add(ma)
 
         update_data = data.model_dump(exclude_unset=True)
+        user_exception_note = update_data.pop("exception_note", None)
         for k, v in update_data.items():
             setattr(ma, k, v)
 
-        if check_acceptance_complete(ma):
+        if user_exception_note is not None:
+            ma.exception_note = user_exception_note
+        elif check_acceptance_complete(ma):
             ma.exception_note = None
-        elif not ma.exception_note:
+        else:
             ma.exception_note = "师傅接单信息不完整"
 
-        add_audit(db, wo.id, None, "系统", "update_acceptance", wo.status, wo.status,
-                  "更新师傅接单信息")
+        wo.coordinator_id = user.id
+
+        add_audit(db, wo.id, user.id, user.name, "update_acceptance", wo.status, wo.status,
+                  f"{user.name} 更新师傅接单信息")
         db.commit()
         return Response(content={"success": True, "message": "师傅接单信息更新成功"})
 
@@ -378,29 +625,104 @@ class WorkOrdersController(Controller):
         self,
         order_id: int,
         data: UpdateAcceptanceRevisitRequest,
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
         db: Session = next(get_session()),
     ) -> Response:
+        user = get_current_user(db, authorization)
+        if err := require_role(user, [User.ROLE_MAINTENANCE_COORDINATOR]):
+            return err
+
         wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
         if not wo:
             return Response(content={"success": False, "message": "工单不存在"}, status_code=HTTP_404_NOT_FOUND)
+        if wo.status != WorkOrder.STATUS_IN_PROGRESS:
+            return Response(
+                content={"success": False, "message": "仅处理中工单可编辑验收回访信息"},
+                status_code=HTTP_400_BAD_REQUEST,
+            )
 
         ar = wo.acceptance_revisit if wo.acceptance_revisit else AcceptanceRevisit(work_order_id=wo.id)
         if not wo.acceptance_revisit:
             db.add(ar)
+            ar.inspector_id = user.id
 
         update_data = data.model_dump(exclude_unset=True)
+        user_exception_note = update_data.pop("exception_note", None)
         for k, v in update_data.items():
             setattr(ar, k, v)
 
-        if check_revisit_complete(ar):
+        if user_exception_note is not None:
+            ar.exception_note = user_exception_note
+        elif check_revisit_complete(ar):
             ar.exception_note = None
-        elif not ar.exception_note:
+        else:
             ar.exception_note = "验收回访信息不完整"
 
-        add_audit(db, wo.id, None, "系统", "update_revisit", wo.status, wo.status,
-                  "更新验收回访信息")
+        wo.coordinator_id = user.id
+
+        add_audit(db, wo.id, user.id, user.name, "update_revisit", wo.status, wo.status,
+                  f"{user.name} 更新验收回访信息")
         db.commit()
         return Response(content={"success": True, "message": "验收回访信息更新成功"})
+
+    @put("/{order_id:int}/diffs/{diff_id:int}/resolve")
+    async def resolve_diff(
+        self,
+        order_id: int,
+        diff_id: int,
+        data: ResolveDiffRequest,
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
+        db: Session = next(get_session()),
+    ) -> Response:
+        user = get_current_user(db, authorization)
+        if err := require_role(user, [User.ROLE_MAINTENANCE_COORDINATOR, User.ROLE_STORE_MANAGER]):
+            return err
+
+        diff = db.query(WorkOrderDiff).filter(
+            WorkOrderDiff.id == diff_id,
+            WorkOrderDiff.work_order_id == order_id,
+        ).first()
+        if not diff:
+            return Response(content={"success": False, "message": "差异记录不存在"}, status_code=HTTP_404_NOT_FOUND)
+
+        if data.resolution not in ["keep_online", "use_imported"]:
+            return Response(
+                content={"success": False, "message": "无效的处理方式"},
+                status_code=HTTP_400_BAD_REQUEST,
+            )
+
+        wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
+        if data.resolution == "use_imported" and wo:
+            field_map = {
+                "facility_type": "facility_type",
+                "facility_name": "facility_name",
+                "description": "description",
+                "priority": "priority",
+            }
+            if diff.field_name in field_map:
+                setattr(wo, field_map[diff.field_name], diff.imported_value)
+
+        diff.resolved = True
+        diff.resolved_by = user.id
+        diff.resolved_at = datetime.now()
+        diff.resolution = data.resolution
+        diff.resolution_note = data.resolution_note
+
+        wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
+        if wo:
+            remaining = db.query(WorkOrderDiff).filter(
+                WorkOrderDiff.work_order_id == order_id,
+                WorkOrderDiff.resolved == False,
+            ).count()
+            if remaining == 0:
+                wo.has_diff = False
+
+        resolution_label = "保留线上值" if data.resolution == "keep_online" else "使用导入值"
+        add_audit(db, order_id, user.id, user.name, "resolve_diff", wo.status if wo else None, wo.status if wo else None,
+                  f"{user.name} 处理字段[{diff.field_label or diff.field_name}]差异: {resolution_label}。{data.resolution_note or ''}")
+
+        db.commit()
+        return Response(content={"success": True, "message": "差异处理成功"})
 
 
 class BatchImportController(Controller):
@@ -410,8 +732,16 @@ class BatchImportController(Controller):
     async def upload(
         self,
         data: Dict[str, Any],
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
         db: Session = next(get_session()),
     ) -> Response:
+        user = get_current_user(db, authorization)
+        if not user:
+            return Response(
+                content={"success": False, "message": "未登录"},
+                status_code=HTTP_401_UNAUTHORIZED,
+            )
+
         records = data.get("records", [])
         filename = data.get("filename", "import.json")
 
@@ -423,6 +753,7 @@ class BatchImportController(Controller):
             batch_no=batch_no,
             filename=filename,
             total_count=len(records),
+            imported_by=user.id,
             errors=[],
         )
         db.add(batch)
@@ -451,12 +782,14 @@ class BatchImportController(Controller):
                     source_type="imported",
                     import_batch_id=batch.id,
                     has_diff=bool(rec.get("has_diff")),
+                    reporter_id=user.id,
                 )
                 db.add(wo)
                 db.flush()
 
                 db.add(RepairReport(
                     work_order_id=wo.id,
+                    reporter_id=user.id,
                     facility_type=wo.facility_type,
                     facility_name=wo.facility_name,
                     fault_description=wo.description,
@@ -477,8 +810,8 @@ class BatchImportController(Controller):
                         ))
                     wo.has_diff = True
 
-                add_audit(db, wo.id, None, "系统", "import", None, wo.status,
-                          f"批次 {batch_no} 批量导入")
+                add_audit(db, wo.id, user.id, user.name, "import", None, wo.status,
+                          f"批次 {batch_no} 批量导入，操作人：{user.name}")
 
                 if existing:
                     labels = {
@@ -517,23 +850,41 @@ class BatchImportController(Controller):
             fail_count=len(errors),
             errors=errors,
             imported_at=datetime.now(),
+            imported_by=user.id,
+            imported_by_name=user.name,
         )
         return Response(content={"success": True, "data": result.model_dump()})
 
     @get("/batches")
-    async def list_batches(self, db: Session = next(get_session())) -> List[Dict[str, Any]]:
+    async def list_batches(
+        self,
+        authorization: Optional[str] = Parameter(header="authorization", default=None),
+        db: Session = next(get_session()),
+    ) -> Response:
+        user = get_current_user(db, authorization)
+        if not user:
+            return Response(
+                content={"success": False, "message": "未登录"},
+                status_code=HTTP_401_UNAUTHORIZED,
+            )
         batches = db.query(ImportBatch).order_by(ImportBatch.imported_at.desc()).all()
-        return [{
-            "id": b.id,
-            "batch_no": b.batch_no,
-            "filename": b.filename,
-            "total_count": b.total_count,
-            "success_count": b.success_count,
-            "fail_count": b.fail_count,
-            "errors": b.errors,
-            "imported_at": b.imported_at.isoformat() if b.imported_at else None,
-            "status": b.status,
-        } for b in batches]
+        return Response(content={
+            "success": True,
+            "data": [{
+                "id": b.id,
+                "batch_no": b.batch_no,
+                "filename": b.filename,
+                "total_count": b.total_count,
+                "success_count": b.success_count,
+                "fail_count": b.fail_count,
+                "errors": b.errors,
+                "imported_at": b.imported_at.isoformat() if b.imported_at else None,
+                "imported_by": b.imported_by,
+                "imported_by_name": get_user_name(db, b.imported_by),
+                "status": b.status,
+                "status_label": "已完成" if b.status == "completed" else "处理中",
+            } for b in batches],
+        })
 
 
 class HealthController(Controller):
@@ -544,6 +895,11 @@ class HealthController(Controller):
         return {"status": "ok", "time": datetime.now().isoformat()}
 
 
+def on_startup():
+    init_db()
+    seed_all()
+
+
 app = Litestar(
     route_handlers=[
         AuthController,
@@ -552,5 +908,5 @@ app = Litestar(
         HealthController,
     ],
     cors_config=cors_config,
-    on_startup=[seed_all],
+    on_startup=[on_startup],
 )

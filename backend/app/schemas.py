@@ -25,6 +25,11 @@ class WorkOrderDiffResponse(BaseModel):
     field_label: Optional[str]
     online_value: Optional[str]
     imported_value: Optional[str]
+    resolved: bool = False
+    resolved_by: Optional[int] = None
+    resolved_by_name: Optional[str] = None
+    resolution: str = "pending"
+    resolution_note: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -114,12 +119,30 @@ class WorkOrderListItem(BaseModel):
     queue_label: str
     queue_owner: Optional[str] = None
     source_type: str
+    source_label: str = "线上录入"
     has_diff: bool
+    coordinator_id: Optional[int] = None
     coordinator_name: Optional[str] = None
+    reporter_id: Optional[int] = None
     reporter_name: Optional[str] = None
+    manager_id: Optional[int] = None
+    manager_name: Optional[str] = None
+    responsible_id: Optional[int] = None
+    responsible_name: Optional[str] = None
+    responsible_role: Optional[str] = None
     report_incomplete: bool = False
     acceptance_incomplete: bool = False
     revisit_incomplete: bool = False
+
+
+class AllowedActions(BaseModel):
+    can_dispatch: bool = False
+    can_close: bool = False
+    can_revert: bool = False
+    can_edit_report: bool = False
+    can_edit_acceptance: bool = False
+    can_edit_revisit: bool = False
+    can_resolve_diff: bool = False
 
 
 class WorkOrderDetailResponse(BaseModel):
@@ -140,16 +163,25 @@ class WorkOrderDetailResponse(BaseModel):
     queue_label: str
     queue_owner: Optional[str] = None
     source_type: str
+    source_label: str = "线上录入"
     has_diff: bool
+    reporter_id: Optional[int] = None
     reporter_name: Optional[str] = None
+    coordinator_id: Optional[int] = None
     coordinator_name: Optional[str] = None
+    manager_id: Optional[int] = None
     manager_name: Optional[str] = None
+    responsible_id: Optional[int] = None
+    responsible_name: Optional[str] = None
+    responsible_role: Optional[str] = None
     import_batch_no: Optional[str] = None
+    imported_by_name: Optional[str] = None
     repair_report: Optional[RepairReportResponse] = None
     master_acceptance: Optional[MasterAcceptanceResponse] = None
     acceptance_revisit: Optional[AcceptanceRevisitResponse] = None
     audit_trails: List[AuditTrailResponse] = []
     diffs: List[WorkOrderDiffResponse] = []
+    allowed_actions: Optional[AllowedActions] = None
     report_incomplete: bool = False
     acceptance_incomplete: bool = False
     revisit_incomplete: bool = False
@@ -193,6 +225,11 @@ class WorkOrderTransitionRequest(BaseModel):
     remark: Optional[str] = None
 
 
+class ResolveDiffRequest(BaseModel):
+    resolution: str  # keep_online, use_imported
+    resolution_note: Optional[str] = None
+
+
 class BatchImportResult(BaseModel):
     batch_no: str
     filename: str
@@ -201,6 +238,8 @@ class BatchImportResult(BaseModel):
     fail_count: int
     errors: List[str] = []
     imported_at: datetime
+    imported_by: Optional[int] = None
+    imported_by_name: Optional[str] = None
 
 
 class StatsResponse(BaseModel):
@@ -212,4 +251,8 @@ class StatsResponse(BaseModel):
     by_queue: Dict[str, int] = {}
     incomplete_acceptance: int = 0
     incomplete_revisit: int = 0
+    incomplete_report: int = 0
     has_diff: int = 0
+    by_status_label: Dict[str, int] = {}
+    by_priority_label: Dict[str, int] = {}
+    by_queue_label: Dict[str, int] = {}

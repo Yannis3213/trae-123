@@ -10,7 +10,7 @@ export async function apiFetch<T = any>(
   };
   const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
   if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
+    headers["Authorization"] = token;
   }
 
   const res = await fetch(`${API_BASE}${path}`, {
@@ -31,6 +31,10 @@ export async function apiFetch<T = any>(
     throw new Error(msg);
   }
 
+  if (typeof data === "object" && data?.success === true && "data" in data) {
+    return data.data as T;
+  }
+
   return data as T;
 }
 
@@ -48,4 +52,9 @@ export async function PUT<T = any>(path: string, body: any): Promise<T> {
 
 export async function DELETE<T = any>(path: string): Promise<T> {
   return apiFetch<T>(path, { method: "DELETE" });
+}
+
+export function getCurrentUser(): { id: number; name: string; role: string; role_label: string } | null {
+  const raw = typeof window !== "undefined" ? localStorage.getItem("user") : null;
+  return raw ? JSON.parse(raw) : null;
 }

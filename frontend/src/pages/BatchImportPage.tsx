@@ -11,7 +11,10 @@ type Batch = {
   fail_count: number;
   errors: string[];
   imported_at: string;
+  imported_by: number | null;
+  imported_by_name: string | null;
   status: string;
+  status_label: string;
 };
 
 const DEMO_RECORDS = [
@@ -96,18 +99,13 @@ export function BatchImportPage() {
         setImporting(false);
         return;
       }
-      const res = await POST<any>("/api/batch-import/upload", {
+      const r = await POST<any>("/api/batch-import/upload", {
         records,
         filename: `manual_${Date.now()}.json`,
       });
-      if (res.success) {
-        const r = res.data;
-        showMsg("success", `导入完成：成功 ${r.success_count} 条，失败 ${r.fail_count} 条`);
-        setJsonText(JSON.stringify(DEMO_RECORDS, null, 2));
-        loadBatches();
-      } else {
-        showMsg("error", res.message || "导入失败");
-      }
+      showMsg("success", `导入完成：成功 ${r.success_count} 条，失败 ${r.fail_count} 条`);
+      setJsonText(JSON.stringify(DEMO_RECORDS, null, 2));
+      loadBatches();
     } catch (err: any) {
       showMsg("error", err.message || "导入失败");
     } finally {
@@ -196,7 +194,10 @@ export function BatchImportPage() {
                 {batches.map((b) => (
                   <div key={b.id} className="border border-gray-100 rounded p-3 text-sm">
                     <div className="flex justify-between items-center">
-                      <div className="font-mono text-xs text-gray-600">{b.batch_no}</div>
+                      <div>
+                        <div className="font-mono text-xs text-gray-600">{b.batch_no}</div>
+                        {b.imported_by_name && <div className="text-xs text-gray-500 mt-0.5">导入人：{b.imported_by_name}</div>}
+                      </div>
                       <div className="flex space-x-2">
                         <span className="px-1.5 py-0.5 bg-green-100 text-green-700 rounded text-xs">
                           成功 {b.success_count}
@@ -209,7 +210,10 @@ export function BatchImportPage() {
                       </div>
                     </div>
                     <div className="text-xs text-gray-500 mt-1">{b.filename}</div>
-                    <div className="text-xs text-gray-400 mt-1">{fmtDate(b.imported_at)}</div>
+                    <div className="flex justify-between items-center mt-1">
+                      <div className="text-xs text-gray-400">{fmtDate(b.imported_at)}</div>
+                      <span className="text-xs text-gray-500">{b.status_label}</span>
+                    </div>
                     {b.errors.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-gray-100">
                         {b.errors.map((e, i) => (

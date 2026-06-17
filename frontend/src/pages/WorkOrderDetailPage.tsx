@@ -20,19 +20,38 @@ type WorkOrderDetail = {
   queue_label: string;
   queue_owner: string | null;
   source_type: string;
+  source_label: string;
   has_diff: boolean;
+  reporter_id: number | null;
   reporter_name: string | null;
+  coordinator_id: number | null;
   coordinator_name: string | null;
+  manager_id: number | null;
   manager_name: string | null;
+  responsible_id: number | null;
+  responsible_name: string | null;
+  responsible_role: string | null;
   import_batch_no: string | null;
+  imported_by_name: string | null;
   repair_report: RepairReport | null;
   master_acceptance: MasterAcceptance | null;
   acceptance_revisit: AcceptanceRevisit | null;
   audit_trails: AuditTrail[];
   diffs: DiffItem[];
+  allowed_actions: AllowedActions;
   report_incomplete: boolean;
   acceptance_incomplete: boolean;
   revisit_incomplete: boolean;
+};
+
+type AllowedActions = {
+  can_dispatch: boolean;
+  can_close: boolean;
+  can_revert: boolean;
+  can_edit_report: boolean;
+  can_edit_acceptance: boolean;
+  can_edit_revisit: boolean;
+  can_resolve_diff: boolean;
 };
 
 type RepairReport = {
@@ -88,6 +107,11 @@ type DiffItem = {
   field_label: string | null;
   online_value: string | null;
   imported_value: string | null;
+  resolved: boolean;
+  resolved_by: number | null;
+  resolved_by_name: string | null;
+  resolution: string;
+  resolution_note: string | null;
 };
 
 function fmtDate(s: string | null) {
@@ -104,7 +128,7 @@ const STATUS_LABELS: Record<string, string> = {
 const ACTION_LABELS: Record<string, string> = {
   create: "创建", dispatch: "派发", close: "关闭", revert: "退回",
   update_report: "更新报修信息", update_acceptance: "更新接单信息",
-  update_revisit: "更新回访信息", import: "批量导入",
+  update_revisit: "更新回访信息", import: "批量导入", resolve_diff: "处理差异",
 };
 
 const inputCls = "w-full px-3 py-2 border border-gray-300 rounded text-sm outline-none focus:border-blue-500";
@@ -132,12 +156,13 @@ function InfoRow({ label, value, span2, highlight }: {
 }
 
 function SectionCard({
-  title, incomplete, incompleteText, editing, onEdit, onCancel, onSave, children,
+  title, incomplete, incompleteText, editing, canEdit, onEdit, onCancel, onSave, children,
 }: {
   title: string;
   incomplete: boolean;
   incompleteText: string;
   editing: boolean;
+  canEdit: boolean;
   onEdit: () => void;
   onCancel: () => void;
   onSave: () => void;
@@ -155,14 +180,14 @@ function SectionCard({
           )}
         </div>
         <div className="flex space-x-2">
-          {editing ? (
+          {canEdit && (editing ? (
             <>
               <button onClick={onCancel} className="px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm hover:bg-gray-50">取消</button>
               <button onClick={onSave} className="px-3 py-1.5 bg-blue-600 text-white rounded text-sm hover:bg-blue-700">保存</button>
             </>
           ) : (
             <button onClick={onEdit} className="px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm hover:bg-gray-50">编辑</button>
-          )}
+          ))}
         </div>
       </div>
       {incomplete && !editing && (
@@ -193,13 +218,11 @@ export function WorkOrderDetailPage() {
   const loadDetail = async () => {
     setLoading(true);
     try {
-      const res = await GET<any>(`/api/work-orders/${id}`);
-      if (res.success) {
-        setDetail(res.data);
-        setReportForm(res.data.repair_report || {});
-        setAcceptForm(res.data.master_acceptance || {});
-        setRevisitForm(res.data.acceptance_revisit || {});
-      }
+      const data = await GET<WorkOrderDetail>(`/api/work-orders/${id}`);
+      setDetail(data);
+      setReportForm(data.repair_report || {});
+      setAcceptForm(data.master_acceptance || {});
+      setRevisitForm(data.acceptance_revisit || {});
     } catch (err: any) {
       showMsg("error", err.message || "加载失败");
     } finally {
@@ -255,9 +278,25 @@ export function WorkOrderDetailPage() {
     }
   };
 
+  const resolveDiff = async (diffId: number, resolution: string) => {
+    const note = prompt("请输入处理备注（可选）：");
+    try {
+      await PUT(`/api/work-orders/${id}/diffs/${diffId}/resolve`, {
+        resolution,
+        resolution_note: note || undefined,
+      });
+      showMsg("success", "差异处理成功");
+      loadDetail();
+    } catch (err: any) {
+      showMsg("error", err.message || "处理失败");
+    }
+  };
+
   if (loading || !detail) {
     return <div className="py-16 text-center text-gray-500">加载中...</div>;
   }
+
+  const actions = detail.allowed_actions;
 
   return (
     <div className="space-y-4">
@@ -277,7 +316,7 @@ export function WorkOrderDetailPage() {
           </div>
         </div>
         <div className="flex space-x-2">
-          {detail.status === "pending_dispatch" && (
+          {actions.can_dispatch && (
             <button
               onClick={() => doTransition("in_progress")}
               className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-sm font-medium"
@@ -285,7 +324,7 @@ export function WorkOrderDetailPage() {
               派发工单（→ 处理中）
             </button>
           )}
-          {detail.status === "in_progress" && (
+          {actions.can_close && (
             <button
               onClick={() => doTransition("closed")}
               className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 transition text-sm font-medium"
@@ -293,7 +332,7 @@ export function WorkOrderDetailPage() {
               关闭工单（→ 已关闭）
             </button>
           )}
-          {detail.status !== "pending_dispatch" && (
+          {actions.can_revert && (
             <button
               onClick={() => doTransition("pending_dispatch")}
               className="px-4 py-2 border border-gray-300 text-gray-700 rounded hover:bg-gray-50 transition text-sm font-medium"
@@ -319,6 +358,7 @@ export function WorkOrderDetailPage() {
             incomplete={detail.report_incomplete}
             incompleteText="报修信息不完整，工单将停留在租务队列"
             editing={editing === "report"}
+            canEdit={actions.can_edit_report}
             onEdit={() => setEditing("report")}
             onCancel={() => setEditing(null)}
             onSave={saveReport}
@@ -381,6 +421,7 @@ export function WorkOrderDetailPage() {
             incomplete={detail.acceptance_incomplete}
             incompleteText="接单信息不完整，工单停留在协调队列，无法关闭"
             editing={editing === "acceptance"}
+            canEdit={actions.can_edit_acceptance}
             onEdit={() => setEditing("acceptance")}
             onCancel={() => setEditing(null)}
             onSave={saveAcceptance}
@@ -464,6 +505,7 @@ export function WorkOrderDetailPage() {
             incomplete={detail.revisit_incomplete}
             incompleteText="回访信息不完整，工单停留在协调队列，无法关闭"
             editing={editing === "revisit"}
+            canEdit={actions.can_edit_revisit}
             onEdit={() => setEditing("revisit")}
             onCancel={() => setEditing(null)}
             onSave={saveRevisit}
@@ -540,13 +582,16 @@ export function WorkOrderDetailPage() {
               <InfoRow label="设施类型" value={detail.facility_type} />
               <InfoRow label="设施名称" value={detail.facility_name} />
               <InfoRow label="优先级" value={detail.priority_label} />
-              <InfoRow label="数据来源" value={detail.source_type === "imported" ? "批量导入" : "线上录入"} />
+              <InfoRow label="数据来源" value={detail.source_label} />
               {detail.import_batch_no && <InfoRow label="导入批次" value={detail.import_batch_no} />}
+              {detail.imported_by_name && <InfoRow label="导入人" value={detail.imported_by_name} />}
               <InfoRow label="截止时间" value={fmtDate(detail.deadline)} />
               <InfoRow label="创建时间" value={fmtDate(detail.created_at)} />
               <InfoRow label="租务专员" value={detail.reporter_name} />
               <InfoRow label="维修协调" value={detail.coordinator_name} />
               <InfoRow label="门店经理" value={detail.manager_name} />
+              <InfoRow label="当前责任人" value={detail.responsible_name} />
+              <InfoRow label="责任角色" value={detail.responsible_role} />
             </div>
           </div>
 
@@ -561,11 +606,18 @@ export function WorkOrderDetailPage() {
               </div>
               <div className="space-y-3">
                 {detail.diffs.map((d) => (
-                  <div key={d.id} className="border border-purple-100 rounded p-3 bg-purple-50">
-                    <div className="text-sm font-medium text-purple-900 mb-2">
-                      {d.field_label || d.field_name}
+                  <div key={d.id} className={`border rounded p-3 ${d.resolved ? "bg-gray-50 border-gray-200" : "bg-purple-50 border-purple-100"}`}>
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="text-sm font-medium text-gray-900">
+                        {d.field_label || d.field_name}
+                      </div>
+                      {d.resolved ? (
+                        <span className="px-2 py-0.5 bg-gray-200 text-gray-700 rounded text-xs">已处理</span>
+                      ) : (
+                        <span className="px-2 py-0.5 bg-purple-200 text-purple-800 rounded text-xs">待处理</span>
+                      )}
                     </div>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="grid grid-cols-2 gap-2 text-xs mb-2">
                       <div>
                         <div className="text-gray-500 mb-1">线上值</div>
                         <div className="px-2 py-1 bg-white rounded border border-gray-200 break-all">
@@ -574,11 +626,34 @@ export function WorkOrderDetailPage() {
                       </div>
                       <div>
                         <div className="text-gray-500 mb-1">导入值</div>
-                        <div className="px-2 py-1 bg-white rounded border border-purple-300 break-all text-purple-900 font-medium">
+                        <div className={`px-2 py-1 bg-white rounded border break-all ${d.resolved ? "border-gray-200" : "border-purple-300 text-purple-900 font-medium"}`}>
                           {d.imported_value || <span className="text-gray-400">（空）</span>}
                         </div>
                       </div>
                     </div>
+                    {d.resolved && (
+                      <div className="text-xs text-gray-600 mt-2 border-t border-gray-100 pt-2">
+                        <div>处理方式：{d.resolution === "keep_online" ? "保留线上值" : "使用导入值"}</div>
+                        <div>处理人：{d.resolved_by_name || "-"}</div>
+                        {d.resolution_note && <div>备注：{d.resolution_note}</div>}
+                      </div>
+                    )}
+                    {!d.resolved && actions.can_resolve_diff && (
+                      <div className="flex space-x-2 mt-2">
+                        <button
+                          onClick={() => resolveDiff(d.id, "keep_online")}
+                          className="px-3 py-1 bg-gray-200 text-gray-700 rounded text-xs hover:bg-gray-300"
+                        >
+                          保留线上值
+                        </button>
+                        <button
+                          onClick={() => resolveDiff(d.id, "use_imported")}
+                          className="px-3 py-1 bg-purple-600 text-white rounded text-xs hover:bg-purple-700"
+                        >
+                          使用导入值
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
