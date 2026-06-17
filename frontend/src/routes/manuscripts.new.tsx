@@ -23,7 +23,8 @@ function NewManuscriptPage() {
 
   const isOverdue = useMemo(() => {
     if (!form.deadline) return false;
-    return dayjs(form.deadline).isBefore(dayjs().startOf("day"));
+    const deadlineEndOfDay = dayjs(form.deadline).endOf("day");
+    return dayjs().isAfter(deadlineEndOfDay);
   }, [form.deadline]);
 
   useEffect(() => {
@@ -167,7 +168,7 @@ function NewManuscriptPage() {
                 onChange={(e) => setForm({ ...form, deadline: e.target.value })}
                 className={`w-full px-4 py-2.5 rounded-lg border focus:outline-none focus:ring-2 focus:ring-primary-500 ${
                   isOverdue
-                    ? "border-orange-400 bg-orange-50"
+                    ? "border-rose-400 bg-rose-50"
                     : "border-gray-300"
                 }`}
               />

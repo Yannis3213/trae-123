@@ -35,6 +35,7 @@ class ManuscriptCreate(BaseModel):
 class ManuscriptCorrect(BaseModel):
     evidence: str = Field(..., min_length=1, max_length=2000)
     remark: Optional[str] = Field(None, max_length=2000)
+    exception_reason: Optional[str] = Field(None, max_length=2000)
     expected_version: int = Field(..., ge=1)
 
 

@@ -32,23 +32,28 @@ ACTION_NAMES = {
 
 def parse_datetime(dt_str: Optional[str]) -> Optional[datetime]:
     """
-    统一解析日期时间，支持多种格式。
-    支持: "YYYY-MM-DD HH:MM:SS", "YYYY-MM-DD", "YYYY/MM/DD", ISO 格式等。
+    统一解析日期时间：
+    - 纯日期 YYYY-MM-DD：补到当天 23:59:59（当日截止边界）
+    - 纯日期 YYYY/MM/DD：同上
+    - 带时间的格式：按原值解析
+    所有返回值都带 UTC 时区。
     """
     if not dt_str:
         return None
-    formats = [
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%dT%H:%M:%SZ",
-        "%Y-%m-%d",
-        "%Y/%m/%d %H:%M:%S",
-        "%Y/%m/%d",
+    datetime_formats = [
+        ("%Y-%m-%d %H:%M:%S", False),
+        ("%Y-%m-%d %H:%M", False),
+        ("%Y-%m-%dT%H:%M:%S", False),
+        ("%Y-%m-%dT%H:%M:%SZ", False),
+        ("%Y-%m-%d", True),
+        ("%Y/%m/%d %H:%M:%S", False),
+        ("%Y/%m/%d", True),
     ]
-    for fmt in formats:
+    for fmt, is_date_only in datetime_formats:
         try:
             dt = datetime.strptime(dt_str.strip(), fmt)
+            if is_date_only:
+                dt = dt.replace(hour=23, minute=59, second=59)
             return dt.replace(tzinfo=timezone.utc)
         except (ValueError, TypeError):
             continue
@@ -56,12 +61,16 @@ def parse_datetime(dt_str: Optional[str]) -> Optional[datetime]:
 
 
 def check_overdue(deadline_str: Optional[str]) -> bool:
+    """
+    统一逾期判断：当前时间（UTC）> 截止时间
+    """
     if not deadline_str:
         return False
     deadline = parse_datetime(deadline_str)
     if not deadline:
         return False
-    return datetime.now(timezone.utc) > deadline
+    now = datetime.now(timezone.utc)
+    return now > deadline
 
 
 async def get_next_operation_order(db: aiosqlite.Connection, manuscript_id: int) -> int:
@@ -226,13 +235,14 @@ async def correct_manuscript(
         )
 
         order = await get_next_operation_order(db, manuscript_id)
+        correct_exc = data.get("exception_reason") or None
         await db.execute(
             """
             INSERT INTO operations (
                 manuscript_id, operator_id, operator_role, action_type,
                 action_name, prev_status, new_status, evidence,
                 exception_reason, remark, operation_order, created_at
-            ) VALUES (?, ?, ?, 'correct', ?, ?, ?, ?, NULL, ?, ?, ?)
+            ) VALUES (?, ?, ?, 'correct', ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 manuscript_id,
@@ -242,6 +252,7 @@ async def correct_manuscript(
                 prev_status,
                 new_status,
                 data["evidence"],
+                correct_exc,
                 data.get("remark", ""),
                 order,
                 now,

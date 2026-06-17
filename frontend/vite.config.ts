@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
-import { TanStackStartVitePlugin } from "@tanstack/react-start/plugin/vite";
+import react from "@vitejs/plugin-react";
+import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 
 export default defineConfig({
-  plugins: [TanStackStartVitePlugin()],
+  plugins: [TanStackRouterVite(), react()],
   server: {
     port: 3008,
     host: true,
