@@ -144,14 +144,15 @@ export class DetailPage extends LitElement {
   get canSaveVerification() {
     if (this.currentUser?.role !== 'supervisor') return false;
     if (this.order?.status === 'completed') return false;
-    if (this.order?.status === 'pending_fix' && this.order?.currentNode === 'booking') return false;
-    return this.order?.status === 'pending_fix' || this.order?.status === 'reviewing';
+    if (this.order?.currentNode === 'booking') return false;
+    return this.order?.currentNode === 'verification' || this.order?.currentNode === 'feedback';
   }
   get canSaveFeedback() {
     if (!['supervisor', 'consultant'].includes(this.currentUser?.role)) return false;
     if (this.order?.status === 'completed') return false;
     if (this.order?.currentNode === 'booking') return false;
-    return this.order?.status === 'pending_fix' || this.order?.status === 'reviewing';
+    if (this.order?.currentNode === 'verification') return false;
+    return this.order?.currentNode === 'feedback';
   }
   get canHandleTimeout() {
     if (!['supervisor', 'manager'].includes(this.currentUser?.role)) return false;
@@ -504,9 +505,11 @@ export class DetailPage extends LitElement {
             ${verification.remark ? html`<div style="margin-top: 12px; font-size: 12px; color: #909399;">备注：${verification.remark}</div>` : ''}
           ` : html`<div class="empty" style="padding: 30px 0;">暂无核销记录${this.canSaveVerification ? '，请办理' : ''}</div>`}
           ${this.canSaveVerification ? html`<div class="section-action-bar"><button class="btn btn-primary btn-sm" @click="${this.openVerificationDialog}">${verification ? '修改核销' : '办理核销'}</button></div>` : ''}
-          ${!this.canSaveVerification && this.order?.status === 'pending_fix' && this.order?.currentNode === 'booking' ? html`
+          ${!this.canSaveVerification ? html`
             <div style="margin-top: 8px; font-size: 12px; color: #e6a23c;">
-              ⚠️ 待补正阶段不可直接办理核销，请先提交复核
+              ⚠️ ${this.order?.currentNode === 'booking'
+                ? `当前节点【${this.order?.nodeLabel}】（${this.order?.statusText}）不可办理核销，请先由会籍顾问完成预约材料补正并提交复核`
+                : `当前节点【${this.order?.nodeLabel}】不可办理核销，仅可在【课时核销】阶段办理`}
             </div>` : ''}
         </div>
 
@@ -527,9 +530,13 @@ export class DetailPage extends LitElement {
             ${feedback.evidenceRemark ? html`<div style="margin-top: 8px; font-size: 12px; color: #909399;">证据备注：${feedback.evidenceRemark}</div>` : ''}
           ` : html`<div class="empty" style="padding: 30px 0;">暂无反馈记录${this.canSaveFeedback ? '，请办理' : ''}</div>`}
           ${this.canSaveFeedback ? html`<div class="section-action-bar"><button class="btn btn-primary btn-sm" @click="${this.openFeedbackDialog}">${feedback ? '修改反馈' : '办理反馈'}</button></div>` : ''}
-          ${!this.canSaveFeedback && this.order?.currentNode === 'booking' ? html`
+          ${!this.canSaveFeedback ? html`
             <div style="margin-top: 8px; font-size: 12px; color: #e6a23c;">
-              ⚠️ 预约阶段不可提交反馈，请先办理核销
+              ⚠️ ${this.order?.currentNode === 'booking'
+                ? `当前节点【${this.order?.nodeLabel}】（${this.order?.statusText}）不可提交反馈，请先完成预约和课时核销`
+                : this.order?.currentNode === 'verification'
+                ? `当前节点【${this.order?.nodeLabel}】不可提交反馈，请先完成课时核销`
+                : `当前节点【${this.order?.nodeLabel}】不可提交反馈，仅可在【训练反馈】阶段提交`}
             </div>` : ''}
         </div>
       </div>

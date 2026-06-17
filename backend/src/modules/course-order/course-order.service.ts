@@ -153,25 +153,16 @@ export class CourseOrderService {
   private canSaveVerificationByRoleAndNode(role: UserRole, status: OrderStatus, currentNode: string): boolean {
     if (role !== 'supervisor') return false;
     if (status === 'completed') return false;
-    if (status === 'pending_fix') {
-      return currentNode === 'verification' || currentNode === 'booking';
-    }
-    if (status === 'reviewing') {
-      return currentNode === 'verification' || currentNode === 'feedback';
-    }
-    return false;
+    if (currentNode === 'booking') return false;
+    return currentNode === 'verification' || currentNode === 'feedback';
   }
 
   private canSaveFeedbackByRoleAndNode(role: UserRole, status: OrderStatus, currentNode: string): boolean {
     if (!['supervisor', 'consultant'].includes(role)) return false;
     if (status === 'completed') return false;
-    if (status === 'pending_fix') {
-      return currentNode === 'feedback' || currentNode === 'verification';
-    }
-    if (status === 'reviewing') {
-      return currentNode === 'feedback' || currentNode === 'verification';
-    }
-    return false;
+    if (currentNode === 'booking') return false;
+    if (currentNode === 'verification') return false;
+    return currentNode === 'feedback';
   }
 
   private canHandleTimeout(role: UserRole, order: any): boolean {
@@ -183,65 +174,86 @@ export class CourseOrderService {
     const { warningLevel } = this.calculateWarning(order);
     const node = order.currentNode;
     const status = order.status;
+    const isOverdue = warningLevel === 'overdue';
+    const isWarning = warningLevel === 'warning';
 
-    if (status === 'completed') {
+    if (status === 'completed' || node === 'completed') {
       return {
         role: 'manager',
         name: order.manager?.name || '',
-        reason: '已办结，门店经理最终确认',
+        reason: isOverdue ? '已办结（存在历史逾期），门店经理最终确认' : '已办结，门店经理最终确认',
       };
     }
 
-    if (warningLevel === 'overdue') {
-      if (node === 'booking' || status === 'pending_fix') {
-        return {
-          role: 'consultant',
-          name: order.consultant?.name || '',
-          reason: '待补正阶段逾期，会籍顾问负责跟进',
-        };
-      }
-      if (node === 'verification') {
+    if (node === 'verification') {
+      if (isOverdue) {
         return {
           role: 'supervisor',
           name: order.supervisor?.name || '',
           reason: '核销阶段逾期，私教主管负责处置',
         };
       }
-      if (node === 'feedback') {
+      if (isWarning) {
+        return {
+          role: 'supervisor',
+          name: order.supervisor?.name || '',
+          reason: '核销阶段临期，请私教主管尽快办理',
+        };
+      }
+      return {
+        role: 'supervisor',
+        name: order.supervisor?.name || '',
+        reason: '核销阶段，私教主管负责办理',
+      };
+    }
+
+    if (node === 'feedback') {
+      if (isOverdue) {
         return {
           role: 'supervisor',
           name: order.supervisor?.name || '',
           reason: '反馈阶段逾期，私教主管负责跟进',
         };
       }
+      if (isWarning) {
+        return {
+          role: 'supervisor',
+          name: order.supervisor?.name || '',
+          reason: '反馈阶段临期，请私教主管尽快提交',
+        };
+      }
+      return {
+        role: 'supervisor',
+        name: order.supervisor?.name || '',
+        reason: '反馈阶段，私教主管负责提交',
+      };
     }
 
     if (node === 'booking') {
+      if (isOverdue) {
+        return {
+          role: 'consultant',
+          name: order.consultant?.name || '',
+          reason: status === 'pending_fix'
+            ? '待补正阶段逾期，会籍顾问负责补正材料并提交'
+            : '预约阶段逾期，会籍顾问负责提交复核',
+        };
+      }
+      if (isWarning) {
+        return {
+          role: 'consultant',
+          name: order.consultant?.name || '',
+          reason: status === 'pending_fix'
+            ? '待补正阶段临期，请会籍顾问尽快补正'
+            : '预约阶段临期，请会籍顾问尽快提交',
+        };
+      }
       return {
         role: 'consultant',
         name: order.consultant?.name || '',
-        reason: '预约阶段，会籍顾问负责',
-      };
-    }
-    if (node === 'verification') {
-      return {
-        role: 'supervisor',
-        name: order.supervisor?.name || '',
-        reason: '核销阶段，私教主管负责',
-      };
-    }
-    if (node === 'feedback') {
-      return {
-        role: 'supervisor',
-        name: order.supervisor?.name || '',
-        reason: '反馈阶段，私教主管负责',
-      };
-    }
-    if (node === 'completed') {
-      return {
-        role: 'manager',
-        name: order.manager?.name || '',
-        reason: '办结阶段，门店经理负责',
+        reason: status === 'pending_fix'
+          ? '待补正阶段，会籍顾问负责补正材料'
+          : '预约阶段，会籍顾问负责',
       };
     }
 
@@ -608,8 +620,16 @@ export class CourseOrderService {
     this.checkRole(operator, ['supervisor']);
     this.checkStatus(order, ['pending_fix', 'reviewing']);
 
-    if (order.status === 'pending_fix' && order.currentNode === 'booking') {
-      throw new BadRequestException('待补正阶段不可直接办理核销，请先完成预约材料并提交复核');
+    if (order.currentNode === 'booking') {
+      throw new BadRequestException(
+        `越级办理拦截：当前节点【${this.getNodeLabel(order.currentNode)}】（状态：${this.getStatusText(order.status)}）不可办理核销，` +
+        `请先由会籍顾问完成预约材料补正并提交复核，推进到【课时核销】节点后再办理`,
+      );
+    }
+    if (order.currentNode !== 'verification' && order.currentNode !== 'feedback') {
+      throw new BadRequestException(
+        `越级办理拦截：当前节点【${this.getNodeLabel(order.currentNode)}】不可办理核销，仅可在【课时核销】阶段办理`,
+      );
     }
 
     const isOverdue = order.warningLevel === 'overdue';
@@ -710,11 +730,21 @@ export class CourseOrderService {
     this.checkRole(operator, ['supervisor', 'consultant']);
     this.checkStatus(order, ['pending_fix', 'reviewing']);
 
-    if (order.status === 'pending_fix' && order.currentNode === 'booking') {
-      throw new BadRequestException('待补正阶段不可直接提交反馈，请先完成预约和核销');
-    }
     if (order.currentNode === 'booking') {
-      throw new BadRequestException('预约阶段不可提交反馈，请先办理核销');
+      throw new BadRequestException(
+        `越级办理拦截：当前节点【${this.getNodeLabel(order.currentNode)}】（状态：${this.getStatusText(order.status)}）不可提交反馈，` +
+        `请先完成预约和课时核销，推进到【训练反馈】节点后再提交`,
+      );
+    }
+    if (order.currentNode === 'verification') {
+      throw new BadRequestException(
+        `越级办理拦截：当前节点【${this.getNodeLabel(order.currentNode)}】不可提交反馈，请先完成课时核销后再提交反馈`,
+      );
+    }
+    if (order.currentNode !== 'feedback') {
+      throw new BadRequestException(
+        `越级办理拦截：当前节点【${this.getNodeLabel(order.currentNode)}】不可提交反馈，仅可在【训练反馈】阶段提交`,
+      );
     }
 
     const existing = order.feedbacks?.[0];
