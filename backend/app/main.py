@@ -581,9 +581,9 @@ class WorkOrdersController(Controller):
         wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
         if not wo:
             return Response(content={"success": False, "message": "工单不存在"}, status_code=HTTP_404_NOT_FOUND)
-        if wo.status != WorkOrder.STATUS_PENDING_DISPATCH:
+        if wo.status != WorkOrder.STATUS_PENDING_DISPATCH or wo.current_queue != "rental":
             return Response(
-                content={"success": False, "message": "仅待派发工单可编辑设施报修信息"},
+                content={"success": False, "message": "仅租务队列待派发工单可编辑设施报修信息"},
                 status_code=HTTP_400_BAD_REQUEST,
             )
 
@@ -626,9 +626,9 @@ class WorkOrdersController(Controller):
         wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
         if not wo:
             return Response(content={"success": False, "message": "工单不存在"}, status_code=HTTP_404_NOT_FOUND)
-        if wo.status != WorkOrder.STATUS_IN_PROGRESS:
+        if wo.status != WorkOrder.STATUS_IN_PROGRESS or wo.current_queue != "coordination":
             return Response(
-                content={"success": False, "message": "仅处理中工单可编辑师傅接单信息"},
+                content={"success": False, "message": "仅协调队列处理中工单可编辑师傅接单信息"},
                 status_code=HTTP_400_BAD_REQUEST,
             )
 

@@ -524,7 +524,7 @@ export function WorkOrderDetailPage() {
           <SectionCard
             title="验收回访"
             incomplete={detail.revisit_incomplete}
-            incompleteText="回访信息不完整，工单停留在协调队列，无法关闭"
+            incompleteText="回访信息不完整，工单停留在经理队列，无法关闭"
             editing={editing === "revisit"}
             canEdit={actions.can_edit_revisit}
             onEdit={() => setEditing("revisit")}
