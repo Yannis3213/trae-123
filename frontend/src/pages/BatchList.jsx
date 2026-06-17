@@ -1,0 +1,92 @@
+import { h } from 'preact';
+import { useState, useEffect } from 'preact/hooks';
+import { route } from 'preact-router';
+import { api } from '../api.js';
+
+export default function BatchList({ showToast }) {
+  const [list, setList] = useState([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [size] = useState(15);
+  const [kw, setKw] = useState('');
+  const [loading, setL] = useState(false);
+
+  useEffect(() => {
+    document.querySelector('.header') && (document.querySelector('.header').textContent = '批量结果查询');
+    load();
+  }, [page, kw]);
+
+  const load = async () => {
+    setL(true);
+    try {
+      const r = await api.listBatches({ page, size, keyword: kw });
+      setList(r.data.list);
+      setTotal(r.data.total);
+    } catch (e) { showToast(e.message, 'error'); }
+    finally { setL(false); }
+  };
+
+  const totalPages = Math.ceil(total / size);
+  const rate = (s, t) => t > 0 ? Math.round(s / t * 100) + '%' : '-';
+
+  return (
+    <div class="content">
+      <div class="page-title">
+        批量结果查询
+        <span class="sub">批量导入后的部分成功、失败原因和批量审计查询入口</span>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <input placeholder="搜索批次号/操作人" value={kw} onInput={e => setKw(e.target.value)}
+                 onKeyDown={e => e.key === 'Enter' && (setPage(1), load())} />
+          <button onClick={() => { setPage(1); load(); }}>搜索</button>
+          <div class="spacer" />
+          <button class="primary" onClick={() => route('/batch/import')}>+ 新建批量导入</button>
+          <button onClick={() => route('/audit')}>批量审计轨迹 →</button>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>批次号</th>
+              <th>导入人</th>
+              <th style={{textAlign:'center'}}>总数</th>
+              <th style={{textAlign:'center',color:'#67c23a'}}>成功</th>
+              <th style={{textAlign:'center',color:'#f56c6c'}}>失败</th>
+              <th style={{textAlign:'center'}}>成功率</th>
+              <th>导入时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading && <tr><td colspan="8" class="empty">加载中...</td></tr>}
+            {!loading && list.length === 0 && <tr><td colspan="8" class="empty">暂无批量导入记录</td></tr>}
+            {list.map(b => (
+              <tr key={b.id}>
+                <td style={{fontFamily:'monospace',fontSize:12,color:'#409eff'}}>{b.batch_no}</td>
+                <td>{b.imported_by}</td>
+                <td style={{textAlign:'center'}}>{b.total_count}</td>
+                <td style={{textAlign:'center',color:'#67c23a'}}>{b.success_count}</td>
+                <td style={{textAlign:'center',color:'#f56c6c'}}>{b.fail_count}</td>
+                <td style={{textAlign:'center'}}>{rate(b.success_count, b.total_count)}</td>
+                <td style={{fontSize:12,color:'#909399'}}>{b.created_at}</td>
+                <td>
+                  <button class="link-btn" onClick={() => route(`/batch/${b.id}`)}>批次详情</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <div class="pagination">
+          <button onClick={() => setPage(1)} disabled={page <= 1}>首页</button>
+          <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1}>上一页</button>
+          <span class="info">第 {page} / {totalPages || 1} 页，共 {total} 条</span>
+          <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>下一页</button>
+          <button onClick={() => setPage(totalPages || 1)} disabled={page >= totalPages}>末页</button>
+        </div>
+      </div>
+    </div>
+  );
+}
