@@ -110,10 +110,23 @@ router.post('/', (req, res) => {
   }
 
   if (!canOperateAppointment(req.user, appointment)) {
-    return res.status(403).json({ error: '您无权在此预约单记录异常（已关闭或非本人负责）' });
+    const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+    const rejectReason = appointment.status === '已关闭' ? '已关闭预约单不能记录异常' : '无权在此预约单记录异常（非本人负责）';
+    const queueInfo = appointment.queue_owner_role ? ` | 责任队列：${QUEUE_ROLE_NAMES[appointment.queue_owner_role] || appointment.queue_owner_role}` : '';
+    db.run(`
+      INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+      VALUES (?, '异常记录被拒', ?, ?, ?, ?, ?, ?, ?)
+    `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `拒绝原因：${rejectReason}${queueInfo}`]);
+    return res.status(403).json({ error: `您无权在此预约单记录异常（${rejectReason}）` });
   }
 
   if (appointment.status === '已关闭') {
+    const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+    const queueInfo = appointment.queue_owner_role ? ` | 责任队列：${QUEUE_ROLE_NAMES[appointment.queue_owner_role] || appointment.queue_owner_role}` : '';
+    db.run(`
+      INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+      VALUES (?, '异常记录被拒', ?, ?, ?, ?, ?, ?, ?)
+    `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `拒绝原因：已关闭预约单不能记录异常${queueInfo}`]);
     return res.status(400).json({ error: '已关闭的预约单不能记录异常' });
   }
 
@@ -135,6 +148,13 @@ router.post('/', (req, res) => {
     LEFT JOIN users h ON er.handler_id = h.id
     WHERE er.id = ?
   `, [result.lastInsertRowid]);
+
+  const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+  const queueInfo = appointment.queue_owner_role ? ` | 责任队列：${QUEUE_ROLE_NAMES[appointment.queue_owner_role] || appointment.queue_owner_role}` : '';
+  db.run(`
+    INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+    VALUES (?, '记录异常', ?, ?, ?, ?, ?, ?, ?)
+  `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `异常类型：${reason_type}，内容：${reason_content}${queueInfo}`]);
 
   res.status(201).json({ exception });
 });

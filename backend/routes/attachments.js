@@ -97,7 +97,14 @@ router.post('/upload', upload.single('file'), (req, res) => {
 
   if (!canOperateAppointment(req.user, appointment)) {
     fs.unlinkSync(req.file.path);
-    return res.status(403).json({ error: '您无权在此预约单上传附件（已关闭或非本人负责）' });
+    const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+    const rejectReason = appointment.status === '已关闭' ? '已关闭预约单不能上传附件' : '无权在此预约单上传附件（非本人负责）';
+    const queueInfo = appointment.queue_owner_role ? ` | 责任队列：${QUEUE_ROLE_NAMES[appointment.queue_owner_role] || appointment.queue_owner_role}` : '';
+    db.run(`
+      INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+      VALUES (?, '附件上传被拒', ?, ?, ?, ?, ?, ?, ?)
+    `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `拒绝原因：${rejectReason}${queueInfo}`]);
+    return res.status(403).json({ error: `您无权在此预约单上传附件（${rejectReason}）` });
   }
 
   const validStages = ['看车预约', '客户确认', '成交跟进'];
@@ -150,15 +157,15 @@ router.delete('/:id', (req, res) => {
   const isOwnUpload = attachment.uploaded_by === req.user.id;
   const isPureAuditor = req.user.role === 'auditor' && !req.user.queue_role;
   const isReviewer = req.user.role === 'reviewer';
-  const isQueueHandler = req.user.queue_role && appointment && appointment.queue_owner_role === req.user.queue_role;
 
-  if (!isOwnUpload && !isPureAuditor && !isReviewer && !isQueueHandler) {
+  if (!isOwnUpload && !isPureAuditor && !isReviewer) {
     const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+    const queueInfo = appointment.queue_owner_role ? ` | 责任队列：${QUEUE_ROLE_NAMES[appointment.queue_owner_role] || appointment.queue_owner_role}` : '';
     db.run(`
       INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
       VALUES (?, '附件删除被拒', ?, ?, ?, ?, ?, ?, ?)
-    `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `拒绝原因：只能删除自己上传的附件`]);
-    return res.status(403).json({ error: '只能删除自己上传的附件，或由审核主管/复核负责人/同队列处理人删除' });
+    `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `拒绝原因：只能删除自己上传的附件${queueInfo}`]);
+    return res.status(403).json({ error: '只能删除自己上传的附件，或由审核主管/复核负责人删除' });
   }
 
   const fullPath = path.join(__dirname, '..', attachment.file_path);
@@ -167,10 +174,11 @@ router.delete('/:id', (req, res) => {
   }
 
   const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+  const queueInfo = appointment.queue_owner_role ? ` | 责任队列：${QUEUE_ROLE_NAMES[appointment.queue_owner_role] || appointment.queue_owner_role}` : '';
   db.run(`
     INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
     VALUES (?, '删除附件', ?, ?, ?, ?, ?, ?, ?)
-  `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `删除附件：${attachment.file_name}`]);
+  `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `删除附件：${attachment.file_name}${queueInfo}`]);
 
   db.run('DELETE FROM attachments WHERE id = ?', [id]);
 
