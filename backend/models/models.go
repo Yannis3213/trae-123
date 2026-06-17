@@ -115,4 +115,5 @@ type BatchResult struct {
 	ErrorCode    string `json:"error_code,omitempty"`
 	Message      string `json:"message"`
 	Detail       string `json:"detail,omitempty"`
+	AbnormalReason string `json:"abnormal_reason,omitempty"`
 }

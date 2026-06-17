@@ -772,9 +772,14 @@ func BatchHandleAssessments(c *gin.Context) {
 				}
 				assessment.Status = models.StatusReturned
 				assessment.SignStatus = models.GroupAbnormal
-				assessment.AbnormalReason = req.Remark
+				if req.AbnormalReason != "" {
+					assessment.AbnormalReason = req.AbnormalReason
+				} else {
+					assessment.AbnormalReason = req.Remark
+				}
 				assessment.HandlerID = userID.(uint)
 				assessment.HandlerName = userName.(string)
+				result.AbnormalReason = assessment.AbnormalReason
 				result.ToStatus = string(assessment.Status) + "/" + string(assessment.SignStatus)
 				result.Success = true
 				result.Message = "退回成功，已通知教务老师补正"
@@ -790,7 +795,12 @@ func BatchHandleAssessments(c *gin.Context) {
 				}
 				assessment.SignStatus = models.GroupAbnormal
 				assessment.Status = models.StatusReturned
-				assessment.AbnormalReason = req.Remark
+				if req.AbnormalReason != "" {
+					assessment.AbnormalReason = req.AbnormalReason
+				} else {
+					assessment.AbnormalReason = req.Remark
+				}
+				result.AbnormalReason = assessment.AbnormalReason
 				result.ToStatus = string(assessment.Status) + "/" + string(assessment.SignStatus)
 				result.Success = true
 				result.Message = "复核退回成功"

@@ -1965,15 +1965,7 @@ const styles = {
     gap: "16px",
     marginBottom: "20px",
   },
-  statCard: (active: boolean, color: string) => ({
-    background: "#fff",
-    padding: "20px",
-    borderRadius: "12px",
-    border: active ? `2px solid ${color}` : "1px solid #e5e7eb",
-    cursor: "pointer",
-    transition: "all 0.2s",
-    boxShadow: active ? `0 4px 12px ${color}22` : "0 1px 3px rgba(0,0,0,0.05)",
-  }),
+  statCard: { background: "#fff", padding: "20px", borderRadius: "12px", border: "1px solid #e5e7eb" },
   statHeader: {
     display: "flex",
     alignItems: "center",
@@ -2217,6 +2209,24 @@ const styles = {
       maxWidth: "360px",
     };
   },
+  statValue: { fontSize: "28px", fontWeight: "bold" },
+  filterLeft: { display: "flex", gap: "8px", flexWrap: "wrap", flex: 1 },
+  filterRight: { display: "flex", gap: "8px" },
+  filterSelect: { padding: "8px 12px", border: "1px solid #d1d5db", borderRadius: "8px", fontSize: "13px", outline: "none", background: "#fff" },
+  searchBtn: { padding: "8px 16px", background: "#3b82f6", color: "#fff", border: "none", borderRadius: "8px", fontSize: "13px", cursor: "pointer" },
+  resetBtn: { padding: "8px 16px", background: "#fff", color: "#4b5563", border: "1px solid #d1d5db", borderRadius: "8px", fontSize: "13px", cursor: "pointer" },
+  primaryBtn: { padding: "8px 18px", background: "#3b82f6", color: "#fff", border: "none", borderRadius: "8px", fontSize: "13px", fontWeight: 500, cursor: "pointer" },
+  successBtn: { padding: "6px 14px", background: "#10b981", color: "#fff", border: "none", borderRadius: "6px", fontSize: "12px", cursor: "pointer", fontWeight: 500 },
+  warnBtn: { padding: "6px 14px", background: "#f59e0b", color: "#fff", border: "none", borderRadius: "6px", fontSize: "12px", cursor: "pointer", fontWeight: 500 },
+  listContainer: { background: "#fff", borderRadius: "12px", border: "1px solid #e5e7eb", overflow: "auto" },
+  tableHeader: { background: "#f9fafb" },
+  tableRow: { borderBottom: "1px solid #f3f4f6", cursor: "pointer", transition: "background 0.15s" },
+  bold: { fontWeight: 600 },
+  statusTag: { display: "inline-block", padding: "3px 10px", borderRadius: "12px", fontSize: "12px", fontWeight: 500 },
+  linkBtn: { padding: "4px 10px", background: "transparent", color: "#3b82f6", border: "none", fontSize: "13px", cursor: "pointer" },
+  emptyRow: { padding: "40px", textAlign: "center" as const, color: "#9ca3af", fontSize: "14px" },
+  sidebarEmpty: { background: "#fff", borderRadius: "12px", border: "1px dashed #d1d5db", padding: "60px 24px", textAlign: "center" as const, color: "#9ca3af" },
+  emptyIcon: { fontSize: "48px", marginBottom: "16px" },
 };
 
 const detailStyles = {
@@ -2501,6 +2511,24 @@ const detailStyles = {
     color: "#1f2937",
     fontWeight: 500,
   },
+  status: { display: "inline-block", padding: "4px 12px", borderRadius: "12px", fontSize: "13px", fontWeight: 500 },
+  label: { fontSize: "12px", color: "#9ca3af" },
+  value: { fontSize: "14px", color: "#1f2937", fontWeight: 500 },
+  metaRow: { display: "flex", gap: "12px", flexWrap: "wrap", marginTop: "12px" },
+  attachments: { display: "flex", flexDirection: "column" as const, gap: "8px" },
+  attType: { display: "inline-block", padding: "2px 8px", borderRadius: "4px", fontSize: "11px", fontWeight: 500, background: "#eff6ff", color: "#1d4ed8" },
+  emptyText: { fontSize: "13px", color: "#9ca3af", textAlign: "center" as const, padding: "16px" },
+  trackItem: { position: "relative" as const, paddingBottom: "18px", borderLeft: "2px solid #e5e7eb", paddingLeft: "18px" },
+  trackContent: { fontSize: "13px", color: "#1f2937" },
+  trackHeader: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" },
+  trackAction: { display: "inline-block", padding: "2px 8px", borderRadius: "4px", fontSize: "11px", fontWeight: 500, background: "#eff6ff", color: "#1d4ed8", marginRight: "6px" },
+  trackTime: { fontSize: "11px", color: "#9ca3af" },
+  trackOperator: { fontSize: "12px", color: "#6b7280", marginBottom: "4px" },
+  trackRemark: { marginTop: "4px", padding: "8px 12px", background: "#f9fafb", borderRadius: "6px", fontSize: "12px", color: "#4b5563", lineHeight: 1.5 },
+  trackDot: { position: "absolute" as const, left: "-7px", top: "0", width: "12px", height: "12px", borderRadius: "50%", background: "#3b82f6", border: "2px solid #fff", boxShadow: "0 0 0 2px #3b82f633" },
+  primaryBtn: { flex: 1, padding: "10px 16px", background: "#3b82f6", color: "#fff", border: "none", borderRadius: "8px", fontSize: "13px", fontWeight: 500, cursor: "pointer" },
+  successBtn: { flex: 1, padding: "10px 16px", background: "#10b981", color: "#fff", border: "none", borderRadius: "8px", fontSize: "13px", fontWeight: 500, cursor: "pointer" },
+  warnBtn: { flex: 1, padding: "10px 16px", background: "#f59e0b", color: "#fff", border: "none", borderRadius: "8px", fontSize: "13px", fontWeight: 500, cursor: "pointer" },
 };
 
 const modalStyles = {
@@ -2962,4 +2990,5 @@ const modalStyles = {
     fontSize: "11px",
     fontWeight: 500,
   },
+  tip: { padding: "12px 14px", borderRadius: "8px", background: "#f9fafb", border: "1px solid #e5e7eb", marginBottom: "16px", fontSize: "13px", color: "#374151", lineHeight: 1.6 },
 };

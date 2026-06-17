@@ -160,6 +160,9 @@ cd backend
 # 安装依赖（首次运行）
 go mod tidy
 
+# 创建数据目录
+mkdir -p data
+
 # 构建并启动
 go run main.go
 
@@ -252,8 +255,8 @@ overdue ────────────────────────
 
 - [x] 批量选择（全选/多选）
 - [x] 批量通过（支持统一补录成绩和学习建议）
-- [x] 批量退回（支持统一填写退回原因）
-- [x] 逐条返回处理结果（成功/失败 + 错误码 + 详细提示）
+- [x] 批量退回（支持统一填写退回原因，写入 abnormal_reason 字段）
+- [x] 逐条返回处理结果（成功/失败 + 错误码 + 详细提示 + 异常原因）
 - [x] 逾期记录自动拦截（批量失败）
 - [x] 操作轨迹自动记录（含成绩/建议/异常原因快照）
 
@@ -267,30 +270,31 @@ trae-123-6/
 │   ├── main.go             # 入口文件
 │   ├── go.mod              # Go 依赖
 │   ├── models/             # 数据模型
-│   │   └── models.go
+│   │   └── models.go       # Assessment/ProcessTrack/BatchResult 等模型
 │   ├── handlers/           # 接口处理器
-│   │   ├── auth.go
-│   │   ├── assessment.go
-│   │   └── attachment.go
+│   │   ├── auth.go         # 登录认证
+│   │   ├── assessment.go   # 测评记录 CRUD + 处理 + 批量
+│   │   └── attachment.go   # 附件管理
 │   ├── middleware/         # 中间件
-│   │   └── auth.go
+│   │   └── auth.go         # JWT 认证 + 角色权限
 │   ├── utils/              # 工具函数
-│   │   ├── database.go
-│   │   ├── jwt.go
-│   │   └── password.go
+│   │   ├── database.go     # 数据库初始化 + 种子数据
+│   │   ├── jwt.go          # JWT 工具
+│   │   └── password.go     # 密码哈希
 │   └── data/               # SQLite 数据库文件目录
-│       └── assessment.db
+│       └── assessment.db   # 运行时自动生成
 ├── src/                     # 前端（SolidJS）
-│   ├── main.tsx            # 入口
+│   ├── main.tsx            # 入口（render App）
+│   ├── App.tsx             # 路由配置 + RequireAuth 守卫
 │   ├── index.css           # 全局样式
 │   ├── lib/
-│   │   └── api.ts          # API 封装
+│   │   └── api.ts          # API 封装（含 batchHandle 扩展参数）
 │   └── pages/
-│       ├── Login.tsx       # 登录页
-│       └── Home.tsx        # 工作台主页
+│       ├── Login.tsx       # 登录页（表单+快速登录）
+│       └── Home.tsx        # 工作台主页（列表+详情+弹窗）
 ├── index.html
-├── vite.config.ts
-├── package.json
+├── vite.config.ts          # Vite 配置（端口3006 + API代理）
+├── package.json            # 前端依赖（solid-js + @solidjs/router）
 └── README.md
 ```
 
@@ -340,10 +344,10 @@ trae-123-6/
 
 ### 前端
 
-- **框架**：SolidJS v1.8
+- **框架**：SolidJS v1.8（类 SolidStart 路由结构）
+- **路由**：@solidjs/router v0.13（Router + Route 声明式路由 + Navigate 守卫）
 - **构建工具**：Vite v5
-- **路由**：@solidjs/router（类 SolidStart 路由结构）
-- **样式**：内联样式（无额外 UI 库）
+- **样式**：内联样式对象（无额外 UI 库）
 
 ---
 
