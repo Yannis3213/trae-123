@@ -130,11 +130,17 @@
         action: 'accept',
         remark: '批量接单',
       });
-      toast.success(`成功 ${result.success_count} 条，失败 ${result.fail_count} 条`);
+      if (result.fail_count > 0) {
+        const reasons = result.failed_items.map(i => `#${i.id} ${i.reason}`).join('\n');
+        toast.warning(`成功 ${result.success_count} 条，失败 ${result.fail_count} 条\n${reasons}`);
+      } else {
+        toast.success(`成功 ${result.success_count} 条`);
+      }
       selectedIds = [];
       loadData();
     } catch (err) {
       toast.error(err.message || '操作失败');
+      loadData();
     }
   }
 
@@ -163,6 +169,7 @@
       loadData();
     } catch (err) {
       toast.error(err.message || '操作失败');
+      loadData();
     }
   }
 
@@ -189,6 +196,7 @@
       loadData();
     } catch (err) {
       toast.error(err.message || '操作失败');
+      loadData();
     }
   }
 
@@ -209,7 +217,15 @@
       toast.success('办理完成，已提交运营复核');
       loadData();
     } catch (err) {
-      toast.error(err.message || '操作失败');
+      let detail = err.message || '操作失败';
+      if (err.data?.missing_items?.length) {
+        detail = `${detail}\n缺失项：${err.data.missing_items.join('、')}`;
+      }
+      if (err.data?.error) {
+        detail = err.data.error + (err.data.missing_items?.length ? '\n缺失项：' + err.data.missing_items.join('、') : '');
+      }
+      toast.error(detail);
+      loadData();
     }
   }
 
@@ -443,7 +459,7 @@
               暂无数据
             </td>
           </tr>
-        {/each}
+        {/if}
       </tbody>
     </table>
 

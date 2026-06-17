@@ -116,8 +116,16 @@
       if (err.status === 409) {
         toast.error('并发冲突：数据已被他人修改，请刷新后重试');
       } else {
-        toast.error(err.message || '操作失败');
+        let detail = err.message || '操作失败';
+        if (err.data?.missing_items?.length) {
+          detail = `${detail}\n缺失项：${err.data.missing_items.join('、')}`;
+        }
+        if (err.data?.error) {
+          detail = err.data.error + (err.data.missing_items?.length ? '\n缺失项：' + err.data.missing_items.join('、') : '');
+        }
+        toast.error(detail);
       }
+      await loadAll();
     }
   }
 

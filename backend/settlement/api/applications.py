@@ -393,6 +393,14 @@ def update_status(request: HttpRequest, app_id: int, payload: StatusUpdateSchema
                 app.save()
                 return 403, {'error': '只有导游主管可以标记办理完成'}
             if old_status != 'accepted':
+                app.audit_remark = (
+                    f'{user.username} 尝试办理完成状态不允许（当前={old_status}），'
+                    f'仅已接单(accepted)可办理完成，已拦截'
+                )
+                add_operation_log(app, 'review_blocked', user,
+                                 f'办理完成拦截：当前状态{old_status}，仅accepted可办理',
+                                 old_status, old_status)
+                app.save()
                 return 400, {'error': '只有已接单状态可以标记办理完成'}
             if app.guide_supervisor_id and app.guide_supervisor_id != user.id:
                 app.audit_remark = f'{user.username} 非当前负责导游主管，尝试办理完成被拦截'
@@ -401,8 +409,14 @@ def update_status(request: HttpRequest, app_id: int, payload: StatusUpdateSchema
                                  old_status, old_status)
                 app.save()
                 return 403, {'error': '只有负责该申请单的导游主管可以办理完成'}
+            remark = payload.remark or '材料完整，办理结束'
+            audit_text = (
+                f'办理完成：导游主管 {user.username} 于 {date.today()} 完成办理，'
+                f'责任人为 {user.username}，备注：{remark}'
+            )
+            app.audit_remark = audit_text
             add_operation_log(app, 'process_complete', user,
-                             f'导游主管办理完成：{payload.remark or "材料完整，办理结束"}',
+                             f'导游主管办理完成：{remark}',
                              old_status, new_status)
 
         elif new_status == 'approved':
@@ -414,6 +428,13 @@ def update_status(request: HttpRequest, app_id: int, payload: StatusUpdateSchema
                 return 403, {'error': '只有运营负责人可以验收通过'}
 
             if old_status not in ('processed', 'accepted'):
+                audit = (
+                    f'复核拦截：当前状态{old_status}不满足验收条件，'
+                    f'仅accepted/processed可提交复核，操作人={user.username}'
+                )
+                app.audit_remark = audit
+                add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
+                app.save()
                 return 400, {'error': '需要办理完成后才能验收通过'}
 
             if not app.guide_supervisor:
@@ -481,6 +502,10 @@ def update_status(request: HttpRequest, app_id: int, payload: StatusUpdateSchema
                 }
 
             app.operation_head = user
+            app.audit_remark = (
+                f'验收通过：运营负责人 {user.username} 于 {date.today()} 完成复核，'
+                f'办理责任人={app.guide_supervisor.username}，备注={payload.remark or "通过"}'
+            )
             add_operation_log(app, 'review', user, payload.remark, old_status, new_status)
             add_operation_log(app, 'approve', user,
                              f'运营负责人验收通过，办理人={app.guide_supervisor.username}',
@@ -521,16 +546,28 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
 
             if payload.action == 'accept':
                 if role != 'guide_supervisor':
+                    audit = f'批量接单拦截：{user.username} 非导游主管尝试接单 {app.application_no}'
+                    app.audit_remark = audit
+                    add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
+                    app.save()
                     fail_count += 1
                     failed_items.append({'id': app_id, 'reason': '只有导游主管可以接单'})
                     continue
                 if old_status != 'pending':
+                    audit = (
+                        f'批量接单拦截：{app.application_no} 当前状态{old_status}，'
+                        f'仅pending可接单，操作人={user.username}'
+                    )
+                    app.audit_remark = audit
+                    add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
+                    app.save()
                     fail_count += 1
                     failed_items.append({'id': app_id, 'reason': '只有待接单状态可以接单'})
                     continue
                 app.guide_supervisor = user
                 app.status = 'accepted'
                 app.version += 1
+                app.audit_remark = f'批量接单成功：导游主管 {user.username} 于 {date.today()} 接单 {app.application_no}'
                 add_operation_log(app, 'accept', user, f'批量接单：{payload.remark}', old_status, 'accepted')
                 app.save()
                 success_count += 1
@@ -545,6 +582,13 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
                     failed_items.append({'id': app_id, 'reason': '只有导游主管可以办理完成'})
                     continue
                 if old_status != 'accepted':
+                    audit = (
+                        f'批量办理完成拦截：{app.application_no} 当前状态{old_status}，'
+                        f'仅accepted可办理完成，操作人={user.username}'
+                    )
+                    app.audit_remark = audit
+                    add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
+                    app.save()
                     fail_count += 1
                     failed_items.append({'id': app_id, 'reason': '只有已接单状态可以办理完成'})
                     continue
@@ -559,16 +603,24 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
                     fail_count += 1
                     failed_items.append({'id': app_id, 'reason': '只有负责该单的导游主管可以办理完成'})
                     continue
+                remark = payload.remark or '材料完整，批量办理完成'
+                audit = (
+                    f'批量办理完成成功：导游主管 {user.username} 于 {date.today()} 完成办理，'
+                    f'责任人为 {app.guide_supervisor.username if app.guide_supervisor else user.username}，'
+                    f'备注：{remark}'
+                )
+                app.audit_remark = audit
                 app.status = 'processed'
                 app.version += 1
                 add_operation_log(app, 'process_complete', user,
-                                 f'批量办理完成：{payload.remark}', old_status, 'processed')
+                                 f'批量办理完成：{remark}', old_status, 'processed')
                 app.save()
                 success_count += 1
 
             elif payload.action == 'approve':
                 add_operation_log(app, 'batch_review', user,
-                             f'批量复核操作：remark={payload.remark}，目标审批人={user.username}')
+                             f'批量复核操作：remark={payload.remark}，目标审批人={user.username}',
+                             old_status, old_status)
 
                 if role != 'operation_head':
                     audit = f'批量复核拦截：{user.username} 非运营负责人尝试批量验收通过 {app.application_no}，已拦截'
@@ -605,6 +657,13 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
                     continue
 
                 if old_status not in ('accepted', 'processed'):
+                    audit = (
+                        f'批量复核拦截：{app.application_no} 当前状态{old_status}不满足验收条件，'
+                        f'仅accepted/processed可提交复核，操作人={user.username}'
+                    )
+                    app.audit_remark = audit
+                    add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
+                    app.save()
                     fail_count += 1
                     failed_items.append({'id': app_id, 'reason': f'当前状态{old_status}不满足验收条件'})
                     continue
@@ -647,10 +706,15 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
                     })
                     continue
 
+                remark = payload.remark or '批量通过'
                 app.operation_head = user
+                app.audit_remark = (
+                    f'批量验收通过：运营负责人 {user.username} 于 {date.today()} 完成复核，'
+                    f'办理责任人={app.guide_supervisor.username}，备注={remark}'
+                )
                 app.status = 'approved'
                 app.version += 1
-                add_operation_log(app, 'review', user, f'批量复核：{payload.remark}', old_status, 'approved')
+                add_operation_log(app, 'review', user, f'批量复核：{remark}', old_status, 'approved')
                 add_operation_log(app, 'approve', user,
                                  f'批量验收通过，办理人={app.guide_supervisor.username}', old_status, 'approved')
                 app.save()
@@ -658,12 +722,18 @@ def batch_operation(request: HttpRequest, payload: BatchOperationSchema):
 
             elif payload.action == 'mark_missing':
                 if role != 'guide_supervisor':
+                    audit = f'批量标记缺材料拦截：{user.username} 非导游主管，尝试操作 {app.application_no}'
+                    app.audit_remark = audit
+                    add_operation_log(app, 'review_blocked', user, audit, old_status, old_status)
+                    app.save()
                     fail_count += 1
                     failed_items.append({'id': app_id, 'reason': '只有导游主管可以标记缺材料'})
                     continue
+                remark = payload.remark or '批量标记缺材料'
                 app.status = 'material_missing'
                 app.version += 1
-                add_operation_log(app, 'material_missing', user, f'批量标记缺材料：{payload.remark}', old_status, 'material_missing')
+                app.audit_remark = f'批量标记缺材料：导游主管 {user.username} 标记 {app.application_no} 缺材料'
+                add_operation_log(app, 'material_missing', user, f'批量标记缺材料：{remark}', old_status, 'material_missing')
                 app.save()
                 success_count += 1
 
