@@ -1,0 +1,17 @@
+{
+  "name": "spare-parts-frontend",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 3010",
+    "build": "vite build",
+    "preview": "vite preview --port 3010"
+  },
+  "dependencies": {
+    "@builder.io/qwik": "^1.9.0",
+    "@builder.io/qwik-city": "^1.9.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0",
+    "typescript": "^5.4.0"
+  }
+}
