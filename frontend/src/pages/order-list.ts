@@ -43,8 +43,18 @@ export class OrderList extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    this._unsubscribe = authStore.subscribe(() => {
+      this.currentUser = authStore.getUser();
+    });
     this.loadOrders();
   }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    if (this._unsubscribe) this._unsubscribe();
+  }
+
+  private _unsubscribe?: () => void;
 
   static styles = css`
     :host {
@@ -452,7 +462,7 @@ export class OrderList extends LitElement {
 
     if (action === 'verify-pass') {
       if (confirm('确定要核验通过吗？')) {
-        await orderApi.verifyPass(order.id);
+        await orderApi.verifyPass(order.id, '', this.currentUser?.name, this.currentUser?.role);
         this.loadOrders();
       }
       return;
@@ -461,7 +471,7 @@ export class OrderList extends LitElement {
     if (action === 'verify-reject') {
       const reason = prompt('请输入核验不通过的原因：');
       if (reason) {
-        await orderApi.verifyReject(order.id, reason);
+        await orderApi.verifyReject(order.id, reason, '', this.currentUser?.name, this.currentUser?.role);
         this.loadOrders();
       }
       return;
@@ -469,7 +479,7 @@ export class OrderList extends LitElement {
 
     if (action === 'approve-pass') {
       if (confirm('确定要复核通过吗？')) {
-        await orderApi.approvePass(order.id);
+        await orderApi.approvePass(order.id, '', this.currentUser?.name, this.currentUser?.role);
         this.loadOrders();
       }
       return;
@@ -478,7 +488,7 @@ export class OrderList extends LitElement {
     if (action === 'approve-reject') {
       const reason = prompt('请输入复核不通过的原因：');
       if (reason) {
-        await orderApi.approveReject(order.id, reason);
+        await orderApi.approveReject(order.id, reason, '', this.currentUser?.name, this.currentUser?.role);
         this.loadOrders();
       }
       return;
@@ -487,7 +497,7 @@ export class OrderList extends LitElement {
     if (action === 'correct') {
       const content = prompt('请输入补正内容：');
       if (content) {
-        await orderApi.correct(order.id, content);
+        await orderApi.correct(order.id, content, '', this.currentUser?.name, this.currentUser?.role);
         this.loadOrders();
       }
       return;
@@ -511,13 +521,17 @@ export class OrderList extends LitElement {
 
   private async handleCreateOrder() {
     try {
-      await orderApi.create({
-        ...this.newForm,
-        reminder_sent: false,
-        package_verified: false,
-        satisfaction_followed: false,
-        source: '手工录入',
-      } as Partial<ServiceOrder>);
+      await orderApi.create(
+        {
+          ...this.newForm,
+          reminder_sent: false,
+          package_verified: false,
+          satisfaction_followed: false,
+          source: '手工录入',
+        } as Partial<ServiceOrder>,
+        this.currentUser?.name,
+        this.currentUser?.role,
+      );
       this.showNewModal = false;
       this.loadOrders();
     } catch (err) {
@@ -533,7 +547,10 @@ export class OrderList extends LitElement {
 
   private async handleBatchAction() {
     try {
-      const result = await orderApi.batchAction(this.selectedIds, this.batchAction, this.batchRemark);
+      const result = await orderApi.batchAction(
+        this.selectedIds, this.batchAction, this.batchRemark,
+        this.currentUser?.name, this.currentUser?.role
+      );
       alert(`批量操作完成：成功 ${result.success_count} 条，失败 ${result.fail_count} 条`);
       this.showBatchModal = false;
       this.selectedIds = [];

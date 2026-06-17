@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS exception_reasons (
     reason TEXT NOT NULL,
     type TEXT NOT NULL,
     reporter TEXT NOT NULL,
+    reporter_role TEXT DEFAULT '',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (order_id) REFERENCES service_orders(id) ON DELETE CASCADE
 );

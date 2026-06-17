@@ -80,6 +80,7 @@ export interface ExceptionReason {
   reason: string;
   type: string;
   reporter: string;
+  reporter_role?: string;
   created_at: string;
 }
 

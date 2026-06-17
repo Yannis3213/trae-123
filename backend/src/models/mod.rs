@@ -86,6 +86,8 @@ pub struct ExceptionReason {
     #[serde(rename = "type")]
     pub type_: String,
     pub reporter: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reporter_role: Option<String>,
     pub created_at: DateTime<Local>,
 }
 
@@ -135,6 +137,8 @@ pub struct OrderCreate {
     pub package_verified: Option<bool>,
     pub satisfaction_followed: Option<bool>,
     pub source: Option<String>,
+    pub operator: Option<String>,
+    pub operator_role: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -147,23 +151,31 @@ pub struct OrderUpdate {
     pub service_type: Option<String>,
     pub package_name: Option<String>,
     pub service_date: Option<String>,
+    pub operator: Option<String>,
+    pub operator_role: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RejectRequest {
     pub reject_reason: String,
     pub remark: Option<String>,
+    pub operator: Option<String>,
+    pub operator_role: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CorrectRequest {
     pub correct_content: String,
     pub remark: Option<String>,
+    pub operator: Option<String>,
+    pub operator_role: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RemarkRequest {
     pub remark: Option<String>,
+    pub operator: Option<String>,
+    pub operator_role: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -171,6 +183,8 @@ pub struct BatchActionRequest {
     pub ids: Vec<i64>,
     pub action: String,
     pub remark: Option<String>,
+    pub operator: Option<String>,
+    pub operator_role: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -112,7 +112,7 @@ pub async fn get_order_detail(pool: &DbPool, id: i64) -> Result<Option<ServiceOr
     }))
 }
 
-pub async fn create_order(pool: &DbPool, data: OrderCreate, created_by: i64, created_by_name: &str) -> Result<ServiceOrder> {
+pub async fn create_order(pool: &DbPool, data: OrderCreate, created_by: i64, created_by_name: &str, operator_role: &str) -> Result<ServiceOrder> {
     let order_no = if let Some(no) = data.order_no {
         no
     } else {
@@ -158,13 +158,13 @@ pub async fn create_order(pool: &DbPool, data: OrderCreate, created_by: i64, cre
 
     let id = result.last_insert_rowid();
 
-    add_record(pool, id, "create", None, Some("pending"), created_by_name, "service_advisor", Some("新建保养服务单")).await?;
+    add_record(pool, id, "create", None, Some("pending"), created_by_name, operator_role, Some("新建保养服务单")).await?;
 
     let order = get_order_by_id(pool, id).await?;
     order.ok_or_else(|| anyhow!("创建失败"))
 }
 
-pub async fn update_order(pool: &DbPool, id: i64, data: OrderUpdate, operator: &str) -> Result<ServiceOrder> {
+pub async fn update_order(pool: &DbPool, id: i64, data: OrderUpdate, operator: &str, operator_role: &str) -> Result<ServiceOrder> {
     let order = get_order_by_id(pool, id).await?;
     if order.is_none() {
         return Err(anyhow!("服务单不存在"));
@@ -196,7 +196,7 @@ pub async fn update_order(pool: &DbPool, id: i64, data: OrderUpdate, operator: &
     .execute(pool)
     .await?;
 
-    add_record(pool, id, "update", None, None, operator, "service_advisor", Some("编辑服务单信息")).await?;
+    add_record(pool, id, "update", None, None, operator, operator_role, Some("编辑服务单信息")).await?;
 
     let updated = get_order_by_id(pool, id).await?;
     updated.ok_or_else(|| anyhow!("更新失败"))
@@ -219,7 +219,7 @@ pub async fn submit_order(pool: &DbPool, id: i64, operator: &str, operator_role:
     updated.ok_or_else(|| anyhow!("提交失败"))
 }
 
-pub async fn verify_pass(pool: &DbPool, id: i64, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+pub async fn verify_pass(pool: &DbPool, id: i64, operator: &str, operator_role: &str, remark: Option<&str>) -> Result<ServiceOrder> {
     let order = get_order_by_id(pool, id).await?;
     if order.is_none() {
         return Err(anyhow!("服务单不存在"));
@@ -237,13 +237,13 @@ pub async fn verify_pass(pool: &DbPool, id: i64, operator: &str, remark: Option<
     .execute(pool)
     .await?;
 
-    add_record(pool, id, "verify_pass", Some("pending"), Some("approved"), operator, "technician", remark).await?;
+    add_record(pool, id, "verify_pass", Some("pending"), Some("approved"), operator, operator_role, remark).await?;
 
     let updated = get_order_by_id(pool, id).await?;
     updated.ok_or_else(|| anyhow!("核验失败"))
 }
 
-pub async fn verify_reject(pool: &DbPool, id: i64, reject_reason: &str, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+pub async fn verify_reject(pool: &DbPool, id: i64, reject_reason: &str, operator: &str, operator_role: &str, remark: Option<&str>) -> Result<ServiceOrder> {
     let order = get_order_by_id(pool, id).await?;
     if order.is_none() {
         return Err(anyhow!("服务单不存在"));
@@ -255,21 +255,22 @@ pub async fn verify_reject(pool: &DbPool, id: i64, reject_reason: &str, operator
     }
 
     sqlx::query(
-        r#"INSERT INTO exception_reasons (order_id, reason, type, reporter) VALUES (?, ?, 'verify_reject', ?)"#
+        r#"INSERT INTO exception_reasons (order_id, reason, type, reporter, reporter_role) VALUES (?, ?, 'verify_reject', ?, ?)"#
     )
     .bind(id)
     .bind(reject_reason)
     .bind(operator)
+    .bind(operator_role)
     .execute(pool)
     .await?;
 
-    add_record(pool, id, "verify_reject", Some("pending"), Some("pending"), operator, "technician", Some(reject_reason)).await?;
+    add_record(pool, id, "verify_reject", Some("pending"), Some("pending"), operator, operator_role, Some(reject_reason)).await?;
 
     let updated = get_order_by_id(pool, id).await?;
     updated.ok_or_else(|| anyhow!("核验失败"))
 }
 
-pub async fn approve_pass(pool: &DbPool, id: i64, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+pub async fn approve_pass(pool: &DbPool, id: i64, operator: &str, operator_role: &str, remark: Option<&str>) -> Result<ServiceOrder> {
     let order = get_order_by_id(pool, id).await?;
     if order.is_none() {
         return Err(anyhow!("服务单不存在"));
@@ -299,13 +300,13 @@ pub async fn approve_pass(pool: &DbPool, id: i64, operator: &str, remark: Option
     .execute(pool)
     .await?;
 
-    add_record(pool, id, "approve_pass", Some("approved"), Some("synced"), operator, "aftersales_manager", remark).await?;
+    add_record(pool, id, "approve_pass", Some("approved"), Some("synced"), operator, operator_role, remark).await?;
 
     let updated = get_order_by_id(pool, id).await?;
     updated.ok_or_else(|| anyhow!("复核失败"))
 }
 
-pub async fn approve_reject(pool: &DbPool, id: i64, reject_reason: &str, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+pub async fn approve_reject(pool: &DbPool, id: i64, reject_reason: &str, operator: &str, operator_role: &str, remark: Option<&str>) -> Result<ServiceOrder> {
     let order = get_order_by_id(pool, id).await?;
     if order.is_none() {
         return Err(anyhow!("服务单不存在"));
@@ -317,28 +318,29 @@ pub async fn approve_reject(pool: &DbPool, id: i64, reject_reason: &str, operato
     }
 
     sqlx::query(
-        r#"INSERT INTO exception_reasons (order_id, reason, type, reporter) VALUES (?, ?, 'approve_reject', ?)"#
+        r#"INSERT INTO exception_reasons (order_id, reason, type, reporter, reporter_role) VALUES (?, ?, 'approve_reject', ?, ?)"#
     )
     .bind(id)
     .bind(reject_reason)
     .bind(operator)
+    .bind(operator_role)
     .execute(pool)
     .await?;
 
-    add_record(pool, id, "approve_reject", Some("approved"), Some("approved"), operator, "aftersales_manager", Some(reject_reason)).await?;
+    add_record(pool, id, "approve_reject", Some("approved"), Some("approved"), operator, operator_role, Some(reject_reason)).await?;
 
     let updated = get_order_by_id(pool, id).await?;
     updated.ok_or_else(|| anyhow!("复核失败"))
 }
 
-pub async fn correct_order(pool: &DbPool, id: i64, correct_content: &str, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+pub async fn correct_order(pool: &DbPool, id: i64, correct_content: &str, operator: &str, operator_role: &str, remark: Option<&str>) -> Result<ServiceOrder> {
     let order = get_order_by_id(pool, id).await?;
     if order.is_none() {
         return Err(anyhow!("服务单不存在"));
     }
     let order = order.unwrap();
 
-    add_record(pool, id, "correct", Some(&order.status), Some(&order.status), operator, "service_advisor", Some(correct_content)).await?;
+    add_record(pool, id, "correct", Some(&order.status), Some(&order.status), operator, operator_role, Some(correct_content)).await?;
 
     let updated = get_order_by_id(pool, id).await?;
     updated.ok_or_else(|| anyhow!("补正失败"))
@@ -358,8 +360,8 @@ pub async fn batch_action(
 
     for &id in ids {
         let result = match action {
-            "verify-pass" => verify_pass(pool, id, operator, remark).await,
-            "approve-pass" => approve_pass(pool, id, operator, remark).await,
+            "verify-pass" => verify_pass(pool, id, operator, operator_role, remark).await,
+            "approve-pass" => approve_pass(pool, id, operator, operator_role, remark).await,
             _ => Err(anyhow!("不支持的操作")),
         };
 

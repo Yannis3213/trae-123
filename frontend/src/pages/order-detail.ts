@@ -35,8 +35,18 @@ export class OrderDetail extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    this._unsubscribe = authStore.subscribe(() => {
+      this.currentUser = authStore.getUser();
+    });
     this.loadOrderDetail();
   }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    if (this._unsubscribe) this._unsubscribe();
+  }
+
+  private _unsubscribe?: () => void;
 
   updated(changedProperties: Map<string, unknown>) {
     if (changedProperties.has('orderId') && this.orderId) {
@@ -741,8 +751,19 @@ export class OrderDetail extends LitElement {
       approve_reject: '复核不通过',
       correct: '补正',
       update: '编辑',
+      upload_process: '上传过程证据',
+      upload_satisfaction: '上传满意回访',
+      upload_package: '上传套餐凭证',
     };
     return labels[action] || action;
+  }
+
+  private getExceptionTypeLabel(type: string): string {
+    const labels: Record<string, string> = {
+      verify_reject: '核验驳回',
+      approve_reject: '复核驳回',
+    };
+    return labels[type] || type;
   }
 
   private canVerify(role: UserRole, status: string): boolean {
@@ -765,7 +786,7 @@ export class OrderDetail extends LitElement {
     if (!this.order) return;
     if (confirm('确定要核验通过吗？')) {
       try {
-        await orderApi.verifyPass(this.order.id);
+        await orderApi.verifyPass(this.order.id, '', this.currentUser?.name, this.currentUser?.role);
         this.loadOrderDetail();
       } catch (err) {
         alert('操作失败：' + (err as Error).message);
@@ -787,9 +808,9 @@ export class OrderDetail extends LitElement {
     }
     try {
       if (this.rejectAction === 'verify-reject') {
-        await orderApi.verifyReject(this.order.id, this.rejectReason, this.remark);
+        await orderApi.verifyReject(this.order.id, this.rejectReason, this.remark, this.currentUser?.name, this.currentUser?.role);
       } else if (this.rejectAction === 'approve-reject') {
-        await orderApi.approveReject(this.order.id, this.rejectReason, this.remark);
+        await orderApi.approveReject(this.order.id, this.rejectReason, this.remark, this.currentUser?.name, this.currentUser?.role);
       }
       this.showRejectModal = false;
       this.loadOrderDetail();
@@ -802,7 +823,7 @@ export class OrderDetail extends LitElement {
     if (!this.order) return;
     if (confirm('确定要复核通过吗？确认后服务单将标记为"已同步"。')) {
       try {
-        await orderApi.approvePass(this.order.id);
+        await orderApi.approvePass(this.order.id, '', this.currentUser?.name, this.currentUser?.role);
         this.loadOrderDetail();
       } catch (err) {
         alert('操作失败：' + (err as Error).message);
@@ -822,7 +843,7 @@ export class OrderDetail extends LitElement {
       return;
     }
     try {
-      await orderApi.correct(this.order.id, this.correctContent, this.remark);
+      await orderApi.correct(this.order.id, this.correctContent, this.remark, this.currentUser?.name, this.currentUser?.role);
       this.showCorrectModal = false;
       this.loadOrderDetail();
     } catch (err) {
@@ -1244,8 +1265,8 @@ export class OrderDetail extends LitElement {
               (ex: any) => html`
                 <div class="exception-item">
                   <div class="exception-header">
-                    <span class="exception-type">${ex.type}</span>
-                    <span class="exception-reporter">${ex.reporter} · ${formatDate(ex.created_at)}</span>
+                    <span class="exception-type">${this.getExceptionTypeLabel(ex.type)}</span>
+                    <span class="exception-reporter">${ex.reporter}${ex.reporter_role ? `(${ROLE_LABELS[ex.reporter_role as UserRole] || ex.reporter_role})` : ''} · ${formatDate(ex.created_at)}</span>
                   </div>
                   <div class="exception-reason">${ex.reason}</div>
                 </div>

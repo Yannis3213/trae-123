@@ -26,6 +26,10 @@ pub async fn init_db(database_url: &str) -> Result<DbPool> {
         .execute(&pool)
         .await.ok();
 
+    sqlx::query("ALTER TABLE exception_reasons ADD COLUMN reporter_role TEXT DEFAULT ''")
+        .execute(&pool)
+        .await.ok();
+
     seed_data(&pool).await?;
 
     Ok(pool)

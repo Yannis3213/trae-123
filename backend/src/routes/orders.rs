@@ -58,9 +58,10 @@ pub async fn create_order(
     data: Json<OrderCreate>,
 ) -> Result<Json<ServiceOrder>, (Status, String)> {
     let created_by = 1;
-    let created_by_name = "李顾问";
+    let created_by_name = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let operator_role = data.operator_role.clone().unwrap_or_else(|| "service_advisor".to_string());
 
-    match order_service::create_order(pool.inner(), data.into_inner(), created_by, created_by_name).await {
+    match order_service::create_order(pool.inner(), data.into_inner(), created_by, &created_by_name, &operator_role).await {
         Ok(order) => Ok(Json(order)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }
@@ -72,9 +73,10 @@ pub async fn update_order(
     id: i64,
     data: Json<OrderUpdate>,
 ) -> Result<Json<ServiceOrder>, (Status, String)> {
-    let operator = "李顾问";
+    let operator = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let operator_role = data.operator_role.clone().unwrap_or_else(|| "service_advisor".to_string());
 
-    match order_service::update_order(pool.inner(), id, data.into_inner(), operator).await {
+    match order_service::update_order(pool.inner(), id, data.into_inner(), &operator, &operator_role).await {
         Ok(order) => Ok(Json(order)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }
@@ -86,10 +88,11 @@ pub async fn submit_order(
     id: i64,
     data: Json<RemarkRequest>,
 ) -> Result<Json<ServiceOrder>, (Status, String)> {
-    let operator = "李顾问";
-    let role = "service_advisor";
+    let operator = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let role = data.operator_role.clone().unwrap_or_else(|| "service_advisor".to_string());
+    let remark = data.remark.clone();
 
-    match order_service::submit_order(pool.inner(), id, operator, role, data.remark.as_deref()).await {
+    match order_service::submit_order(pool.inner(), id, &operator, &role, remark.as_deref()).await {
         Ok(order) => Ok(Json(order)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }
@@ -101,9 +104,11 @@ pub async fn verify_pass(
     id: i64,
     data: Json<RemarkRequest>,
 ) -> Result<Json<ServiceOrder>, (Status, String)> {
-    let operator = "王技师";
+    let operator = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let operator_role = data.operator_role.clone().unwrap_or_else(|| "technician".to_string());
+    let remark = data.remark.clone();
 
-    match order_service::verify_pass(pool.inner(), id, operator, data.remark.as_deref()).await {
+    match order_service::verify_pass(pool.inner(), id, &operator, &operator_role, remark.as_deref()).await {
         Ok(order) => Ok(Json(order)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }
@@ -115,9 +120,12 @@ pub async fn verify_reject(
     id: i64,
     data: Json<RejectRequest>,
 ) -> Result<Json<ServiceOrder>, (Status, String)> {
-    let operator = "王技师";
+    let operator = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let operator_role = data.operator_role.clone().unwrap_or_else(|| "technician".to_string());
+    let reject_reason = data.reject_reason.clone();
+    let remark = data.remark.clone();
 
-    match order_service::verify_reject(pool.inner(), id, &data.reject_reason, operator, data.remark.as_deref()).await {
+    match order_service::verify_reject(pool.inner(), id, &reject_reason, &operator, &operator_role, remark.as_deref()).await {
         Ok(order) => Ok(Json(order)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }
@@ -129,9 +137,11 @@ pub async fn approve_pass(
     id: i64,
     data: Json<RemarkRequest>,
 ) -> Result<Json<ServiceOrder>, (Status, String)> {
-    let operator = "张经理";
+    let operator = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let operator_role = data.operator_role.clone().unwrap_or_else(|| "aftersales_manager".to_string());
+    let remark = data.remark.clone();
 
-    match order_service::approve_pass(pool.inner(), id, operator, data.remark.as_deref()).await {
+    match order_service::approve_pass(pool.inner(), id, &operator, &operator_role, remark.as_deref()).await {
         Ok(order) => Ok(Json(order)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }
@@ -143,9 +153,12 @@ pub async fn approve_reject(
     id: i64,
     data: Json<RejectRequest>,
 ) -> Result<Json<ServiceOrder>, (Status, String)> {
-    let operator = "张经理";
+    let operator = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let operator_role = data.operator_role.clone().unwrap_or_else(|| "aftersales_manager".to_string());
+    let reject_reason = data.reject_reason.clone();
+    let remark = data.remark.clone();
 
-    match order_service::approve_reject(pool.inner(), id, &data.reject_reason, operator, data.remark.as_deref()).await {
+    match order_service::approve_reject(pool.inner(), id, &reject_reason, &operator, &operator_role, remark.as_deref()).await {
         Ok(order) => Ok(Json(order)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }
@@ -157,9 +170,12 @@ pub async fn correct_order(
     id: i64,
     data: Json<CorrectRequest>,
 ) -> Result<Json<ServiceOrder>, (Status, String)> {
-    let operator = "李顾问";
+    let operator = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let operator_role = data.operator_role.clone().unwrap_or_else(|| "service_advisor".to_string());
+    let correct_content = data.correct_content.clone();
+    let remark = data.remark.clone();
 
-    match order_service::correct_order(pool.inner(), id, &data.correct_content, operator, data.remark.as_deref()).await {
+    match order_service::correct_order(pool.inner(), id, &correct_content, &operator, &operator_role, remark.as_deref()).await {
         Ok(order) => Ok(Json(order)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }
@@ -170,10 +186,13 @@ pub async fn batch_action(
     pool: &State<DbPool>,
     data: Json<BatchActionRequest>,
 ) -> Result<Json<BatchActionResult>, (Status, String)> {
-    let operator = "用户";
-    let role = "service_advisor";
+    let operator = data.operator.clone().unwrap_or_else(|| "用户".to_string());
+    let role = data.operator_role.clone().unwrap_or_else(|| "service_advisor".to_string());
+    let ids = data.ids.clone();
+    let action = data.action.clone();
+    let remark = data.remark.clone();
 
-    match order_service::batch_action(pool.inner(), &data.ids, &data.action, operator, role, data.remark.as_deref()).await {
+    match order_service::batch_action(pool.inner(), &ids, &action, &operator, &role, remark.as_deref()).await {
         Ok(result) => Ok(Json(result)),
         Err(e) => Err((Status::BadRequest, e.to_string())),
     }

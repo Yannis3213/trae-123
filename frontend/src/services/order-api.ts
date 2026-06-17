@@ -35,53 +35,59 @@ export const orderApi = {
     return apiClient.get<ServiceOrderDetail>(`/orders/${id}`);
   },
 
-  create(data: Partial<ServiceOrder>): Promise<ServiceOrder> {
-    return apiClient.post<ServiceOrder>('/orders', data);
+  create(data: Partial<ServiceOrder>, operator?: string, operatorRole?: string): Promise<ServiceOrder> {
+    return apiClient.post<ServiceOrder>('/orders', { ...data, operator, operator_role: operatorRole });
   },
 
-  update(id: number, data: Partial<ServiceOrder>): Promise<ServiceOrder> {
-    return apiClient.put<ServiceOrder>(`/orders/${id}`, data);
+  update(id: number, data: Partial<ServiceOrder>, operator?: string, operatorRole?: string): Promise<ServiceOrder> {
+    return apiClient.put<ServiceOrder>(`/orders/${id}`, { ...data, operator, operator_role: operatorRole });
   },
 
-  submit(id: number, remark?: string): Promise<ServiceOrder> {
-    return apiClient.post<ServiceOrder>(`/orders/${id}/submit`, { remark });
+  submit(id: number, remark?: string, operator?: string, operatorRole?: string): Promise<ServiceOrder> {
+    return apiClient.post<ServiceOrder>(`/orders/${id}/submit`, { remark, operator, operator_role: operatorRole });
   },
 
-  verifyPass(id: number, remark?: string): Promise<ServiceOrder> {
-    return apiClient.post<ServiceOrder>(`/orders/${id}/verify-pass`, { remark });
+  verifyPass(id: number, remark?: string, operator?: string, operatorRole?: string): Promise<ServiceOrder> {
+    return apiClient.post<ServiceOrder>(`/orders/${id}/verify-pass`, { remark, operator, operator_role: operatorRole });
   },
 
-  verifyReject(id: number, rejectReason: string, remark?: string): Promise<ServiceOrder> {
+  verifyReject(id: number, rejectReason: string, remark?: string, operator?: string, operatorRole?: string): Promise<ServiceOrder> {
     return apiClient.post<ServiceOrder>(`/orders/${id}/verify-reject`, {
       reject_reason: rejectReason,
       remark,
+      operator,
+      operator_role: operatorRole,
     });
   },
 
-  approvePass(id: number, remark?: string): Promise<ServiceOrder> {
-    return apiClient.post<ServiceOrder>(`/orders/${id}/approve-pass`, { remark });
+  approvePass(id: number, remark?: string, operator?: string, operatorRole?: string): Promise<ServiceOrder> {
+    return apiClient.post<ServiceOrder>(`/orders/${id}/approve-pass`, { remark, operator, operator_role: operatorRole });
   },
 
-  approveReject(id: number, rejectReason: string, remark?: string): Promise<ServiceOrder> {
+  approveReject(id: number, rejectReason: string, remark?: string, operator?: string, operatorRole?: string): Promise<ServiceOrder> {
     return apiClient.post<ServiceOrder>(`/orders/${id}/approve-reject`, {
       reject_reason: rejectReason,
       remark,
+      operator,
+      operator_role: operatorRole,
     });
   },
 
-  correct(id: number, correctContent: string, remark?: string): Promise<ServiceOrder> {
+  correct(id: number, correctContent: string, remark?: string, operator?: string, operatorRole?: string): Promise<ServiceOrder> {
     return apiClient.post<ServiceOrder>(`/orders/${id}/correct`, {
       correct_content: correctContent,
       remark,
+      operator,
+      operator_role: operatorRole,
     });
   },
 
-  batchAction(ids: number[], action: string, remark?: string): Promise<{
+  batchAction(ids: number[], action: string, remark?: string, operator?: string, operatorRole?: string): Promise<{
     success_count: number;
     fail_count: number;
     failures: { id: number; reason: string }[];
   }> {
-    return apiClient.post('/orders/batch-action', { ids, action, remark });
+    return apiClient.post('/orders/batch-action', { ids, action, remark, operator, operator_role: operatorRole });
   },
 
   getAttachments(id: number): Promise<Attachment[]> {
