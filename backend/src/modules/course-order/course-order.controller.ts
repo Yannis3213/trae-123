@@ -1,0 +1,79 @@
+import { Controller, Get, Post, Param, Body, Query, Put } from '@nestjs/common';
+import { CourseOrderService } from './course-order.service';
+import { OrderStatus } from '../../entities/course-order.entity';
+
+@Controller('course-orders')
+export class CourseOrderController {
+  constructor(private readonly courseOrderService: CourseOrderService) {}
+
+  @Get()
+  findAll(
+    @Query('status') status?: OrderStatus,
+    @Query('role') role?: string,
+    @Query('userId') userId?: string,
+  ) {
+    return this.courseOrderService.findAll(status, role, userId);
+  }
+
+  @Get('dashboard/stats')
+  getDashboardStats() {
+    return this.courseOrderService.getDashboardStats();
+  }
+
+  @Get('users')
+  getUsers() {
+    return this.courseOrderService.getUsers();
+  }
+
+  @Get(':id')
+  findOne(@Param('id') id: string) {
+    return this.courseOrderService.findOne(id);
+  }
+
+  @Get(':id/audit-logs')
+  getAuditLogs(@Param('id') id: string) {
+    return this.courseOrderService.getAuditLogs(id);
+  }
+
+  @Post(':id/submit-review')
+  submitForReview(
+    @Param('id') id: string,
+    @Body('operatorId') operatorId: string,
+  ) {
+    return this.courseOrderService.submitForReview(id, operatorId);
+  }
+
+  @Post(':id/return-fix')
+  returnForFix(
+    @Param('id') id: string,
+    @Body('operatorId') operatorId: string,
+    @Body('reason') reason: string,
+  ) {
+    return this.courseOrderService.returnForFix(id, operatorId, reason);
+  }
+
+  @Post(':id/complete')
+  completeOrder(
+    @Param('id') id: string,
+    @Body('operatorId') operatorId: string,
+  ) {
+    return this.courseOrderService.completeOrder(id, operatorId);
+  }
+
+  @Post(':id/supervisor-review')
+  reviewBySupervisor(
+    @Param('id') id: string,
+    @Body('operatorId') operatorId: string,
+  ) {
+    return this.courseOrderService.reviewBySupervisor(id, operatorId);
+  }
+
+  @Post(':id/fix')
+  fixOrder(
+    @Param('id') id: string,
+    @Body('operatorId') operatorId: string,
+    @Body('fixData') fixData: any,
+  ) {
+    return this.courseOrderService.fixOrder(id, operatorId, fixData);
+  }
+}
