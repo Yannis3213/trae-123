@@ -66,10 +66,17 @@ export interface Evidence {
   created_at: string;
 }
 
+export interface BatchProcessItem {
+  id: string;
+  version: number;
+}
+
 export interface BatchResultItem {
   id: string;
+  order_no: string;
   success: boolean;
   reason?: string;
+  reason_code?: string;
 }
 
 export interface BatchProcessResponse {

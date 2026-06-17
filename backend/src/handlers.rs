@@ -453,54 +453,80 @@ pub async fn batch_process(
     let mut results: Vec<BatchResultItem> = Vec::new();
     let action = body.action.as_str();
 
-    for id in &body.ids {
-        let current: Result<(i64, String, String), _> = conn.query_row(
-            "SELECT version, status, current_handler FROM parts_orders WHERE id = ?1",
-            params![id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    for item in &body.items {
+        let current: Result<(i64, String, String, String), _> = conn.query_row(
+            "SELECT version, status, current_handler, order_no FROM parts_orders WHERE id = ?1",
+            params![item.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         );
 
-        let (cur_version, cur_status, cur_handler) = match current {
+        let (cur_version, cur_status, cur_handler, order_no) = match current {
             Ok(v) => v,
             Err(_) => {
-                results.push(BatchResultItem { id: id.clone(), success: false, reason: Some("单据不存在".to_string()) });
+                results.push(BatchResultItem {
+                    id: item.id.clone(),
+                    order_no: "未知".to_string(),
+                    success: false,
+                    reason: Some("单据不存在".to_string()),
+                    reason_code: Some("not_found".to_string()),
+                });
                 continue;
             }
         };
 
-        let allowed = match user.role.as_str() {
+        if item.version != cur_version {
+            results.push(BatchResultItem {
+                id: item.id.clone(),
+                order_no: order_no.clone(),
+                success: false,
+                reason: Some(format!("旧版本冲突：当前版本 v{}，您提交 v{}", cur_version, item.version)),
+                reason_code: Some("version_conflict".to_string()),
+            });
+            continue;
+        }
+
+        let status_allowed = match user.role.as_str() {
             "dispatcher" => cur_status == "待签收",
             "service_manager" | "reviewer" => cur_status == "异常回传",
             "customer_service" => cur_status == "待签收",
             _ => false,
         };
 
-        if !allowed {
+        if !status_allowed {
             results.push(BatchResultItem {
-                id: id.clone(), success: false,
-                reason: Some(format!("越权或状态冲突：当前状态 [{}] 不允许角色 [{}] 执行此操作", cur_status, user.role)),
+                id: item.id.clone(),
+                order_no: order_no.clone(),
+                success: false,
+                reason: Some(format!("状态冲突：当前状态 [{}] 不允许角色 [{}] 执行此操作", cur_status, user.role)),
+                reason_code: Some("status_conflict".to_string()),
             });
             continue;
         }
 
         if user.role == "dispatcher" && cur_handler != user.display_name {
             results.push(BatchResultItem {
-                id: id.clone(), success: false,
-                reason: Some(format!("当前处理人是 [{}]，不是您", cur_handler)),
+                id: item.id.clone(),
+                order_no: order_no.clone(),
+                success: false,
+                reason: Some(format!("越权操作：当前处理人是 [{}]，不是您", cur_handler)),
+                reason_code: Some("permission_denied".to_string()),
             });
             continue;
         }
 
         let evidence_count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM evidence WHERE parts_order_id = ?1",
-            params![id],
+            params![item.id],
             |r| r.get(0),
         ).unwrap_or(0);
 
         if (action == "approve" || action == "complete_review") && evidence_count < 2 {
             results.push(BatchResultItem {
-                id: id.clone(), success: false,
+                id: item.id.clone(),
+                order_no: order_no.clone(),
+                success: false,
                 reason: Some(format!("证据不足：需要至少 2 份证据（当前 {} 份）", evidence_count)),
+                reason_code: Some("evidence_insufficient".to_string()),
             });
             continue;
         }
@@ -508,7 +534,13 @@ pub async fn batch_process(
         let next_status = match get_next_status(action, &cur_status, &user.role) {
             Ok(s) => s,
             Err(e) => {
-                results.push(BatchResultItem { id: id.clone(), success: false, reason: Some(e) });
+                results.push(BatchResultItem {
+                    id: item.id.clone(),
+                    order_no: order_no.clone(),
+                    success: false,
+                    reason: Some(e),
+                    reason_code: Some("status_conflict".to_string()),
+                });
                 continue;
             }
         };
@@ -519,7 +551,7 @@ pub async fn batch_process(
 
         match conn.execute(
             "UPDATE parts_orders SET status = ?1, current_handler = ?2, version = ?3, updated_at = ?4 WHERE id = ?5 AND version = ?6",
-            params![next_status, new_handler, new_version, now, id, cur_version],
+            params![next_status, new_handler, new_version, now, item.id, cur_version],
         ) {
             Ok(n) if n > 0 => {
                 let action_name = match action {
@@ -536,18 +568,33 @@ pub async fn batch_process(
                     "INSERT INTO audit_trail (parts_order_id, action, from_status, to_status,
                         operator, operator_role, remark, version, created_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![id, action_name, cur_status, next_status, user.display_name, user.role, remark, new_version, now],
+                    params![item.id, action_name, cur_status, next_status, user.display_name, user.role, remark, new_version, now],
                 );
-                results.push(BatchResultItem { id: id.clone(), success: true, reason: None });
+                results.push(BatchResultItem {
+                    id: item.id.clone(),
+                    order_no: order_no.clone(),
+                    success: true,
+                    reason: None,
+                    reason_code: None,
+                });
             }
             Ok(_) => {
                 results.push(BatchResultItem {
-                    id: id.clone(), success: false,
-                    reason: Some(format!("版本冲突：单据已被其他人修改，请刷新")),
+                    id: item.id.clone(),
+                    order_no: order_no.clone(),
+                    success: false,
+                    reason: Some("版本冲突：单据已被其他人修改，请刷新".to_string()),
+                    reason_code: Some("version_conflict".to_string()),
                 });
             }
             Err(e) => {
-                results.push(BatchResultItem { id: id.clone(), success: false, reason: Some(e.to_string()) });
+                results.push(BatchResultItem {
+                    id: item.id.clone(),
+                    order_no: order_no.clone(),
+                    success: false,
+                    reason: Some(e.to_string()),
+                    reason_code: Some("db_error".to_string()),
+                });
             }
         }
     }

@@ -1,4 +1,4 @@
-import { useSignal } from "@preact/signals";
+import { useSignal, computed } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import type { PartsOrder, AuditTrail, Evidence, User } from "../types.ts";
 import {
@@ -35,6 +35,8 @@ export default function OrderDetail(props: Props) {
   const user = useSignal<User | null>(getUser());
   const showCorrect = useSignal(false);
   const showEvidence = useSignal(false);
+  const showEvidenceDetail = useSignal(false);
+  const evidenceFilter = useSignal("");
 
   const correctTitle = useSignal("");
   const correctCustomer = useSignal("");
@@ -183,11 +185,21 @@ export default function OrderDetail(props: Props) {
   const canCorrect = isCS && o.status === "待签收";
 
   const evidenceSummary = {
-    parts: evidences.value.filter(e => e.evidence_type === "parts_application").length,
-    outbound: evidences.value.filter(e => e.evidence_type === "warehouse_outbound").length,
-    verify: evidences.value.filter(e => e.evidence_type === "usage_verification").length,
-    photo: evidences.value.filter(e => e.evidence_type === "repair_photo").length,
+    parts: computed(() => evidences.value.filter(e => e.evidence_type === "parts_application").length),
+    outbound: computed(() => evidences.value.filter(e => e.evidence_type === "warehouse_outbound").length),
+    verify: computed(() => evidences.value.filter(e => e.evidence_type === "usage_verification").length),
+    photo: computed(() => evidences.value.filter(e => e.evidence_type === "repair_photo").length),
   };
+
+  function openEvidenceDetail(type = "") {
+    evidenceFilter.value = type;
+    showEvidenceDetail.value = true;
+  }
+
+  const filteredEvidences = computed(() => {
+    if (!evidenceFilter.value) return evidences.value;
+    return evidences.value.filter(e => e.evidence_type === evidenceFilter.value);
+  });
 
   return (
     <div>
@@ -293,30 +305,34 @@ export default function OrderDetail(props: Props) {
       </div>
 
       <div class="stats-grid" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
-        <div class="stat-card">
+        <div class="stat-card" style={{ cursor: "pointer" }} onClick={() => openEvidenceDetail("parts_application")}>
           <div class="label">备件申请凭证</div>
           <div class="value" style={{ fontSize: 22 }}>
             {evidenceSummary.parts}
-            {evidenceSummary.parts === 0 && <span class="badge-info" style={{ marginLeft: 8 }}>待补充</span>}
+            {evidenceSummary.parts.value === 0 && <span class="badge-info" style={{ marginLeft: 8 }}>待补充</span>}
           </div>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>点击查看 →</div>
         </div>
-        <div class="stat-card">
+        <div class="stat-card" style={{ cursor: "pointer" }} onClick={() => openEvidenceDetail("warehouse_outbound")}>
           <div class="label">仓库出库凭证</div>
           <div class="value" style={{ fontSize: 22 }}>
             {evidenceSummary.outbound}
-            {evidenceSummary.outbound === 0 && <span class="badge-info" style={{ marginLeft: 8 }}>待补充</span>}
+            {evidenceSummary.outbound.value === 0 && <span class="badge-info" style={{ marginLeft: 8 }}>待补充</span>}
           </div>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>点击查看 →</div>
         </div>
-        <div class="stat-card">
+        <div class="stat-card" style={{ cursor: "pointer" }} onClick={() => openEvidenceDetail("usage_verification")}>
           <div class="label">使用核销凭证</div>
           <div class="value" style={{ fontSize: 22 }}>
             {evidenceSummary.verify}
-            {evidenceSummary.verify === 0 && <span class="badge-info" style={{ marginLeft: 8 }}>待补充</span>}
+            {evidenceSummary.verify.value === 0 && <span class="badge-info" style={{ marginLeft: 8 }}>待补充</span>}
           </div>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>点击查看 →</div>
         </div>
-        <div class="stat-card">
+        <div class="stat-card" style={{ cursor: "pointer" }} onClick={() => openEvidenceDetail("repair_photo")}>
           <div class="label">维修照片/其他</div>
           <div class="value" style={{ fontSize: 22 }}>{evidenceSummary.photo}</div>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>点击查看 →</div>
         </div>
       </div>
 
@@ -324,7 +340,9 @@ export default function OrderDetail(props: Props) {
         <div class="card">
           <div class="card-header">
             <h3>📋 证据材料（共 {evidences.value.length} 份）</h3>
-            <a href="#/evidence-detail" class="order-link">查看全部详情 →</a>
+            <button class="order-link" style={{ background: "none", border: "none", cursor: "pointer" }} onClick={() => openEvidenceDetail("")}>
+              查看全部详情 →
+            </button>
           </div>
           <div class="card-body">
             {evidences.value.length === 0 ? (
@@ -489,6 +507,73 @@ export default function OrderDetail(props: Props) {
             <div class="modal-footer">
               <button class="btn" onClick={() => showEvidence.value = false}>取消</button>
               <button class="btn btn-primary" onClick={doAddEvidence}>提交</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showEvidenceDetail.value && (
+        <div class="modal-mask" onClick={e => { if (e.target === e.currentTarget) showEvidenceDetail.value = false; }}>
+          <div class="modal" style={{ width: 720, maxHeight: "85vh", overflowY: "auto" }}>
+            <div class="modal-header">
+              <h3>📋 证据明细
+                {evidenceFilter.value && (
+                  <span style={{ fontSize: 13, fontWeight: 400, color: "#64748b", marginLeft: 8 }}>
+                    （{EVIDENCE_TYPE_LABELS[evidenceFilter.value] || evidenceFilter.value}）
+                  </span>
+                )}
+              </h3>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <select
+                  class="form-input"
+                  style={{ width: 150, padding: "4px 8px" }}
+                  value={evidenceFilter.value}
+                  onChange={e => evidenceFilter.value = (e.target as HTMLSelectElement).value}
+                >
+                  <option value="">全部类型</option>
+                  <option value="parts_application">备件申请</option>
+                  <option value="warehouse_outbound">仓库出库</option>
+                  <option value="usage_verification">使用核销</option>
+                  <option value="repair_photo">维修照片</option>
+                  <option value="other">其他</option>
+                </select>
+                <button class="close-x" onClick={() => showEvidenceDetail.value = false}>×</button>
+              </div>
+            </div>
+            <div class="modal-body">
+              {filteredEvidences.value.length === 0 ? (
+                <div class="empty-state">
+                  {evidenceFilter.value
+                    ? `暂无「${EVIDENCE_TYPE_LABELS[evidenceFilter.value] || evidenceFilter.value}」类型的证据`
+                    : "暂无证据材料"}
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {filteredEvidences.value.map(e => (
+                    <div key={e.id} class="evidence-card" style={{ padding: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                        <div style={{ flex: 1 }}>
+                          <span class="ev-type" style={{ marginRight: 8 }}>
+                            {EVIDENCE_TYPE_LABELS[e.evidence_type] || e.evidence_type}
+                          </span>
+                          <span class="ev-title">{e.title}</span>
+                        </div>
+                      </div>
+                      {e.description && <div style={{ fontSize: 12, color: "#64748b", marginTop: 6 }}>{e.description}</div>}
+                      {e.url && <div style={{ fontSize: 12, color: "#3b82f6", marginTop: 4, wordBreak: "break-all" }}>🔗 {e.url}</div>}
+                      <div class="ev-meta" style={{ marginTop: 8 }}>
+                        上传人：{e.uploaded_by} · {new Date(e.created_at).toLocaleString("zh-CN")}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div class="modal-footer">
+              <button class="btn" onClick={() => showEvidenceDetail.value = false}>关闭</button>
+              <button class="btn btn-primary" onClick={() => { showEvidenceDetail.value = false; showEvidence.value = true; }}>
+                + 上传新证据
+              </button>
             </div>
           </div>
         </div>

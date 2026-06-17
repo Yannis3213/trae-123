@@ -85,8 +85,14 @@ pub struct UpdateStatusRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct BatchProcessItem {
+    pub id: String,
+    pub version: i64,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct BatchProcessRequest {
-    pub ids: Vec<String>,
+    pub items: Vec<BatchProcessItem>,
     pub action: String,
     pub remark: Option<String>,
 }
@@ -94,8 +100,10 @@ pub struct BatchProcessRequest {
 #[derive(Debug, Serialize)]
 pub struct BatchResultItem {
     pub id: String,
+    pub order_no: String,
     pub success: bool,
     pub reason: Option<String>,
+    pub reason_code: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

@@ -78,10 +78,10 @@ export async function updateStatus(id: string, action: string, version: number, 
   });
 }
 
-export async function batchProcess(ids: string[], action: string, remark?: string) {
+export async function batchProcess(items: { id: string; version: number }[], action: string, remark?: string) {
   return request<BatchProcessResponse>("/parts-orders/batch", {
     method: "POST",
-    body: JSON.stringify({ ids, action, remark }),
+    body: JSON.stringify({ items, action, remark }),
   });
 }
 

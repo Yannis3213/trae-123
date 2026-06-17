@@ -24,8 +24,10 @@ export default function OrdersList() {
   const loading = useSignal(true);
   const statusFilter = useSignal("");
   const user = useSignal<User | null>(getUser());
-  const selected = useSignal<Set<string>>(new Set());
+  const selected = useSignal<Map<string, number>>(new Map());
   const showCreate = useSignal(false);
+  const showBatchResult = useSignal(false);
+  const batchResult = useSignal<BatchProcessResponse | null>(null);
 
   const formTitle = useSignal("");
   const formCustomer = useSignal("");
@@ -50,24 +52,26 @@ export default function OrdersList() {
 
   useEffect(() => {
     load();
-    const handler = () => { user.value = getUser(); selected.value = new Set(); };
+    const handler = () => { user.value = getUser(); selected.value = new Map(); };
     window.addEventListener("user-changed", handler);
     return () => window.removeEventListener("user-changed", handler);
   }, []);
 
   useEffect(() => { load(); }, [statusFilter]);
 
-  function toggleSelect(id: string) {
-    const s = new Set(selected.value);
-    if (s.has(id)) s.delete(id); else s.add(id);
+  function toggleSelect(id: string, version: number) {
+    const s = new Map(selected.value);
+    if (s.has(id)) s.delete(id); else s.set(id, version);
     selected.value = s;
   }
 
   function toggleSelectAll() {
     if (selected.value.size === visibleOrders.length) {
-      selected.value = new Set();
+      selected.value = new Map();
     } else {
-      selected.value = new Set(visibleOrders.map(o => o.id));
+      const s = new Map<string, number>();
+      visibleOrders.forEach(o => s.set(o.id, o.version));
+      selected.value = s;
     }
   }
 
@@ -96,24 +100,23 @@ export default function OrdersList() {
   }
 
   async function doBatch(action: string) {
-    const ids = Array.from(selected.value);
-    if (ids.length === 0) {
+    if (selected.value.size === 0) {
       showToast("请先选择要处理的申请单", "error");
       return;
     }
+    const items: { id: string; version: number }[] = [];
+    selected.value.forEach((version, id) => items.push({ id, version }));
     const remark = prompt("输入备注（可选）：") || undefined;
-    const resp = await batchProcess(ids, action, remark);
+    const resp = await batchProcess(items, action, remark);
     if (resp.success && resp.data) {
       const d: BatchProcessResponse = resp.data;
+      batchResult.value = d;
+      showBatchResult.value = true;
       showToast(
         `批量处理完成：成功 ${d.success_count} 条，失败 ${d.failed_count} 条`,
         d.failed_count === 0 ? "success" : "info"
       );
-      if (d.failed_count > 0) {
-        const errs = d.results.filter(r => !r.success).map(r => `  ${r.id}: ${r.reason}`).join("\n");
-        alert("部分单据处理失败：\n" + errs);
-      }
-      selected.value = new Set();
+      selected.value = new Map();
       load();
     } else {
       showToast(resp.message || "批量处理失败", "error");
@@ -181,7 +184,7 @@ export default function OrdersList() {
               {a.label}
             </button>
           ))}
-          <button class="btn btn-sm" onClick={() => selected.value = new Set()}>取消选择</button>
+          <button class="btn btn-sm" onClick={() => selected.value = new Map()}>取消选择</button>
         </div>
       )}
 
@@ -221,7 +224,7 @@ export default function OrdersList() {
                         <input
                           type="checkbox"
                           checked={selected.value.has(o.id)}
-                          onChange={() => toggleSelect(o.id)}
+                          onChange={() => toggleSelect(o.id, o.version)}
                         />
                       )}
                     </td>
@@ -302,6 +305,86 @@ export default function OrdersList() {
             <div class="modal-footer">
               <button class="btn" onClick={() => showCreate.value = false}>取消</button>
               <button class="btn btn-primary" onClick={doCreate}>提交创建</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBatchResult.value && batchResult.value && (
+        <div class="modal-mask" onClick={e => { if (e.target === e.currentTarget) showBatchResult.value = false; }}>
+          <div class="modal" style={{ width: 680, maxHeight: "80vh", overflowY: "auto" }}>
+            <div class="modal-header">
+              <h3>批量处理结果</h3>
+              <button class="close-x" onClick={() => showBatchResult.value = false}>×</button>
+            </div>
+            <div class="modal-body">
+              <div class="stats-grid" style={{ gridTemplateColumns: "repeat(3, 1fr)", marginBottom: 16 }}>
+                <div class="stat-card">
+                  <div class="label">处理总数</div>
+                  <div class="value">{batchResult.value.total}</div>
+                </div>
+                <div class="stat-card success">
+                  <div class="label">成功</div>
+                  <div class="value">{batchResult.value.success_count}</div>
+                </div>
+                <div class="stat-card danger">
+                  <div class="label">失败</div>
+                  <div class="value">{batchResult.value.failed_count}</div>
+                </div>
+              </div>
+
+              {batchResult.value.success_count > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <h4 style={{ margin: "0 0 8px 0", fontSize: 14, color: "#059669" }}>✅ 成功项</h4>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {batchResult.value.results.filter(r => r.success).map(r => (
+                      <div key={r.id} style={{ padding: "8px 12px", background: "#ecfdf5", borderRadius: 6, fontSize: 13 }}>
+                        <span style={{ fontFamily: "monospace" }}>{r.order_no}</span>
+                        <span style={{ marginLeft: 8, color: "#64748b" }}>{r.id}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {batchResult.value.failed_count > 0 && (
+                <div>
+                  <h4 style={{ margin: "0 0 8px 0", fontSize: 14, color: "#dc2626" }}>❌ 失败项（按原因分类）</h4>
+                  {["evidence_insufficient", "permission_denied", "version_conflict", "status_conflict", "db_error", "not_found"].map(code => {
+                    const items = batchResult.value!.results.filter(r => !r.success && r.reason_code === code);
+                    if (items.length === 0) return null;
+                    const label: Record<string, string> = {
+                      evidence_insufficient: "📭 证据不足",
+                      permission_denied: "🚫 越权操作",
+                      version_conflict: "🔄 旧版本冲突",
+                      status_conflict: "⚠️ 状态冲突",
+                      db_error: "💾 数据库错误",
+                      not_found: "❓ 单据不存在",
+                    };
+                    return (
+                      <div key={code} style={{ marginBottom: 12 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
+                          {label[code] || code} ({items.length} 条)
+                        </div>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                          {items.map(r => (
+                            <div key={r.id} style={{ padding: "8px 12px", background: "#fef2f2", borderRadius: 6, fontSize: 12 }}>
+                              <div>
+                                <span style={{ fontFamily: "monospace", fontWeight: 500 }}>{r.order_no}</span>
+                                <span style={{ marginLeft: 8, color: "#94a3b8" }}>{r.id}</span>
+                              </div>
+                              <div style={{ color: "#dc2626", marginTop: 2 }}>{r.reason}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-primary" onClick={() => showBatchResult.value = false}>知道了</button>
             </div>
           </div>
         </div>
