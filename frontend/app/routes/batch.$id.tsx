@@ -6,6 +6,7 @@ import {
 import { useLoaderData, Link } from "@remix-run/react";
 import {
   API_BASE,
+  SERVER_API_BASE,
   STATUS_LABELS,
   STATUS_COLORS,
   STAGE_LABELS,
@@ -31,7 +32,9 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
 };
 
 export async function loader({ params }: LoaderFunctionArgs) {
-  const res = await fetch(`${API_BASE}/batches/${params.id}`);
+  const res = await fetch(`${SERVER_API_BASE}/batches/${params.id}`, {
+    headers: { "Content-Type": "application/json" },
+  });
   const result: BatchImportResult | null = await res.json();
   return json({ result });
 }

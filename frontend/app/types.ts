@@ -173,3 +173,7 @@ export const STAGE_STATUS_COLORS: Record<string, string> = {
 };
 
 export const API_BASE = "/api";
+export const SERVER_API_BASE =
+  typeof process !== "undefined" && process.env?.SERVER_API_BASE
+    ? process.env.SERVER_API_BASE
+    : "http://localhost:8007/api";

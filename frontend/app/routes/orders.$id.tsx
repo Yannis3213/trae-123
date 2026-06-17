@@ -15,6 +15,7 @@ import {
 } from "@remix-run/react";
 import {
   API_BASE,
+  SERVER_API_BASE,
   STATUS_LABELS,
   STATUS_COLORS,
   STAGE_LABELS,
@@ -23,7 +24,7 @@ import {
   ABNORMAL_LABELS,
   ABNORMAL_COLORS,
 } from "~/types";
-import type { OrderDetail, ProcessChangeOrder } from "~/types";
+import type { OrderDetail, ProcessChangeOrder, AttachmentInput } from "~/types";
 
 function getAbnormals(order: ProcessChangeOrder): string[] {
   const list: string[] = [];
@@ -44,7 +45,9 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
 };
 
 export async function loader({ params }: LoaderFunctionArgs) {
-  const res = await fetch(`${API_BASE}/orders/${params.id}`);
+  const res = await fetch(`${SERVER_API_BASE}/orders/${params.id}`, {
+    headers: { "Content-Type": "application/json" },
+  });
   const detail: OrderDetail | null = await res.json();
   return json({ detail });
 }
@@ -58,7 +61,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
     const operator = formData.get("operator") as string;
     const remark = formData.get("remark") as string;
 
-    await fetch(`${API_BASE}/orders/${params.id}/status`, {
+    await fetch(`${SERVER_API_BASE}/orders/${params.id}/status`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status, operator, remark }),
@@ -74,10 +77,29 @@ export async function action({ request, params }: ActionFunctionArgs) {
     const corrector = formData.get("corrector") as string;
     const remark = formData.get("remark") as string;
 
-    await fetch(`${API_BASE}/orders/${params.id}/correction`, {
+    const attachmentNames = formData.getAll("attachmentName") as string[];
+    const attachmentTypes = formData.getAll("attachmentType") as string[];
+    const attachmentSizes = formData.getAll("attachmentSize") as string[];
+    const attachmentUploaders = formData.getAll("attachmentUploader") as string[];
+
+    const attachments: AttachmentInput[] = attachmentNames
+      .filter((name) => name && name.trim() !== "")
+      .map((name, idx) => ({
+        file_name: name,
+        file_type: attachmentTypes[idx] || undefined,
+        file_size: attachmentSizes[idx] ? parseInt(attachmentSizes[idx], 10) : undefined,
+        uploader: attachmentUploaders[idx] || corrector,
+      }));
+
+    const body: Record<string, unknown> = { stage, content, corrector };
+    if (evidence) body.evidence = evidence;
+    if (remark) body.remark = remark;
+    if (attachments.length > 0) body.attachments = attachments;
+
+    await fetch(`${SERVER_API_BASE}/orders/${params.id}/correction`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stage, content, evidence, corrector, remark }),
+      body: JSON.stringify(body),
     });
 
     return redirect(`/orders/${params.id}`);
@@ -94,6 +116,7 @@ export default function OrderDetailPage() {
   const [showStatusModal, setShowStatusModal] = useState(false);
   const [showCorrectionModal, setShowCorrectionModal] = useState(false);
   const [correctionStage, setCorrectionStage] = useState<string>("");
+  const [correctionAttachments, setCorrectionAttachments] = useState<AttachmentInput[]>([]);
 
   if (!detail) {
     return (
@@ -136,6 +159,7 @@ export default function OrderDetailPage() {
 
   const openCorrection = (stage: string) => {
     setCorrectionStage(stage);
+    setCorrectionAttachments([]);
     setShowCorrectionModal(true);
   };
 
@@ -673,9 +697,17 @@ export default function OrderDetailPage() {
                 {STAGE_LABELS[correctionStage] || correctionStage} 补正
               </h3>
             </div>
-            <Form method="post" className="p-6 space-y-4">
+            <Form method="post" className="p-6 space-y-4" onSubmit={() => {}}>
               <input type="hidden" name="intent" value="submitCorrection" />
               <input type="hidden" name="stage" value={correctionStage} />
+              {correctionAttachments.map((att, idx) => (
+                <div key={idx}>
+                  <input type="hidden" name="attachmentName" value={att.file_name} />
+                  <input type="hidden" name="attachmentType" value={att.file_type || ""} />
+                  <input type="hidden" name="attachmentSize" value={att.file_size?.toString() || ""} />
+                  <input type="hidden" name="attachmentUploader" value={att.uploader || ""} />
+                </div>
+              ))}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   补正内容
@@ -720,6 +752,50 @@ export default function OrderDetailPage() {
                   className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm"
                   placeholder="可选：补充说明..."
                 />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium text-gray-700">
+                    补正附件
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCorrectionAttachments((prev) => [
+                        ...prev,
+                        { file_name: `补正附件${prev.length + 1}.pdf`, file_type: "application/pdf", file_size: 102400, uploader: "engineer_wang" },
+                      ]);
+                    }}
+                    className="text-sm text-primary-600 hover:text-primary-700 font-medium"
+                  >
+                    + 添加附件
+                  </button>
+                </div>
+                {correctionAttachments.length === 0 ? (
+                  <div className="text-sm text-gray-400 p-4 border border-dashed border-gray-300 rounded text-center">
+                    暂无附件，点击上方「添加附件」模拟上传
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {correctionAttachments.map((att, idx) => (
+                      <div key={idx} className="flex items-center gap-3 p-3 bg-gray-50 rounded border border-gray-200">
+                        <div className="flex-1 text-sm">
+                          <div className="font-medium text-gray-800">{att.file_name}</div>
+                          <div className="text-gray-500 text-xs">{att.file_type} · {att.file_size ? (att.file_size / 1024).toFixed(1) + " KB" : ""}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCorrectionAttachments((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          className="text-red-500 hover:text-red-700 text-sm"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="flex justify-end gap-3 pt-4">
                 <button

@@ -607,17 +607,43 @@ impl Database {
             _ => return Ok(None),
         };
 
+        let (clear_missing, clear_returned, clear_conflict, clear_overdue) = match req.stage.as_str() {
+            "process_change" => (true, false, true, false),
+            "trial_verification" => (true, true, false, false),
+            "registration" => (false, false, false, true),
+            _ => (false, false, false, false),
+        };
+
+        let mut updates: Vec<String> = Vec::new();
+        updates.push(format!("{} = ?", content_field));
+        updates.push(format!("{} = ?", evidence_field));
+        updates.push(format!("{} = 'completed'", status_field));
+        updates.push("status = 'pending_review'".to_string());
+        updates.push("previous_opinion = ?".to_string());
+        updates.push("previous_handler = current_handler".to_string());
+        updates.push("current_handler = ?".to_string());
+        updates.push("updated_at = ?".to_string());
+        if clear_missing {
+            updates.push("has_missing_materials = 0".to_string());
+        }
+        if clear_returned {
+            updates.push("has_returned_correction = 0".to_string());
+        }
+        if clear_conflict {
+            updates.push("has_status_conflict = 0".to_string());
+        }
+        if clear_overdue {
+            updates.push("is_overdue = 0".to_string());
+        }
+
         let sql = format!(
-            "UPDATE process_change_orders SET {} = ?, {} = ?, {} = 'completed', \
-             status = 'pending_review', has_missing_materials = 0, \
-             has_returned_correction = 0, previous_opinion = ?, \
-             previous_handler = current_handler, current_handler = ?, updated_at = ? WHERE id = ?",
-            content_field, evidence_field, status_field
+            "UPDATE process_change_orders SET {} WHERE id = ?",
+            updates.join(", ")
         );
 
         self.conn.execute(
             &sql,
-            params![
+            rusqlite::params![
                 req.content,
                 req.evidence,
                 req.remark.clone().unwrap_or_default(),
@@ -627,9 +653,16 @@ impl Database {
             ],
         )?;
 
+        if clear_conflict {
+            self.conn.execute(
+                "DELETE FROM field_differences WHERE order_id = ?",
+                params![id],
+            )?;
+        }
+
         if let Some(attachments) = &req.attachments {
-            for (idx, att) in attachments.iter().enumerate() {
-                let att_id = format!("{}-att-corr-{}", id, idx);
+            for att in attachments.iter() {
+                let att_id = format!("{}-att-corr-{}", id, new_id());
                 self.conn.execute(
                     "INSERT INTO attachments (id, order_id, file_name, file_type, file_size, upload_time, uploader, stage)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",

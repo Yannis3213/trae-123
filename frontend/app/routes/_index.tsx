@@ -5,7 +5,7 @@ import {
   json,
 } from "@remix-run/node";
 import { useLoaderData, useSearchParams, Link } from "@remix-run/react";
-import { API_BASE, STATUS_LABELS, STATUS_COLORS, ABNORMAL_LABELS, ABNORMAL_COLORS } from "~/types";
+import { API_BASE, SERVER_API_BASE, STATUS_LABELS, STATUS_COLORS, ABNORMAL_LABELS, ABNORMAL_COLORS } from "~/types";
 import type { ProcessChangeOrder, PaginatedResponse } from "~/types";
 
 function getAbnormals(order: ProcessChangeOrder): string[] {
@@ -37,7 +37,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
   params.set("page", page.toString());
   params.set("page_size", pageSize.toString());
 
-  const res = await fetch(`${API_BASE}/orders?${params.toString()}`);
+  const res = await fetch(`${SERVER_API_BASE}/orders?${params.toString()}`, {
+    headers: { "Content-Type": "application/json" },
+  });
   const data: PaginatedResponse<ProcessChangeOrder> = await res.json();
 
   return json({ data, status, keyword, page, pageSize });

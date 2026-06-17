@@ -4,7 +4,7 @@ import {
   json,
 } from "@remix-run/node";
 import { useLoaderData, Link } from "@remix-run/react";
-import { API_BASE } from "~/types";
+import { API_BASE, SERVER_API_BASE } from "~/types";
 import type { Batch } from "~/types";
 
 export const meta: MetaFunction = () => {
@@ -14,7 +14,9 @@ export const meta: MetaFunction = () => {
 };
 
 export async function loader() {
-  const res = await fetch(`${API_BASE}/batches`);
+  const res = await fetch(`${SERVER_API_BASE}/batches`, {
+    headers: { "Content-Type": "application/json" },
+  });
   const batches: Batch[] = await res.json();
   return json({ batches });
 }
