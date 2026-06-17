@@ -379,11 +379,23 @@ class BatchPage extends LitElement {
 
   async doBatch() {
     if (!confirm(`确认对 ${this.selected.length} 条报关单证单执行${this.batchType === 'approve' ? '批量报关校验' : '批量放行回写'}？`)) return;
-    this.loading = true;
+
+    const missingVersionIds = [];
     const items = this.selected.map(id => {
       const item = this.list.find(x => x.id === id);
-      return { id, version: item ? item.version : 0 };
+      if (!item || item.version === undefined || item.version === null) {
+        missingVersionIds.push(id);
+      }
+      return { id, version: item ? item.version : null };
     });
+
+    if (missingVersionIds.length > 0) {
+      alert(`检测到 ${missingVersionIds.length} 条报关单证单缺少 version 信息，请刷新页面后重新选择再批量操作`);
+      this.loadList();
+      return;
+    }
+
+    this.loading = true;
     const res = await api.batchProcess(items, this.batchType);
     this.loading = false;
     if (res.code === 0) {
@@ -392,6 +404,7 @@ class BatchPage extends LitElement {
       this.loadList();
     } else {
       alert(res.message || '操作失败');
+      this.loadList();
     }
   }
 

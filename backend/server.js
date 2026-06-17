@@ -542,14 +542,47 @@ fastify.post('/api/declarations/batch', (request, reply) => {
   const successes = [];
   const failures = [];
 
-  const placeholders = ids.map(() => '?').join(',');
-  const decls = db.prepare(`SELECT * FROM customs_declarations WHERE id IN (${placeholders}) ORDER BY id`).all(...ids);
+  const badIds = new Set();
+  if (items.length > 0) {
+    for (const it of items) {
+      if (!it || !it.id || it.version === undefined || it.version === null) {
+        failures.push({
+          id: it ? it.id : null,
+          declaration_no: 'UNKNOWN',
+          reason: '缺少报关单证单 id 或 version 参数，请刷新页面后重新选择再批量操作',
+          cause_type: '状态冲突'
+        });
+        if (it && it.id) badIds.add(it.id);
+      }
+    }
+  }
+
+  const validIds = ids.filter(id => !badIds.has(id));
+  if (validIds.length === 0) {
+    const stats = {
+      total: ids.length,
+      successCount: successes.length,
+      failureCount: failures.length
+    };
+    return success({ successes, failures, stats }, '批量处理完成');
+  }
+
+  const placeholders = validIds.map(() => '?').join(',');
+  const decls = db.prepare(`SELECT * FROM customs_declarations WHERE id IN (${placeholders}) ORDER BY id`).all(...validIds);
 
   for (const decl of decls) {
     try {
       const clientVersion = versionMap[decl.id];
 
-      if (clientVersion && decl.version !== clientVersion) {
+      if (items.length > 0 && (clientVersion === undefined || clientVersion === null)) {
+        const msg = `请求缺少报关单证单 version 参数，请刷新页面后重新操作`;
+        failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: msg, cause_type: '状态冲突' });
+        addProcessingLog(decl.id, action === 'approve' ? '批量报关校验(缺少version)' : '批量放行回写(缺少version)',
+          decl.status, decl.status, decl.sub_status, decl.sub_status, msg, null);
+        continue;
+      }
+
+      if (clientVersion !== undefined && clientVersion !== null && decl.version !== clientVersion) {
         const msg = `客户端版本v${clientVersion}与服务器版本v${decl.version}不一致，请刷新后重试`;
         failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: msg, cause_type: '状态冲突' });
         if (decl.sub_status !== '状态冲突') {
@@ -576,11 +609,12 @@ fastify.post('/api/declarations/batch', (request, reply) => {
         }
         if (decl.sub_status === '逾期' || isOverdue(decl.deadline_at)) {
           failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: '逾期单据不能办理报关校验', cause_type: '逾期' });
-          if (decl.sub_status !== '逾期') {
+          const firstTimeOverdue = decl.sub_status !== '逾期';
+          if (firstTimeOverdue) {
             db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('逾期', decl.id);
-            addAnomalyCause(decl.id, '逾期', '批量处理时检测到逾期，已自动标记', null);
-            addProcessingLog(decl.id, '批量报关校验(逾期拦截)', decl.status, decl.status, decl.sub_status, '逾期', '逾期单据自动拦截', null);
           }
+          addAnomalyCause(decl.id, '逾期', firstTimeOverdue ? '批量处理时检测到逾期，已自动标记' : '批量处理时再次确认逾期单据，自动拦截', null);
+          addProcessingLog(decl.id, '批量报关校验(逾期拦截)', decl.status, decl.status, decl.sub_status, '逾期', '逾期单据自动拦截', null);
           continue;
         }
         const attachmentCount = getAttachmentCount(decl.id);
@@ -588,7 +622,8 @@ fastify.post('/api/declarations/batch', (request, reply) => {
         if (missing.length > 0) {
           const msg = `材料不完整，缺少：${missing.join('、')}（附件${attachmentCount}份），不得报关校验`;
           failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: msg, cause_type: '缺材料' });
-          if (decl.sub_status !== '缺材料') {
+          const firstTimeMissing = decl.sub_status !== '缺材料';
+          if (firstTimeMissing) {
             db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('缺材料', decl.id);
           }
           addAnomalyCause(decl.id, '缺材料', msg, user);
