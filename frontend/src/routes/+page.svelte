@@ -1,7 +1,7 @@
 <script>
 	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api, statusLabels, lineLabels, urgencyLabels, roleLabels } from '$lib/api/client.js';
+	import { api, statusLabels, lineLabels, urgencyLabels, roleLabels, evidenceTypeLabels } from '$lib/api/client.js';
 	import { auth } from '$lib/stores/auth.js';
 	
 	let loading = true;
@@ -23,7 +23,18 @@
 		venue: '',
 		event_date: '',
 		due_date: '',
-		remark: ''
+		remark: '',
+		evidence_files: [],
+		exception_reason: '',
+		has_exception: false
+	};
+	let newEvidence = {
+		file_name: '',
+		file_url: '',
+		evidence_type: 'registration',
+		description: '',
+		is_exception: false,
+		exception_note: ''
 	};
 	let batchLoading = false;
 	let refreshTimer = null;
@@ -124,6 +135,23 @@
 		}
 	}
 	
+	function addEvidence() {
+		if (!newEvidence.file_name.trim()) return;
+		createForm.evidence_files = [...createForm.evidence_files, { ...newEvidence, file_size: 0, file_type: '' }];
+		newEvidence = {
+			file_name: '',
+			file_url: '',
+			evidence_type: 'registration',
+			description: '',
+			is_exception: false,
+			exception_note: ''
+		};
+	}
+
+	function removeEvidence(idx) {
+		createForm.evidence_files = createForm.evidence_files.filter((_, i) => i !== idx);
+	}
+
 	async function handleCreate() {
 		if (!createForm.event_name || !createForm.team_name) {
 			alert('请填写赛事名称和队伍名称');
@@ -141,7 +169,10 @@
 				venue: '',
 				event_date: '',
 				due_date: '',
-				remark: ''
+				remark: '',
+				evidence_files: [],
+				exception_reason: '',
+				has_exception: false
 			};
 			loadData();
 		} catch (e) {
@@ -295,6 +326,8 @@
 				<div class="col-event">赛事名称</div>
 				<div class="col-team">队伍名称</div>
 				<div class="col-status">状态</div>
+				<div class="col-evidence">证据</div>
+				<div class="col-exception">异常原因</div>
 				<div class="col-urgency">紧急度</div>
 				<div class="col-due">截止日期</div>
 				<div class="col-handler">处理人</div>
@@ -320,6 +353,9 @@
 							{#if item.has_correction}
 								<span class="correction-badge">补正中</span>
 							{/if}
+							{#if item.batch_processed}
+								<span class="batch-badge">批量</span>
+							{/if}
 						</div>
 						<div class="col-event">{item.event_name}</div>
 						<div class="col-team">{item.team_name}</div>
@@ -327,6 +363,22 @@
 							<span class="status-badge {getStatusClass(item.status)}">
 								{statusLabels[item.status]}
 							</span>
+						</div>
+						<div class="col-evidence">
+							{#if item.evidence_count > 0}
+								<span class="evidence-badge">📎 {item.evidence_count}</span>
+							{:else}
+								<span class="no-evidence">-</span>
+							{/if}
+						</div>
+						<div class="col-exception">
+							{#if item.has_exception}
+								<span class="exception-text" title={item.exception_reason}>
+									⚠️ {item.exception_reason?.slice(0, 12) || '异常'}
+								</span>
+							{:else}
+								<span class="no-exception">-</span>
+							{/if}
 						</div>
 						<div class="col-urgency">
 							<span class="urgency-badge {getUrgencyClass(item.urgency_group)}">
@@ -343,7 +395,7 @@
 	
 	{#if showCreateModal}
 		<div class="modal-overlay" on:click={() => showCreateModal = false}>
-			<div class="modal" on:click|stopPropagation>
+			<div class="modal modal-wide" on:click|stopPropagation>
 				<div class="modal-header">
 					<h3>新建赛事报名单</h3>
 					<button class="close-btn" on:click={() => showCreateModal = false}>×</button>
@@ -387,8 +439,79 @@
 					</div>
 					<div class="form-group">
 						<label>备注</label>
-						<textarea bind:value={createForm.remark} rows="3" placeholder="请输入备注"></textarea>
+						<textarea bind:value={createForm.remark} rows="2" placeholder="请输入备注"></textarea>
 					</div>
+
+					<div class="section-title">证据材料</div>
+					<div class="evidence-list">
+						{#if createForm.evidence_files.length === 0}
+							<div class="empty-hint">暂未添加证据材料</div>
+						{:else}
+							{#each createForm.evidence_files as ev, idx}
+								<div class="evidence-item">
+									<span class="evidence-type-tag">{evidenceTypeLabels[ev.evidence_type] || ev.evidence_type}</span>
+									<span class="evidence-name">{ev.file_name}</span>
+									{#if ev.is_exception}
+										<span class="evidence-exception-tag">异常</span>
+									{/if}
+									<span class="evidence-desc">{ev.description}</span>
+									<button class="remove-btn" on:click={() => removeEvidence(idx)}>×</button>
+								</div>
+							{/each}
+						{/if}
+					</div>
+
+					<div class="add-evidence-form">
+						<div class="form-row">
+							<div class="form-group">
+								<label>文件名称</label>
+								<input type="text" bind:value={newEvidence.file_name} placeholder="如：报名申请表.pdf" />
+							</div>
+							<div class="form-group">
+								<label>证据类型</label>
+								<select bind:value={newEvidence.evidence_type}>
+									{#each Object.entries(evidenceTypeLabels) as [key, label]}
+										<option value={key}>{label}</option>
+									{/each}
+								</select>
+							</div>
+						</div>
+						<div class="form-row">
+							<div class="form-group">
+								<label>描述</label>
+								<input type="text" bind:value={newEvidence.description} placeholder="证据说明" />
+							</div>
+							<div class="form-group checkbox-group">
+								<label class="checkbox-label">
+									<input type="checkbox" bind:checked={newEvidence.is_exception} />
+									标记为异常材料
+								</label>
+							</div>
+						</div>
+						{#if newEvidence.is_exception}
+							<div class="form-group">
+								<label>异常说明</label>
+								<input type="text" bind:value={newEvidence.exception_note} placeholder="请说明异常情况" />
+							</div>
+						{/if}
+						<button class="btn-secondary" on:click={addEvidence}>+ 添加证据</button>
+					</div>
+
+					<div class="section-title">异常登记</div>
+					<div class="form-row">
+						<div class="form-group checkbox-group">
+							<label class="checkbox-label">
+								<input type="checkbox" bind:checked={createForm.has_exception} />
+								存在异常情况
+							</label>
+						</div>
+					</div>
+					{#if createForm.has_exception}
+						<div class="form-group">
+							<label>异常原因</label>
+							<textarea bind:value={createForm.exception_reason} rows="2" placeholder="请详细说明异常原因"></textarea>
+						</div>
+					{/if}
 				</div>
 				<div class="modal-footer">
 					<button class="btn-default" on:click={() => showCreateModal = false}>取消</button>
@@ -880,5 +1003,175 @@
 	
 	.form-group textarea {
 		resize: vertical;
+	}
+
+	.form-group select {
+		padding: 10px 12px;
+		border: 1px solid #e2e8f0;
+		border-radius: 6px;
+		font-size: 14px;
+		font-family: inherit;
+		background: white;
+	}
+
+	.form-group.checkbox-group {
+		flex-direction: row;
+		align-items: center;
+	}
+
+	.checkbox-label {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 13px;
+		color: #4a5568;
+		font-weight: 500;
+		cursor: pointer;
+	}
+
+	.checkbox-label input[type="checkbox"] {
+		width: 16px;
+		height: 16px;
+	}
+
+	.modal-wide {
+		max-width: 720px;
+	}
+
+	.section-title {
+		font-size: 14px;
+		font-weight: 600;
+		color: #2d3748;
+		margin: 20px 0 12px;
+		padding-bottom: 8px;
+		border-bottom: 1px solid #e2e8f0;
+	}
+
+	.evidence-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin-bottom: 12px;
+	}
+
+	.empty-hint {
+		padding: 12px;
+		text-align: center;
+		color: #a0aec0;
+		font-size: 13px;
+		background: #f7fafc;
+		border-radius: 6px;
+	}
+
+	.evidence-item {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 10px 12px;
+		background: #f7fafc;
+		border-radius: 6px;
+		font-size: 13px;
+	}
+
+	.evidence-type-tag {
+		background: #e0e7ff;
+		color: #4f46e5;
+		padding: 2px 8px;
+		border-radius: 4px;
+		font-size: 11px;
+		font-weight: 500;
+		flex-shrink: 0;
+	}
+
+	.evidence-name {
+		font-weight: 500;
+		color: #2d3748;
+		flex-shrink: 0;
+	}
+
+	.evidence-exception-tag {
+		background: #fee2e2;
+		color: #dc2626;
+		padding: 2px 8px;
+		border-radius: 4px;
+		font-size: 11px;
+		font-weight: 500;
+		flex-shrink: 0;
+	}
+
+	.evidence-desc {
+		color: #718096;
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.remove-btn {
+		background: none;
+		border: none;
+		color: #a0aec0;
+		font-size: 18px;
+		cursor: pointer;
+		padding: 0 4px;
+		line-height: 1;
+	}
+
+	.remove-btn:hover {
+		color: #ef4444;
+	}
+
+	.add-evidence-form {
+		padding: 12px;
+		background: #f0f4ff;
+		border-radius: 8px;
+		margin-bottom: 8px;
+	}
+
+	.col-evidence {
+		width: 70px;
+		flex-shrink: 0;
+	}
+
+	.col-exception {
+		width: 120px;
+		flex-shrink: 0;
+	}
+
+	.evidence-badge {
+		display: inline-block;
+		padding: 2px 8px;
+		background: #e0e7ff;
+		color: #4f46e5;
+		border-radius: 10px;
+		font-size: 11px;
+		font-weight: 500;
+	}
+
+	.no-evidence,
+	.no-exception {
+		color: #cbd5e0;
+		font-size: 13px;
+	}
+
+	.exception-text {
+		display: inline-block;
+		color: #dc2626;
+		font-size: 12px;
+		font-weight: 500;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 110px;
+		cursor: help;
+	}
+
+	.batch-badge {
+		background: #ede9fe;
+		color: #7c3aed;
+		font-size: 11px;
+		padding: 2px 6px;
+		border-radius: 4px;
+		margin-left: 4px;
 	}
 </style>

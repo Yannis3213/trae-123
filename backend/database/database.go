@@ -1,6 +1,8 @@
 package database
 
 import (
+	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"time"
@@ -29,6 +31,9 @@ func Init(dbPath string) error {
 		&models.Registration{},
 		&models.AuditLog{},
 		&models.CorrectionRecord{},
+		&models.EvidenceFile{},
+		&models.BatchOperation{},
+		&models.BatchResult{},
 	)
 	if err != nil {
 		return err
@@ -36,6 +41,16 @@ func Init(dbPath string) error {
 
 	seedData()
 	return nil
+}
+
+func generateBatchNo() string {
+	now := time.Now()
+	return fmt.Sprintf("PC%s%06d", now.Format("20060102"), time.Now().UnixNano()%1000000)
+}
+
+func toJSON(v interface{}) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 func seedData() {
@@ -72,9 +87,6 @@ func seedData() {
 
 	var regCount int64 = 0
 	DB.Model(&models.Registration{}).Count(&regCount)
-	if regCount > 0 {
-		return
-	}
 
 	demoRegistrations := []models.Registration{}
 
@@ -82,6 +94,7 @@ func seedData() {
 	dueSoon := now.AddDate(0, 0, 2)
 	dueLater := now.AddDate(0, 0, 7)
 	overdue := now.AddDate(0, 0, -2)
+	createdAt1 := now.AddDate(0, 0, -5)
 
 	demoRegistrations = append(demoRegistrations, models.Registration{
 		RegistrationNo:     "BM202406001",
@@ -95,9 +108,23 @@ func seedData() {
 		TeamAuditPassed:    false,
 		SchedulePublished:  false,
 		HasCorrection:      false,
+		EvidenceCount:      2,
+		HasException:       true,
+		ExceptionReason:    "报名单中队长联系方式缺失，需要补录",
 		DueDate:            &dueSoon,
 		CreatedByName:      "张登记",
 		CurrentHandlerName: "",
+		CreatedAt:          createdAt1,
+		UpdatedAt:          createdAt1,
+	})
+
+	reg2Evidence := toJSON([]map[string]string{
+		{"name": "报名登记表.pdf", "url": "/evidence/BM202406002_registration.pdf", "type": "application/pdf", "size": "320KB"},
+		{"name": "队伍审核表.pdf", "url": "/evidence/BM202406002_audit.pdf", "type": "application/pdf", "size": "156KB"},
+		{"name": "队员身份证扫描件.zip", "url": "/evidence/BM202406002_ids.zip", "type": "application/zip", "size": "2.4MB"},
+	})
+	reg2TeamAuditEvidence := toJSON([]map[string]string{
+		{"name": "队伍资质审核结果报告.pdf", "url": "/evidence/BM202406002_team_audit.pdf", "type": "application/pdf", "size": "512KB"},
 	})
 
 	demoRegistrations = append(demoRegistrations, models.Registration{
@@ -112,10 +139,33 @@ func seedData() {
 		TeamAuditPassed:    true,
 		SchedulePublished:  false,
 		HasCorrection:      true,
-		CorrectionReason:   "队伍审核资料不齐，缺少队员身份证复印件",
+		CorrectionReason:   "队伍审核资料不齐，缺少3名队员身份证复印件",
+		EvidenceFiles:      reg2Evidence,
+		EvidenceCount:      3,
+		TeamAuditEvidence:  reg2TeamAuditEvidence,
+		HasException:       true,
+		ExceptionReason:    "赛程发布延迟，原计划6月15日发布，现延期至6月20日",
 		DueDate:            &dueLater,
 		CreatedByName:      "张登记",
 		CurrentHandlerName: "李主管",
+		CreatedAt:          createdAt1,
+		UpdatedAt:          now.AddDate(0, 0, -1),
+	})
+
+	reg3Evidence := toJSON([]map[string]string{
+		{"name": "报名登记表.pdf", "url": "/evidence/BM202406003_registration.pdf", "type": "application/pdf", "size": "298KB"},
+		{"name": "队伍名单.xlsx", "url": "/evidence/BM202406003_team.xlsx", "type": "application/vnd.ms-excel", "size": "22KB"},
+	})
+	reg3TeamAudit := toJSON([]map[string]string{
+		{"name": "队伍资质审核表.pdf", "url": "/evidence/BM202406003_team_audit.pdf", "type": "application/pdf", "size": "435KB"},
+	})
+	reg3Schedule := toJSON([]map[string]string{
+		{"name": "赛程安排表.pdf", "url": "/evidence/BM202406003_schedule.pdf", "type": "application/pdf", "size": "178KB"},
+		{"name": "分组情况.png", "url": "/evidence/BM202406003_groups.png", "type": "image/png", "size": "890KB"},
+	})
+	reg3Archived := toJSON([]map[string]string{
+		{"name": "复核归档确认书.pdf", "url": "/evidence/BM202406003_archive.pdf", "type": "application/pdf", "size": "156KB"},
+		{"name": "赛事总结报告.docx", "url": "/evidence/BM202406003_summary.docx", "type": "application/msword", "size": "340KB"},
 	})
 
 	demoRegistrations = append(demoRegistrations, models.Registration{
@@ -130,14 +180,177 @@ func seedData() {
 		TeamAuditPassed:    true,
 		SchedulePublished:  true,
 		HasCorrection:      false,
+		EvidenceFiles:      reg3Evidence,
+		EvidenceCount:      2,
+		TeamAuditEvidence:  reg3TeamAudit,
+		ScheduleEvidence:   reg3Schedule,
+		ArchivedEvidence:   reg3Archived,
+		HasException:       false,
 		DueDate:            &overdue,
 		CreatedByName:      "张登记",
 		CurrentHandlerName: "王复核",
 		ClosedAt:           &overdue,
+		CreatedAt:          now.AddDate(0, 0, -20),
+		UpdatedAt:          overdue,
 	})
 
-	for _, reg := range demoRegistrations {
-		DB.Create(&reg)
+	if regCount == 0 {
+		for _, reg := range demoRegistrations {
+			DB.Create(&reg)
+		}
+	}
+
+	var evidenceCount int64
+	DB.Model(&models.EvidenceFile{}).Count(&evidenceCount)
+	if evidenceCount == 0 {
+		var regs []models.Registration
+		DB.Find(&regs)
+		regMap := make(map[string]models.Registration)
+		for _, r := range regs {
+			regMap[r.RegistrationNo] = r
+		}
+
+		evidences := []models.EvidenceFile{}
+
+		if r, ok := regMap["BM202406001"]; ok {
+			evidences = append(evidences,
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "报名登记表.pdf", FileURL: "/evidence/BM202406001_registration.pdf",
+					FileSize: 250880, FileType: "application/pdf", EvidenceType: models.EvidenceRegistration,
+					Description: "赛事报名登记表原件扫描件", UploaderName: "张登记",
+					CreatedAt: r.CreatedAt,
+				},
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "队伍名单.xlsx", FileURL: "/evidence/BM202406001_team.xlsx",
+					FileSize: 18432, FileType: "application/vnd.ms-excel", EvidenceType: models.EvidenceRegistration,
+					Description: "参赛队伍人员名单", UploaderName: "张登记",
+					IsException: true, ExceptionNote: "队长联系方式缺失",
+					CreatedAt: r.CreatedAt,
+				},
+			)
+		}
+
+		if r, ok := regMap["BM202406002"]; ok {
+			evidences = append(evidences,
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "报名登记表.pdf", FileURL: "/evidence/BM202406002_registration.pdf",
+					FileSize: 327680, FileType: "application/pdf", EvidenceType: models.EvidenceRegistration,
+					Description: "赛事报名登记表", UploaderName: "张登记",
+					CreatedAt: r.CreatedAt,
+				},
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "队伍资质审核结果报告.pdf", FileURL: "/evidence/BM202406002_team_audit.pdf",
+					FileSize: 524288, FileType: "application/pdf", EvidenceType: models.EvidenceTeamAudit,
+					Description: "队伍资格审核正式报告，签章齐全", UploaderName: "李主管",
+					CreatedAt: now.AddDate(0, 0, -2),
+				},
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "队员身份证扫描件.zip", FileURL: "/evidence/BM202406002_ids.zip",
+					FileSize: 2516582, FileType: "application/zip", EvidenceType: models.EvidenceCorrection,
+					Description: "补正材料：队员身份证扫描件（缺少3份）", UploaderName: "张登记",
+					IsException: true, ExceptionNote: "缺少3名队员身份证",
+					CreatedAt: now.AddDate(0, 0, -1),
+				},
+			)
+		}
+
+		if r, ok := regMap["BM202406003"]; ok {
+			evidences = append(evidences,
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "报名登记表.pdf", FileURL: "/evidence/BM202406003_registration.pdf",
+					FileSize: 305152, FileType: "application/pdf", EvidenceType: models.EvidenceRegistration,
+					Description: "赛事报名登记表原件", UploaderName: "张登记",
+					CreatedAt: r.CreatedAt,
+				},
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "队伍资质审核表.pdf", FileURL: "/evidence/BM202406003_team_audit.pdf",
+					FileSize: 445440, FileType: "application/pdf", EvidenceType: models.EvidenceTeamAudit,
+					Description: "队伍资质审核通过，资料完整", UploaderName: "李主管",
+					CreatedAt: now.AddDate(0, 0, -18),
+				},
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "赛程安排表.pdf", FileURL: "/evidence/BM202406003_schedule.pdf",
+					FileSize: 182272, FileType: "application/pdf", EvidenceType: models.EvidenceSchedule,
+					Description: "最终版赛程安排", UploaderName: "李主管",
+					CreatedAt: now.AddDate(0, 0, -15),
+				},
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "分组情况.png", FileURL: "/evidence/BM202406003_groups.png",
+					FileSize: 911360, FileType: "image/png", EvidenceType: models.EvidenceSchedule,
+					Description: "分组对阵图", UploaderName: "李主管",
+					CreatedAt: now.AddDate(0, 0, -15),
+				},
+				models.EvidenceFile{
+					RegistrationID: r.ID, FileName: "复核归档确认书.pdf", FileURL: "/evidence/BM202406003_archive.pdf",
+					FileSize: 159744, FileType: "application/pdf", EvidenceType: models.EvidenceOther,
+					Description: "场馆经理复核确认归档", UploaderName: "王复核",
+					CreatedAt: overdue,
+				},
+			)
+		}
+
+		for _, ev := range evidences {
+			DB.Create(&ev)
+		}
+	}
+
+	var batchCount int64
+	DB.Model(&models.BatchOperation{}).Count(&batchCount)
+	if batchCount == 0 {
+		var regs []models.Registration
+		DB.Where("registration_no IN ?", []string{"BM202406003"}).Find(&regs)
+
+		if len(regs) > 0 {
+			finishedAt := overdue.Add(time.Hour * 2)
+			batchOp := models.BatchOperation{
+				BatchNo:         generateBatchNo(),
+				Action:          "archive",
+				TotalCount:      1,
+				SuccessCount:    1,
+				FailCount:       0,
+				Status:          models.BatchSuccess,
+				OperatorName:    "王复核",
+				OperatorRole:    models.RoleVenueReviewer,
+				Remark:          "6月上旬归档批次，共处理1个报名单",
+				EvidenceFiles:   toJSON([]map[string]string{{"name": "批量归档审批表.pdf", "url": "/evidence/batch_20240610.pdf", "type": "application/pdf"}}),
+				ExceptionReason: "",
+				CreatedAt:       overdue,
+				FinishedAt:      &finishedAt,
+			}
+			DB.Create(&batchOp)
+
+			for _, reg := range regs {
+				batchResult := models.BatchResult{
+					BatchOperationID: batchOp.ID,
+					RegistrationID:   reg.ID,
+					RegistrationNo:   reg.RegistrationNo,
+					Success:          true,
+					EvidenceFiles:    reg.ArchivedEvidence,
+					CreatedAt:        overdue,
+				}
+				DB.Create(&batchResult)
+
+				reg.BatchProcessed = true
+				reg.BatchOperationID = batchOp.ID
+				DB.Save(&reg)
+
+				auditLog := models.AuditLog{
+					RegistrationID:   reg.ID,
+					Action:           "archive(批量)",
+					FromStatus:       models.StatusProcessing,
+					ToStatus:         models.StatusClosed,
+					FromLine:         models.LineVerification,
+					ToLine:           models.LineArchiving,
+					OperatorName:     "王复核",
+					OperatorRole:     models.RoleVenueReviewer,
+					Remark:           "批量归档",
+					EvidenceFiles:    reg.ArchivedEvidence,
+					BatchOperationID: batchOp.ID,
+					CreatedAt:        overdue,
+				}
+				DB.Create(&auditLog)
+			}
+		}
 	}
 
 	log.Println("Seed data created successfully")

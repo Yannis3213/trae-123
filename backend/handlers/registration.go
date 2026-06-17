@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"sports-registration/database"
 	"sports-registration/middleware"
@@ -12,20 +13,45 @@ import (
 )
 
 type CreateRegistrationRequest struct {
-	EventName     string `json:"event_name"`
-	TeamName      string `json:"team_name"`
-	ContactPerson string `json:"contact_person"`
-	ContactPhone  string `json:"contact_phone"`
-	Venue         string `json:"venue"`
-	EventDate     string `json:"event_date"`
-	DueDate       string `json:"due_date"`
-	Remark        string `json:"remark"`
+	EventName       string            `json:"event_name"`
+	TeamName        string            `json:"team_name"`
+	ContactPerson   string            `json:"contact_person"`
+	ContactPhone    string            `json:"contact_phone"`
+	Venue           string            `json:"venue"`
+	EventDate       string            `json:"event_date"`
+	DueDate         string            `json:"due_date"`
+	Remark          string            `json:"remark"`
+	EvidenceFiles   []EvidenceFileDTO `json:"evidence_files"`
+	ExceptionReason string            `json:"exception_reason"`
+	HasException    bool              `json:"has_exception"`
+}
+
+type EvidenceFileDTO struct {
+	FileName      string `json:"file_name"`
+	FileURL       string `json:"file_url"`
+	FileSize      int64  `json:"file_size"`
+	FileType      string `json:"file_type"`
+	EvidenceType  string `json:"evidence_type"`
+	Description   string `json:"description"`
+	IsException   bool   `json:"is_exception"`
+	ExceptionNote string `json:"exception_note"`
 }
 
 type UpdateStatusRequest struct {
-	Action           string `json:"action"`
-	Remark           string `json:"remark"`
-	CorrectionReason string `json:"correction_reason"`
+	Action           string            `json:"action"`
+	Remark           string            `json:"remark"`
+	CorrectionReason string            `json:"correction_reason"`
+	EvidenceFiles    []EvidenceFileDTO `json:"evidence_files"`
+	ExceptionReason  string            `json:"exception_reason"`
+	HasException     bool              `json:"has_exception"`
+}
+
+type BatchRequest struct {
+	IDs             []string          `json:"ids"`
+	Action          string            `json:"action"`
+	Remark          string            `json:"remark"`
+	EvidenceFiles   []EvidenceFileDTO `json:"evidence_files"`
+	ExceptionReason string            `json:"exception_reason"`
 }
 
 type ListQuery struct {
@@ -50,25 +76,67 @@ func generateRegistrationNo() string {
 	return fmt.Sprintf("BM%s%06d", now.Format("200601"), time.Now().UnixNano()%1000000)
 }
 
+func generateBatchNo() string {
+	now := time.Now()
+	return fmt.Sprintf("PC%s%06d", now.Format("20060102"), time.Now().UnixNano()%1000000)
+}
+
+func evidenceFilesToJSON(files []EvidenceFileDTO) string {
+	if len(files) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(files)
+	return string(b)
+}
+
 func addAuditLog(regID uuid.UUID, action string, fromStatus models.RegistrationStatus,
 	toStatus models.RegistrationStatus, fromLine models.BusinessLine, toLine models.BusinessLine,
-	operatorID string, operatorName string, operatorRole models.UserRole, remark string) {
+	operatorID string, operatorName string, operatorRole models.UserRole, remark string,
+	evidenceFiles string, exceptionReason string, batchOpID uuid.UUID) {
 
 	log := models.AuditLog{
-		ID:             uuid.New(),
-		RegistrationID: regID,
-		Action:         action,
-		FromStatus:     fromStatus,
-		ToStatus:       toStatus,
-		FromLine:       fromLine,
-		ToLine:         toLine,
-		OperatorID:     uuid.MustParse(operatorID),
-		OperatorName:   operatorName,
-		OperatorRole:   operatorRole,
-		Remark:         remark,
-		CreatedAt:      time.Now(),
+		ID:               uuid.New(),
+		RegistrationID:   regID,
+		Action:           action,
+		FromStatus:       fromStatus,
+		ToStatus:         toStatus,
+		FromLine:         fromLine,
+		ToLine:           toLine,
+		OperatorID:       uuid.MustParse(operatorID),
+		OperatorName:     operatorName,
+		OperatorRole:     operatorRole,
+		Remark:           remark,
+		EvidenceFiles:    evidenceFiles,
+		ExceptionReason:  exceptionReason,
+		BatchOperationID: batchOpID,
+		CreatedAt:        time.Now(),
 	}
 	database.DB.Create(&log)
+}
+
+func createEvidenceFiles(regID uuid.UUID, files []EvidenceFileDTO, uploaderID, uploaderName string) {
+	for _, f := range files {
+		evType := models.EvidenceType(f.EvidenceType)
+		if evType == "" {
+			evType = models.EvidenceOther
+		}
+		ev := models.EvidenceFile{
+			ID:             uuid.New(),
+			RegistrationID: regID,
+			FileName:       f.FileName,
+			FileURL:        f.FileURL,
+			FileSize:       f.FileSize,
+			FileType:       f.FileType,
+			EvidenceType:   evType,
+			Description:    f.Description,
+			UploaderID:     uuid.MustParse(uploaderID),
+			UploaderName:   uploaderName,
+			IsException:    f.IsException,
+			ExceptionNote:  f.ExceptionNote,
+			CreatedAt:      time.Now(),
+		}
+		database.DB.Create(&ev)
+	}
 }
 
 func CreateRegistration(c *fiber.Ctx) error {
@@ -80,6 +148,8 @@ func CreateRegistration(c *fiber.Ctx) error {
 			"error": "请求参数错误",
 		})
 	}
+
+	evJSON := evidenceFilesToJSON(req.EvidenceFiles)
 
 	reg := models.Registration{
 		ID:                uuid.New(),
@@ -95,6 +165,10 @@ func CreateRegistration(c *fiber.Ctx) error {
 		TeamAuditPassed:   false,
 		SchedulePublished: false,
 		HasCorrection:     false,
+		EvidenceFiles:     evJSON,
+		EvidenceCount:     len(req.EvidenceFiles),
+		ExceptionReason:   req.ExceptionReason,
+		HasException:      req.HasException || req.ExceptionReason != "",
 		Remark:            req.Remark,
 		DueDate:           parseDate(req.DueDate),
 		CreatedBy:         uuid.MustParse(userID),
@@ -110,8 +184,12 @@ func CreateRegistration(c *fiber.Ctx) error {
 		})
 	}
 
+	if len(req.EvidenceFiles) > 0 {
+		createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+	}
+
 	addAuditLog(reg.ID, "创建报名单", "", models.StatusPendingDispatch, "", models.LineRegistration,
-		userID, userName, models.RoleRegistrationClerk, "")
+		userID, userName, models.RoleRegistrationClerk, req.Remark, evJSON, req.ExceptionReason, uuid.Nil)
 
 	return c.Status(fiber.StatusCreated).JSON(reg)
 }
@@ -173,11 +251,29 @@ func GetRegistration(c *fiber.Ctx) error {
 	var corrections []models.CorrectionRecord
 	database.DB.Where("registration_id = ?", id).Order("created_at desc").Find(&corrections)
 
+	var evidenceFiles []models.EvidenceFile
+	database.DB.Where("registration_id = ?", id).Order("created_at desc").Find(&evidenceFiles)
+
+	var batchResults []models.BatchResult
+	database.DB.Where("registration_id = ?", id).Order("created_at desc").Find(&batchResults)
+
+	var batchOps []models.BatchOperation
+	if len(batchResults) > 0 {
+		batchOpIDs := make([]uuid.UUID, len(batchResults))
+		for i, br := range batchResults {
+			batchOpIDs[i] = br.BatchOperationID
+		}
+		database.DB.Where("id IN ?", batchOpIDs).Find(&batchOps)
+	}
+
 	return c.JSON(fiber.Map{
-		"registration":  reg,
-		"urgency_group": reg.GetUrgencyGroup(),
-		"audit_logs":    auditLogs,
-		"corrections":   corrections,
+		"registration":     reg,
+		"urgency_group":    reg.GetUrgencyGroup(),
+		"audit_logs":       auditLogs,
+		"corrections":      corrections,
+		"evidence_files":   evidenceFiles,
+		"batch_results":    batchResults,
+		"batch_operations": batchOps,
 	})
 }
 
@@ -203,6 +299,7 @@ func UpdateRegistration(c *fiber.Ctx) error {
 	oldStatus := reg.Status
 	oldLine := reg.CurrentLine
 	action := req.Action
+	evJSON := evidenceFilesToJSON(req.EvidenceFiles)
 
 	switch action {
 	case "dispatch":
@@ -220,6 +317,9 @@ func UpdateRegistration(c *fiber.Ctx) error {
 		reg.CurrentLine = models.LineVerification
 		reg.CurrentHandlerID = uuid.MustParse(userID)
 		reg.CurrentHandlerName = userName
+		if len(req.EvidenceFiles) > 0 {
+			createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+		}
 
 	case "verify_team":
 		if userRole != models.RoleAuditSupervisor {
@@ -230,6 +330,12 @@ func UpdateRegistration(c *fiber.Ctx) error {
 		reg.TeamAuditPassed = true
 		reg.HasCorrection = false
 		reg.CorrectionReason = ""
+		if len(req.EvidenceFiles) > 0 {
+			reg.TeamAuditEvidence = evJSON
+			reg.EvidenceCount += len(req.EvidenceFiles)
+			reg.EvidenceFiles = mergeEvidenceJSON(reg.EvidenceFiles, evJSON)
+			createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+		}
 
 	case "verify_schedule":
 		if userRole != models.RoleAuditSupervisor {
@@ -238,6 +344,12 @@ func UpdateRegistration(c *fiber.Ctx) error {
 			})
 		}
 		reg.SchedulePublished = true
+		if len(req.EvidenceFiles) > 0 {
+			reg.ScheduleEvidence = evJSON
+			reg.EvidenceCount += len(req.EvidenceFiles)
+			reg.EvidenceFiles = mergeEvidenceJSON(reg.EvidenceFiles, evJSON)
+			createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+		}
 
 	case "request_correction":
 		if userRole != models.RoleRegistrationClerk {
@@ -248,18 +360,30 @@ func UpdateRegistration(c *fiber.Ctx) error {
 		reg.HasCorrection = true
 		reg.CorrectionReason = req.CorrectionReason
 		reg.TeamAuditPassed = false
+		if req.HasException || req.ExceptionReason != "" {
+			reg.HasException = true
+			reg.ExceptionReason = req.ExceptionReason
+		}
 
 		correction := models.CorrectionRecord{
-			ID:             uuid.New(),
-			RegistrationID: reg.ID,
-			Reason:         req.CorrectionReason,
-			InitiatorID:    uuid.MustParse(userID),
-			InitiatorName:  userName,
-			IsResolved:     false,
-			CreatedAt:      time.Now(),
-			UpdatedAt:      time.Now(),
+			ID:              uuid.New(),
+			RegistrationID:  reg.ID,
+			Reason:          req.CorrectionReason,
+			InitiatorID:     uuid.MustParse(userID),
+			InitiatorName:   userName,
+			IsResolved:      false,
+			EvidenceFiles:   evJSON,
+			ExceptionReason: req.ExceptionReason,
+			CreatedAt:       time.Now(),
+			UpdatedAt:       time.Now(),
 		}
 		database.DB.Create(&correction)
+
+		if len(req.EvidenceFiles) > 0 {
+			createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+			reg.EvidenceCount += len(req.EvidenceFiles)
+			reg.EvidenceFiles = mergeEvidenceJSON(reg.EvidenceFiles, evJSON)
+		}
 
 	case "resolve_correction":
 		if userRole != models.RoleAuditSupervisor {
@@ -270,6 +394,11 @@ func UpdateRegistration(c *fiber.Ctx) error {
 		reg.HasCorrection = false
 		reg.CorrectionReason = ""
 		reg.TeamAuditPassed = true
+		if len(req.EvidenceFiles) > 0 {
+			createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+			reg.EvidenceCount += len(req.EvidenceFiles)
+			reg.EvidenceFiles = mergeEvidenceJSON(reg.EvidenceFiles, evJSON)
+		}
 
 		var correction models.CorrectionRecord
 		database.DB.Where("registration_id = ? AND is_resolved = ?", reg.ID, false).First(&correction)
@@ -278,6 +407,8 @@ func UpdateRegistration(c *fiber.Ctx) error {
 			correction.IsResolved = true
 			correction.ResolvedAt = &now
 			correction.ResolutionNote = req.Remark
+			correction.EvidenceFiles = mergeEvidenceJSON(correction.EvidenceFiles, evJSON)
+			correction.UpdatedAt = now
 			database.DB.Save(&correction)
 		}
 
@@ -298,6 +429,11 @@ func UpdateRegistration(c *fiber.Ctx) error {
 			})
 		}
 		reg.CurrentLine = models.LineArchiving
+		if len(req.EvidenceFiles) > 0 {
+			createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+			reg.EvidenceCount += len(req.EvidenceFiles)
+			reg.EvidenceFiles = mergeEvidenceJSON(reg.EvidenceFiles, evJSON)
+		}
 
 	case "archive":
 		if userRole != models.RoleVenueReviewer {
@@ -313,6 +449,12 @@ func UpdateRegistration(c *fiber.Ctx) error {
 		now := time.Now()
 		reg.Status = models.StatusClosed
 		reg.ClosedAt = &now
+		if len(req.EvidenceFiles) > 0 {
+			reg.ArchivedEvidence = evJSON
+			reg.EvidenceCount += len(req.EvidenceFiles)
+			reg.EvidenceFiles = mergeEvidenceJSON(reg.EvidenceFiles, evJSON)
+			createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+		}
 
 	default:
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -320,13 +462,36 @@ func UpdateRegistration(c *fiber.Ctx) error {
 		})
 	}
 
+	if req.HasException || req.ExceptionReason != "" {
+		reg.HasException = true
+		if req.ExceptionReason != "" {
+			reg.ExceptionReason = req.ExceptionReason
+		}
+	}
+
 	reg.UpdatedAt = time.Now()
 	database.DB.Save(&reg)
 
 	addAuditLog(reg.ID, action, oldStatus, reg.Status, oldLine, reg.CurrentLine,
-		userID, userName, userRole, req.Remark)
+		userID, userName, userRole, req.Remark, evJSON, req.ExceptionReason, uuid.Nil)
 
 	return c.JSON(reg)
+}
+
+func mergeEvidenceJSON(existing, newStr string) string {
+	var existingFiles, newFiles []map[string]interface{}
+	if existing != "" {
+		json.Unmarshal([]byte(existing), &existingFiles)
+	}
+	if newStr != "" {
+		json.Unmarshal([]byte(newStr), &newFiles)
+	}
+	merged := append(existingFiles, newFiles...)
+	if len(merged) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(merged)
+	return string(b)
 }
 
 func GetStatistics(c *fiber.Ctx) error {
@@ -372,6 +537,21 @@ func GetStatistics(c *fiber.Ctx) error {
 			totalStats.NeedCorrection++
 		}
 
+		if reg.EvidenceCount > 0 {
+			lineStats.WithEvidence++
+			totalStats.WithEvidence++
+		}
+
+		if reg.HasException {
+			lineStats.WithException++
+			totalStats.WithException++
+		}
+
+		if reg.BatchProcessed {
+			lineStats.BatchProcessed++
+			totalStats.BatchProcessed++
+		}
+
 		byLine[reg.CurrentLine] = lineStats
 	}
 
@@ -402,18 +582,30 @@ func GetAuditLogs(c *fiber.Ctx) error {
 func BatchUpdateStatus(c *fiber.Ctx) error {
 	userID, _, userRole, userName := middleware.GetCurrentUser(c)
 
-	type BatchRequest struct {
-		IDs    []string `json:"ids"`
-		Action string   `json:"action"`
-		Remark string   `json:"remark"`
-	}
-
 	var req BatchRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "请求参数错误",
 		})
 	}
+
+	now := time.Now()
+	batchOp := models.BatchOperation{
+		BatchNo:         generateBatchNo(),
+		Action:          req.Action,
+		TotalCount:      len(req.IDs),
+		SuccessCount:    0,
+		FailCount:       0,
+		Status:          models.BatchPartial,
+		OperatorID:      uuid.MustParse(userID),
+		OperatorName:    userName,
+		OperatorRole:    userRole,
+		Remark:          req.Remark,
+		EvidenceFiles:   evidenceFilesToJSON(req.EvidenceFiles),
+		ExceptionReason: req.ExceptionReason,
+		CreatedAt:       now,
+	}
+	database.DB.Create(&batchOp)
 
 	successCount := 0
 	failCount := 0
@@ -425,13 +617,23 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 		if result.Error != nil {
 			failCount++
 			errors = append(errors, fmt.Sprintf("%s: 报名单不存在", id))
+			batchResult := models.BatchResult{
+				ID:               uuid.New(),
+				BatchOperationID: batchOp.ID,
+				RegistrationID:   uuid.MustParse(id),
+				RegistrationNo:   "",
+				Success:          false,
+				ErrorMessage:     "报名单不存在",
+				CreatedAt:        time.Now(),
+			}
+			database.DB.Create(&batchResult)
 			continue
 		}
 
 		oldStatus := reg.Status
 		oldLine := reg.CurrentLine
-
 		canProceed := true
+		evRegJSON := ""
 
 		switch req.Action {
 		case "dispatch":
@@ -449,6 +651,12 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 				reg.CurrentLine = models.LineVerification
 				reg.CurrentHandlerID = uuid.MustParse(userID)
 				reg.CurrentHandlerName = userName
+				if len(req.EvidenceFiles) > 0 {
+					evRegJSON = evidenceFilesToJSON(req.EvidenceFiles)
+					createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+					reg.EvidenceFiles = mergeEvidenceJSON(reg.EvidenceFiles, evRegJSON)
+					reg.EvidenceCount += len(req.EvidenceFiles)
+				}
 			}
 
 		case "archive":
@@ -462,9 +670,16 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 				errors = append(errors, fmt.Sprintf("%s: 不在归档线", reg.RegistrationNo))
 				canProceed = false
 			} else {
-				now := time.Now()
+				closeTime := time.Now()
 				reg.Status = models.StatusClosed
-				reg.ClosedAt = &now
+				reg.ClosedAt = &closeTime
+				if len(req.EvidenceFiles) > 0 {
+					evRegJSON = evidenceFilesToJSON(req.EvidenceFiles)
+					reg.ArchivedEvidence = evRegJSON
+					createEvidenceFiles(reg.ID, req.EvidenceFiles, userID, userName)
+					reg.EvidenceFiles = mergeEvidenceJSON(reg.EvidenceFiles, evRegJSON)
+					reg.EvidenceCount += len(req.EvidenceFiles)
+				}
 			}
 
 		default:
@@ -475,17 +690,54 @@ func BatchUpdateStatus(c *fiber.Ctx) error {
 
 		if canProceed {
 			reg.UpdatedAt = time.Now()
+			reg.BatchProcessed = true
+			reg.BatchOperationID = batchOp.ID
 			database.DB.Save(&reg)
+
 			addAuditLog(reg.ID, req.Action+"(批量)", oldStatus, reg.Status, oldLine, reg.CurrentLine,
-				userID, userName, userRole, req.Remark)
+				userID, userName, userRole, req.Remark, evRegJSON, req.ExceptionReason, batchOp.ID)
+
+			batchResult := models.BatchResult{
+				ID:               uuid.New(),
+				BatchOperationID: batchOp.ID,
+				RegistrationID:   reg.ID,
+				RegistrationNo:   reg.RegistrationNo,
+				Success:          true,
+				EvidenceFiles:    evRegJSON,
+				CreatedAt:        time.Now(),
+			}
+			database.DB.Create(&batchResult)
 			successCount++
+		} else {
+			batchResult := models.BatchResult{
+				ID:               uuid.New(),
+				BatchOperationID: batchOp.ID,
+				RegistrationID:   reg.ID,
+				RegistrationNo:   reg.RegistrationNo,
+				Success:          false,
+				ErrorMessage:     errors[len(errors)-1],
+				CreatedAt:        time.Now(),
+			}
+			database.DB.Create(&batchResult)
 		}
 	}
 
+	batchOp.SuccessCount = successCount
+	batchOp.FailCount = failCount
+	if failCount == 0 {
+		batchOp.Status = models.BatchSuccess
+	} else if successCount == 0 {
+		batchOp.Status = models.BatchFailed
+	}
+	finishedAt := time.Now()
+	batchOp.FinishedAt = &finishedAt
+	database.DB.Save(&batchOp)
+
 	return c.JSON(fiber.Map{
-		"success_count": successCount,
-		"fail_count":    failCount,
-		"errors":        errors,
+		"success_count":   successCount,
+		"fail_count":      failCount,
+		"errors":          errors,
+		"batch_operation": batchOp,
 	})
 }
 
@@ -508,6 +760,8 @@ func DeleteRegistration(c *fiber.Ctx) error {
 
 	database.DB.Where("registration_id = ?", id).Delete(&models.AuditLog{})
 	database.DB.Where("registration_id = ?", id).Delete(&models.CorrectionRecord{})
+	database.DB.Where("registration_id = ?", id).Delete(&models.EvidenceFile{})
+	database.DB.Where("registration_id = ?", id).Delete(&models.BatchResult{})
 
 	return c.JSON(fiber.Map{
 		"message": "删除成功",
@@ -549,6 +803,10 @@ func GetRegistrationsByLine(c *fiber.Ctx) error {
 			"due_date":             reg.DueDate,
 			"created_at":           reg.CreatedAt,
 			"current_handler_name": reg.CurrentHandlerName,
+			"evidence_count":       reg.EvidenceCount,
+			"has_exception":        reg.HasException,
+			"exception_reason":     reg.ExceptionReason,
+			"batch_processed":      reg.BatchProcessed,
 		}
 	}
 
@@ -556,4 +814,54 @@ func GetRegistrationsByLine(c *fiber.Ctx) error {
 		"data":  result,
 		"total": len(result),
 	})
+}
+
+func GetEvidenceFiles(c *fiber.Ctx) error {
+	regID := c.Params("id")
+	evType := c.Query("type")
+
+	db := database.DB.Model(&models.EvidenceFile{})
+	if regID != "" {
+		db = db.Where("registration_id = ?", regID)
+	}
+	if evType != "" {
+		db = db.Where("evidence_type = ?", evType)
+	}
+
+	var files []models.EvidenceFile
+	db.Order("created_at desc").Find(&files)
+
+	return c.JSON(files)
+}
+
+func GetBatchOperations(c *fiber.Ctx) error {
+	action := c.Query("action")
+
+	db := database.DB.Model(&models.BatchOperation{})
+	if action != "" {
+		db = db.Where("action = ?", action)
+	}
+
+	var ops []models.BatchOperation
+	db.Order("created_at desc").Limit(50).Find(&ops)
+
+	return c.JSON(ops)
+}
+
+func GetBatchResults(c *fiber.Ctx) error {
+	batchID := c.Params("id")
+	regID := c.Query("registration_id")
+
+	db := database.DB.Model(&models.BatchResult{})
+	if batchID != "" {
+		db = db.Where("batch_operation_id = ?", batchID)
+	}
+	if regID != "" {
+		db = db.Where("registration_id = ?", regID)
+	}
+
+	var results []models.BatchResult
+	db.Order("created_at desc").Find(&results)
+
+	return c.JSON(results)
 }

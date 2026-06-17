@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
-	import { api, statusLabels, lineLabels, urgencyLabels, actionLabels, roleLabels } from '$lib/api/client.js';
+	import { api, statusLabels, lineLabels, urgencyLabels, actionLabels, roleLabels, evidenceTypeLabels, batchStatusLabels } from '$lib/api/client.js';
 	import { auth } from '$lib/stores/auth.js';
 	
 	let loading = true;
@@ -11,8 +11,57 @@
 	let correctionReason = '';
 	let remark = '';
 	let actionLoading = false;
-	
+	let actionEvidenceFiles = [];
+	let actionExceptionReason = '';
+	let actionHasException = false;
+	let newActionEvidence = {
+		file_name: '',
+		file_url: '',
+		evidence_type: 'other',
+		description: '',
+		is_exception: false,
+		exception_note: ''
+	};
+	let evidenceFilter = '';
+
 	$: id = $page.params.id;
+
+	$: filteredEvidence = evidenceFilter 
+		? (detail?.evidence_files || []).filter(e => e.evidence_type === evidenceFilter)
+		: (detail?.evidence_files || []);
+
+	function addActionEvidence() {
+		if (!newActionEvidence.file_name.trim()) return;
+		actionEvidenceFiles = [...actionEvidenceFiles, { ...newActionEvidence, file_size: 0, file_type: '' }];
+		newActionEvidence = {
+			file_name: '',
+			file_url: '',
+			evidence_type: 'other',
+			description: '',
+			is_exception: false,
+			exception_note: ''
+		};
+	}
+
+	function removeActionEvidence(idx) {
+		actionEvidenceFiles = actionEvidenceFiles.filter((_, i) => i !== idx);
+	}
+
+	function resetActionForm() {
+		correctionReason = '';
+		remark = '';
+		actionEvidenceFiles = [];
+		actionExceptionReason = '';
+		actionHasException = false;
+		newActionEvidence = {
+			file_name: '',
+			file_url: '',
+			evidence_type: 'other',
+			description: '',
+			is_exception: false,
+			exception_note: ''
+		};
+	}
 	
 	async function loadDetail() {
 		loading = true;
@@ -116,10 +165,12 @@
 			await api.updateRegistration(id, {
 				action,
 				correction_reason: correctionReason,
-				remark
+				remark,
+				evidence_files: actionEvidenceFiles,
+				exception_reason: actionHasException ? actionExceptionReason : '',
+				has_exception: actionHasException
 			});
-			correctionReason = '';
-			remark = '';
+			resetActionForm();
 			await loadDetail();
 		} catch (e) {
 			alert(e.message);
@@ -217,6 +268,22 @@
 							<label>备注</label>
 							<span>{detail.registration.remark || '-'}</span>
 						</div>
+						{#if detail.registration.has_exception}
+							<div class="info-item full-width">
+								<label>异常原因</label>
+								<span class="exception-reason-text">⚠️ {detail.registration.exception_reason || '-'}</span>
+							</div>
+						{/if}
+						{#if detail.registration.batch_processed}
+							<div class="info-item">
+								<label>批量操作标记</label>
+								<span class="batch-tag">已批量处理</span>
+							</div>
+						{/if}
+						<div class="info-item">
+							<label>证据材料数</label>
+							<span>📎 {detail.registration.evidence_count || 0} 份</span>
+						</div>
 					</div>
 				</div>
 				
@@ -266,6 +333,58 @@
 					</div>
 				</div>
 				
+				<div class="card">
+					<div class="card-header">
+						<h3>证据材料</h3>
+						<div class="evidence-filter">
+							<button 
+								class="ev-filter-btn {evidenceFilter === '' ? 'active' : ''}"
+								on:click={() => evidenceFilter = ''}
+							>
+								全部 ({detail.evidence_files?.length || 0})
+							</button>
+							{#each Object.entries(evidenceTypeLabels) as [key, label]}
+								<button 
+									class="ev-filter-btn {evidenceFilter === key ? 'active' : ''}"
+									on:click={() => evidenceFilter = key}
+								>
+									{label} ({(detail.evidence_files || []).filter(e => e.evidence_type === key).length})
+								</button>
+							{/each}
+						</div>
+					</div>
+					<div class="evidence-files-list">
+						{#if filteredEvidence.length === 0}
+							<div class="empty-hint">暂无证据材料</div>
+						{:else}
+							{#each filteredEvidence as ev}
+								<div class="evidence-file-card {ev.is_exception ? 'has-exception' : ''}">
+									<div class="ev-file-icon">📎</div>
+									<div class="ev-file-info">
+										<div class="ev-file-name">
+											{ev.file_name}
+											{#if ev.is_exception}
+												<span class="ev-exception-tag">异常</span>
+											{/if}
+										</div>
+										<div class="ev-file-meta">
+											<span class="ev-type-tag">{evidenceTypeLabels[ev.evidence_type] || ev.evidence_type}</span>
+											<span class="ev-upload-time">{formatDate(ev.created_at)}</span>
+											<span class="ev-uploader">{ev.uploader_name || '-'}</span>
+										</div>
+										{#if ev.description}
+											<div class="ev-file-desc">{ev.description}</div>
+										{/if}
+										{#if ev.is_exception && ev.exception_note}
+											<div class="ev-exception-note">异常说明：{ev.exception_note}</div>
+										{/if}
+									</div>
+								</div>
+							{/each}
+						{/if}
+					</div>
+				</div>
+				
 				{#if detail.corrections && detail.corrections.length > 0}
 					<div class="card">
 						<div class="card-header">
@@ -286,6 +405,19 @@
 									<div class="correction-initiator">
 										发起人：{corr.initiator_name}
 									</div>
+									{#if corr.evidence_files && corr.evidence_files.length > 0}
+										<div class="correction-evidence">
+											<strong>补正证据：</strong>
+											{#each corr.evidence_files as ef}
+												<span class="mini-ev-tag">{ef.file_name}</span>
+											{/each}
+										</div>
+									{/if}
+									{#if corr.exception_reason}
+										<div class="correction-exception">
+											<strong>异常：</strong>{corr.exception_reason}
+										</div>
+									{/if}
 									{#if corr.is_resolved}
 										<div class="correction-resolution">
 											<strong>解决说明：</strong>{corr.resolution_note || '-'}
@@ -310,7 +442,12 @@
 								<div class="timeline-dot"></div>
 								<div class="timeline-content">
 									<div class="timeline-header">
-										<span class="action-text">{getActionLabel(log.action)}</span>
+										<span class="action-text">
+											{getActionLabel(log.action)}
+											{#if log.batch_operation_id}
+												<span class="batch-mini-tag">批量</span>
+											{/if}
+										</span>
 										<span class="time-text">{formatDate(log.created_at)}</span>
 									</div>
 									<div class="timeline-detail">
@@ -331,11 +468,50 @@
 											备注：{log.remark}
 										</div>
 									{/if}
+									{#if log.evidence_files && log.evidence_files.length > 0}
+										<div class="timeline-evidence">
+											📎 证据：
+											{#each log.evidence_files as ef}
+												<span class="mini-ev-tag">{ef.file_name}</span>
+											{/each}
+										</div>
+									{/if}
+									{#if log.exception_reason}
+										<div class="timeline-exception">
+											⚠️ 异常：{log.exception_reason}
+										</div>
+									{/if}
 								</div>
 							</div>
 						{/each}
 					</div>
 				</div>
+				
+				{#if detail.batch_results && detail.batch_results.length > 0}
+					<div class="card">
+						<div class="card-header">
+							<h3>批量办理结果</h3>
+						</div>
+						<div class="batch-results-list">
+							{#each detail.batch_results as br}
+								<div class="batch-result-item">
+									<div class="br-header">
+										<span class="br-operation">{br.batch_operation_no || '批量操作'}</span>
+										<span class="br-status {br.status}">{batchStatusLabels[br.status] || br.status}</span>
+									</div>
+									<div class="br-detail">操作：{actionLabels[br.action] || br.action}</div>
+									<div class="br-detail">办理时间：{formatDate(br.created_at)}</div>
+									{#if br.remark}
+										<div class="br-detail">备注：{br.remark}</div>
+									{/if}
+									{#if br.error_message}
+										<div class="br-error">失败原因：{br.error_message}</div>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
 			</div>
 			
 			<div class="side-panel">
@@ -349,6 +525,62 @@
 								<p>该报名单已归档关闭</p>
 							</div>
 						{:else}
+							<div class="action-common-form">
+								<h4>操作信息</h4>
+								<div class="form-group">
+									<label>备注</label>
+									<textarea bind:value={remark} rows="2" placeholder="选填，操作备注说明"></textarea>
+								</div>
+								
+								<div class="section-subtitle">
+									<span>证据材料</span>
+								</div>
+								<div class="action-evidence-list">
+									{#if actionEvidenceFiles.length === 0}
+										<div class="empty-hint-sm">未添加证据</div>
+									{:else}
+										{#each actionEvidenceFiles as aev, aidx}
+											<div class="action-ev-item">
+												<span class="aev-type">{evidenceTypeLabels[aev.evidence_type]}</span>
+												<span class="aev-name">{aev.file_name}</span>
+												{#if aev.is_exception}<span class="aev-exc">异常</span>{/if}
+												<button class="remove-btn-sm" on:click={() => removeActionEvidence(aidx)}>×</button>
+											</div>
+										{/each}
+									{/if}
+								</div>
+								<div class="add-ev-compact">
+									<div class="form-row-sm">
+										<input type="text" bind:value={newActionEvidence.file_name} placeholder="文件名" />
+										<select bind:value={newActionEvidence.evidence_type}>
+											{#each Object.entries(evidenceTypeLabels) as [key, label]}
+												<option value={key}>{label}</option>
+											{/each}
+										</select>
+									</div>
+									<div class="form-row-sm">
+										<input type="text" bind:value={newActionEvidence.description} placeholder="描述（选填）" />
+										<label class="chk-sm">
+											<input type="checkbox" bind:checked={newActionEvidence.is_exception} />
+											异常
+										</label>
+									</div>
+									<button class="btn-xs" on:click={addActionEvidence}>+ 添加证据</button>
+								</div>
+
+								<div class="section-subtitle">
+									<label class="chk-sm">
+										<input type="checkbox" bind:checked={actionHasException} />
+										登记异常
+									</label>
+								</div>
+								{#if actionHasException}
+									<div class="form-group">
+										<textarea bind:value={actionExceptionReason} rows="2" placeholder="异常原因..."></textarea>
+									</div>
+								{/if}
+							</div>
+
 							{#if canDispatch()}
 								<button class="action-btn primary" disabled={actionLoading} on:click={() => performAction('dispatch')}>
 									派发报名单
@@ -1012,5 +1244,410 @@
 		text-align: center;
 		padding: 60px;
 		color: #a0aec0;
+	}
+
+	.exception-reason-text {
+		color: #dc2626;
+		font-weight: 500;
+	}
+
+	.batch-tag {
+		display: inline-block;
+		padding: 3px 10px;
+		background: #ede9fe;
+		color: #7c3aed;
+		border-radius: 10px;
+		font-size: 12px;
+		font-weight: 500;
+	}
+
+	.evidence-filter {
+		display: flex;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.ev-filter-btn {
+		padding: 4px 12px;
+		border: 1px solid #e2e8f0;
+		background: white;
+		border-radius: 14px;
+		font-size: 12px;
+		cursor: pointer;
+		color: #718096;
+	}
+
+	.ev-filter-btn.active {
+		background: #667eea;
+		color: white;
+		border-color: #667eea;
+	}
+
+	.evidence-files-list {
+		padding: 16px 20px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.empty-hint {
+		padding: 16px;
+		text-align: center;
+		color: #a0aec0;
+		font-size: 13px;
+		background: #f7fafc;
+		border-radius: 6px;
+	}
+
+	.evidence-file-card {
+		display: flex;
+		gap: 12px;
+		padding: 12px;
+		background: #f7fafc;
+		border-radius: 8px;
+		border-left: 3px solid #667eea;
+	}
+
+	.evidence-file-card.has-exception {
+		border-left-color: #ef4444;
+		background: #fef2f2;
+	}
+
+	.ev-file-icon {
+		font-size: 22px;
+		flex-shrink: 0;
+	}
+
+	.ev-file-info {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.ev-file-name {
+		font-size: 14px;
+		font-weight: 500;
+		color: #2d3748;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.ev-exception-tag {
+		background: #fee2e2;
+		color: #dc2626;
+		font-size: 11px;
+		padding: 2px 6px;
+		border-radius: 4px;
+		font-weight: 500;
+	}
+
+	.ev-file-meta {
+		display: flex;
+		gap: 10px;
+		margin-top: 4px;
+		font-size: 12px;
+		color: #a0aec0;
+		flex-wrap: wrap;
+	}
+
+	.ev-type-tag {
+		background: #e0e7ff;
+		color: #4f46e5;
+		padding: 1px 8px;
+		border-radius: 4px;
+		font-weight: 500;
+	}
+
+	.ev-file-desc {
+		font-size: 13px;
+		color: #4a5568;
+		margin-top: 6px;
+	}
+
+	.ev-exception-note {
+		font-size: 12px;
+		color: #dc2626;
+		margin-top: 4px;
+		padding: 4px 8px;
+		background: #fee2e2;
+		border-radius: 4px;
+	}
+
+	.mini-ev-tag {
+		display: inline-block;
+		padding: 1px 6px;
+		background: #e0e7ff;
+		color: #4f46e5;
+		border-radius: 4px;
+		font-size: 11px;
+		margin: 0 2px;
+	}
+
+	.correction-evidence,
+	.correction-exception {
+		margin-top: 6px;
+		font-size: 12px;
+		color: #4a5568;
+	}
+
+	.correction-exception {
+		color: #dc2626;
+	}
+
+	.batch-mini-tag {
+		display: inline-block;
+		padding: 1px 6px;
+		background: #ede9fe;
+		color: #7c3aed;
+		border-radius: 4px;
+		font-size: 10px;
+		font-weight: 500;
+		margin-left: 4px;
+		vertical-align: middle;
+	}
+
+	.timeline-evidence,
+	.timeline-exception {
+		margin-top: 6px;
+		font-size: 12px;
+	}
+
+	.timeline-evidence {
+		color: #4f46e5;
+	}
+
+	.timeline-exception {
+		color: #dc2626;
+		padding: 4px 8px;
+		background: #fef2f2;
+		border-radius: 4px;
+	}
+
+	.batch-results-list {
+		padding: 16px 20px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.batch-result-item {
+		padding: 12px;
+		background: #f7fafc;
+		border-radius: 8px;
+		border-left: 3px solid #667eea;
+	}
+
+	.br-header {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		margin-bottom: 6px;
+	}
+
+	.br-operation {
+		font-weight: 500;
+		color: #2d3748;
+		font-size: 14px;
+	}
+
+	.br-status {
+		padding: 2px 10px;
+		border-radius: 10px;
+		font-size: 12px;
+		font-weight: 500;
+	}
+
+	.br-status.success {
+		background: #d1fae5;
+		color: #059669;
+	}
+
+	.br-status.failed {
+		background: #fee2e2;
+		color: #dc2626;
+	}
+
+	.br-status.pending,
+	.br-status.processing {
+		background: #fef3c7;
+		color: #d97706;
+	}
+
+	.br-status.skipped {
+		background: #e2e8f0;
+		color: #718096;
+	}
+
+	.br-detail {
+		font-size: 12px;
+		color: #718096;
+		margin-top: 2px;
+	}
+
+	.br-error {
+		font-size: 12px;
+		color: #dc2626;
+		margin-top: 4px;
+		padding: 4px 8px;
+		background: #fef2f2;
+		border-radius: 4px;
+	}
+
+	.action-common-form {
+		padding: 12px;
+		background: #f7fafc;
+		border-radius: 8px;
+		margin-bottom: 12px;
+	}
+
+	.action-common-form h4 {
+		margin: 0 0 10px;
+		font-size: 13px;
+		color: #2d3748;
+		font-weight: 600;
+	}
+
+	.action-common-form .form-group {
+		margin-bottom: 10px;
+	}
+
+	.action-common-form .form-group label {
+		font-size: 12px;
+	}
+
+	.action-common-form .form-group textarea,
+	.action-common-form .form-group input,
+	.action-common-form .form-group select {
+		padding: 8px 10px;
+		font-size: 13px;
+	}
+
+	.section-subtitle {
+		font-size: 12px;
+		font-weight: 600;
+		color: #4a5568;
+		margin: 10px 0 6px;
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+	}
+
+	.action-evidence-list {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		margin-bottom: 6px;
+	}
+
+	.empty-hint-sm {
+		padding: 6px;
+		text-align: center;
+		color: #a0aec0;
+		font-size: 12px;
+		background: white;
+		border-radius: 4px;
+	}
+
+	.action-ev-item {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 8px;
+		background: white;
+		border-radius: 4px;
+		font-size: 12px;
+	}
+
+	.aev-type {
+		background: #e0e7ff;
+		color: #4f46e5;
+		padding: 1px 6px;
+		border-radius: 4px;
+		font-size: 10px;
+		font-weight: 500;
+		flex-shrink: 0;
+	}
+
+	.aev-name {
+		flex: 1;
+		color: #2d3748;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.aev-exc {
+		background: #fee2e2;
+		color: #dc2626;
+		padding: 1px 6px;
+		border-radius: 4px;
+		font-size: 10px;
+		font-weight: 500;
+	}
+
+	.remove-btn-sm {
+		background: none;
+		border: none;
+		color: #a0aec0;
+		cursor: pointer;
+		font-size: 16px;
+		line-height: 1;
+		padding: 0 2px;
+	}
+
+	.remove-btn-sm:hover {
+		color: #ef4444;
+	}
+
+	.add-ev-compact {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.form-row-sm {
+		display: flex;
+		gap: 4px;
+	}
+
+	.form-row-sm input,
+	.form-row-sm select {
+		flex: 1;
+		padding: 6px 8px;
+		border: 1px solid #e2e8f0;
+		border-radius: 4px;
+		font-size: 12px;
+		background: white;
+		font-family: inherit;
+	}
+
+	.chk-sm {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		font-size: 12px;
+		color: #4a5568;
+		cursor: pointer;
+		font-weight: 500;
+	}
+
+	.chk-sm input[type="checkbox"] {
+		width: 14px;
+		height: 14px;
+	}
+
+	.btn-xs {
+		align-self: flex-start;
+		padding: 4px 10px;
+		background: #3b82f6;
+		color: white;
+		border: none;
+		border-radius: 4px;
+		font-size: 12px;
+		cursor: pointer;
+	}
+
+	.btn-xs:hover {
+		opacity: 0.9;
 	}
 </style>

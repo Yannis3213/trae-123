@@ -55,6 +55,12 @@ func main() {
 
 	auth.Get("/audit-logs", handlers.GetAuditLogs)
 
+	auth.Get("/evidence-files", handlers.GetEvidenceFiles)
+	auth.Get("/evidence-files/registration/:id", handlers.GetEvidenceFiles)
+	auth.Get("/batch-operations", handlers.GetBatchOperations)
+	auth.Get("/batch-results", handlers.GetBatchResults)
+	auth.Get("/batch-results/operation/:id", handlers.GetBatchResults)
+
 	app.Get("/health", func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{
 			"status":  "ok",

@@ -81,6 +81,27 @@ export const api = {
 	getAuditLogs: (registrationId = '') => {
 		const query = registrationId ? `?registration_id=${registrationId}` : '';
 		return request(`/audit-logs${query}`);
+	},
+
+	getEvidenceFiles: (registrationId = '', type = '') => {
+		let query = [];
+		if (type) query.push(`type=${type}`);
+		const queryStr = query.length ? '?' + query.join('&') : '';
+		const path = registrationId ? `/evidence-files/registration/${registrationId}` : '/evidence-files';
+		return request(`${path}${queryStr}`);
+	},
+
+	getBatchOperations: (action = '') => {
+		const query = action ? `?action=${action}` : '';
+		return request(`/batch-operations${query}`);
+	},
+
+	getBatchResults: (batchId = '', registrationId = '') => {
+		let query = [];
+		if (registrationId) query.push(`registration_id=${registrationId}`);
+		const queryStr = query.length ? '?' + query.join('&') : '';
+		const path = batchId ? `/batch-results/operation/${batchId}` : '/batch-results';
+		return request(`${path}${queryStr}`);
 	}
 };
 
@@ -119,4 +140,20 @@ export const actionLabels = {
 	'archive': '归档',
 	'dispatch(批量)': '批量派发',
 	'archive(批量)': '批量归档'
+};
+
+export const evidenceTypeLabels = {
+	registration: '报名材料',
+	team_audit: '队伍审核',
+	schedule: '赛程发布',
+	correction: '补正材料',
+	other: '其他材料'
+};
+
+export const batchStatusLabels = {
+	pending: '待处理',
+	processing: '处理中',
+	success: '成功',
+	failed: '失败',
+	skipped: '已跳过'
 };
