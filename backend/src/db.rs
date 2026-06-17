@@ -1,7 +1,6 @@
 use rusqlite::{params, Connection, Result};
 use chrono::{DateTime, Utc, Duration};
 use crate::models::*;
-use std::collections::HashMap;
 
 pub struct Database {
     conn: Connection,
@@ -45,7 +44,7 @@ impl Database {
         for (id, no, source, time, op, remark) in &batch_data {
             self.conn.execute(
                 "INSERT INTO batches (id, batch_no, import_source, import_time, operator, total_count, success_count, fail_count, status, remark)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, 'processing', ?6)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, 'completed', ?6)",
                 params![id, no, source, time, op, remark],
             )?;
         }
@@ -139,8 +138,6 @@ impl Database {
             ),
         ];
 
-        let mut batch_order_counts: HashMap<String, (i64, i64, i64)> = HashMap::new();
-
         for (idx, order) in orders.iter().enumerate() {
             let id = format!("order-{}", idx + 1);
             let created = now - Duration::days((idx as i64) * 2);
@@ -167,26 +164,8 @@ impl Database {
                 ],
             )?;
 
-            if let Some(batch_id) = &order.1 {
-                let entry = batch_order_counts.entry(batch_id.clone()).or_insert((0, 0, 0));
-                entry.0 += 1;
-                let is_fail = order.11 || order.12 || order.13 || order.14;
-                if is_fail {
-                    entry.2 += 1;
-                } else if order.2 == STATUS_SYNCED {
-                    entry.1 += 1;
-                }
-            }
-
             self.insert_attachments_for_order(&id, &order.0, &order.2, order.14, now)?;
             self.insert_audit_trails_for_order(&id, &order.0, &order.2, order.14, order.8, now, idx)?;
-        }
-
-        for (batch_id, (total, success, fail)) in &batch_order_counts {
-            self.conn.execute(
-                "UPDATE batches SET total_count = ?, success_count = ?, fail_count = ?, status = 'completed' WHERE id = ?",
-                params![total, success, fail, batch_id],
-            )?;
         }
 
         self.insert_field_differences(now)?;
@@ -740,8 +719,14 @@ impl Database {
     }
 
     pub fn list_batches(&self) -> Result<Vec<Batch>> {
-        let mut stmt = self.conn.prepare("SELECT * FROM batches ORDER BY import_time DESC")?;
-        let rows = stmt.query_map([], |row| {
+        let mut stmt = self.conn.prepare(
+            "SELECT b.id, b.batch_no, b.import_source, b.import_time, b.operator, b.status, b.remark,
+                    (SELECT COUNT(*) FROM process_change_orders WHERE batch_id = b.id) AS total_count,
+                    (SELECT COUNT(*) FROM process_change_orders WHERE batch_id = b.id AND status = ?) AS success_count,
+                    (SELECT COUNT(*) FROM process_change_orders WHERE batch_id = b.id AND (has_missing_materials = 1 OR has_status_conflict = 1 OR is_overdue = 1 OR has_returned_correction = 1)) AS fail_count
+             FROM batches b ORDER BY b.import_time DESC"
+        )?;
+        let rows = stmt.query_map(params![STATUS_SYNCED], |row| {
             Ok(Batch {
                 id: row.get("id")?,
                 batch_no: row.get("batch_no")?,
@@ -759,8 +744,14 @@ impl Database {
     }
 
     pub fn get_batch(&self, batch_id: &str) -> Result<Option<Batch>> {
-        let mut stmt = self.conn.prepare("SELECT * FROM batches WHERE id = ?")?;
-        let mut rows = stmt.query(params![batch_id])?;
+        let mut stmt = self.conn.prepare(
+            "SELECT b.id, b.batch_no, b.import_source, b.import_time, b.operator, b.status, b.remark,
+                    (SELECT COUNT(*) FROM process_change_orders WHERE batch_id = b.id) AS total_count,
+                    (SELECT COUNT(*) FROM process_change_orders WHERE batch_id = b.id AND status = ?) AS success_count,
+                    (SELECT COUNT(*) FROM process_change_orders WHERE batch_id = b.id AND (has_missing_materials = 1 OR has_status_conflict = 1 OR is_overdue = 1 OR has_returned_correction = 1)) AS fail_count
+             FROM batches b WHERE b.id = ?"
+        )?;
+        let mut rows = stmt.query(params![STATUS_SYNCED, batch_id])?;
         match rows.next()? {
             Some(row) => Ok(Some(Batch {
                 id: row.get("id")?,
