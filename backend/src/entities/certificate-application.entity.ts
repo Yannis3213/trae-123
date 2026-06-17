@@ -69,6 +69,18 @@ export class CertificateApplication {
   @Column({ default: '' })
   auditRemark: string;
 
+  @Column({ default: '' })
+  finalOpinion: string;
+
+  @Column({ default: false })
+  isFinalized: boolean;
+
+  @Column({ default: '' })
+  completedAt: string;
+
+  @Column({ default: '' })
+  finalHandler: string;
+
   @Column({ default: false })
   isMonthEndQueue: boolean;
 

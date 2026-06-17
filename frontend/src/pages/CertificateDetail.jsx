@@ -215,12 +215,31 @@ export default function CertificateDetail({ user, showToast, id }) {
                     <label>发证跟踪状态</label>
                     <div class="value">
                       <span class={`tag tag-status-${app.status}`}>{app.status}</span>
+                      {app.isFinalized && <span class="tag tag-priority-高" style={{ marginLeft: 8 }}>已最终办结</span>}
                     </div>
                   </div>
                   <div class="detail-item">
                     <label>当前版本</label>
                     <div class="value">v{app.version}</div>
                   </div>
+                  {app.isFinalized && (
+                    <>
+                      <div class="detail-item">
+                        <label>最终处理人</label>
+                        <div class="value">{app.finalHandler || <span class="empty">-</span>}</div>
+                      </div>
+                      <div class="detail-item">
+                        <label>办结时间</label>
+                        <div class="value">{app.completedAt ? new Date(app.completedAt).toLocaleString('zh-CN') : <span class="empty">-</span>}</div>
+                      </div>
+                      <div class="detail-item full">
+                        <label>最终意见</label>
+                        <div class="value" style={{ color: '#409eff', fontWeight: 600 }}>
+                          {app.finalOpinion || <span class="empty">-</span>}
+                        </div>
+                      </div>
+                    </>
+                  )}
                   <div class="detail-item full">
                     <label>处理备注</label>
                     <div class="value">

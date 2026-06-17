@@ -71,10 +71,14 @@ export default function CertificateList({ user, showToast }) {
   const handleBatchProcess = async (payload) => {
     try {
       const res = await api.batchProcess(selected, payload);
-      showToast(`批量处理完成：成功 ${res.success.length}，失败 ${res.failed.length}`, res.failed.length === 0 ? 'success' : 'warning');
+      const successCount = res.success?.length || 0;
+      const failedCount = res.failed?.length || 0;
+      const msg = `批量处理完成：成功 ${successCount} 条，失败 ${failedCount} 条`;
+      showToast(msg, failedCount === 0 ? 'success' : 'warning');
       setShowBatchProcess(false);
       setSelected([]);
       loadList();
+      try { await api.refreshWarnings(); } catch (_) {}
     } catch (e) {
       showToast(e.message, 'error');
     }
@@ -294,9 +298,10 @@ export default function CertificateList({ user, showToast }) {
           width={640}
         >
           <ProcessCertificateModal
-            app={{ status: '待签收', applicationNo: `批量处理 ${selected.length} 条`, studentName: '', certificateType: '', certificateLevel: '' }}
             user={user}
             users={users}
+            selectedIds={selected}
+            selectedApps={list.filter((x) => selected.includes(x.id))}
             onClose={() => setShowBatchProcess(false)}
             onSuccess={handleBatchProcess}
           />

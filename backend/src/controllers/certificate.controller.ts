@@ -59,14 +59,35 @@ export class CertificateController {
     return this.ok(data, '预警等级刷新成功');
   }
 
+  @Get('batch-transitions')
+  async getBatchTransitions(
+    @Query('ids') ids: string,
+    @Query('role') role: Role,
+  ) {
+    const idList = ids?.split(',').filter(Boolean) || [];
+    if (idList.length === 0) {
+      return this.ok([], '请选择证书申请单');
+    }
+    const statuses: CertificateStatus[] = [];
+    for (const id of idList) {
+      try {
+        const app = await this.service.findOne(id);
+        if (app.isFinalized) continue;
+        statuses.push(app.status);
+      } catch (_) {}
+    }
+    const data = this.service.getBatchAvailableTransitions(statuses, role);
+    return this.ok(data, statuses.length > 0 ? '可用流转操作获取成功' : '已选证书申请单均已最终办结，无可操作项');
+  }
+
   @Get(':id/transitions')
   async getTransitions(
     @Param('id') id: string,
     @Query('role') role: Role,
   ) {
     const app = await this.service.findOne(id);
-    const data = this.service.getAvailableTransitions(app.status, role);
-    return this.ok(data, '可用流转操作获取成功');
+    const data = this.service.getAvailableTransitions(app.status, role, app.isFinalized);
+    return this.ok(data, app.isFinalized ? '该证书申请单已最终办结，无可操作项' : '可用流转操作获取成功');
   }
 
   @Get(':id')

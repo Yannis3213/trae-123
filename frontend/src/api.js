@@ -28,6 +28,8 @@ export const api = {
   getCertificate: (id) => request(`/certificates/${id}`),
   getTransitions: (id, role) =>
     request(`/certificates/${id}/transitions?role=${encodeURIComponent(role)}`),
+  getBatchTransitions: (ids, role) =>
+    request(`/certificates/batch-transitions?ids=${encodeURIComponent(ids.join(','))}&role=${encodeURIComponent(role)}`),
   createCertificate: (data) =>
     request('/certificates', { method: 'POST', body: data }),
   processCertificate: (id, data) =>

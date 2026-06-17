@@ -9,7 +9,16 @@ function getNextRole(targetStatus) {
   return '校务负责人';
 }
 
-export default function ProcessCertificateModal({ app, user, users, onClose, onSuccess }) {
+export default function ProcessCertificateModal({
+  app,
+  user,
+  users,
+  selectedIds,
+  selectedApps,
+  onClose,
+  onSuccess,
+}) {
+  const isBatch = !!selectedIds && selectedIds.length > 0;
   const [transitions, setTransitions] = useState([]);
   const [loadingTransitions, setLoadingTransitions] = useState(true);
   const [targetStatus, setTargetStatus] = useState('');
@@ -21,19 +30,31 @@ export default function ProcessCertificateModal({ app, user, users, onClose, onS
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!app?.id || !user?.role) return;
+    if (!user?.role) return;
     setLoadingTransitions(true);
-    api.getTransitions(app.id, user.role)
+
+    let fetchPromise;
+    if (isBatch) {
+      fetchPromise = api.getBatchTransitions(selectedIds, user.role);
+    } else {
+      fetchPromise = app?.id
+        ? api.getTransitions(app.id, user.role)
+        : Promise.resolve([]);
+    }
+
+    fetchPromise
       .then((data) => {
         setTransitions(data || []);
         if (data && data.length > 0) setTargetStatus(data[0].target);
       })
       .catch(() => setTransitions([]))
       .finally(() => setLoadingTransitions(false));
-  }, [app?.id, user?.role]);
+  }, [isBatch, app?.id, user?.role, selectedIds?.join(',')]);
 
   const selectedTransition = transitions.find((t) => t.target === targetStatus);
-  const isFinalConfirm = app.status === '顺利办结' && targetStatus === '顺利办结' && user.role === '校务负责人';
+  const isFinalConfirm = isBatch
+    ? targetStatus === '顺利办结' && user.role === '校务负责人'
+    : app?.status === '顺利办结' && targetStatus === '顺利办结' && user.role === '校务负责人';
 
   const needsReturnReason = ['退回补正', '异常回传', '待签收'].includes(targetStatus);
   const needsProcessingResult = PROCESSING_RESULTS.includes(targetStatus) || isFinalConfirm;
@@ -78,16 +99,27 @@ export default function ProcessCertificateModal({ app, user, users, onClose, onS
     return (
       <div>
         <div class="result-display" style={{ marginBottom: 16 }}>
-          <label>当前证书申请单</label>
+          <label>{isBatch ? '已选证书申请单' : '当前证书申请单'}</label>
           <div>
-            <span class={`tag tag-status-${app.status}`}>{app.status}</span>
-            <strong style={{ margin: '0 8px' }}>{app.applicationNo}</strong>
+            {isBatch ? (
+              <span>共 <strong>{selectedIds.length}</strong> 条 · 覆盖 {selectedApps ? new Set(selectedApps.map((a) => a.status)).size : '-'} 种状态</span>
+            ) : (
+              <>
+                <span class={`tag tag-status-${app?.status}`}>{app?.status}</span>
+                <strong style={{ margin: '0 8px' }}>{app?.applicationNo}</strong>
+              </>
+            )}
           </div>
         </div>
         <div style={{ textAlign: 'center', padding: '30px 0', color: '#f56c6c', fontSize: 14 }}>
-          ⚠️ 当前状态「{app.status}」下，{user.role}无可执行操作<br />
+          ⚠️ {isBatch
+            ? '已选证书申请单在此岗位下无可公共执行的操作'
+            : `当前状态「${app?.status}」下，${user?.role}无可执行操作`}
+          <br />
           <span style={{ color: '#909399', fontSize: 12 }}>
-            该证书申请单当前需由其他岗位处理
+            {isBatch
+              ? '请选择状态一致或支持相同操作的证书申请单'
+              : '该证书申请单当前需由其他岗位处理'}
           </span>
         </div>
         <div class="modal-footer" style={{ padding: '12px 0 0', borderTop: '1px solid #ebeef5', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -100,21 +132,36 @@ export default function ProcessCertificateModal({ app, user, users, onClose, onS
   return (
     <div>
       <div class="result-display">
-        <label>当前证书申请单</label>
+        <label>{isBatch ? '已选证书申请单' : '当前证书申请单'}</label>
         <div>
-          <span class={`tag tag-status-${app.status}`}>{app.status}</span>
-          <strong style={{ margin: '0 8px' }}>{app.applicationNo}</strong>
-          <span style={{ color: '#606266' }}>{app.studentName} - {app.certificateType}（{app.certificateLevel}）</span>
+          {isBatch ? (
+            <>
+              共 <strong>{selectedIds.length}</strong> 条
+              {selectedApps && selectedApps.length > 0 && (
+                <span style={{ marginLeft: 12, color: '#909399', fontSize: 13 }}>
+                  状态：{[...new Set(selectedApps.map((a) => a.status))].map((s) =>
+                    <span key={s} class={`tag tag-status-${s}`} style={{ marginRight: 4 }}>{s}</span>
+                  )}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              <span class={`tag tag-status-${app?.status}`}>{app?.status}</span>
+              <strong style={{ margin: '0 8px' }}>{app?.applicationNo}</strong>
+              <span style={{ color: '#606266' }}>{app?.studentName} - {app?.certificateType}（{app?.certificateLevel}）</span>
+            </>
+          )}
         </div>
         <div style={{ marginTop: 6, fontSize: 12, color: '#909399' }}>
-          当前岗位：{user.role}（{user.realName}） · 可执行 {transitions.length} 项操作
+          当前岗位：{user?.role}（{user?.realName}） · 可执行 {transitions.length} 项操作
         </div>
       </div>
 
       <div style={{ height: 16 }} />
 
       <div class="form-group">
-        <label class="required">流转操作（根据当前状态「{app.status}」和岗位「{user.role}」）</label>
+        <label class="required">流转操作（根据当前状态和岗位「{user?.role}」）</label>
         <div class="process-actions">
           {transitions.map((t) => (
             <label key={t.target} style={{
@@ -202,7 +249,7 @@ export default function ProcessCertificateModal({ app, user, users, onClose, onS
       <div class="modal-footer" style={{ padding: '12px 0 0', margin: '20px 0 0', borderTop: '1px solid #ebeef5', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         <button class="btn btn-default" onClick={onClose} disabled={submitting}>取消</button>
         <button class="btn btn-primary" onClick={handleSubmit} disabled={submitting || !targetStatus}>
-          {submitting ? '处理中...' : `确认：${selectedTransition?.label || targetStatus}`}
+          {submitting ? '处理中...' : `确认${isBatch ? '批量' : ''}：${selectedTransition?.label || targetStatus}`}
         </button>
       </div>
     </div>

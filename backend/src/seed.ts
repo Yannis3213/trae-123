@@ -152,6 +152,7 @@ async function seed() {
 
       switch (a.chain) {
         case 'full': {
+          const finalDate = addDays(today, -1).toISOString();
           appData = {
             applicationNo: a.no,
             studentName: a.student,
@@ -176,6 +177,10 @@ async function seed() {
             returnReason: '',
             version: 4,
             auditRemark: '校务负责人最终顺利办结',
+            finalOpinion: '校务负责人最终审核通过，所有材料合规，证书发放流程完成',
+            isFinalized: true,
+            completedAt: finalDate,
+            finalHandler: '王校务',
             isMonthEndQueue: true,
           };
           audits = [
@@ -370,6 +375,10 @@ async function seed() {
       }
 
       (appData as any).warningLevel = calculateWarningLevel(a.deadline, appData.status);
+      if (appData.isFinalized === undefined) appData.isFinalized = false;
+      if (!appData.finalOpinion) appData.finalOpinion = '';
+      if (!appData.completedAt) appData.completedAt = '';
+      if (!appData.finalHandler) appData.finalHandler = '';
 
       const saved = (await appRepo.save(appRepo.create(appData as any))) as any;
 

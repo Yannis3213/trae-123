@@ -109,7 +109,8 @@ export class CertificateService {
     return '无';
   }
 
-  getAvailableTransitions(currentStatus: CertificateStatus, role: Role) {
+  getAvailableTransitions(currentStatus: CertificateStatus, role: Role, isFinalized?: boolean) {
+    if (isFinalized) return [];
     return TRANSITIONS[currentStatus]?.[role] || [];
   }
 
@@ -134,6 +135,10 @@ export class CertificateService {
       returnReason: '',
       version: 1,
       auditRemark: '新建证书申请单',
+      finalOpinion: '',
+      isFinalized: false,
+      completedAt: '',
+      finalHandler: '',
       isMonthEndQueue: dto.isMonthEndQueue !== false,
       warningLevel: this.calculateWarningLevel(dto.deadline, '待签收'),
     });
@@ -203,10 +208,14 @@ export class CertificateService {
     return app;
   }
 
-  async process(id: string, dto: ProcessCertificateDto): Promise<CertificateApplication> {
+  async process(id: string, dto: ProcessCertificateDto, isBatch = false): Promise<CertificateApplication> {
     const app = await this.findOne(id);
 
-    const allowed = this.getAvailableTransitions(app.status, dto.operatorRole);
+    if (app.isFinalized) {
+      throw new BadRequestException(`证书申请单「${app.applicationNo}」已最终办结，不可再流转`);
+    }
+
+    const allowed = this.getAvailableTransitions(app.status, dto.operatorRole, app.isFinalized);
     const matched = allowed.find((t) => t.target === dto.targetStatus);
 
     if (!matched) {
@@ -224,14 +233,24 @@ export class CertificateService {
       app.attachments = [...app.attachments, ...dto.newAttachments];
     }
 
-    const isFinalConfirm = fromStatus === '顺利办结' && toStatus === '顺利办结' && dto.operatorRole === '校务负责人';
+    const isFinalConfirm =
+      (fromStatus === '顺利办结' && toStatus === '顺利办结' && dto.operatorRole === '校务负责人') ||
+      (fromStatus === '超时' && toStatus === '顺利办结' && dto.operatorRole === '校务负责人');
 
     if (dto.processingResult) app.processingResult = dto.processingResult;
     if (isFinalConfirm) app.processingResult = '顺利办结';
     if (dto.processingNote) app.processingNote = dto.processingNote;
     if (dto.returnReason) app.returnReason = dto.returnReason;
     if (dto.auditRemark) app.auditRemark = dto.auditRemark;
-    if (isFinalConfirm) app.auditRemark = dto.auditRemark || '校务负责人最终顺利办结';
+
+    if (isFinalConfirm) {
+      app.isFinalized = true;
+      app.finalOpinion = dto.auditRemark || '校务负责人最终顺利办结';
+      app.completedAt = new Date().toISOString();
+      app.finalHandler = dto.operator;
+    } else if (dto.operatorRole === '教务主管' && toStatus === '顺利办结') {
+      app.auditRemark = dto.auditRemark || '教务主管建议顺利办结';
+    }
 
     const nextRole = getNextRole(toStatus);
     const defaultHandler = await this.userRepo.findOne({ where: { role: nextRole } });
@@ -240,6 +259,7 @@ export class CertificateService {
 
     if (isFinalConfirm) {
       app.currentHandlerRole = '校务负责人';
+      app.currentHandler = dto.operator;
     }
 
     app.status = toStatus;
@@ -257,6 +277,12 @@ export class CertificateService {
       ? '校务负责人最终顺利办结'
       : this.getActionName(fromStatus, toStatus, dto.operatorRole);
 
+    const remarkPieces: string[] = [];
+    if (isBatch) remarkPieces.push('【批量处理】');
+    if (dto.auditRemark) remarkPieces.push(dto.auditRemark);
+    if (dto.returnReason) remarkPieces.push(`退回原因：${dto.returnReason}`);
+    if (dto.processingNote) remarkPieces.push(dto.processingNote);
+
     await this.auditRepo.save({
       applicationId: id,
       action: actionName,
@@ -266,7 +292,7 @@ export class CertificateService {
       toStatus,
       processingResult: dto.processingResult || (isFinalConfirm ? '顺利办结' : '') || '',
       returnReason: dto.returnReason || '',
-      remark: dto.auditRemark || dto.returnReason || dto.processingNote || '',
+      remark: remarkPieces.join('；') || actionName,
       version: app.version,
     });
 
@@ -299,21 +325,48 @@ export class CertificateService {
   }
 
   async batchProcess(ids: string[], dto: ProcessCertificateDto): Promise<{
-    success: string[];
-    failed: { id: string; error: string }[];
+    success: { id: string; applicationNo: string; toStatus: string }[];
+    failed: { id: string; applicationNo: string; error: string }[];
   }> {
-    const success: string[] = [];
-    const failed: { id: string; error: string }[] = [];
+    const success: { id: string; applicationNo: string; toStatus: string }[] = [];
+    const failed: { id: string; applicationNo: string; error: string }[] = [];
 
     for (const id of ids) {
       try {
-        await this.process(id, dto);
-        success.push(id);
+        let applicationNo = id;
+        try {
+          const app = await this.appRepo.findOne({ where: { id } });
+          if (app) applicationNo = app.applicationNo;
+        } catch (_) {}
+
+        const result = await this.process(id, dto, true);
+        success.push({ id, applicationNo: result.applicationNo, toStatus: result.status });
       } catch (e: any) {
-        failed.push({ id, error: e.message });
+        let applicationNo = id;
+        try {
+          const app = await this.appRepo.findOne({ where: { id } });
+          if (app) applicationNo = app.applicationNo;
+        } catch (_) {}
+        failed.push({ id, applicationNo, error: e.message || '处理失败' });
       }
     }
     return { success, failed };
+  }
+
+  getBatchAvailableTransitions(statuses: CertificateStatus[], role: Role) {
+    if (!statuses || statuses.length === 0) return [];
+    const uniqueStatuses = [...new Set(statuses)];
+    if (uniqueStatuses.length === 0) return [];
+
+    const transitionGroups = uniqueStatuses.map((s) => this.getAvailableTransitions(s, role, false));
+
+    if (transitionGroups.length === 0) return [];
+    if (transitionGroups.length === 1) return transitionGroups[0];
+
+    const first = transitionGroups[0];
+    return first.filter((t) =>
+      transitionGroups.every((g) => g.some((gt) => gt.target === t.target)),
+    );
   }
 
   async updateWarning(id: string, dto: UpdateWarningDto): Promise<CertificateApplication> {
