@@ -414,7 +414,7 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
   }
 
   if (body.pass && order.is_overdue === 1) {
-    return c.json({ success: false, message: '逾期订单不能直接复核通过，需先处理逾期问题' }, 400);
+    return c.json({ success: false, message: '逾期订单不能通过归档，只能退回补正' }, 400);
   }
 
   const newStatus: OrderStatus = body.pass ? 'closed' : 'returned_for_correction';
@@ -449,7 +449,9 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
       userName: user.name,
       userRole: user.role,
       action: 'review_return',
-      description: `复核负责人[${user.name}]退回补正，失败原因：${opinion}`,
+      description: order.is_overdue === 1
+        ? `复核负责人[${user.name}]逾期退回补正，退回原因：${opinion}，责任人已更新`
+        : `复核负责人[${user.name}]退回补正，失败原因：${opinion}，责任人已更新`,
       fromStatus: order.status,
       toStatus: 'returned_for_correction',
     });

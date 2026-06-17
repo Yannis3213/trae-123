@@ -380,8 +380,14 @@ export default function OrderDetail() {
               </button>
             )}
             {canReview && (
-              <button className="btn btn-success" onClick={() => setShowReviewModal(true)}>
-                📦 复核归档
+              <button
+                className={isOverdueOrder ? "btn btn-warning" : "btn btn-success"}
+                onClick={() => {
+                  if (isOverdueOrder) setReviewPass(false);
+                  setShowReviewModal(true);
+                }}
+              >
+                {isOverdueOrder ? "⚠️ 复核（逾期-仅退回）" : "📦 复核归档"}
               </button>
             )}
             {canCorrect && (
@@ -396,7 +402,6 @@ export default function OrderDetail() {
             )}
             {!canAudit &&
               !canReview &&
-              !canReviewOverdue &&
               !canCorrect &&
               !canDispatch &&
               !canReportException && (
@@ -695,24 +700,39 @@ export default function OrderDetail() {
 
       {showReviewModal && (
         <Modal
-          title="复核归档"
+          title={isOverdueOrder ? "复核 - 逾期订单（仅允许退回补正）" : "复核归档"}
           onClose={() => setShowReviewModal(false)}
           onConfirm={handleReview}
           confirmText="提交复核"
         >
-          <div className="alert alert-info" style={{ marginBottom: 16 }}>
-            复核操作将记录操作人和复核意见，归档后订单状态为已关闭。
-          </div>
-          {order?.is_overdue === 1 && reviewPass && (
-            <div className="alert alert-warning" style={{ marginBottom: 16 }}>
-              ⚠️ 此订单为逾期订单，月底集中处理时不能整批放行，需单独复核确认。
+          {isOverdueOrder ? (
+            <div className="alert alert-error" style={{ marginBottom: 16 }}>
+              ⚠️ 此订单已逾期，根据月底处理规则，逾期订单<strong>不能通过归档</strong>，只能退回补正。
+              请填写退回原因，登记员补正后将重新进入审核流程。
+            </div>
+          ) : (
+            <div className="alert alert-info" style={{ marginBottom: 16 }}>
+              复核操作将记录操作人和复核意见，归档后订单状态为已关闭。
             </div>
           )}
           <div className="form-item">
             <label className="form-label">复核结果</label>
             <div style={{ display: "flex", gap: 16 }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-                <input type="radio" checked={reviewPass} onChange={() => setReviewPass(true)} />
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  cursor: isOverdueOrder ? "not-allowed" : "pointer",
+                  opacity: isOverdueOrder ? 0.4 : 1,
+                }}
+              >
+                <input
+                  type="radio"
+                  checked={reviewPass}
+                  onChange={() => setReviewPass(true)}
+                  disabled={isOverdueOrder}
+                />
                 通过归档
               </label>
               <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
@@ -722,12 +742,14 @@ export default function OrderDetail() {
             </div>
           </div>
           <div className="form-item">
-            <label className="form-label">复核意见（必填）</label>
+            <label className="form-label">
+              {isOverdueOrder ? "退回原因（必填，请说明逾期退回的具体原因）" : "复核意见（必填）"}
+            </label>
             <textarea
               className="form-textarea"
               value={reviewOpinion}
               onChange={(e) => setReviewOpinion(e.target.value)}
-              placeholder="请输入复核意见"
+              placeholder={isOverdueOrder ? "请说明逾期订单的退回原因" : "请输入复核意见"}
             />
           </div>
         </Modal>

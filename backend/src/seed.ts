@@ -209,8 +209,8 @@ function seed() {
       order.review_opinion || null,
       userIds['registrar'],
       order.status !== 'pending_dispatch' ? userIds['audit_supervisor'] : null,
-      order.status === 'closed' ? userIds['review_leader'] : null,
-      order.status === 'processing' ? userIds['dispatch_customer_service'] : null,
+      ['closed', 'returned_for_correction'].includes(order.status) ? userIds['review_leader'] : null,
+      ['processing', 'returned_for_correction'].includes(order.status) ? userIds['dispatch_customer_service'] : null,
       order.status === 'processing' ? userIds['service_supervisor'] : null,
       order.status === 'closed' ? userIds['city_manager'] : null,
       order.city
@@ -224,7 +224,7 @@ function seed() {
       '张登记',
       'registrar',
       'create',
-      `创建订单：${order.title}`,
+      `登记员[张登记]创建订单：${order.title}`,
       null,
       'pending_dispatch'
     );
@@ -235,8 +235,8 @@ function seed() {
         userIds['audit_supervisor'],
         '李审核',
         'audit_supervisor',
-        'audit',
-        '审核通过，进入派单环节',
+        'audit_pass',
+        `审核主管[李审核]审核通过，责任人已更新`,
         'pending_dispatch',
         'processing'
       );
@@ -248,8 +248,8 @@ function seed() {
         userIds['review_leader'],
         '王复核',
         'review_leader',
-        'return_correction',
-        order.review_opinion || '退回补正',
+        'review_return',
+        `复核负责人[王复核]退回补正，失败原因：${order.review_opinion || '资料不完整'}，责任人已更新`,
         'processing',
         'returned_for_correction'
       );
@@ -261,21 +261,34 @@ function seed() {
         userIds['review_leader'],
         '王复核',
         'review_leader',
-        'review',
-        '复核通过，订单归档',
+        'review_pass',
+        `复核负责人[王复核]复核通过，责任人已更新，归档意见：正常结案`,
         'processing',
         'closed'
       );
     }
 
-    if (order.exception_type !== 'none') {
+    if (order.is_overdue === 1 && order.exception_type === 'timeout') {
+      insertLog.run(
+        orderId,
+        userIds['service_supervisor'],
+        '孙督导',
+        'service_supervisor',
+        'mark_overdue',
+        `服务督导[孙督导]标记逾期，原因：${order.exception_reason}`,
+        null,
+        null
+      );
+    }
+
+    if (order.exception_type !== 'none' && order.exception_type !== 'timeout') {
       insertLog.run(
         orderId,
         userIds['service_supervisor'],
         '孙督导',
         'service_supervisor',
         'report_exception',
-        `上报异常：${order.exception_reason}`,
+        `服务督导[孙督导]上报异常 [${order.exception_type}]，失败原因：${order.exception_reason}`,
         null,
         null
       );
