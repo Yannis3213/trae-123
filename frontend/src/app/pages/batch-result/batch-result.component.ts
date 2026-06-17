@@ -209,7 +209,7 @@ export class BatchResultComponent implements OnInit {
   }
 
   goToForm(formNo: string) {
-    this.router.navigate(['/forms']);
+    this.router.navigate(['/forms', formNo]);
   }
 
   retryItem(it: BatchItemEnriched) {

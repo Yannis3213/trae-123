@@ -87,6 +87,18 @@ async fn get_form_by_id(pool: &SqlitePool, id: i64) -> AppResult<ResignForm> {
         .ok_or_else(|| AppError::NotFound(format!("离职办理单 {} 不存在", id)))
 }
 
+async fn get_form_by_param(pool: &SqlitePool, param: &str) -> AppResult<ResignForm> {
+    if let Ok(id) = param.parse::<i64>() {
+        get_form_by_id(pool, id).await
+    } else {
+        sqlx::query_as::<_, ResignForm>("SELECT * FROM resign_forms WHERE form_no = ?")
+            .bind(param)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("离职办理单 {} 不存在", param)))
+    }
+}
+
 fn check_form_access(user: &AuthUser, form: &ResignForm) -> AppResult<()> {
     match user.role.as_str() {
         "hr_specialist" => {
@@ -265,49 +277,50 @@ async fn create_form(
 async fn get_form_detail(
     State(pool): State<SqlitePool>,
     user: AuthUser,
-    Path(id): Path<i64>,
+    Path(id_param): Path<String>,
 ) -> AppResult<Json<ResignFormDetail>> {
-    let form = get_form_by_id(&pool, id).await?;
+    let form = get_form_by_param(&pool, &id_param).await?;
     check_form_access(&user, &form)?;
+    let form_id = form.id;
 
     let attachments =
         sqlx::query_as::<_, Attachment>("SELECT * FROM attachments WHERE form_id = ? ORDER BY created_at DESC")
-            .bind(id)
+            .bind(form_id)
             .fetch_all(&pool)
             .await?;
 
     let process_records = sqlx::query_as::<_, ProcessRecord>(
         "SELECT * FROM process_records WHERE form_id = ? ORDER BY created_at ASC",
     )
-    .bind(id)
+    .bind(form_id)
     .fetch_all(&pool)
     .await?;
 
     let audit_notes = sqlx::query_as::<_, AuditNote>(
         "SELECT * FROM audit_notes WHERE target_type = 'form' AND target_id = ? ORDER BY created_at DESC",
     )
-    .bind(id)
+    .bind(form_id)
     .fetch_all(&pool)
     .await?;
 
     let exceptions = sqlx::query_as::<_, ExceptionReason>(
         "SELECT * FROM exception_reasons WHERE form_id = ? ORDER BY created_at DESC",
     )
-    .bind(id)
+    .bind(form_id)
     .fetch_all(&pool)
     .await?;
 
     let handoff_items = sqlx::query_as::<_, HandoffItem>(
         "SELECT * FROM handoff_items WHERE form_id = ? ORDER BY id ASC",
     )
-    .bind(id)
+    .bind(form_id)
     .fetch_all(&pool)
     .await?;
 
     let asset_items = sqlx::query_as::<_, AssetItem>(
         "SELECT * FROM asset_items WHERE form_id = ? ORDER BY id ASC",
     )
-    .bind(id)
+    .bind(form_id)
     .fetch_all(&pool)
     .await?;
 
