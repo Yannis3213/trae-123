@@ -137,13 +137,33 @@ async function seed() {
   insertAttachment.run(uuid(), c4Id, '年费扣收截图.png', 40960, 'image/png', '/uploads/ts-2024-004-fee.png', zhangsan.id, fmt(new Date(now.getTime() - 11 * 86400000)))
   insertAuditNote.run(uuid(), c4Id, lisi.id, '客户签字不清晰，需重新提供', fmt(new Date(now.getTime() - 8 * 86400000)))
 
+  const c5Id = uuid()
+  insertComplaint.run(
+    c5Id, 'IMP-SEED-001', '孙丽华', '13500135001',
+    'ATM机取款未吐钞，要求核实并返还资金',
+    'complaint_acceptance', 'pending_submit', zhangsan.id, 0, 1, null,
+    null, null, null, null, null, null,
+    fmt(new Date(now.getTime() - 5 * 86400000)), fmt(new Date(now.getTime() - 5 * 86400000))
+  )
+  insertProcessRecord.run(
+    uuid(), c5Id, zhangsan.id, 'import',
+    null, 'complaint_acceptance', null, 'pending_submit',
+    `从批次 BATCH-20240601-8888 批量导入入库`,
+    fmt(new Date(now.getTime() - 5 * 86400000))
+  )
+  insertAuditNote.run(
+    uuid(), c5Id, zhangsan.id,
+    `批量导入创建，来源批次：BATCH-20240601-8888`,
+    fmt(new Date(now.getTime() - 5 * 86400000))
+  )
+
   const insertBatch = db.prepare(`
     INSERT INTO import_batches (id, batch_no, source, total_rows, success_count, fail_count, duplicate_count, diff_count, imported_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const insertImportRow = db.prepare(`
-    INSERT INTO import_rows (id, batch_id, complaint_no, raw_data, status, error_message, diff_detail, is_duplicate, customer_name, raw_batch, intercept_time, reason)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO import_rows (id, batch_id, complaint_no, complaint_id, raw_data, status, error_message, diff_detail, is_duplicate, customer_name, raw_batch, intercept_time, reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
   const batch1Id = uuid()
@@ -157,6 +177,7 @@ async function seed() {
     {
       id: uuid(),
       complaintNo: 'IMP-SEED-001',
+      complaintId: c5Id,
       rawData: JSON.stringify({
         complaintNo: 'IMP-SEED-001',
         customerName: '孙丽华',
@@ -175,6 +196,7 @@ async function seed() {
     {
       id: uuid(),
       complaintNo: '(空)',
+      complaintId: null,
       rawData: JSON.stringify({
         complaintNo: '',
         customerName: '',
@@ -193,6 +215,7 @@ async function seed() {
     {
       id: uuid(),
       complaintNo: 'TS-2024-001',
+      complaintId: null,
       rawData: JSON.stringify({
         complaintNo: 'TS-2024-001',
         customerName: '王建国',
@@ -211,6 +234,7 @@ async function seed() {
     {
       id: uuid(),
       complaintNo: 'TS-2024-002',
+      complaintId: null,
       rawData: JSON.stringify({
         complaintNo: 'TS-2024-002',
         customerName: '刘美华',
@@ -232,6 +256,7 @@ async function seed() {
     {
       id: uuid(),
       complaintNo: 'IMP-SEED-002',
+      complaintId: null,
       rawData: JSON.stringify({
         complaintNo: 'IMP-SEED-002',
         customerName: '周文杰',
@@ -251,7 +276,7 @@ async function seed() {
 
   for (const r of batchRows) {
     insertImportRow.run(
-      r.id, batch1Id, r.complaintNo, r.rawData, r.status,
+      r.id, batch1Id, r.complaintNo, r.complaintId, r.rawData, r.status,
       r.errorMessage, r.diffDetail, r.isDuplicate,
       r.customerName, r.rawBatch, r.interceptTime, r.reason
     )
@@ -267,7 +292,7 @@ async function seed() {
 
   console.log('Seed data inserted successfully!')
   console.log(`Users: ${users.length}`)
-  console.log('Complaints: 4 (completed, pending_submit+overdue, submitted+overdue, returned)')
+  console.log('Complaints: 5 (TS-001~004 + IMP-SEED-001 批量导入样例)')
   console.log('Import batches: 1 (含 imported/failed/duplicate/diff/success 5条样例)')
 }
 

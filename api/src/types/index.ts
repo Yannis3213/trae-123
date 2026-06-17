@@ -97,6 +97,7 @@ export interface ImportRow {
   id: string
   batchId: string
   complaintNo: string
+  complaintId: string | null
   rawData: string
   status: ImportRowStatus
   errorMessage: string | null
@@ -194,6 +195,7 @@ export interface CreateImportRowData {
   rawBatch?: string | null
   interceptTime?: string | null
   reason?: string | null
+  complaintId?: string | null
 }
 
 export interface UpdateImportRowData {

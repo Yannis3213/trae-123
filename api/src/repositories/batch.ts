@@ -21,6 +21,7 @@ function mapImportRow(row: any): ImportRow {
     id: row.id,
     batchId: row.batch_id,
     complaintNo: row.complaint_no,
+    complaintId: row.complaint_id ?? null,
     rawData: row.raw_data,
     status: row.status,
     errorMessage: row.error_message,
@@ -65,12 +66,13 @@ export function createImportRow(data: CreateImportRowData): ImportRow {
   const id = uuid()
 
   db.prepare(`
-    INSERT INTO import_rows (id, batch_id, complaint_no, raw_data, status, error_message, diff_detail, is_duplicate, customer_name, raw_batch, intercept_time, reason)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO import_rows (id, batch_id, complaint_no, complaint_id, raw_data, status, error_message, diff_detail, is_duplicate, customer_name, raw_batch, intercept_time, reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     data.batchId,
     data.complaintNo,
+    data.complaintId ?? null,
     data.rawData,
     data.status,
     data.errorMessage ?? null,
@@ -148,7 +150,10 @@ export function updateRowAsDuplicate(id: string, reason: string): ImportRow | nu
 }
 
 export function markRowImported(id: string, complaintId: string): ImportRow | null {
-  const result = db.prepare("UPDATE import_rows SET status = 'imported', diff_detail = ? WHERE id = ? AND status = 'success'").run(complaintId, id)
+  const now = new Date().toISOString().replace('T', ' ').substring(0, 19)
+  const result = db.prepare(
+    "UPDATE import_rows SET status = 'imported', complaint_id = ?, intercept_time = ?, diff_detail = NULL WHERE id = ? AND status = 'success'"
+  ).run(complaintId, now, id)
   if (result.changes === 0) return null
   const row = db.prepare('SELECT * FROM import_rows WHERE id = ?').get(id) as any
   if (!row) return null

@@ -20,6 +20,46 @@ interface ParsedRow {
   complaintContent: string
 }
 
+interface StatusCounts {
+  totalRows: number
+  pendingCount: number
+  importedCount: number
+  duplicateCount: number
+  diffCount: number
+  failedCount: number
+}
+
+export function computeStatusCounts(rows: { status: string }[]): StatusCounts {
+  const counts: StatusCounts = {
+    totalRows: rows.length,
+    pendingCount: 0,
+    importedCount: 0,
+    duplicateCount: 0,
+    diffCount: 0,
+    failedCount: 0,
+  }
+  for (const r of rows) {
+    switch (r.status) {
+      case 'success':
+        counts.pendingCount++
+        break
+      case 'imported':
+        counts.importedCount++
+        break
+      case 'duplicate':
+        counts.duplicateCount++
+        break
+      case 'diff':
+        counts.diffCount++
+        break
+      case 'failed':
+        counts.failedCount++
+        break
+    }
+  }
+  return counts
+}
+
 function normalizeKey(k: string): string {
   return k.replace(/^\uFEFF/, '').trim()
 }
@@ -205,13 +245,11 @@ export function uploadAndParse(fileBuffer: Buffer, fileName: string, source: str
   `).run(successCount, failCount, duplicateCount, diffCount, batch.id)
 
   const finalBatch = batchRepo.findBatchById(batch.id)!
+  const statusCounts = computeStatusCounts(resultRows)
 
   return {
     batchId: finalBatch.id,
-    successCount,
-    failCount,
-    duplicateCount,
-    diffCount,
+    ...statusCounts,
     rows: resultRows,
     batch: finalBatch,
   }
@@ -222,7 +260,8 @@ export function previewBatch(batchId: string) {
   if (!batch) throw new Error('批次不存在')
 
   const rows = batchRepo.findImportRows(batchId)
-  return { batch, rows }
+  const statusCounts = computeStatusCounts(rows)
+  return { batch, rows, ...statusCounts }
 }
 
 export function confirmImport(batchId: string, userId: string) {
@@ -311,12 +350,13 @@ export function confirmImport(batchId: string, userId: string) {
 
   const finalRows = batchRepo.findImportRows(batchId)
   const finalBatch = batchRepo.findBatchById(batchId)!
+  const statusCounts = computeStatusCounts(finalRows)
 
   return {
     imported: result.imported,
     skipped: result.skipped,
     duplicates: result.duplicates.length,
-    importedCount: result.imported,
+    ...statusCounts,
     duplicatesCount: result.duplicates.length,
     duplicateNos: result.duplicates,
     rows: finalRows,

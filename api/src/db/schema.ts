@@ -81,6 +81,7 @@ export function initSchema() {
       id TEXT PRIMARY KEY,
       batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
       complaint_no TEXT NOT NULL,
+      complaint_id TEXT REFERENCES complaints(id) ON DELETE SET NULL,
       raw_data TEXT NOT NULL,
       status TEXT NOT NULL CHECK(status IN ('success', 'failed', 'duplicate', 'diff', 'imported')),
       error_message TEXT,
@@ -103,6 +104,7 @@ export function initSchema() {
   try { db.exec(`ALTER TABLE import_rows ADD COLUMN raw_batch TEXT`) } catch (e) {}
   try { db.exec(`ALTER TABLE import_rows ADD COLUMN intercept_time TEXT`) } catch (e) {}
   try { db.exec(`ALTER TABLE import_rows ADD COLUMN reason TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE import_rows ADD COLUMN complaint_id TEXT REFERENCES complaints(id) ON DELETE SET NULL`) } catch (e) {}
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints(status);

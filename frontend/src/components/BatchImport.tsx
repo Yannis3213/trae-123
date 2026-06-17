@@ -9,6 +9,7 @@ interface ImportRow {
   id: string;
   batchId: string;
   complaintNo: string;
+  complaintId: string | null;
   customerName: string | null;
   rawBatch: string | null;
   rawData: string;
@@ -20,14 +21,16 @@ interface ImportRow {
   isDuplicate: boolean;
 }
 
-interface ValidationSummary {
+interface StatusCounts {
   totalRows: number;
-  successCount: number;
-  failCount: number;
-  diffCount: number;
+  pendingCount: number;
+  importedCount: number;
   duplicateCount: number;
-  importedCount?: number;
+  diffCount: number;
+  failedCount: number;
 }
+
+type ValidationSummary = StatusCounts;
 
 interface ConfirmResult {
   imported: number;
@@ -87,6 +90,63 @@ export default function BatchImport() {
     return {};
   };
 
+  const cardCounts = useMemo(() => {
+    const counts: StatusCounts = {
+      totalRows: importRows.length,
+      pendingCount: 0,
+      importedCount: 0,
+      duplicateCount: 0,
+      diffCount: 0,
+      failedCount: 0,
+    };
+    for (const r of importRows) {
+      switch (r.status) {
+        case 'success':
+          counts.pendingCount++;
+          break;
+        case 'imported':
+          counts.importedCount++;
+          break;
+        case 'duplicate':
+          counts.duplicateCount++;
+          break;
+        case 'diff':
+          counts.diffCount++;
+          break;
+        case 'failed':
+          counts.failedCount++;
+          break;
+      }
+    }
+    return counts;
+  }, [importRows]);
+
+  const displaySummary = validationSummary && validationSummary.totalRows === cardCounts.totalRows ? validationSummary : cardCounts;
+
+  const renderDiffDetail = (row: ImportRow) => {
+    if (!row.diffDetail) return <span className="text-gray-300">-</span>;
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(row.diffDetail);
+    } catch {}
+    if (parsed && typeof parsed === 'object') {
+      const keys = Object.keys(parsed);
+      return (
+        <span className="text-xs text-yellow-700 bg-yellow-50 px-2 py-1 rounded">
+          {keys.length} 处字段差异
+        </span>
+      );
+    }
+    if (/^[0-9a-f-]{30,}$/.test(row.diffDetail)) {
+      return <span className="text-gray-300">-</span>;
+    }
+    return (
+      <span className="text-xs text-yellow-700 bg-yellow-50 px-2 py-1 rounded">
+        {row.diffDetail}
+      </span>
+    );
+  };
+
   const handleUpload = async () => {
     if (!file) return;
     setUploading(true);
@@ -123,9 +183,10 @@ export default function BatchImport() {
       const resolvedBatchId = batch.batchId || batch.id;
       setBatchId(resolvedBatchId);
       setValidationSummary({
-        totalRows: batch.totalRows || batch.rows?.length || 0,
-        successCount: batch.successCount ?? 0,
-        failCount: batch.failCount ?? 0,
+        totalRows: batch.totalRows ?? batch.rows?.length ?? 0,
+        pendingCount: batch.pendingCount ?? batch.successCount ?? 0,
+        importedCount: batch.importedCount ?? 0,
+        failedCount: batch.failedCount ?? batch.failCount ?? 0,
         diffCount: batch.diffCount ?? 0,
         duplicateCount: batch.duplicateCount ?? 0,
       });
@@ -163,17 +224,14 @@ export default function BatchImport() {
       if (result.rows && result.rows.length > 0) {
         setImportRows(result.rows);
       }
-      if (result.batch) {
-        setValidationSummary((prev) => ({
-          ...(prev || { totalRows: 0, successCount: 0, failCount: 0, diffCount: 0, duplicateCount: 0 }),
-          totalRows: result.batch.totalRows ?? prev?.totalRows ?? 0,
-          successCount: result.batch.successCount ?? prev?.successCount ?? 0,
-          failCount: result.batch.failCount ?? prev?.failCount ?? 0,
-          diffCount: result.batch.diffCount ?? prev?.diffCount ?? 0,
-          duplicateCount: result.batch.duplicateCount ?? prev?.duplicateCount ?? 0,
-          importedCount: result.importedCount ?? result.imported,
-        }));
-      }
+      setValidationSummary({
+        totalRows: result.totalRows ?? result.rows?.length ?? (displaySummary.totalRows),
+        pendingCount: result.pendingCount ?? 0,
+        importedCount: result.importedCount ?? result.imported ?? 0,
+        failedCount: result.failedCount ?? 0,
+        diffCount: result.diffCount ?? 0,
+        duplicateCount: result.duplicateCount ?? result.duplicatesCount ?? 0,
+      });
 
       let msg = `导入完成：成功入库 ${result.importedCount ?? result.imported} 条`;
       if (result.duplicatesCount > 0 || result.duplicateNos?.length > 0) {
@@ -324,27 +382,27 @@ export default function BatchImport() {
           <div className="grid grid-cols-5 gap-3">
             <div className="card p-3 text-center border-l-4 border-emerald-500">
               <CheckCheck className="w-5 h-5 text-emerald-500 mx-auto mb-1" />
-              <p className="text-xl font-bold text-gray-900">{validationSummary.importedCount ?? 0}</p>
+              <p className="text-xl font-bold text-gray-900">{displaySummary.importedCount ?? 0}</p>
               <p className="text-xs text-gray-500">已入库</p>
             </div>
             <div className="card p-3 text-center border-l-4 border-green-500">
               <CheckCircle className="w-5 h-5 text-green-500 mx-auto mb-1" />
-              <p className="text-xl font-bold text-gray-900">{validationSummary.successCount}</p>
+              <p className="text-xl font-bold text-gray-900">{displaySummary.pendingCount ?? displaySummary.successCount ?? 0}</p>
               <p className="text-xs text-gray-500">待入库</p>
             </div>
             <div className="card p-3 text-center border-l-4 border-red-500">
               <XCircle className="w-5 h-5 text-red-500 mx-auto mb-1" />
-              <p className="text-xl font-bold text-gray-900">{validationSummary.failCount}</p>
+              <p className="text-xl font-bold text-gray-900">{displaySummary.failedCount}</p>
               <p className="text-xs text-gray-500">失败</p>
             </div>
             <div className="card p-3 text-center border-l-4 border-yellow-500">
               <AlertTriangle className="w-5 h-5 text-yellow-500 mx-auto mb-1" />
-              <p className="text-xl font-bold text-gray-900">{validationSummary.diffCount}</p>
+              <p className="text-xl font-bold text-gray-900">{displaySummary.diffCount}</p>
               <p className="text-xs text-gray-500">差异</p>
             </div>
             <div className="card p-3 text-center border-l-4 border-orange-500">
               <Copy className="w-5 h-5 text-orange-500 mx-auto mb-1" />
-              <p className="text-xl font-bold text-gray-900">{validationSummary.duplicateCount}</p>
+              <p className="text-xl font-bold text-gray-900">{displaySummary.duplicateCount}</p>
               <p className="text-xs text-gray-500">重复</p>
             </div>
           </div>
@@ -395,8 +453,9 @@ export default function BatchImport() {
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">客户姓名</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">原始批次</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">状态</th>
-                  <th className="px-4 py-3 text-left text-gray-600 font-medium">拦截时间</th>
-                  <th className="px-4 py-3 text-left text-gray-600 font-medium">错误/拦截原因</th>
+                  <th className="px-4 py-3 text-left text-gray-600 font-medium">拦截/入库时间</th>
+                  <th className="px-4 py-3 text-left text-gray-600 font-medium">关联投诉单</th>
+                  <th className="px-4 py-3 text-left text-gray-600 font-medium">原因</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">差异详情</th>
                 </tr>
               </thead>
@@ -418,6 +477,23 @@ export default function BatchImport() {
                         : '-'}
                     </td>
                     <td className="px-4 py-3 text-xs">
+                      {row.status === 'imported' && row.complaintId ? (
+                        <a
+                          href={`/complaint/${row.complaintId}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-primary-700 hover:text-primary-900 font-mono"
+                        >
+                          <Database className="w-3.5 h-3.5" />
+                          查看详情
+                        </a>
+                      ) : row.status === 'duplicate' || row.status === 'diff' ? (
+                        <span className="text-gray-400">已存在</span>
+                      ) : (
+                        <span className="text-gray-300">-</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-xs">
                       {row.status === 'failed' ? (
                         <span className="text-red-600">{row.errorMessage || row.reason || '-'}</span>
                       ) : row.status === 'duplicate' || row.status === 'diff' ? (
@@ -429,11 +505,7 @@ export default function BatchImport() {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      {row.diffDetail ? (
-                        <span className="text-xs text-yellow-700 bg-yellow-50 px-2 py-1 rounded">{row.diffDetail}</span>
-                      ) : (
-                        <span className="text-gray-300">-</span>
-                      )}
+                      {renderDiffDetail(row)}
                     </td>
                   </tr>
                 ))}
@@ -447,7 +519,7 @@ export default function BatchImport() {
             </button>
             <button
               onClick={handleConfirmImport}
-              disabled={confirming || validationSummary?.successCount === 0}
+              disabled={confirming || displaySummary.pendingCount === 0}
               className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
             >
               {confirming ? (
@@ -455,7 +527,7 @@ export default function BatchImport() {
               ) : (
                 <CheckCircle className="w-4 h-4" />
               )}
-              确认导入（{validationSummary?.successCount || 0} 条）
+              确认导入（{displaySummary.pendingCount || 0} 条）
             </button>
           </div>
         </div>
