@@ -70,7 +70,7 @@ export interface AuditLog {
   remark: string | null;
   reject_reason: string | null;
   process_result: string | null;
-  difference_fields_snapshot: string | null;
+  difference_fields_snapshot: { difference_fields?: string[]; [key: string]: any } | string[] | string | null;
   created_at: string;
 }
 
@@ -196,7 +196,7 @@ export interface BatchOperationItem {
   message: string;
   reject_reason: string | null;
   process_result: string | null;
-  difference_fields: string | null;
+  difference_fields: string[] | string | null;
   operator: string;
   operator_role: string;
   action_phase: string;
@@ -244,4 +244,27 @@ export function getAllowedActionsForRole(
     }
   }
   return Array.from(actions);
+}
+
+export function parseDifferenceFields(raw: any): string[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw as string[];
+  if (typeof raw === 'object') {
+    const arr = raw.difference_fields;
+    return Array.isArray(arr) ? (arr as string[]) : [];
+  }
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as string[];
+      if (parsed && typeof parsed === 'object') {
+        const arr = (parsed as any).difference_fields;
+        return Array.isArray(arr) ? (arr as string[]) : [];
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
 }

@@ -5,10 +5,11 @@ mod seed;
 
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use tower_http::cors::{CorsLayer, Any};
+use tower_http::cors::{CorsLayer, AllowOrigin, AllowMethods, AllowHeaders};
 use axum::{
     routing::{get, post},
     Router,
+    http::HeaderValue,
 };
 
 use db::Database;
@@ -48,10 +49,11 @@ async fn main() -> anyhow::Result<()> {
 
     let state: AppState = Arc::new(Mutex::new(db));
 
+    let allowed_origin: HeaderValue = "http://localhost:3006".parse().unwrap();
     let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+        .allow_origin(AllowOrigin::exact(allowed_origin.clone()))
+        .allow_methods(AllowMethods::any())
+        .allow_headers(AllowHeaders::any());
 
     let app = Router::new()
         .route("/api/health", get(|| async { "OK" }))

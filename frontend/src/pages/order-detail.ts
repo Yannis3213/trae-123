@@ -15,6 +15,7 @@ import {
   ROLE_LABELS,
   ACTION_PHASE_LABELS,
   canDoOrderAction,
+  parseDifferenceFields,
 } from '../utils/types';
 
 @customElement('order-detail-page')
@@ -543,7 +544,7 @@ export class OrderDetailPage extends LitElement {
         ${this.auditLogs.length === 0
           ? html`<div class="text-muted">暂无审计记录</div>`
           : this.auditLogs.map(log => {
-            const diffFields = this.parseDifferenceSnapshot(log.difference_fields_snapshot);
+            const diffFields = parseDifferenceFields(log.difference_fields_snapshot);
             return html`
             <div class="audit-log-item">
               <div class="audit-log-header">

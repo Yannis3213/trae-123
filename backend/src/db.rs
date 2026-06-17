@@ -145,6 +145,53 @@ impl Database {
             .unwrap_or_else(|_| chrono::Utc::now())
     }
 
+    fn parse_diff_fields(raw: &Option<String>) -> Vec<String> {
+        match raw {
+            Some(s) => {
+                let parsed: serde_json::Value = serde_json::from_str(s).unwrap_or(serde_json::Value::Null);
+                if parsed.is_array() {
+                    serde_json::from_value(parsed).unwrap_or_default()
+                } else if parsed.is_object() {
+                    parsed.get("difference_fields")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default()
+                } else {
+                    vec![]
+                }
+            }
+            None => vec![],
+        }
+    }
+
+    fn normalize_diff_snapshot(raw: &Option<String>) -> Option<serde_json::Value> {
+        let fields = Self::parse_diff_fields(raw);
+        if fields.is_empty() {
+            // Try extracting full object data first
+            if let Some(s) = raw {
+                let parsed: serde_json::Value = serde_json::from_str(s).unwrap_or(serde_json::Value::Null);
+                if parsed.is_object() {
+                    return Some(parsed);
+                }
+            }
+            return None;
+        }
+        // Build normalized object
+        let mut obj = serde_json::Map::new();
+        obj.insert("difference_fields".to_string(), serde_json::json!(fields));
+        // If input is full object, preserve other keys too
+        if let Some(s) = raw {
+            let parsed: serde_json::Value = serde_json::from_str(s).unwrap_or(serde_json::Value::Null);
+            if let Some(map) = parsed.as_object() {
+                for (k, v) in map {
+                    if k != "difference_fields" {
+                        obj.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        Some(serde_json::Value::Object(obj))
+    }
+
     pub fn create_token(&self, user: &User) -> Result<AuthToken> {
         let token = format!("token-{}-{}", user.id, Uuid::new_v4().to_string().replace("-", ""));
         let now = Utc::now();
@@ -578,7 +625,7 @@ impl Database {
                 remark: row.get(11)?,
                 reject_reason: row.get(12)?,
                 process_result: row.get(13)?,
-                difference_fields_snapshot: row.get(14)?,
+                difference_fields_snapshot: Self::normalize_diff_snapshot(&row.get(14)?),
                 created_at: Self::parse_datetime(&created_at_str),
             });
         }
@@ -938,9 +985,7 @@ impl Database {
             )?;
             let item_rows = stmt_items.query_map(params![rec.id.to_string()], |row| {
                 let diff_raw: Option<String> = row.get(8)?;
-                let difference_fields: Vec<String> = diff_raw
-                    .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or_default();
+                let parsed_fields = Self::parse_diff_fields(&diff_raw);
                 let created_str: String = row.get(12)?;
                 Ok(BatchOperationItem {
                     id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap_or_default(),
@@ -951,7 +996,7 @@ impl Database {
                     message: row.get(5)?,
                     reject_reason: row.get(6)?,
                     process_result: row.get(7)?,
-                    difference_fields: serde_json::to_string(&difference_fields).ok(),
+                    difference_fields: if parsed_fields.is_empty() { None } else { Some(parsed_fields) },
                     operator: row.get(9)?,
                     operator_role: row.get(10)?,
                     action_phase: row.get(11)?,

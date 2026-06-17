@@ -266,7 +266,7 @@ pub struct AuditLog {
     pub remark: Option<String>,
     pub reject_reason: Option<String>,
     pub process_result: Option<String>,
-    pub difference_fields_snapshot: Option<String>,
+    pub difference_fields_snapshot: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -296,7 +296,7 @@ pub struct BatchOperationItem {
     pub message: String,
     pub reject_reason: Option<String>,
     pub process_result: Option<String>,
-    pub difference_fields: Option<String>,
+    pub difference_fields: Option<Vec<String>>,
     pub operator: String,
     pub operator_role: String,
     pub action_phase: String,

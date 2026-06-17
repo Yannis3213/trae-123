@@ -8,14 +8,37 @@
 - **后端**: Rust + Axum (Tokio 异步)
 - **数据库**: SQLite (rusqlite + bundled)
 
-## 端口 & CORS 说明
+## 端口 & CORS 配置说明
 
 | 服务 | 端口 | 说明 |
 |------|------|------|
 | 前端 | `3006` | Vite 开发服务器，通过 Vite 代理将 `/api` 转发到 `http://localhost:8006` |
-| 后端 | `8006` | Axum HTTP 服务，CORS 白名单放行 `http://localhost:3006` 及所有来源（`CorsLayer::permissive()`） |
+| 后端 | `8006` | Axum HTTP 服务，CORS 白名单仅放行 `http://localhost:3006` |
 
-> CORS 配置位于 `backend/src/main.rs` 第 51-54 行，前端代理配置位于 `frontend/vite.config.ts`。
+### CORS 详细配置
+
+**后端 CORS（`backend/src/main.rs` 第 52-56 行）**：
+```rust
+let allowed_origin: HeaderValue = "http://localhost:3006".parse().unwrap();
+let cors = CorsLayer::new()
+    .allow_origin(AllowOrigin::exact(allowed_origin))
+    .allow_methods(AllowMethods::any())
+    .allow_headers(AllowHeaders::any());
+```
+- `allow_origin`：**仅允许 `http://localhost:3006`**，严格匹配（非全开放）
+- `allow_methods` / `allow_headers`：允许任意方法和头，便于调试
+
+**前端代理（`frontend/vite.config.ts`）**：
+```typescript
+server: {
+  port: 3006,
+  proxy: {
+    '/api': 'http://localhost:8006'
+  }
+}
+```
+- 浏览器向 `http://localhost:3006/api/*` 发起请求，命中 Vite 代理后转发到 `http://localhost:8006/api/*`
+- 同源策略下浏览器感知不到跨域，CORS 规则只在直接访问后端端口时生效
 
 ## 快速开始
 

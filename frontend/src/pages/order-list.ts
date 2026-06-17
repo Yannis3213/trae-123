@@ -4,7 +4,8 @@ import { api, formatDate } from '../utils/api';
 import type { SpecialServiceOrder, Statistics, User, BatchResult, ActionPhase, BatchOperationRecord } from '../utils/types';
 import {
   STATUS_LABELS, SERVICE_TYPE_LABELS, PRIORITY_LABELS,
-  ACTION_PHASE_LABELS, ROLE_LABELS, canDoOrderAction, getAllowedActionsForRole
+  ACTION_PHASE_LABELS, ROLE_LABELS, canDoOrderAction, getAllowedActionsForRole,
+  parseDifferenceFields
 } from '../utils/types';
 
 @customElement('order-list-page')
@@ -589,14 +590,14 @@ export class OrderListPage extends LitElement {
                 <div class="batch-result-detail">
                   ${item.reject_reason ? html`<div><span class="label">退回原因:</span>${item.reject_reason}</div>` : ''}
                   ${item.process_result ? html`<div><span class="label">办理结果:</span>${item.process_result}</div>` : ''}
-                  ${item.difference_fields && item.difference_fields.length > 0 ? html`
+                  ${(() => { const diffs = parseDifferenceFields(item.difference_fields); return diffs.length > 0 ? html`
                     <div>
                       <span class="label">差异字段:</span>
                       <span class="diff-tags">
-                        ${item.difference_fields.map(f => html`<span class="diff-tag">${f}</span>`)}
+                        ${diffs.map(f => html`<span class="diff-tag">${f}</span>`)}
                       </span>
                     </div>
-                  ` : ''}
+                  ` : ''; })()}
                   <div>
                     <span class="label">真实审计人:</span>
                     ${item.operator} (${ROLE_LABELS[item.operator_role as keyof typeof ROLE_LABELS] || item.operator_role})
@@ -725,11 +726,6 @@ export class OrderListPage extends LitElement {
     this.selectedBatchDetail = null;
   }
 
-  parseDiffFields(raw: string | null): string[] {
-    if (!raw) return [];
-    try { return JSON.parse(raw) || []; } catch { return []; }
-  }
-
   renderBatchDetailModal() {
     if (!this.showBatchDetail || !this.selectedBatchDetail) return html``;
     const rec = this.selectedBatchDetail;
@@ -801,7 +797,7 @@ export class OrderListPage extends LitElement {
                         </span>
                       </td>
                       <td>
-                        ${this.parseDiffFields(item.difference_fields).map(f => html`
+                        ${parseDifferenceFields(item.difference_fields).map(f => html`
                           <span class="diff-tag">${f}</span>
                         `)}
                       </td>
