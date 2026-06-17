@@ -35,6 +35,7 @@ func scanApplication(rows *sql.Rows) (*models.EnterpriseApplication, error) {
 	var actualFinishDate sql.NullTime
 	var assignedTo sql.NullString
 	var assignedToName sql.NullString
+	var rejectReason sql.NullString
 	err := rows.Scan(
 		&app.ID, &app.ApplicationNo, &app.EnterpriseName, &app.UnifiedCreditCode,
 		&app.LegalPerson, &app.ContactPerson, &app.ContactPhone,
@@ -43,7 +44,8 @@ func scanApplication(rows *sql.Rows) (*models.EnterpriseApplication, error) {
 		&app.CurrentNode, &app.WarningStatus, &assignedTo, &assignedToName,
 		&app.SubmittedBy, &app.SubmittedByName, &app.SubmittedAt,
 		&app.ExpectedFinishDate, &actualFinishDate, &app.NodeDeadline,
-		&app.IsOverdue, &app.OverdueDays, &app.CreatedAt, &app.UpdatedAt,
+		&app.IsOverdue, &app.OverdueDays, &rejectReason,
+		&app.CreatedAt, &app.UpdatedAt,
 	)
 	if actualFinishDate.Valid {
 		app.ActualFinishDate = &actualFinishDate.Time
@@ -53,6 +55,9 @@ func scanApplication(rows *sql.Rows) (*models.EnterpriseApplication, error) {
 	}
 	if assignedToName.Valid {
 		app.AssignedToName = assignedToName.String
+	}
+	if rejectReason.Valid {
+		app.RejectReason = rejectReason.String
 	}
 	return &app, err
 }
@@ -100,6 +105,9 @@ func getFullApplication(appID string) (*models.EnterpriseApplication, error) {
 		log.Printf("Error getting qualification review for %s: %v", appID, err)
 	}
 	app.QualificationReview = review
+	if review != nil {
+		app.RejectReason = review.RejectReason
+	}
 
 	reg, err := getEnterpriseRegistration(appID)
 	if err != nil {
@@ -123,6 +131,9 @@ func GetApplications(c echo.Context) error {
 	}
 
 	database.UpdateWarningStatus()
+
+	userRole, _ := c.Get("userRole").(string)
+	userID, _ := c.Get("userID").(string)
 
 	if query.Page <= 0 {
 		query.Page = 1
@@ -151,7 +162,10 @@ func GetApplications(c echo.Context) error {
 		whereClauses = append(whereClauses, "current_node = ?")
 		args = append(args, query.CurrentNode)
 	}
-	if query.AssignedTo != "" {
+	if userRole == "commissioner" {
+		whereClauses = append(whereClauses, "assigned_to = ?")
+		args = append(args, userID)
+	} else if query.AssignedTo != "" {
 		whereClauses = append(whereClauses, "assigned_to = ?")
 		args = append(args, query.AssignedTo)
 	}
@@ -166,22 +180,24 @@ func GetApplications(c echo.Context) error {
 
 	whereSQL := strings.Join(whereClauses, " AND ")
 
-	countQuery := "SELECT COUNT(*) FROM enterprise_applications WHERE " + whereSQL
+	countQuery := "SELECT COUNT(*) FROM enterprise_applications ea LEFT JOIN qualification_reviews qr ON ea.id = qr.application_id WHERE " + whereSQL
 	var total int64
 	database.DB.QueryRow(countQuery, args...).Scan(&total)
 
 	offset := (query.Page - 1) * query.PageSize
 	dataQuery := `
-		SELECT id, application_no, enterprise_name, unified_credit_code, legal_person,
-			contact_person, contact_phone, industry_category, registered_capital,
-			intended_park_area, lease_area, business_scope, status, sub_status,
-			current_node, warning_status, assigned_to, assigned_to_name,
-			submitted_by, submitted_by_name, submitted_at, expected_finish_date,
-			actual_finish_date, node_deadline, is_overdue, overdue_days,
-			created_at, updated_at
-		FROM enterprise_applications
+		SELECT ea.id, ea.application_no, ea.enterprise_name, ea.unified_credit_code, ea.legal_person,
+			ea.contact_person, ea.contact_phone, ea.industry_category, ea.registered_capital,
+			ea.intended_park_area, ea.lease_area, ea.business_scope, ea.status, ea.sub_status,
+			ea.current_node, ea.warning_status, ea.assigned_to, ea.assigned_to_name,
+			ea.submitted_by, ea.submitted_by_name, ea.submitted_at, ea.expected_finish_date,
+			ea.actual_finish_date, ea.node_deadline, ea.is_overdue, ea.overdue_days,
+			qr.reject_reason,
+			ea.created_at, ea.updated_at
+		FROM enterprise_applications ea
+		LEFT JOIN qualification_reviews qr ON ea.id = qr.application_id
 		WHERE ` + whereSQL + `
-		ORDER BY submitted_at DESC
+		ORDER BY ea.submitted_at DESC
 		LIMIT ? OFFSET ?
 	`
 	args = append(args, query.PageSize, offset)
@@ -196,6 +212,7 @@ func GetApplications(c echo.Context) error {
 	for rows.Next() {
 		app, err := scanApplication(rows)
 		if err != nil {
+			log.Printf("Scan application error: %v", err)
 			continue
 		}
 		apps = append(apps, *app)
@@ -1082,25 +1099,77 @@ func ReapplyApplication(c echo.Context) error {
 func GetStatistics(c echo.Context) error {
 	database.UpdateWarningStatus()
 
+	userRole, _ := c.Get("userRole").(string)
+	userID, _ := c.Get("userID").(string)
+
+	roleWhere := ""
+	roleArgs := []interface{}{}
+	if userRole == "commissioner" {
+		roleWhere = " WHERE assigned_to = ?"
+		roleArgs = append(roleArgs, userID)
+	}
+
 	var stats models.Statistics
 
-	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications").Scan(&stats.TotalCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status IN (?, ?)",
-		models.StatusPending, models.StatusAssigned).Scan(&stats.PendingCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ?",
-		models.StatusReviewing).Scan(&stats.ReviewingCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ?",
-		models.StatusRegistering).Scan(&stats.RegisteringCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ?",
-		models.StatusCompleted).Scan(&stats.CompletedCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ?",
-		models.StatusRejected).Scan(&stats.RejectedCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE warning_status = ? AND status NOT IN (?, ?)",
-		models.WarningNormal, models.StatusCompleted, models.StatusRejected).Scan(&stats.NormalCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE warning_status = ?",
-		models.WarningNearing).Scan(&stats.NearingDeadlineCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE warning_status = ?",
-		models.WarningOverdue).Scan(&stats.OverdueCount)
+	countSQL := "SELECT COUNT(*) FROM enterprise_applications" + roleWhere
+	allArgs := append([]interface{}{}, roleArgs...)
+	database.DB.QueryRow(countSQL, allArgs...).Scan(&stats.TotalCount)
+
+	pendingArgs := append([]interface{}{models.StatusPending, models.StatusAssigned}, roleArgs...)
+	if userRole == "commissioner" {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status IN (?, ?) AND assigned_to = ?", pendingArgs...).Scan(&stats.PendingCount)
+	} else {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status IN (?, ?)", pendingArgs...).Scan(&stats.PendingCount)
+	}
+
+	reviewingArgs := append([]interface{}{models.StatusReviewing}, roleArgs...)
+	if userRole == "commissioner" {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ? AND assigned_to = ?", reviewingArgs...).Scan(&stats.ReviewingCount)
+	} else {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ?", reviewingArgs...).Scan(&stats.ReviewingCount)
+	}
+
+	registeringArgs := append([]interface{}{models.StatusRegistering}, roleArgs...)
+	if userRole == "commissioner" {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ? AND assigned_to = ?", registeringArgs...).Scan(&stats.RegisteringCount)
+	} else {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ?", registeringArgs...).Scan(&stats.RegisteringCount)
+	}
+
+	completedArgs := append([]interface{}{models.StatusCompleted}, roleArgs...)
+	if userRole == "commissioner" {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ? AND assigned_to = ?", completedArgs...).Scan(&stats.CompletedCount)
+	} else {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ?", completedArgs...).Scan(&stats.CompletedCount)
+	}
+
+	rejectedArgs := append([]interface{}{models.StatusRejected}, roleArgs...)
+	if userRole == "commissioner" {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ? AND assigned_to = ?", rejectedArgs...).Scan(&stats.RejectedCount)
+	} else {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE status = ?", rejectedArgs...).Scan(&stats.RejectedCount)
+	}
+
+	normalArgs := append([]interface{}{models.WarningNormal, models.StatusCompleted, models.StatusRejected}, roleArgs...)
+	if userRole == "commissioner" {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE warning_status = ? AND status NOT IN (?, ?) AND assigned_to = ?", normalArgs...).Scan(&stats.NormalCount)
+	} else {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE warning_status = ? AND status NOT IN (?, ?)", normalArgs...).Scan(&stats.NormalCount)
+	}
+
+	nearingArgs := append([]interface{}{models.WarningNearing}, roleArgs...)
+	if userRole == "commissioner" {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE warning_status = ? AND assigned_to = ?", nearingArgs...).Scan(&stats.NearingDeadlineCount)
+	} else {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE warning_status = ?", nearingArgs...).Scan(&stats.NearingDeadlineCount)
+	}
+
+	overdueArgs := append([]interface{}{models.WarningOverdue}, roleArgs...)
+	if userRole == "commissioner" {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE warning_status = ? AND assigned_to = ?", overdueArgs...).Scan(&stats.OverdueCount)
+	} else {
+		database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications WHERE warning_status = ?", overdueArgs...).Scan(&stats.OverdueCount)
+	}
 
 	return c.JSON(http.StatusOK, stats)
 }

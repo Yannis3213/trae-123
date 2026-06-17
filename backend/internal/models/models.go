@@ -39,6 +39,7 @@ type EnterpriseApplication struct {
 	NodeDeadline        time.Time `json:"nodeDeadline"`
 	IsOverdue           bool      `json:"isOverdue"`
 	OverdueDays         int       `json:"overdueDays"`
+	RejectReason        string    `json:"rejectReason"`
 	QualificationReview *QualificationReview `json:"qualificationReview,omitempty"`
 	Registration        *EnterpriseRegistration `json:"registration,omitempty"`
 	AuditTrails        []AuditTrail `json:"auditTrails,omitempty"`

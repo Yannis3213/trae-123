@@ -13,7 +13,12 @@ interface Statistics {
   overdueCount: number;
 }
 
-export default function StatisticsCards() {
+interface Props {
+  statistics?: Statistics | null;
+  loading?: boolean;
+}
+
+export default function StatisticsCards(props: Props) {
   const [stats, setStats] = createSignal<Statistics>({
     totalCount: 0,
     pendingCount: 0,
@@ -28,6 +33,7 @@ export default function StatisticsCards() {
   const [loading, setLoading] = createSignal(false);
 
   const loadStatistics = async () => {
+    if (props.statistics !== undefined) return;
     setLoading(true);
     try {
       const data = await api.getStatistics();
@@ -41,6 +47,18 @@ export default function StatisticsCards() {
 
   onMount(() => {
     loadStatistics();
+  });
+
+  createEffect(() => {
+    if (props.statistics !== undefined && props.statistics !== null) {
+      setStats(props.statistics);
+    }
+  });
+
+  createEffect(() => {
+    if (props.loading !== undefined) {
+      setLoading(props.loading);
+    }
   });
 
   const cards = [
