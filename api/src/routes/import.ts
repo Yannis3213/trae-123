@@ -58,6 +58,8 @@ function notifyComplaint(title: string, content: string, complaintId: number) {
   }
 }
 
+type ImportMode = 'new_only' | 'overwrite' | 'mixed';
+
 export default async function importRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authMiddleware);
 
@@ -65,6 +67,14 @@ export default async function importRoutes(app: FastifyInstance) {
     const data = await request.file();
     if (!data) {
       return reply.code(400).send({ error: '请上传文件' });
+    }
+
+    const fields = await data.fields;
+    const modeField = fields?.mode as any;
+    const mode: ImportMode = (modeField?.value as ImportMode) || 'mixed';
+
+    if (!['new_only', 'overwrite', 'mixed'].includes(mode)) {
+      return reply.code(400).send({ error: '无效的导入模式，仅支持 new_only/overwrite/mixed' });
     }
 
     const buffer = await data.toBuffer();
@@ -89,20 +99,42 @@ export default async function importRoutes(app: FastifyInstance) {
     const importId = importRecord.lastInsertRowid as number;
 
     let insertedCount = 0;
+    let updatedCount = 0;
     let conflictCount = 0;
     let failedCount = 0;
 
-    const conflictResults: { id: number; row_index: number; field: string; existing_value: string; new_value: string; complaint_id: number }[] = [];
-    const failedResults: { id: number; row_index: number; reason: string; data: string }[] = [];
+    const conflictResults: { id: number; row_index: number; field: string; existing_value: string; new_value: string; complaint_id: number; resolved?: boolean }[] = [];
+    const failedResults: { id: number; row_index: number; reason: string; data: string; retried?: boolean }[] = [];
     const createdComplaintIds: number[] = [];
+    const updatedComplaintIds: number[] = [];
 
     const insertStmt = db.prepare(
       `INSERT INTO complaints (complaint_no, tourist_name, tourist_phone, scenic_spot, complaint_type, complaint_content, status, priority, created_by)
        VALUES (?, ?, ?, ?, ?, ?, 'pending_verify', ?, ?)`
     );
 
+    const updateStmt = db.prepare(
+      `UPDATE complaints SET 
+          tourist_phone = ?, 
+          complaint_type = ?, 
+          complaint_content = ?,
+          priority = ?, 
+          status = 'pending_verify', 
+          version = version + 1, 
+          updated_at = datetime('now', 'localtime') 
+         WHERE id = ?`
+    );
+
     const insertRecordStmt = db.prepare(
       `INSERT INTO processing_records (complaint_id, action_type, operator_id, remark) VALUES (?, 'create', ?, '批量导入创建')`
+    );
+
+    const insertUpdateRecordStmt = db.prepare(
+      `INSERT INTO processing_records (complaint_id, action_type, operator_id, remark) VALUES (?, 'create', ?, '批量导入覆盖更新')`
+    );
+
+    const insertUpdateExceptionStmt = db.prepare(
+      `INSERT INTO exception_reasons (complaint_id, reason_type, description) VALUES (?, 'conflict', '批量导入冲突覆盖')`
     );
 
     const insertConflictStmt = db.prepare(
@@ -127,6 +159,7 @@ export default async function importRoutes(app: FastifyInstance) {
             row_index: rowNumber,
             reason: validationError,
             data: JSON.stringify(row),
+            retried: false,
           });
           failedCount++;
           continue;
@@ -140,6 +173,44 @@ export default async function importRoutes(app: FastifyInstance) {
         ).get(normalized.tourist_name, normalized.scenic_spot, normalized.complaint_type) as any;
 
         if (existing) {
+          if (mode === 'new_only') {
+            const conflictMsg = `检测到同类投诉已存在（${existing.complaint_no}），仅新增模式下不创建`;
+            const errResult = insertErrorStmt.run(importId, rowNumber, JSON.stringify(row), conflictMsg);
+            failedResults.push({
+              id: errResult.lastInsertRowid as number,
+              row_index: rowNumber,
+              reason: conflictMsg,
+              data: JSON.stringify(row),
+              retried: false,
+            });
+            failedCount++;
+            continue;
+          }
+
+          if (mode === 'overwrite') {
+            updateStmt.run(
+              normalized.tourist_phone,
+              normalized.complaint_type,
+              normalized.complaint_content,
+              normalized.priority,
+              existing.id
+            );
+            insertUpdateRecordStmt.run(existing.id, request.user.id);
+            insertUpdateExceptionStmt.run(existing.id);
+            updatedComplaintIds.push(existing.id);
+            conflictResults.push({
+              id: 0,
+              row_index: rowNumber,
+              field: '投诉内容',
+              existing_value: existing.complaint_content || '',
+              new_value: normalized.complaint_content || '',
+              complaint_id: existing.id,
+              resolved: true,
+            });
+            updatedCount++;
+            continue;
+          }
+
           const conflictResult = insertConflictStmt.run(
             importId, rowNumber, existing.id,
             '投诉内容', existing.complaint_content, normalized.complaint_content,
@@ -152,6 +223,7 @@ export default async function importRoutes(app: FastifyInstance) {
             existing_value: existing.complaint_content || '',
             new_value: normalized.complaint_content || '',
             complaint_id: existing.id,
+            resolved: false,
           });
           conflictCount++;
         } else {
@@ -173,6 +245,7 @@ export default async function importRoutes(app: FastifyInstance) {
               row_index: rowNumber,
               reason: err.message,
               data: JSON.stringify(row),
+              retried: false,
             });
             failedCount++;
           }
@@ -184,12 +257,18 @@ export default async function importRoutes(app: FastifyInstance) {
       transaction();
       db.prepare(
         `UPDATE import_records SET success_count = ?, fail_count = ?, status = 'completed' WHERE id = ?`
-      ).run(insertedCount, failedCount + conflictCount, importId);
+      ).run(insertedCount + updatedCount, failedCount + conflictCount, importId);
 
       for (const cid of createdComplaintIds) {
         const c = db.prepare('SELECT complaint_no FROM complaints WHERE id = ?').get(cid) as any;
         if (c) {
           notifyComplaint('新投诉工单待处理', `批量导入新增工单 ${c.complaint_no}，请到责任分派列表查看`, cid);
+        }
+      }
+      for (const cid of updatedComplaintIds) {
+        const c = db.prepare('SELECT complaint_no FROM complaints WHERE id = ?').get(cid) as any;
+        if (c) {
+          notifyComplaint('投诉工单有更新', `批量导入覆盖更新工单 ${c.complaint_no}，请到责任分派列表查看`, cid);
         }
       }
     } catch (err: any) {
@@ -199,9 +278,10 @@ export default async function importRoutes(app: FastifyInstance) {
 
     return {
       importId,
+      mode,
       total: rows.length,
       inserted: insertedCount,
-      updated: 0,
+      updated: updatedCount,
       conflicts: conflictResults,
       failed: failedResults,
     };
@@ -299,7 +379,7 @@ export default async function importRoutes(app: FastifyInstance) {
     ).all(importId) as any[];
 
     const updatedErrors = db.prepare(
-      `SELECT ie.id, ie.row_number as row_index, ie.error_message as reason, ie.row_data as data
+      `SELECT ie.id, ie.row_number as row_index, ie.error_message as reason, ie.row_data as data, ie.retried
        FROM import_errors ie WHERE ie.import_id = ? ORDER BY ie.row_number`
     ).all(importId) as any[];
 
@@ -326,6 +406,7 @@ export default async function importRoutes(app: FastifyInstance) {
         row_index: e.row_index,
         reason: e.reason,
         data: e.data,
+        retried: !!e.retried,
       })),
     };
   });
@@ -476,12 +557,14 @@ export default async function importRoutes(app: FastifyInstance) {
        FROM import_retries ir WHERE ir.import_id = ? ORDER BY ir.created_at`
     ).all(importId) as any[];
 
+    const resolvedConflictCount = conflicts.filter((c: any) => c.resolved).length;
+
     return {
       importId: importRecord.id,
       filename: importRecord.filename,
       total: importRecord.total_rows,
-      inserted: importRecord.success_count - conflicts.filter((c: any) => c.resolved).length,
-      updated: conflicts.filter((c: any) => c.resolved).length,
+      inserted: importRecord.success_count - resolvedConflictCount,
+      updated: resolvedConflictCount,
       status: importRecord.status,
       conflicts: conflicts.map((c: any) => ({
         id: c.id,

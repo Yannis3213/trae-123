@@ -12,6 +12,8 @@ interface ConflictItem {
   resolved?: boolean;
 }
 
+type ImportMode = 'new_only' | 'overwrite' | 'mixed';
+
 interface FailedItem {
   id: number;
   row_index: number;
@@ -22,6 +24,7 @@ interface FailedItem {
 
 interface UploadResult {
   importId: number;
+  mode: ImportMode;
   total: number;
   inserted: number;
   updated: number;
@@ -48,10 +51,10 @@ const FIELD_LABEL_MAP: Record<string, string> = {
   '优先级': 'priority',
 };
 
-const MODE_OPTIONS = [
-  { value: 'new_only', label: '仅新增' },
-  { value: 'overwrite', label: '覆盖更新' },
-  { value: 'mixed', label: '混合模式' },
+const MODE_OPTIONS: { value: ImportMode; label: string; desc: string }[] = [
+  { value: 'new_only', label: '仅新增', desc: '发现同类投诉即跳过并标记失败，不覆盖任何已有工单' },
+  { value: 'overwrite', label: '覆盖更新', desc: '发现同类投诉直接覆盖更新，无需二次确认' },
+  { value: 'mixed', label: '混合模式', desc: '发现同类冲突暂存，后续在冲突列表中勾选确认后覆盖' },
 ];
 
 export default function ImportPage() {
@@ -260,6 +263,9 @@ export default function ImportPage() {
                   <option key={o.value} value={o.value}>{o.label}</option>
                 ))}
               </select>
+              <p className="mt-1 text-xs text-zinc-500 max-w-xs">
+                {MODE_OPTIONS.find((o) => o.value === mode)?.desc}
+              </p>
             </div>
             <div className="self-end">
               <button
@@ -276,6 +282,15 @@ export default function ImportPage() {
 
         {result && (
           <div className="mb-6">
+            <div className="flex items-center gap-3 mb-4">
+              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-scenic-100 text-scenic-800 border border-scenic-200">
+                当前模式：{MODE_OPTIONS.find((o) => o.value === result.mode)?.label || result.mode}
+              </span>
+              <span className="text-xs text-zinc-500">
+                {MODE_OPTIONS.find((o) => o.value === result.mode)?.desc}
+              </span>
+            </div>
+
             <div className="grid grid-cols-5 gap-4 mb-6">
               {stats.map((s) => (
                 <div key={s.label} className={`card p-4 ${s.color}`}>
@@ -419,11 +434,26 @@ export default function ImportPage() {
               </div>
             )}
 
-            <div className="flex justify-end">
-              <button className="btn-primary" disabled={confirming} onClick={handleConfirm}>
-                {confirming ? '确认中...' : '确认导入'}
-              </button>
-            </div>
+            {(result.mode === 'mixed' && result.conflicts.some((c) => !c.resolved)) && (
+              <div className="flex justify-end">
+                <button className="btn-primary" disabled={confirming} onClick={handleConfirm}>
+                  {confirming ? '确认中...' : '确认导入'}
+                </button>
+              </div>
+            )}
+            {result.mode !== 'mixed' && (
+              <div className="flex justify-end">
+                <button
+                  className="btn-primary"
+                  onClick={() => {
+                    setResult(null);
+                    setFile(null);
+                  }}
+                >
+                  完成，返回导入
+                </button>
+              </div>
+            )}
           </div>
         )}
 
