@@ -104,6 +104,7 @@ func GetPayments(c echo.Context) error {
 	db.Order("created_at DESC").Offset(offset).Limit(size).Find(&payments)
 
 	var pendingCount, transferredCount, revisitedCount int64
+	var overdueCount, needRectifyCount, conflictCount, evidenceCount, importFailedCount int64
 	countDB := func() *gorm.DB {
 		b := database.DB.Session(&gorm.Session{NewDB: true}).Model(&models.PaymentApplication{})
 		switch role {
@@ -117,16 +118,30 @@ func GetPayments(c echo.Context) error {
 	countDB().Where("status = ?", models.StatusPendingAssignment).Count(&pendingCount)
 	countDB().Where("status = ?", models.StatusTransferred).Count(&transferredCount)
 	countDB().Where("status = ?", models.StatusRevisited).Count(&revisitedCount)
+	countDB().Where("is_overdue = ?", true).Count(&overdueCount)
+	countDB().Where("need_rectify = ?", true).Count(&needRectifyCount)
+	countDB().Where("has_version_conflict = ?", true).Count(&conflictCount)
+	countDB().Where("evidence_missing = ?", true).Count(&evidenceCount)
+	countDB().Where("failed_reason IS NOT NULL AND failed_reason != ''").Count(&importFailedCount)
+	abnormalTotal := overdueCount + needRectifyCount + conflictCount + evidenceCount + importFailedCount
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"list":     payments,
-		"total":    total,
-		"page":     page,
-		"size":     size,
+		"list":  payments,
+		"total": total,
+		"page":  page,
+		"size":  size,
 		"statistics": map[string]int64{
 			"pending_assignment": pendingCount,
 			"transferred":        transferredCount,
 			"revisited":          revisitedCount,
+		},
+		"abnormal": map[string]int64{
+			"total":            abnormalTotal,
+			"overdue":          overdueCount,
+			"need_rectify":     needRectifyCount,
+			"version_conflict": conflictCount,
+			"evidence_missing": evidenceCount,
+			"import_failed":    importFailedCount,
 		},
 	})
 }
@@ -257,9 +272,19 @@ func TransferPayment(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{"message": "转办成功"})
 }
 
+type AttachmentFile struct {
+	FileName   string `json:"file_name"`
+	FileType   string `json:"file_type"`
+	FileSize   int64  `json:"file_size"`
+	FileURL    string `json:"file_url"`
+	IsEvidence bool   `json:"is_evidence"`
+}
+
 type RectifyRequest struct {
-	RectifyContent string `json:"rectify_content"`
-	Remark         string `json:"remark"`
+	RectifyContent string           `json:"rectify_content"`
+	Remark         string           `json:"remark"`
+	FixedItems     []string         `json:"fixed_items"`
+	Attachments    []AttachmentFile `json:"attachments"`
 }
 
 func ReturnForRectify(c echo.Context) error {
@@ -313,27 +338,124 @@ func SubmitRectify(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "付款申请单不存在"})
 	}
 
-	payment.NeedRectify = false
-	payment.EvidenceMissing = false
+	fromStatus := payment.Status
+	fixedSet := make(map[string]bool)
+	for _, it := range req.FixedItems {
+		fixedSet[it] = true
+	}
+	changedItems := make([]string, 0, 4)
+
+	if fixedSet["rectify"] && payment.NeedRectify {
+		payment.NeedRectify = false
+		payment.RectifyReason = ""
+		changedItems = append(changedItems, "退回补正项")
+	}
+	if fixedSet["evidence"] && payment.EvidenceMissing {
+		payment.EvidenceMissing = false
+		payment.EvidenceMissingDesc = ""
+		changedItems = append(changedItems, "证据缺失项")
+	}
+	if fixedSet["failed"] && payment.FailedReason != "" {
+		payment.FailedReason = ""
+		changedItems = append(changedItems, "导入异常项")
+	}
+
+	if len(changedItems) == 0 && len(req.Attachments) == 0 {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请至少勾选一项已补正的内容或上传补正附件"})
+	}
+
 	database.DB.Save(&payment)
+
+	attachedCount := 0
+	for _, af := range req.Attachments {
+		if af.FileName == "" {
+			continue
+		}
+		att := models.Attachment{
+			PaymentID:  payment.ID,
+			FileName:   af.FileName,
+			FileType:   af.FileType,
+			FileSize:   af.FileSize,
+			FileURL:    af.FileURL,
+			IsEvidence: af.IsEvidence,
+			UploadedBy: userID,
+			CreatedAt:  time.Now(),
+		}
+		if !att.IsEvidence {
+			att.IsEvidence = true
+		}
+		database.DB.Create(&att)
+		attachedCount++
+	}
+
+	changeSummary := ""
+	if len(changedItems) > 0 {
+		changeSummary = "已清理标记："
+		for i, ci := range changedItems {
+			if i > 0 {
+				changeSummary += "、"
+			}
+			changeSummary += ci
+		}
+	}
+	if attachedCount > 0 {
+		if changeSummary != "" {
+			changeSummary += "；"
+		}
+		changeSummary += "已上传补正附件 " + strconv.Itoa(attachedCount) + " 份"
+	}
+
+	trailRemark := req.Remark
+	if trailRemark == "" {
+		trailRemark = changeSummary
+	} else if changeSummary != "" {
+		trailRemark = trailRemark + "（" + changeSummary + "）"
+	}
+
+	trailRectify := req.RectifyContent
+	if attachedCount > 0 {
+		attNames := ""
+		for i, af := range req.Attachments {
+			if i >= 3 {
+				attNames += "等"
+				break
+			}
+			if i > 0 {
+				attNames += "、"
+			}
+			attNames += af.FileName
+		}
+		if attNames != "" {
+			extra := "补正附件：" + attNames
+			if trailRectify == "" {
+				trailRectify = extra
+			} else {
+				trailRectify = trailRectify + "\n" + extra
+			}
+		}
+	}
 
 	trail := models.AuditTrail{
 		PaymentID:      payment.ID,
 		Action:         models.ActionRectify,
 		Stage:          payment.CurrentStage,
-		FromStatus:     payment.Status,
+		FromStatus:     fromStatus,
 		ToStatus:       payment.Status,
 		OperatorID:     userID,
 		OperatorName:   username,
-		Remark:         req.Remark,
-		RectifyContent: req.RectifyContent,
+		Remark:         trailRemark,
+		RectifyContent: trailRectify,
 	}
 	if trail.Remark == "" {
 		trail.Remark = "补正完成，提交重新审核"
 	}
 	database.DB.Create(&trail)
 
-	return c.JSON(http.StatusOK, map[string]string{"message": "补正提交成功"})
+	return c.JSON(http.StatusOK, map[string]interface{}{
+		"message":         "补正提交成功",
+		"cleared_markers": changedItems,
+		"attached_count":  attachedCount,
+	})
 }
 
 type ReviewRequest struct {
@@ -401,37 +523,89 @@ func ResolveVersionConflict(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请求参数错误"})
 	}
+	if req.SelectedVersion == "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请选择要保留的版本"})
+	}
 
 	var payment models.PaymentApplication
 	if err := database.DB.First(&payment, uint(id)).Error; err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "付款申请单不存在"})
 	}
 
-	if req.ForcePush {
-		payment.HasVersionConflict = false
-		payment.VersionConflictMessage = ""
-		database.DB.Save(&payment)
+	fromStatus := payment.Status
+	fromStage := payment.CurrentStage
+	fromConflictMsg := payment.VersionConflictMessage
 
-		trailRemark := req.Remark
-		if trailRemark == "" {
-			trailRemark = "版本冲突已解决：强制推进，选定版本 " + req.SelectedVersion
-		}
-		trail := models.AuditTrail{
-			PaymentID:    payment.ID,
-			Action:       models.ActionProcess,
-			Stage:        payment.CurrentStage,
-			FromStatus:   payment.Status,
-			ToStatus:     payment.Status,
-			OperatorID:   userID,
-			OperatorName: username,
-			Remark:       trailRemark,
-		}
-		database.DB.Create(&trail)
+	nextStage := fromStage
+	nextStatus := fromStatus
+	stageAdvanced := false
 
-		return c.JSON(http.StatusOK, map[string]string{"message": "版本冲突已解决，流程继续推进"})
+	switch fromStage {
+	case models.StagePaymentApplication:
+		nextStage = models.StageContractMatching
+		nextStatus = models.StatusTransferred
+		stageAdvanced = true
+	case models.StageContractMatching:
+		nextStage = models.StageBankWriteBack
+		nextStatus = models.StatusRevisited
+		stageAdvanced = true
+	case models.StageBankWriteBack:
+		nextStatus = models.StatusRevisited
 	}
 
-	return c.JSON(http.StatusBadRequest, map[string]string{"error": "请选择解决方案"})
+	payment.HasVersionConflict = false
+	payment.VersionConflictMessage = ""
+	payment.CurrentStage = nextStage
+	payment.Status = nextStatus
+	database.DB.Save(&payment)
+
+	stageNames := map[models.ProcessStage]string{
+		models.StagePaymentApplication: "付款申请",
+		models.StageContractMatching:   "合同匹配",
+		models.StageBankWriteBack:      "银企回写",
+	}
+
+	advanceMsg := ""
+	if stageAdvanced {
+		advanceMsg = "；阶段推进：" + stageNames[fromStage] + " → " + stageNames[nextStage] +
+			"，状态：" + string(fromStatus) + " → " + string(nextStatus)
+	}
+
+	trailRemark := req.Remark
+	if trailRemark == "" {
+		trailRemark = "版本冲突已解决，选定版本 " + req.SelectedVersion + advanceMsg
+	} else {
+		trailRemark = trailRemark + "（选定版本 " + req.SelectedVersion + advanceMsg + "）"
+	}
+
+	stageDetail := "冲突描述：" + fromConflictMsg +
+		"\n选定版本：" + req.SelectedVersion
+	if stageAdvanced {
+		stageDetail += "\n阶段推进：" + stageNames[fromStage] + " → " + stageNames[nextStage]
+	}
+
+	trail := models.AuditTrail{
+		PaymentID:      payment.ID,
+		Action:         models.ActionProcess,
+		Stage:          fromStage,
+		FromStatus:     fromStatus,
+		ToStatus:       nextStatus,
+		OperatorID:     userID,
+		OperatorName:   username,
+		Remark:         trailRemark,
+		RectifyContent: stageDetail,
+	}
+	database.DB.Create(&trail)
+
+	return c.JSON(http.StatusOK, map[string]interface{}{
+		"message":         "版本冲突已解决，流程继续推进",
+		"selected_version": req.SelectedVersion,
+		"advanced_stage":  stageAdvanced,
+		"from_stage":      fromStage,
+		"to_stage":        nextStage,
+		"from_status":     fromStatus,
+		"to_status":       nextStatus,
+	})
 }
 
 func GetUsers(c echo.Context) error {

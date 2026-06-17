@@ -11,28 +11,58 @@
     </div>
 
     <el-row :gutter="16" style="margin-bottom: 16px">
-      <el-col :span="6">
+      <el-col :span="4">
         <div class="stat-card" style="border-top: 3px solid #e6a23c" @click="switchTab('pending_assignment')">
           <div class="stat-label">待分派</div>
           <div class="stat-value" style="color: #e6a23c">{{ statistics.pending_assignment || 0 }}</div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :span="4">
         <div class="stat-card" style="border-top: 3px solid #409eff" @click="switchTab('transferred')">
           <div class="stat-label">已转办</div>
           <div class="stat-value" style="color: #409eff">{{ statistics.transferred || 0 }}</div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :span="4">
         <div class="stat-card" style="border-top: 3px solid #67c23a" @click="switchTab('revisited')">
           <div class="stat-label">已回访</div>
           <div class="stat-value" style="color: #67c23a">{{ statistics.revisited || 0 }}</div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :span="4">
         <div class="stat-card" style="border-top: 3px solid #f56c6c">
           <div class="stat-label">异常事项</div>
-          <div class="stat-value" style="color: #f56c6c">{{ abnormalCount }}</div>
+          <div class="stat-value" style="color: #f56c6c">{{ abnormal.total || 0 }}</div>
+        </div>
+      </el-col>
+      <el-col :span="3">
+        <div class="stat-card" style="border-top: 3px solid #e6a23c">
+          <div class="stat-label">逾期</div>
+          <div class="stat-value" style="color: #e6a23c; font-size: 22px">{{ abnormal.overdue || 0 }}</div>
+        </div>
+      </el-col>
+      <el-col :span="3">
+        <div class="stat-card" style="border-top: 3px solid #f56c6c">
+          <div class="stat-label">缺证据</div>
+          <div class="stat-value" style="color: #f56c6c; font-size: 22px">{{ abnormal.evidence_missing || 0 }}</div>
+        </div>
+      </el-col>
+      <el-col :span="4">
+        <div class="stat-card" style="border-top: 3px solid #e6a23c">
+          <div class="stat-label">待补正</div>
+          <div class="stat-value" style="color: #e6a23c; font-size: 22px">{{ abnormal.need_rectify || 0 }}</div>
+        </div>
+      </el-col>
+      <el-col :span="4">
+        <div class="stat-card" style="border-top: 3px solid #909399">
+          <div class="stat-label">版本冲突</div>
+          <div class="stat-value" style="color: #909399; font-size: 22px">{{ abnormal.version_conflict || 0 }}</div>
+        </div>
+      </el-col>
+      <el-col :span="4">
+        <div class="stat-card" style="border-top: 3px solid #8c6d1f">
+          <div class="stat-label">导入异常</div>
+          <div class="stat-value" style="color: #8c6d1f; font-size: 22px">{{ abnormal.import_failed || 0 }}</div>
         </div>
       </el-col>
     </el-row>
@@ -180,16 +210,13 @@ const size = ref(10)
 const keyword = ref('')
 const activeTab = ref('pending_assignment')
 const statistics = ref({})
+const abnormal = ref({ total: 0, overdue: 0, need_rectify: 0, version_conflict: 0, evidence_missing: 0, import_failed: 0 })
 
 const accountants = ref([])
 const assignDialog = ref(false)
 const assignLoading = ref(false)
 const assignRow = ref(null)
 const assignForm = reactive({ assigned_to: null, remark: '' })
-
-const abnormalCount = computed(() => {
-  return list.value.filter(r => r.is_overdue || r.evidence_missing || r.need_rectify || r.has_version_conflict || r.failed_reason).length
-})
 
 const statusLabel = (s) => PaymentStatusLabel[s] || s
 const statusType = (s) => PaymentStatusType[s] || 'info'
@@ -211,6 +238,9 @@ const loadList = async () => {
     list.value = res.list
     total.value = res.total
     statistics.value = res.statistics || {}
+    if (res.abnormal) {
+      abnormal.value = { ...abnormal.value, ...res.abnormal }
+    }
   } finally {
     loading.value = false
   }

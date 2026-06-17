@@ -223,16 +223,25 @@ const handleFileChange = (file) => {
 }
 
 const submitRectify = async () => {
-  if (rectifyForm.fixed_items.length === 0) {
-    return ElMessage.warning('请至少勾选一项补正类型')
+  if (rectifyForm.fixed_items.length === 0 && uploadedFiles.value.length === 0) {
+    return ElMessage.warning('请至少勾选一项补正类型或上传补正附件')
   }
-  if (!rectifyForm.rectify_content.trim()) {
-    return ElMessage.warning('请填写补正内容说明')
+  if (!rectifyForm.rectify_content.trim() && uploadedFiles.value.length === 0) {
+    return ElMessage.warning('请填写补正内容说明或上传附件')
   }
   submitting.value = true
   try {
-    await submitRectifyApi(currentRectify.value.id, rectifyForm)
-    ElMessage.success('补正提交成功，已进入下一环节')
+    const attachments = uploadedFiles.value.map(f => ({
+      file_name: f.name,
+      file_type: f.type || (f.name.includes('.pdf') ? 'pdf' : f.name.match(/\.(jpg|png|jpeg)/i) ? 'image' : 'file'),
+      file_size: f.size || 0,
+      file_url: `/files/rectify/${Date.now()}/${encodeURIComponent(f.name)}`,
+      is_evidence: true
+    }))
+    const res = await submitRectifyApi(currentRectify.value.id, { ...rectifyForm, attachments })
+    const cleared = res.cleared_markers?.length ? `已清理：${res.cleared_markers.join('、')}` : ''
+    const att = res.attached_count ? `已上传附件 ${res.attached_count} 份` : ''
+    ElMessage.success(['补正提交成功', cleared, att].filter(Boolean).join('，'))
     currentRectify.value = null
     loadList()
   } finally { submitting.value = false }
