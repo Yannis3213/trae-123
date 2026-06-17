@@ -182,15 +182,19 @@ func CreateAssessment(c *gin.Context) {
 	}
 
 	track := models.ProcessTrack{
-		AssessmentID: assessment.ID,
-		Action:       "创建测评记录",
-		OperatorID:   userID.(uint),
-		OperatorName: userName.(string),
-		OperatorRole: string(c.GetString("role")),
-		Remark:       "教务老师创建测评记录",
-		FromStatus:   "",
-		ToStatus:     string(models.StatusNormal),
-		CreatedAt:    time.Now(),
+		AssessmentID:   assessment.ID,
+		Action:         "创建测评记录",
+		OperatorID:     userID.(uint),
+		OperatorName:   userName.(string),
+		OperatorRole:   string(c.GetString("role")),
+		Remark:         "教务老师创建测评记录",
+		FromStatus:     "",
+		ToStatus:       string(models.StatusNormal) + "/" + string(models.GroupToSign),
+		Score:          assessment.Score,
+		Suggestion:     assessment.Suggestion,
+		AbnormalReason: assessment.AbnormalReason,
+		CorrectionNote: assessment.CorrectionNote,
+		CreatedAt:      time.Now(),
 	}
 	utils.DB.Create(&track)
 
@@ -283,20 +287,26 @@ func UpdateAssessment(c *gin.Context) {
 	}
 
 	action := "更新测评记录"
+	remark := ""
 	if isCorrection {
 		action = "教务补正测评记录"
+		remark = "补正说明: " + req.CorrectionNote
 	}
 
 	track := models.ProcessTrack{
-		AssessmentID: assessment.ID,
-		Action:       action,
-		OperatorID:   userID.(uint),
-		OperatorName: userName.(string),
-		OperatorRole: userRole,
-		Remark:       req.CorrectionNote,
-		FromStatus:   string(fromStatus) + "/" + string(fromSignStatus),
-		ToStatus:     string(assessment.Status) + "/" + string(assessment.SignStatus),
-		CreatedAt:    time.Now(),
+		AssessmentID:   assessment.ID,
+		Action:         action,
+		OperatorID:     userID.(uint),
+		OperatorName:   userName.(string),
+		OperatorRole:   userRole,
+		Remark:         remark,
+		FromStatus:     string(fromStatus) + "/" + string(fromSignStatus),
+		ToStatus:       string(assessment.Status) + "/" + string(assessment.SignStatus),
+		Score:          assessment.Score,
+		Suggestion:     assessment.Suggestion,
+		AbnormalReason: assessment.AbnormalReason,
+		CorrectionNote: assessment.CorrectionNote,
+		CreatedAt:      time.Now(),
 	}
 	utils.DB.Create(&track)
 
@@ -349,6 +359,12 @@ func HandleAssessment(c *gin.Context) {
 				})
 				return
 			}
+			if req.Score > 0 {
+				assessment.Score = req.Score
+			}
+			if req.Suggestion != "" {
+				assessment.Suggestion = req.Suggestion
+			}
 			if assessment.Score <= 0 {
 				c.JSON(http.StatusBadRequest, gin.H{
 					"error":      "成绩未录入，不能处理通过",
@@ -356,18 +372,12 @@ func HandleAssessment(c *gin.Context) {
 				})
 				return
 			}
-			if req.Suggestion != "" {
-				assessment.Suggestion = req.Suggestion
-			}
 			if assessment.Suggestion == "" {
 				c.JSON(http.StatusBadRequest, gin.H{
 					"error":      "学习建议不能为空",
 					"error_code": ErrCodeLackSuggestion,
 				})
 				return
-			}
-			if req.Score > 0 {
-				assessment.Score = req.Score
 			}
 			assessment.Status = models.StatusCompleted
 			assessment.HandlerID = userID.(uint)
@@ -526,16 +536,27 @@ func HandleAssessment(c *gin.Context) {
 	}
 
 	actionName := getActionName(req.Action, userRole)
+	remark := req.Remark
+	if req.AbnormalReason != "" {
+		if remark != "" {
+			remark += " | "
+		}
+		remark += "异常原因: " + req.AbnormalReason
+	}
 	track := models.ProcessTrack{
-		AssessmentID: assessment.ID,
-		Action:       actionName,
-		OperatorID:   userID.(uint),
-		OperatorName: userName.(string),
-		OperatorRole: userRole,
-		Remark:       req.Remark + " " + req.AbnormalReason,
-		FromStatus:   string(fromStatus) + "/" + string(fromSignStatus),
-		ToStatus:     string(assessment.Status) + "/" + string(assessment.SignStatus),
-		CreatedAt:    time.Now(),
+		AssessmentID:   assessment.ID,
+		Action:         actionName,
+		OperatorID:     userID.(uint),
+		OperatorName:   userName.(string),
+		OperatorRole:   userRole,
+		Remark:         remark,
+		FromStatus:     string(fromStatus) + "/" + string(fromSignStatus),
+		ToStatus:       string(assessment.Status) + "/" + string(assessment.SignStatus),
+		Score:          assessment.Score,
+		Suggestion:     assessment.Suggestion,
+		AbnormalReason: assessment.AbnormalReason,
+		CorrectionNote: assessment.CorrectionNote,
+		CreatedAt:      time.Now(),
 	}
 	utils.DB.Create(&track)
 

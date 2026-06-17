@@ -97,6 +97,10 @@ type ProcessTrack struct {
 	Remark         string         `gorm:"type:text" json:"remark"`
 	FromStatus     string         `gorm:"size:20" json:"from_status"`
 	ToStatus       string         `gorm:"size:20" json:"to_status"`
+	Score          float64        `json:"score,omitempty"`
+	Suggestion     string         `gorm:"type:text" json:"suggestion,omitempty"`
+	AbnormalReason string         `gorm:"type:text" json:"abnormal_reason,omitempty"`
+	CorrectionNote string         `gorm:"type:text" json:"correction_note,omitempty"`
 	CreatedAt      time.Time      `json:"created_at"`
 }
 
