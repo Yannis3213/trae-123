@@ -10,11 +10,4 @@ declare global {
   interface QwikCityPlatform extends PlatformNode {}
 }
 
-export default createQwikCity({
-  render: Root,
-  qwikCityPlan,
-  manifest,
-  static: {
-    generate: false,
-  },
-});
+export default createQwikCity({ render: Root, qwikCityPlan, manifest });

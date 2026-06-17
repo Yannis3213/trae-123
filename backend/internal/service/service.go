@@ -27,19 +27,19 @@ const (
 	CodeRejected           ErrorCode = 40005
 	CodeInvalidStatus      ErrorCode = 40006
 	CodeNoPermission       ErrorCode = 40007
-	CodeMaterialsIncomplete ErrorCode = 40008
+	CodeResultRequired     ErrorCode = 40008
 	CodeStatusConflict     ErrorCode = 40009
-	CodeImagesIncomplete   ErrorCode = 40010
-	CodeOpinionRequired    ErrorCode = 40011
-	CodeArchiveNoRequired  ErrorCode = 40012
+	CodeBatchNotFound      ErrorCode = 40010
+	CodeCSVFormatError     ErrorCode = 40011
+	CodeDataValidation     ErrorCode = 40012
 	CodeUnauthorized       ErrorCode = 40100
 	CodeTokenExpired       ErrorCode = 40101
 	CodeForbidden          ErrorCode = 40300
 	CodeNotFound           ErrorCode = 40400
-	CodeDuplicateOrderNo   ErrorCode = 40900
-	CodeUploadFailed       ErrorCode = 50001
-	CodeInvalidFileType    ErrorCode = 50002
-	CodeCSVParseFailed     ErrorCode = 50003
+	CodeVersionConflict    ErrorCode = 40900
+	CodeDBError            ErrorCode = 50001
+	CodeUploadFailed       ErrorCode = 50002
+	CodeThirdPartyError    ErrorCode = 50003
 )
 
 type ServiceError struct {
@@ -163,8 +163,11 @@ func (s *ReviewService) GetDetail(id int, username, role string) (*dto.ReviewDet
 		basicInfo.ProcessingTime = review.ProcessingTime.Format("2006-01-02 15:04:05")
 	}
 
-	materials, _ := s.reviewRepo.GetMaterials(id)
+	materials, err := s.reviewRepo.GetMaterials(id)
 	materialsMissing := []string{}
+	if err != nil || materials == nil {
+		materials = &model.AccountMaterials{}
+	}
 	if !materials.IDCardFront {
 		materialsMissing = append(materialsMissing, "身份证正面")
 	}
@@ -189,8 +192,11 @@ func (s *ReviewService) GetDetail(id int, username, role string) (*dto.ReviewDet
 		MissingItems:       materialsMissing,
 	}
 
-	images, _ := s.reviewRepo.GetImages(id)
+	images, err := s.reviewRepo.GetImages(id)
 	imagesMissing := []string{}
+	if err != nil || images == nil {
+		images = &model.ImageMaterials{}
+	}
 	if !images.SignaturePhoto {
 		imagesMissing = append(imagesMissing, "客户签名照")
 	}
@@ -211,7 +217,10 @@ func (s *ReviewService) GetDetail(id int, username, role string) (*dto.ReviewDet
 		MissingItems:      imagesMissing,
 	}
 
-	archive, _ := s.reviewRepo.GetArchive(id)
+	archive, err := s.reviewRepo.GetArchive(id)
+	if err != nil || archive == nil {
+		archive = &model.ReviewArchive{}
+	}
 	archiveInfo := &dto.ArchiveInfo{
 		ReviewOpinion:   archive.ReviewOpinion,
 		ArchiveStatus:   archive.ArchiveStatus,
@@ -224,6 +233,9 @@ func (s *ReviewService) GetDetail(id int, username, role string) (*dto.ReviewDet
 	}
 
 	attachments, _ := s.reviewRepo.GetAttachments(id)
+	if attachments == nil {
+		attachments = []model.Attachment{}
+	}
 	attachmentInfos := make([]dto.Attachment, 0, len(attachments))
 	for _, a := range attachments {
 		attachmentInfos = append(attachmentInfos, dto.Attachment{
@@ -239,6 +251,9 @@ func (s *ReviewService) GetDetail(id int, username, role string) (*dto.ReviewDet
 	}
 
 	logs, _ := s.reviewRepo.GetAuditLogs(id)
+	if logs == nil {
+		logs = []model.AuditLog{}
+	}
 	logInfos := make([]dto.AuditLogInfo, 0, len(logs))
 	for _, l := range logs {
 		logInfos = append(logInfos, dto.AuditLogInfo{
@@ -656,10 +671,12 @@ func (s *ReviewService) SaveArchive(id int, req *dto.SaveArchiveRequest, usernam
 
 	now := time.Now()
 	archive := &model.ReviewArchive{
-		ReviewOpinion: req.ReviewOpinion,
-		ArchiveStatus: req.ArchiveStatus,
-		Reviewer:      username,
-		ReviewTime:    &now,
+		ReviewOpinion:   req.ReviewOpinion,
+		ArchiveStatus:   req.ArchiveStatus,
+		ArchiveNumber:   req.ArchiveNumber,
+		ArchiveLocation: req.ArchiveLocation,
+		Reviewer:        username,
+		ReviewTime:      &now,
 	}
 
 	if err := s.reviewRepo.SaveArchive(id, archive); err != nil {
@@ -673,7 +690,7 @@ func (s *ReviewService) SaveArchive(id int, req *dto.SaveArchiveRequest, usernam
 		Operation: "更新复核归档",
 		OldStatus: review.Status,
 		NewStatus: review.Status,
-		Remark:    "复核归档已更新",
+		Remark:    "复核归档已更新：" + req.ArchiveNumber + " - " + req.ArchiveLocation,
 	})
 
 	return nil
@@ -760,10 +777,15 @@ func (s *BatchService) Import(file io.Reader, filename, username, role string) (
 	}
 
 	batch := &model.BatchImport{
-		BatchNo:  batchNo,
-		FileName: filename,
+		BatchNo:    batchNo,
+		FileName:   filename,
 		TotalCount: len(rows),
-		Operator: username,
+		Operator:   username,
+		Status:     "processing",
+	}
+
+	if err := s.batchRepo.Create(batch); err != nil {
+		return nil, NewServiceError(CodeDBError, "创建批次记录失败")
 	}
 
 	successCount := 0
@@ -782,9 +804,10 @@ func (s *BatchService) Import(file io.Reader, filename, username, role string) (
 		if customerName == "" || idCard == "" || priority == "" || deadlineStr == "" {
 			failCount++
 			failDetails = append(failDetails, dto.FailDetail{
-				Row:     rowNum,
-				Content: strings.Join(row, ","),
-				Reason:  "必填字段不能为空",
+				Row:       rowNum,
+				Content:   strings.Join(row, ","),
+				Reason:    "必填字段不能为空",
+				ErrorCode: int(CodeDataValidation),
 			})
 			continue
 		}
@@ -796,9 +819,10 @@ func (s *BatchService) Import(file io.Reader, filename, username, role string) (
 			} else {
 				failCount++
 				failDetails = append(failDetails, dto.FailDetail{
-					Row:     rowNum,
-					Content: strings.Join(row, ","),
-					Reason:  "优先级值无效，应为 high/medium/low 或 高/中/低",
+					Row:       rowNum,
+					Content:   strings.Join(row, ","),
+					Reason:    "优先级值无效，应为 high/medium/low 或 高/中/低",
+					ErrorCode: int(CodeDataValidation),
 				})
 				continue
 			}
@@ -808,9 +832,10 @@ func (s *BatchService) Import(file io.Reader, filename, username, role string) (
 		if err != nil {
 			failCount++
 			failDetails = append(failDetails, dto.FailDetail{
-				Row:     rowNum,
-				Content: strings.Join(row, ","),
-				Reason:  "截止日期格式错误，应为 YYYY-MM-DD",
+				Row:       rowNum,
+				Content:   strings.Join(row, ","),
+				Reason:    "截止日期格式错误，应为 YYYY-MM-DD",
+				ErrorCode: int(CodeDataValidation),
 			})
 			continue
 		}
@@ -842,24 +867,34 @@ func (s *BatchService) Import(file io.Reader, filename, username, role string) (
 			ExceptionTags:     string(exceptionTagsEmpty),
 			AuditRemark:       auditRemark,
 			Version:           1,
+			BatchID:           batch.ID,
+			BatchNo:           batchNo,
 		}
 
 		if err := s.reviewRepo.Create(review); err != nil {
 			failCount++
 			failDetails = append(failDetails, dto.FailDetail{
-				Row:     rowNum,
-				Content: strings.Join(row, ","),
-				Reason:  fmt.Sprintf("创建失败: %s", err.Error()),
+				Row:       rowNum,
+				Content:   strings.Join(row, ","),
+				Reason:    fmt.Sprintf("创建失败: %s", err.Error()),
+				ErrorCode: int(CodeDBError),
 			})
 			continue
 		}
 
+		userRole := ""
+		if user != nil {
+			userRole = user.Role
+		}
+
 		s.reviewRepo.CreateAuditLog(&model.AuditLog{
-			ReviewID:  review.ID,
-			Operator:  username,
-			Operation: "创建单据",
-			NewStatus: "pending",
-			Remark:    fmt.Sprintf("批量导入创建，批次号: %s", batchNo),
+			ReviewID:     review.ID,
+			Operator:     username,
+			OperatorRole: userRole,
+			Operation:    "创建单据",
+			NewStatus:    "pending",
+			Remark:       fmt.Sprintf("批量导入创建，批次号: %s", batchNo),
+			IPAddress:    "127.0.0.1",
 		})
 
 		successCount++
@@ -867,12 +902,13 @@ func (s *BatchService) Import(file io.Reader, filename, username, role string) (
 
 	batch.SuccessCount = successCount
 	batch.FailCount = failCount
+	batch.Status = "completed"
 
 	failDetailsJSON, _ := json.Marshal(failDetails)
 	batch.FailDetails = string(failDetailsJSON)
 
-	if err := s.batchRepo.Create(batch); err != nil {
-		return nil, err
+	if err := s.batchRepo.Update(batch); err != nil {
+		return nil, NewServiceError(CodeDBError, "更新批次记录失败")
 	}
 
 	return &dto.BatchImportResponse{
@@ -882,6 +918,8 @@ func (s *BatchService) Import(file io.Reader, filename, username, role string) (
 		SuccessCount: successCount,
 		FailCount:    failCount,
 		Details:      failDetails,
+		ImportTime:   batch.CreatedAt.Format("2006-01-02 15:04:05"),
+		ImportedBy:   username,
 	}, nil
 }
 

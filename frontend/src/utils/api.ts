@@ -99,7 +99,7 @@ export const api = {
   saveArchive: (id: number, data: any) =>
     request(`/reviews/${id}/archive`, { method: 'POST', body: JSON.stringify(data) }),
   
-  getAuditLogs: (id: number) =>
+  getReviewAuditLogs: (id: number) =>
     request(`/reviews/${id}/audit`, { method: 'GET' }),
   
   batchImport: (file: File) => {

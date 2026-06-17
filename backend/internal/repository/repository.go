@@ -261,6 +261,18 @@ func (r *BatchRepository) GetByID(id int) (*model.BatchImport, error) {
 	return &batch, nil
 }
 
+func (r *BatchRepository) Update(batch *model.BatchImport) error {
+	return r.db.Model(&model.BatchImport{}).
+		Where("id = ?", batch.ID).
+		Updates(map[string]interface{}{
+			"success_count": batch.SuccessCount,
+			"fail_count":    batch.FailCount,
+			"status":        batch.Status,
+			"fail_details":  batch.FailDetails,
+			"updated_at":    time.Now(),
+		}).Error
+}
+
 type AuditRepository struct {
 	db *gorm.DB
 }
