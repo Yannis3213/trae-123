@@ -121,14 +121,21 @@ export default function SupervisorView() {
                     <MiniWorkflow order={o} />
                   </td>
                   <td>
-                    {o.status === '待审核' && o.workflow_node !== 'conflict' ? (
+                    {o.workflow_node === 'dispatched' ? (
                       <button className="btn btn-sm btn-success" onClick={() => setReviewOrder(o)}>
                         审核
                       </button>
                     ) : (
-                      <button className="btn btn-sm btn-outline" onClick={() => navigate(`/orders/${o.id}`)}>
-                        查看
-                      </button>
+                      <div style={{ fontSize: 12 }}>
+                        <button className="btn btn-sm btn-outline" onClick={() => navigate(`/orders/${o.id}`)}>
+                          查看
+                        </button>
+                        {o.exception_reason && (
+                          <div style={{ color: '#e74c3c', marginTop: 4, maxWidth: 220, whiteSpace: 'normal', lineHeight: 1.4 }}>
+                            {o.exception_reason}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </td>
                 </tr>

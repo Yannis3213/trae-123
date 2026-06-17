@@ -6,6 +6,7 @@ import DiffView from '../components/DiffView';
 import WorkflowSteps from '../components/WorkflowSteps';
 import DispatchModal from '../components/DispatchModal';
 import CallbackModal from '../components/CallbackModal';
+import ReviewModal from '../components/ReviewModal';
 
 const STATUS_BADGE = {
   '待审核': 'badge-pending',
@@ -34,6 +35,7 @@ export default function RepairOrderDetail() {
   const [error, setError] = useState('');
   const [showDispatch, setShowDispatch] = useState(false);
   const [showCallback, setShowCallback] = useState(false);
+  const [showReview, setShowReview] = useState(false);
   const [actionError, setActionError] = useState('');
 
   function loadOrder() {
@@ -233,6 +235,17 @@ export default function RepairOrderDetail() {
             处置回访
           </button>
         )}
+        {role === 'supervisor' && order.workflow_node === 'dispatched' && (
+          <button className="btn btn-success" onClick={() => setShowReview(true)}>
+            审核
+          </button>
+        )}
+        {role === 'supervisor' && order.workflow_node !== 'dispatched' && order.exception_reason && (
+          <div className="exception-panel" style={{ flex: 1, margin: 0, maxWidth: 380 }}>
+            <h4>当前节点不可审核</h4>
+            <p>{order.exception_reason}</p>
+          </div>
+        )}
         <button className="btn btn-outline" onClick={() => navigate(-1)}>
           返回列表
         </button>
@@ -252,6 +265,10 @@ export default function RepairOrderDetail() {
           onClose={() => setShowCallback(false)}
           onDone={() => { setShowCallback(false); loadOrder(); }}
         />
+      )}
+
+      {showReview && (
+        <ReviewModal order={order} onClose={() => setShowReview(false)} onDone={() => { setShowReview(false); loadOrder(); }} />
       )}
     </div>
   );

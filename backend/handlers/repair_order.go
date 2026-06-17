@@ -35,7 +35,12 @@ func enrichWorkflowNode(o *models.RepairOrder) {
 	case "已同步":
 		o.WorkflowNode = models.NodeSynced
 	case "审核通过":
-		if hasCallback {
+		if !hasDispatch {
+			o.WorkflowNode = models.NodeConflict
+			if o.ExceptionReason == "" {
+				o.ExceptionReason = "状态冲突：工单审核通过但未派工，流程异常"
+			}
+		} else if hasCallback {
 			o.WorkflowNode = models.NodeCallbackDone
 			o.CanConfirm = true
 		} else {
@@ -385,18 +390,58 @@ func (h *RepairOrderHandler) Review(w http.ResponseWriter, r *http.Request) {
 	var currentStatus string
 	var currentVersion int
 	var assignedAgentID int64
-	err = h.DB.QueryRow("SELECT status, version, assigned_agent_id FROM repair_orders WHERE id = ?", id).Scan(&currentStatus, &currentVersion, &assignedAgentID)
+	var currentDispatchTime sql.NullString
+	var currentCallbackTime sql.NullString
+	var currentExceptionReason sql.NullString
+	err = h.DB.QueryRow("SELECT status, version, assigned_agent_id, dispatch_time, callback_time, exception_reason FROM repair_orders WHERE id = ?", id).Scan(&currentStatus, &currentVersion, &assignedAgentID, &currentDispatchTime, &currentCallbackTime, &currentExceptionReason)
 	if err != nil {
 		writeError(w, 404, "工单不存在")
 		return
 	}
 
+	dispatchTimeStr := ""
+	if currentDispatchTime.Valid {
+		dispatchTimeStr = currentDispatchTime.String
+	}
+	callbackTimeStr := ""
+	if currentCallbackTime.Valid {
+		callbackTimeStr = currentCallbackTime.String
+	}
+	exceptionReasonStr := ""
+	if currentExceptionReason.Valid {
+		exceptionReasonStr = currentExceptionReason.String
+	}
+	currentNode := computeCurrentNode(currentStatus, dispatchTimeStr, callbackTimeStr, exceptionReasonStr)
+
+	hasDispatch := dispatchTimeStr != "" && !strings.HasPrefix(dispatchTimeStr, "0001")
+
+	if !hasDispatch {
+		exceptionMsg := "审核失败：工单当前节点为「" + nodeLabel(currentNode) + "」，未派工的工单不可审核，请先完成抢险派工"
+		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
+		h.DB.Exec(
+			"INSERT INTO repair_order_history (order_id, from_status, to_status, operator_id, operator_role, action, reason) VALUES (?, ?, ?, ?, 'supervisor', '审核拦截', ?)",
+			id, currentStatus, currentStatus, user.ID, exceptionMsg,
+		)
+		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_NODE_TRANSITION")
+		return
+	}
+
+	if currentNode != models.NodeDispatched {
+		exceptionMsg := "审核失败：工单当前节点为「" + nodeLabel(currentNode) + "」，仅已派工状态可审核"
+		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
+		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_NODE_TRANSITION")
+		return
+	}
+
 	if currentStatus != "待审核" {
-		writeErrorWithCode(w, http.StatusBadRequest, 400, "仅待审核状态的工单可审核", "INVALID_STATUS_TRANSITION")
+		exceptionMsg := "审核失败：工单当前节点为「" + nodeLabel(currentNode) + "」，仅已派工状态可审核"
+		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
+		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_STATUS_TRANSITION")
 		return
 	}
 
 	if vErr := middleware.ValidateVersion(h.DB, id, req.Version); vErr != nil {
+		h.DB.Exec("UPDATE repair_orders SET exception_reason='审核失败：数据已被其他用户修改，当前节点已变化', updated_at=datetime('now') WHERE id=?", id)
 		middleware.WriteValidationError(w, vErr)
 		return
 	}
@@ -411,7 +456,7 @@ func (h *RepairOrderHandler) Review(w http.ResponseWriter, r *http.Request) {
 		}
 
 		_, err = h.DB.Exec(
-			"UPDATE repair_orders SET status='审核通过', assigned_supervisor_id=?, process_time=?, version=version+1, updated_at=? WHERE id=?",
+			"UPDATE repair_orders SET status='审核通过', assigned_supervisor_id=?, process_time=?, exception_reason='', version=version+1, updated_at=? WHERE id=?",
 			user.ID, now, now, id,
 		)
 		if err != nil {
@@ -426,7 +471,7 @@ func (h *RepairOrderHandler) Review(w http.ResponseWriter, r *http.Request) {
 
 		_, _ = h.DB.Exec(
 			"INSERT INTO notifications (user_id, order_id, type, message) VALUES (?, ?, 'approved', ?)",
-			assignedAgentID, id, fmt.Sprintf("工单已审核通过，等待运营负责人确认"),
+			assignedAgentID, id, fmt.Sprintf("工单已审核通过，等待处置回访"),
 		)
 
 	} else if req.Action == "return" {
@@ -436,7 +481,7 @@ func (h *RepairOrderHandler) Review(w http.ResponseWriter, r *http.Request) {
 		}
 
 		_, err = h.DB.Exec(
-			"UPDATE repair_orders SET correction_reason=?, version=version+1, updated_at=? WHERE id=?",
+			"UPDATE repair_orders SET correction_reason=?, exception_reason='', version=version+1, updated_at=? WHERE id=?",
 			req.CorrectionReason, now, id,
 		)
 		if err != nil {

@@ -84,7 +84,7 @@ func SeedData(db *sql.DB) error {
 			reporterAddress: "丰台区南三环西路16号2栋101", reportTime: now, urgency: "emergency",
 			description: "地下室燃气管道锈蚀严重，存在安全隐患", source: "online",
 			status: "待审核", assignedAgentID: userIDs["agent01"],
-			exceptionReason: "状态冲突：工单未派工即被审核，流程异常",
+			exceptionReason: "审核失败：工单当前节点为「待派工」，未派工的工单不可审核，请先完成抢险派工",
 		},
 	}
 
@@ -144,7 +144,7 @@ func SeedData(db *sql.DB) error {
 		{orderIDs["RQ20240004"], "待审核", "审核通过", userIDs["supervisor01"], "supervisor", "审核通过", ""},
 		{orderIDs["RQ20240004"], "审核通过", "审核通过", userIDs["agent01"], "agent", "处置回访", "已回访：用户确认燃气已正常使用，满意"},
 		{orderIDs["RQ20240005"], "", "待审核", userIDs["agent01"], "agent", "创建工单", ""},
-		{orderIDs["RQ20240005"], "待审核", "审核通过", userIDs["supervisor01"], "supervisor", "审核通过", "系统异常：未派工即被审核，流程冲突"},
+		{orderIDs["RQ20240005"], "待审核", "待审核", userIDs["supervisor01"], "supervisor", "审核拦截", "审核失败：工单当前节点为「待派工」，未派工的工单不可审核，请先完成抢险派工"},
 	}
 
 	for _, h := range histories {
