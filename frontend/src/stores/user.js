@@ -1,12 +1,7 @@
 import { defineStore } from 'pinia'
 import { login as loginApi, setStorageItem, getStorageItem, removeStorageItem } from '@/api'
 import { UserRoleLabel } from '@/types'
-
-const DEFAULT_STATUS = {
-  reimbursement_staff: 'pending_assignment',
-  cost_accountant: 'transferred',
-  finance_manager: 'revisited'
-}
+import { useSystemStore } from '@/stores/system'
 
 export const useUserStore = defineStore('user', {
   state: () => ({
@@ -18,10 +13,15 @@ export const useUserStore = defineStore('user', {
     userName: (state) => state.userInfo?.name || '',
     userRole: (state) => state.userInfo?.role || '',
     userRoleLabel: (state) => UserRoleLabel[state.userInfo?.role] || '',
-    defaultStatus: (state) => DEFAULT_STATUS[state.userInfo?.role] || 'pending_assignment'
+    defaultStatus: () => {
+      const systemStore = useSystemStore()
+      return systemStore.roleDefault(useUserStore().userRole)
+    }
   },
   actions: {
     async login(username, password) {
+      const systemStore = useSystemStore()
+      await systemStore.ensureLoaded()
       const res = await loginApi({ username, password })
       this.token = res.token
       this.userInfo = res.user

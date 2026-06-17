@@ -193,6 +193,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Upload } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { useSystemStore } from '@/stores/system'
 import { getPayments, getUsers, assignPayment, mockBatchImport } from '@/api'
 import {
   PaymentStatusLabel, PaymentStatusType,
@@ -201,6 +202,7 @@ import {
 
 const router = useRouter()
 const userStore = useUserStore()
+const systemStore = useSystemStore()
 
 const loading = ref(false)
 const list = ref([])
@@ -208,7 +210,7 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(10)
 const keyword = ref('')
-const activeTab = ref(userStore.defaultStatus || 'pending_assignment')
+const activeTab = ref('pending_assignment')
 const statistics = ref({})
 const abnormal = ref({ total: 0, overdue: 0, need_rectify: 0, version_conflict: 0, evidence_missing: 0, import_failed: 0 })
 
@@ -306,5 +308,9 @@ const handleMockImport = async () => {
   setTimeout(() => router.push(`/imports/${res.batch_id}`), 1000)
 }
 
-onMounted(loadList)
+onMounted(async () => {
+  await systemStore.ensureLoaded()
+  activeTab.value = systemStore.roleDefault(userStore.userRole) || 'pending_assignment'
+  await loadList()
+})
 </script>

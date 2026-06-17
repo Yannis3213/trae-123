@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import { useSystemStore } from '@/stores/system'
 
 const routes = [
   {
@@ -53,11 +54,14 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach((to, from, next) => {
+router.beforeEach(async (to, from, next) => {
   const userStore = useUserStore()
+  const systemStore = useSystemStore()
+  await systemStore.ensureLoaded()
+
   document.title = to.meta.title
-    ? `${to.meta.title} - 财务共享中心-批量导入后校验付款申请单系统`
-    : '财务共享中心-批量导入后校验付款申请单系统'
+    ? `${to.meta.title} - ${systemStore.systemName}`
+    : systemStore.systemName
 
   if (to.meta.requiresAuth && !userStore.isLoggedIn) {
     next('/login')

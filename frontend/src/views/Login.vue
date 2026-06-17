@@ -3,8 +3,8 @@
     <div class="login-card">
       <div class="login-header">
         <el-icon :size="48" color="#409eff"><Money /></el-icon>
-        <h1>财务共享中心</h1>
-        <p>批量导入后校验付款申请单系统</p>
+        <h1>{{ systemStore.shortName }}</h1>
+        <p>{{ systemStore.subTitle }}</p>
       </div>
       <el-form :model="form" :rules="rules" ref="formRef" label-position="top" @submit.prevent="handleLogin">
         <el-form-item label="用户名" prop="username">
@@ -37,16 +37,23 @@
 </template>
 
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Money, User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { useSystemStore } from '@/stores/system'
 
 const router = useRouter()
 const userStore = useUserStore()
+const systemStore = useSystemStore()
 const formRef = ref(null)
 const loading = ref(false)
+
+onMounted(async () => {
+  await systemStore.ensureLoaded()
+  document.title = `登录 - ${systemStore.systemName}`
+})
 
 const form = reactive({
   username: '',

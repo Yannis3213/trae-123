@@ -3,7 +3,7 @@
     <el-aside width="220px" class="aside">
       <div class="logo">
         <el-icon :size="28" color="#fff"><Money /></el-icon>
-        <span>财务共享中心</span>
+        <span>{{ systemStore.shortName }}</span>
       </div>
       <el-menu :default-active="activeMenu" router class="menu" background-color="#001529" text-color="#b6c0cc" active-text-color="#409eff">
         <el-menu-item index="/payments">
@@ -22,7 +22,7 @@
     </el-aside>
     <el-container>
       <el-header class="header">
-        <div class="system-title">批量导入后校验付款申请单系统</div>
+        <div class="system-title">{{ systemStore.subTitle }}</div>
         <div class="user-info">
           <el-tag :type="roleTagType" effect="light">{{ userStore.userRoleLabel }}</el-tag>
           <el-dropdown>
@@ -54,16 +54,22 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { Money, Document, EditPen, UploadFilled, UserFilled, ArrowDown, SwitchButton } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { useSystemStore } from '@/stores/system'
 import { UserRole } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const systemStore = useSystemStore()
+
+onMounted(async () => {
+  await systemStore.ensureLoaded()
+})
 
 const activeMenu = computed(() => {
   const path = route.path
