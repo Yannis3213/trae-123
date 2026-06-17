@@ -52,9 +52,9 @@ export const api = {
   getDeclaration: (id) => request(`/declarations/${id}`),
   createDeclaration: (data) => request('/declarations', { method: 'POST', body: data }),
   updateMaterials: (id, data) => request(`/declarations/${id}/materials`, { method: 'PUT', body: data }),
-  approveDeclaration: (id) => request(`/declarations/${id}/approve`, { method: 'POST' }),
-  rejectDeclaration: (id, reason) => request(`/declarations/${id}/reject`, { method: 'POST', body: { reason } }),
-  releaseDeclaration: (id) => request(`/declarations/${id}/release`, { method: 'POST' }),
+  approveDeclaration: (id, data = {}) => request(`/declarations/${id}/approve`, { method: 'POST', body: data }),
+  rejectDeclaration: (id, reason, data = {}) => request(`/declarations/${id}/reject`, { method: 'POST', body: { reason, ...data } }),
+  releaseDeclaration: (id, data = {}) => request(`/declarations/${id}/release`, { method: 'POST', body: data }),
   batchProcess: (ids, action) => request('/declarations/batch', { method: 'POST', body: { ids, action } }),
 
   getAttachments: (id) => request(`/declarations/${id}/attachments`),

@@ -83,14 +83,29 @@ function addAnomalyCause(businessId, causeType, causeDetail, operator) {
     operator ? operator.id : null, operator ? operator.real_name : null);
 }
 
-function checkMaterialsComplete(materialsJson) {
+const REQUIRED_MATERIALS = [
+  { key: 'commercial_invoice', name: '商业发票' },
+  { key: 'packing_list', name: '装箱单' },
+  { key: 'certificate_of_origin', name: '原产地证明' },
+  { key: 'bill_of_lading', name: '提单' }
+];
+
+function getMissingMaterials(materialsJson) {
   try {
     const materials = JSON.parse(materialsJson || '{}');
-    const required = ['commercial_invoice', 'packing_list', 'certificate_of_origin', 'bill_of_lading'];
-    return required.every(k => materials[k] === true);
+    return REQUIRED_MATERIALS.filter(m => !materials[m.key]).map(m => m.name);
   } catch (e) {
-    return false;
+    return REQUIRED_MATERIALS.map(m => m.name);
   }
+}
+
+function checkMaterialsComplete(materialsJson) {
+  return getMissingMaterials(materialsJson).length === 0;
+}
+
+function getAttachmentCount(declarationId) {
+  return db.prepare('SELECT COUNT(*) as cnt FROM attachments WHERE business_type = ? AND business_id = ?')
+    .get('declaration', declarationId).cnt;
 }
 
 function isOverdue(deadlineAt) {
@@ -171,7 +186,9 @@ fastify.get('/api/declarations', (request, reply) => {
   const rows = db.prepare(sql).all(...params);
   const enriched = computeTimeGroups(rows).map(r => {
     const materials = JSON.parse(r.materials_json || '{}');
-    return { ...r, materials };
+    const missing = getMissingMaterials(r.materials_json);
+    const attachmentCount = getAttachmentCount(r.id);
+    return { ...r, materials, missing_materials: missing, attachment_count: attachmentCount };
   });
   return success(enriched);
 });
@@ -189,6 +206,8 @@ fastify.get('/api/declarations/:id', (request, reply) => {
 
   const enriched = computeTimeGroups([decl])[0];
   enriched.materials = JSON.parse(enriched.materials_json || '{}');
+  enriched.missing_materials = getMissingMaterials(decl.materials_json);
+  enriched.attachment_count = getAttachmentCount(decl.id);
 
   const attachments = db.prepare('SELECT * FROM attachments WHERE business_type = ? AND business_id = ? ORDER BY id DESC')
     .all('declaration', id);
@@ -322,6 +341,14 @@ fastify.post('/api/declarations/:id/approve', (request, reply) => {
     return error(404, '报关单证单不存在');
   }
 
+  const { version } = request.body || {};
+  if (version && decl.version !== version) {
+    reply.code(409);
+    addAnomalyCause(id, '状态冲突', `乐观锁校验失败：客户端版本v${version}，服务器版本v${decl.version}，请刷新后重试`, null);
+    db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('状态冲突', id);
+    return error(409, '状态冲突，数据版本不一致，请刷新后重试');
+  }
+
   if (decl.status !== '待审核') {
     reply.code(400);
     return error(400, `当前状态为「${decl.status}」，不能报关校验`);
@@ -332,17 +359,18 @@ fastify.post('/api/declarations/:id/approve', (request, reply) => {
     return error(422, '逾期单据不能办理报关校验');
   }
 
-  const hasAttachments = db.prepare('SELECT COUNT(*) as cnt FROM attachments WHERE business_type = ? AND business_id = ?')
-    .get('declaration', id).cnt > 0;
-  const materialsComplete = checkMaterialsComplete(decl.materials_json);
-
-  if (!materialsComplete && !hasAttachments) {
-    reply.code(422);
-    return error(422, '缺少材料或附件，不能办理报关校验');
-  }
+  const attachmentCount = getAttachmentCount(id);
+  const missing = getMissingMaterials(decl.materials_json);
+  const materialsComplete = missing.length === 0;
 
   if (!materialsComplete) {
-    addAnomalyCause(id, '缺材料', '校验时检测到材料不完整', user);
+    const msg = `材料不完整，缺少：${missing.join('、')}（附件${attachmentCount}份），不得报关校验`;
+    if (decl.sub_status !== '缺材料') {
+      db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('缺材料', id);
+    }
+    addAnomalyCause(id, '缺材料', msg, user);
+    reply.code(422);
+    return error(422, msg);
   }
 
   const oldStatus = decl.status;
@@ -355,14 +383,15 @@ fastify.post('/api/declarations/:id/approve', (request, reply) => {
       updated_at = datetime('now', 'localtime')
     WHERE id = ?
   `);
-  const newSub = materialsComplete ? '正常' : '缺材料';
-  stmt.run('审核通过', newSub, id);
+  stmt.run('审核通过', '正常', id);
 
-  addProcessingLog(id, '报关校验', oldStatus, '审核通过', oldSub, newSub, '单证主管报关校验通过', user);
+  addProcessingLog(id, '报关校验', oldStatus, '审核通过', oldSub, '正常', '单证主管报关校验通过（材料完整，附件' + attachmentCount + '份）', user);
 
   const updated = db.prepare('SELECT * FROM customs_declarations WHERE id = ?').get(id);
   const enriched = computeTimeGroups([updated])[0];
   enriched.materials = JSON.parse(enriched.materials_json || '{}');
+  enriched.missing_materials = [];
+  enriched.attachment_count = attachmentCount;
   return success(enriched, '报关校验通过');
 });
 
@@ -382,12 +411,19 @@ fastify.post('/api/declarations/:id/reject', (request, reply) => {
     return error(404, '报关单证单不存在');
   }
 
+  const { version, reason } = request.body || {};
+  if (version && decl.version !== version) {
+    reply.code(409);
+    addAnomalyCause(id, '状态冲突', `乐观锁校验失败：客户端版本v${version}，服务器版本v${decl.version}，请刷新后重试`, null);
+    db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('状态冲突', id);
+    return error(409, '状态冲突，数据版本不一致，请刷新后重试');
+  }
+
   if (decl.status !== '待审核') {
     reply.code(400);
     return error(400, `当前状态为「${decl.status}」，不能退回补正`);
   }
 
-  const { reason } = request.body || {};
   if (!reason || !reason.trim()) {
     reply.code(400);
     return error(400, '退回原因不能为空');
@@ -410,6 +446,8 @@ fastify.post('/api/declarations/:id/reject', (request, reply) => {
   const updated = db.prepare('SELECT * FROM customs_declarations WHERE id = ?').get(id);
   const enriched = computeTimeGroups([updated])[0];
   enriched.materials = JSON.parse(enriched.materials_json || '{}');
+  enriched.missing_materials = getMissingMaterials(enriched.materials_json);
+  enriched.attachment_count = getAttachmentCount(id);
   return success(enriched, '已退回补正');
 });
 
@@ -427,6 +465,14 @@ fastify.post('/api/declarations/:id/release', (request, reply) => {
   if (!decl) {
     reply.code(404);
     return error(404, '报关单证单不存在');
+  }
+
+  const { version } = request.body || {};
+  if (version && decl.version !== version) {
+    reply.code(409);
+    addAnomalyCause(id, '状态冲突', `乐观锁校验失败：客户端版本v${version}，服务器版本v${decl.version}，请刷新后重试`, null);
+    db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('状态冲突', id);
+    return error(409, '状态冲突，数据版本不一致，请刷新后重试');
   }
 
   if (decl.status !== '审核通过') {
@@ -450,6 +496,8 @@ fastify.post('/api/declarations/:id/release', (request, reply) => {
   const updated = db.prepare('SELECT * FROM customs_declarations WHERE id = ?').get(id);
   const enriched = computeTimeGroups([updated])[0];
   enriched.materials = JSON.parse(enriched.materials_json || '{}');
+  enriched.missing_materials = getMissingMaterials(enriched.materials_json);
+  enriched.attachment_count = getAttachmentCount(id);
   return success(enriched, '放行回写成功');
 });
 
@@ -486,47 +534,48 @@ fastify.post('/api/declarations/batch', (request, reply) => {
     try {
       if (action === 'approve') {
         if (decl.status !== '待审核') {
-          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: `当前状态为「${decl.status}」，不能报关校验` });
+          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: `当前状态为「${decl.status}」，不能报关校验`, cause_type: '状态不匹配' });
           continue;
         }
         if (decl.sub_status === '逾期' || isOverdue(decl.deadline_at)) {
-          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: '逾期单据不能办理报关校验' });
+          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: '逾期单据不能办理报关校验', cause_type: '逾期' });
           if (decl.sub_status !== '逾期') {
             db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('逾期', decl.id);
             addAnomalyCause(decl.id, '逾期', '批量处理时检测到逾期，已自动标记', null);
           }
           continue;
         }
-        const hasAttachments = db.prepare('SELECT COUNT(*) as cnt FROM attachments WHERE business_type = ? AND business_id = ?')
-          .get('declaration', decl.id).cnt > 0;
-        const materialsComplete = checkMaterialsComplete(decl.materials_json);
-        if (!materialsComplete && !hasAttachments) {
-          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: '缺少材料或附件，不能办理报关校验' });
+        const attachmentCount = getAttachmentCount(decl.id);
+        const missing = getMissingMaterials(decl.materials_json);
+        if (missing.length > 0) {
+          const msg = `材料不完整，缺少：${missing.join('、')}（附件${attachmentCount}份），不得报关校验`;
+          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: msg, cause_type: '缺材料' });
           if (decl.sub_status !== '缺材料') {
             db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('缺材料', decl.id);
-            addAnomalyCause(decl.id, '缺材料', '批量校验时检测到材料不完整', user);
           }
+          addAnomalyCause(decl.id, '缺材料', msg, user);
           continue;
         }
 
-        const newSub = materialsComplete ? '正常' : '缺材料';
         db.prepare(`
           UPDATE customs_declarations SET status = ?, sub_status = ?, version = version + 1, updated_at = datetime('now', 'localtime')
           WHERE id = ?
-        `).run('审核通过', newSub, decl.id);
-        addProcessingLog(decl.id, '批量报关校验', decl.status, '审核通过', decl.sub_status, newSub, '月底批量报关校验通过', user);
+        `).run('审核通过', '正常', decl.id);
+        addProcessingLog(decl.id, '批量报关校验', decl.status, '审核通过', decl.sub_status, '正常', '月底批量报关校验通过（材料完整）', user);
 
         const updated = db.prepare('SELECT * FROM customs_declarations WHERE id = ?').get(decl.id);
         const enriched = computeTimeGroups([updated])[0];
         enriched.materials = JSON.parse(enriched.materials_json || '{}');
+        enriched.missing_materials = [];
+        enriched.attachment_count = attachmentCount;
         successes.push(enriched);
       } else if (action === 'release') {
         if (decl.status !== '审核通过') {
-          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: `当前状态为「${decl.status}」，不能放行回写` });
+          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: `当前状态为「${decl.status}」，不能放行回写`, cause_type: '状态不匹配' });
           continue;
         }
         if (isOverdue(decl.deadline_at)) {
-          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: '逾期单据不能放行回写' });
+          failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: '逾期单据不能放行回写', cause_type: '逾期' });
           continue;
         }
         db.prepare(`
@@ -538,12 +587,14 @@ fastify.post('/api/declarations/batch', (request, reply) => {
         const updated = db.prepare('SELECT * FROM customs_declarations WHERE id = ?').get(decl.id);
         const enriched = computeTimeGroups([updated])[0];
         enriched.materials = JSON.parse(enriched.materials_json || '{}');
+        enriched.missing_materials = getMissingMaterials(enriched.materials_json);
+        enriched.attachment_count = getAttachmentCount(decl.id);
         successes.push(enriched);
       } else {
-        failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: '未知操作类型' });
+        failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: '未知操作类型', cause_type: '未知' });
       }
     } catch (e) {
-      failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: e.message || '处理失败' });
+      failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: e.message || '处理失败', cause_type: '系统错误' });
     }
   }
 

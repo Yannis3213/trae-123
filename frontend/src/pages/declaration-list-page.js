@@ -165,6 +165,57 @@ class DeclarationListPage extends LitElement {
     .sub-rejected { background: #fffbe6; color: #faad14; }
     .sub-conflict { background: #f9f0ff; color: #722ed1; }
 
+    .anomaly-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .anomaly-badge.missing { background: #fff1f0; color: #cf1322; }
+    .anomaly-badge.conflict { background: #f9f0ff; color: #722ed1; }
+    .anomaly-badge.rejected { background: #fffbe6; color: #d48806; }
+    .anomaly-badge.overdue { background: #fff1f0; color: #cf1322; }
+
+    .attach-info {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      font-size: 12px;
+      color: #666;
+    }
+    .attach-info.has { color: #52c41a; }
+    .attach-info.no { color: #ff4d4f; }
+
+    .quick-action {
+      color: #1890ff;
+      cursor: pointer;
+      font-size: 12px;
+      margin-left: 4px;
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: #e6f7ff;
+    }
+    .quick-action:hover {
+      background: #bae7ff;
+      text-decoration: none;
+    }
+
+    .missing-detail {
+      font-size: 11px;
+      color: #ff4d4f;
+      margin-top: 2px;
+    }
+
+    .conflict-tip {
+      font-size: 11px;
+      color: #722ed1;
+      margin-top: 2px;
+    }
+
     .link {
       color: #1890ff;
       cursor: pointer;
@@ -442,27 +493,75 @@ class DeclarationListPage extends LitElement {
             <thead>
               <tr>
                 <th>单证编号</th>
-                <th>客户名称</th>
-                <th>产品名称</th>
-                <th>金额(USD)</th>
-                <th>目的国</th>
+                <th>客户/产品</th>
                 <th>截止日期</th>
                 <th>状态</th>
-                <th>子状态</th>
+                <th>异常/附件</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               ${items.map(item => html`
                 <tr class="${item.overdue ? 'row-overdue' : item.approaching ? 'row-approaching' : ''}">
-                  <td><a class="link" @click=${() => location.hash = '#/detail/' + item.id}>${item.declaration_no}</a></td>
-                  <td>${item.customer_name}</td>
-                  <td>${item.product_name}</td>
-                  <td>$${item.amount?.toLocaleString() ?? '-'}</td>
-                  <td>${item.destination_country || '-'}</td>
-                  <td>${formatShortDate(item.deadline_at)}</td>
-                  <td><span class="status-tag ${statusClass(item.status)}">${item.status}</span></td>
-                  <td><span class="sub-tag ${subStatusClass(item.sub_status)}">${item.sub_status}</span></td>
+                  <td>
+                    <a class="link" @click=${() => location.hash = '#/detail/' + item.id}>${item.declaration_no}</a>
+                    <div style="font-size:11px;color:#999;margin-top:2px">
+                      v${item.version} · ${formatShortDate(item.created_at)}
+                    </div>
+                  </td>
+                  <td>
+                    <div style="font-weight:500;color:#333">${item.customer_name}</div>
+                    <div style="font-size:12px;color:#888;margin-top:2px">${item.product_name}</div>
+                    <div style="font-size:11px;color:#aaa;margin-top:1px">
+                      $${item.amount?.toLocaleString() ?? '-'} · ${item.destination_country || '-'}
+                    </div>
+                  </td>
+                  <td>
+                    <div style="${item.overdue ? 'color:#cf1322;font-weight:500' : item.approaching ? 'color:#d46b08' : ''}">
+                      ${formatShortDate(item.deadline_at)}
+                    </div>
+                  </td>
+                  <td>
+                    <div>
+                      <span class="status-tag ${statusClass(item.status)}">${item.status}</span>
+                      <span class="sub-tag ${subStatusClass(item.sub_status)}">${item.sub_status}</span>
+                    </div>
+                  </td>
+                  <td>
+                    <div>
+                      ${item.sub_status === '缺材料' ? html`
+                        <span class="anomaly-badge missing">⚠ 缺材料</span>
+                        <div class="missing-detail">
+                          缺：${(item.missing_materials || []).slice(0, 2).join('、')}${(item.missing_materials || []).length > 2 ? '等' : ''}
+                          <span class="quick-action" @click=${() => location.hash = '#/detail/' + item.id}>补正</span>
+                        </div>
+                      ` : ''}
+                      ${item.sub_status === '状态冲突' ? html`
+                        <span class="anomaly-badge conflict">⚡ 状态冲突</span>
+                        <div class="conflict-tip">
+                          版本不一致<span class="quick-action" @click=${() => location.hash = '#/detail/' + item.id}>刷新</span>
+                        </div>
+                      ` : ''}
+                      ${item.sub_status === '退回补正' ? html`
+                        <span class="anomaly-badge rejected">↩ 退回补正</span>
+                        <div class="missing-detail">
+                          单证主管退回<span class="quick-action" @click=${() => location.hash = '#/detail/' + item.id}>查看</span>
+                        </div>
+                      ` : ''}
+                      ${item.sub_status === '逾期' ? html`
+                        <span class="anomaly-badge overdue">⏰ 逾期</span>
+                      ` : ''}
+                      ${item.sub_status === '正常' ? html`
+                        <span class="anomaly-badge" style="background:#f6ffed;color:#389e0d">✓ 正常</span>
+                      ` : ''}
+                    </div>
+                    <div class="attach-info ${(item.attachment_count || 0) > 0 ? 'has' : 'no'}" style="margin-top:4px">
+                      📎 附件 ${item.attachment_count || 0} 份
+                      ${(item.attachment_count || 0) === 0 && item.status === '待审核' ? html`
+                        <span class="quick-action" @click=${() => location.hash = '#/detail/' + item.id}>上传</span>
+                      ` : ''}
+                    </div>
+                  </td>
                   <td>
                     <div class="actions">
                       <a class="link" @click=${() => location.hash = '#/detail/' + item.id}>详情</a>

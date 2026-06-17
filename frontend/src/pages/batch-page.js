@@ -262,6 +262,60 @@ class BatchPage extends LitElement {
       font-size: 13px;
       color: #d48806;
     }
+
+    .failure-group {
+      margin-bottom: 12px;
+      border: 1px solid #f0f0f0;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .failure-group-header {
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .failure-group-header.missing { background: #fff1f0; color: #cf1322; }
+    .failure-group-header.overdue { background: #fff1f0; color: #cf1322; }
+    .failure-group-header.rejected { background: #fffbe6; color: #d48806; }
+    .failure-group-header.conflict { background: #f9f0ff; color: #722ed1; }
+    .failure-group-header.status { background: #e6f7ff; color: #1890ff; }
+    .failure-group-header.system { background: #f5f5f5; color: #666; }
+    .failure-group-count {
+      margin-left: auto;
+      padding: 1px 8px;
+      background: rgba(255,255,255,.6);
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: normal;
+    }
+    .failure-group-body {
+      padding: 6px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: #fafafa;
+    }
+    .group-result-item {
+      padding: 6px 10px;
+      background: #fff;
+      border-radius: 4px;
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .group-result-no { font-weight: 500; color: #333; }
+    .group-result-link {
+      color: #1890ff;
+      cursor: pointer;
+      margin-left: 6px;
+      font-size: 11px;
+    }
+    .group-result-link:hover { text-decoration: underline; }
+    .group-result-reason { color: #888; max-width: 55%; text-align: right; }
   `;
 
   connectedCallback() {
@@ -467,15 +521,50 @@ class BatchPage extends LitElement {
 
                 ${this.result.failures.length > 0 ? html`
                   <div class="result-section">
-                    <div class="result-title failure">失败列表（附异常原因）</div>
-                    <div class="result-list">
-                      ${this.result.failures.map(f => html`
-                        <div class="result-item failure">
-                          <span class="result-no">${f.declaration_no}</span>
-                          <span class="result-reason">${f.reason}</span>
+                    <div class="result-title failure">失败列表（按异常类型分组）</div>
+                    ${(() => {
+                      const groups = {};
+                      const causeOrder = ['缺材料', '逾期', '退回补正', '状态冲突', '状态不匹配', '系统错误'];
+                      const causeClass = {
+                        '缺材料': 'missing', '逾期': 'overdue', '退回补正': 'rejected',
+                        '状态冲突': 'conflict', '状态不匹配': 'status', '系统错误': 'system'
+                      };
+                      const causeIcon = {
+                        '缺材料': '⚠️', '逾期': '⏰', '退回补正': '↩️',
+                        '状态冲突': '⚡', '状态不匹配': '🔄', '系统错误': '❌'
+                      };
+                      this.result.failures.forEach(f => {
+                        const ct = f.cause_type || '系统错误';
+                        if (!groups[ct]) groups[ct] = [];
+                        groups[ct].push(f);
+                      });
+                      const sortedKeys = causeOrder.filter(k => groups[k]).concat(
+                        Object.keys(groups).filter(k => !causeOrder.includes(k))
+                      );
+                      return sortedKeys.map(ct => html`
+                        <div class="failure-group">
+                          <div class="failure-group-header ${causeClass[ct] || 'system'}">
+                            <span>${causeIcon[ct] || '❗'}</span>
+                            <span>${ct}</span>
+                            <span class="failure-group-count">${groups[ct].length} 条</span>
+                          </div>
+                          <div class="failure-group-body">
+                            ${groups[ct].map(f => html`
+                              <div class="group-result-item">
+                                <span>
+                                  <span class="group-result-no">${f.declaration_no}</span>
+                                  <span class="group-result-link" @click=${() => {
+                                    const w = window.open('', '_blank');
+                                    w.location.hash = '#/detail/' + f.id;
+                                  }}>查看详情</span>
+                                </span>
+                                <span class="group-result-reason" title=${f.reason}>${f.reason}</span>
+                              </div>
+                            `)}
+                          </div>
                         </div>
-                      `)}
-                    </div>
+                      `);
+                    })()}
                   </div>
                 ` : ''}
               </div>

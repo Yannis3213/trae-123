@@ -373,6 +373,85 @@ class DeclarationDetailPage extends LitElement {
       color: #999;
       font-size: 13px;
     }
+
+    .alert-banner {
+      padding: 12px 16px;
+      border-radius: 6px;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .alert-banner.danger {
+      background: #fff1f0;
+      border: 1px solid #ffa39e;
+      color: #cf1322;
+    }
+    .alert-banner.warning {
+      background: #fffbe6;
+      border: 1px solid #ffe58f;
+      color: #d48806;
+    }
+    .alert-banner.purple {
+      background: #f9f0ff;
+      border: 1px solid #d3adf7;
+      color: #722ed1;
+    }
+    .alert-icon {
+      font-size: 16px;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .alert-content { flex: 1; }
+    .alert-title {
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .alert-detail {
+      font-size: 12px;
+      opacity: .9;
+      line-height: 1.5;
+    }
+    .alert-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 6px;
+      flex-wrap: wrap;
+    }
+    .alert-btn {
+      padding: 3px 10px;
+      background: #fff;
+      border: 1px solid;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .alert-banner.danger .alert-btn {
+      border-color: #ffa39e;
+      color: #cf1322;
+    }
+    .alert-banner.warning .alert-btn {
+      border-color: #ffe58f;
+      color: #d48806;
+    }
+    .alert-banner.purple .alert-btn {
+      border-color: #d3adf7;
+      color: #722ed1;
+    }
+    .alert-btn:hover { background: rgba(255,255,255,.6); }
+
+    .version-info {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      color: #888;
+      background: #f5f7fa;
+      padding: 2px 8px;
+      border-radius: 10px;
+      margin-left: 6px;
+    }
   `;
 
   connectedCallback() {
@@ -450,11 +529,12 @@ class DeclarationDetailPage extends LitElement {
 
   async handleApprove() {
     if (!confirm('确认报关校验通过？')) return;
-    const res = await api.approveDeclaration(this.id);
+    const res = await api.approveDeclaration(this.id, { version: this.detail.version });
     if (res.code === 0) {
       this.loadDetail();
       alert('报关校验通过');
     } else {
+      if (res.code === 409) this.loadDetail();
       alert(res.message || '操作失败');
     }
   }
@@ -470,23 +550,25 @@ class DeclarationDetailPage extends LitElement {
       alert('请填写退回原因');
       return;
     }
-    const res = await api.rejectDeclaration(this.id, this.rejectReason.trim());
+    const res = await api.rejectDeclaration(this.id, this.rejectReason.trim(), { version: this.detail.version });
     if (res.code === 0) {
       this.showRejectModal = false;
       this.loadDetail();
       alert('已退回补正');
     } else {
+      if (res.code === 409) this.loadDetail();
       alert(res.message || '操作失败');
     }
   }
 
   async handleRelease() {
     if (!confirm('确认放行回写？')) return;
-    const res = await api.releaseDeclaration(this.id);
+    const res = await api.releaseDeclaration(this.id, { version: this.detail.version });
     if (res.code === 0) {
       this.loadDetail();
       alert('放行回写成功');
     } else {
+      if (res.code === 409) this.loadDetail();
       alert(res.message || '操作失败');
     }
   }
@@ -532,10 +614,60 @@ class DeclarationDetailPage extends LitElement {
 
     const d = this.detail;
     const materials = d.materials || {};
+    const missing = d.missing_materials || [];
+    const attachCount = d.attachment_count || 0;
+
+    const banners = [];
+    if (d.sub_status === '缺材料') {
+      banners.push({
+        type: 'danger', icon: '⚠️',
+        title: '材料不完整，无法报关校验',
+        detail: `缺少：${missing.join('、')}。当前附件 ${attachCount} 份（仅附件不满足校验要求，必须材料完整）。`,
+        actions: this.canEditMaterials()
+          ? [{text: '一键补正材料', fn: this.openMaterialsEdit},
+             {text: '上传附件', fn: this.openAttach}]
+          : []
+      });
+    }
+    if (d.sub_status === '退回补正') {
+      banners.push({type:'warning', icon:'↩️', title:'单证主管已退回补正',
+        detail: '请查看「异常原因」Tab中退回说明，补正后重新提交。',
+        actions: this.canEditMaterials() ? [{text:'补正材料', fn: this.openMaterialsEdit}] : []
+      });
+    }
+    if (d.sub_status === '状态冲突') {
+      banners.push({type:'purple', icon:'⚡', title:'数据版本冲突',
+        detail: `当前版本 v${d.version}，可能存在并行修改。请刷新页面以获取最新数据。`,
+        actions: [{text: '刷新数据', fn: this.loadDetail}]
+      });
+    }
+    if (d.overdue) {
+      banners.push({type:'danger', icon:'⏰', title:'报关截止日期已过',
+        detail: `截止日期 ${formatShortDate(d.deadline_at)}，此单无法报关校验和放行回写。`,
+        actions: []
+      });
+    }
 
     return html`
       <div class="page">
         <div class="back-btn" @click=${this.goBack}>← 返回列表</div>
+
+        ${banners.length > 0 ? banners.map(b => html`
+          <div class="alert-banner ${b.type}">
+            <span class="alert-icon">${b.icon}</span>
+            <div class="alert-content">
+              <div class="alert-title">${b.title}</div>
+              <div class="alert-detail">${b.detail}</div>
+              ${b.actions && b.actions.length > 0 ? html`
+                <div class="alert-actions">
+                  ${b.actions.map(a => html`
+                    <button class="alert-btn" @click=${a.fn}>${a.text}</button>
+                  `)}
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `) : ''}
 
         <div class="detail-card">
           <div class="detail-header">
