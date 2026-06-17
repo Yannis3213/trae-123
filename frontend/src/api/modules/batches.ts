@@ -1,5 +1,5 @@
 import { request } from '@/api/client';
-import { ImportBatch, UpgradeComplaint, ComplaintListGrouped, LedgerRecord } from '@/types';
+import { ImportBatch } from '@/types';
 
 export const list = (params?: {
   page?: number;
@@ -49,16 +49,6 @@ export const getDetail = (id: number): Promise<ImportBatch> => {
   });
 };
 
-export const listLedger = (params?: {
-  page?: number;
-  pageSize?: number;
-  batchId?: number;
-  isDuplicate?: boolean;
-  hasDifference?: boolean;
-}): Promise<UpgradeComplaint[]> => {
-  return Promise.resolve([]);
-};
-
 export const listLedgers = (params?: {
   keyword?: string;
   batchNo?: string;
@@ -66,9 +56,7 @@ export const listLedgers = (params?: {
   isDuplicate?: boolean;
   hasDifference?: boolean;
   importStatus?: string;
-  page?: number;
-  pageSize?: number;
-}): Promise<{ list: LedgerRecord[]; total: number }> => {
+}): Promise<any[]> => {
   const qs = new URLSearchParams();
   Object.entries(params || {}).forEach(([k, v]) => {
     if (v !== undefined && v !== null && v !== '') qs.append(k, String(v));

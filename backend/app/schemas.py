@@ -104,6 +104,7 @@ class OfflineLedgerResponse(BaseSchema):
     created_at: Optional[datetime] = None
     original_parsed: Dict[str, Any] = Field(default_factory=dict)
     related_complaint_status: Optional[str] = None
+    related_complaint_id: Optional[int] = None
 
 
 class OperationLogCreate(BaseSchema):

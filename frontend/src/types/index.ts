@@ -238,18 +238,20 @@ export interface BatchActionResult {
 
 export interface LedgerRecord {
   id: number;
-  complaintNo?: string;
+  complaintNo: string;
   batchNo?: string;
   source?: string;
-  customerName?: string;
-  customerPhone?: string;
-  isDuplicate?: boolean;
-  duplicateOf?: number;
-  duplicateComplaintNo?: string;
-  hasDifference?: boolean;
-  differenceDetail?: string;
-  importStatus?: 'success' | 'duplicate' | 'difference' | 'failed';
   originalContent?: string;
-  upgradeComplaint?: Partial<UpgradeComplaint>;
+  originalParsed?: Record<string, any>;
+  hasDifference: boolean;
+  differenceFields?: Record<string, any>;
+  differenceDetail?: string;
+  isDuplicate: boolean;
+  duplicateOf?: string;
+  duplicateCheckFields?: Record<string, any>;
+  interceptReason?: string;
+  importStatus: string;
+  relatedComplaintStatus?: string;
+  relatedComplaintId?: number;
   createdAt?: string;
 }

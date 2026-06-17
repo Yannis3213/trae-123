@@ -70,7 +70,7 @@ const BatchList: React.FC = () => {
       setData(Array.isArray(result) ? result : []);
     } catch (error) {
       console.error('获取批次列表失败:', error);
-      setData(getMockData());
+      setData([]);
     } finally {
       setLoading(false);
     }
@@ -79,32 +79,6 @@ const BatchList: React.FC = () => {
   useEffect(() => {
     fetchList();
   }, [source]);
-
-  const getMockData = (): ImportBatch[] => {
-    return Array.from({ length: 8 }, (_, i) => {
-      const total = 50 + Math.floor(Math.random() * 150);
-      const fail = Math.floor(Math.random() * 5);
-      const duplicate = Math.floor(Math.random() * 10);
-      const difference = Math.floor(Math.random() * 8);
-      const success = total - fail - duplicate - difference;
-      const sources = SOURCE_OPTIONS.map((o) => o.value);
-      const src = sources[i % 4];
-      return {
-        id: 100 + i + 1,
-        batchNo: `BATCH${dayjs().subtract(i, 'day').format('YYYYMMDD')}${String(1001 + i).padStart(4, '0')}`,
-        source: src,
-        importCount: total,
-        successCount: success,
-        failCount: fail,
-        duplicateCount: duplicate,
-        differenceCount: difference,
-        fileName: `投诉台账_${dayjs().subtract(i, 'day').format('YYYYMMDD')}.xlsx`,
-        importedBy: 1,
-        importedAt: dayjs().subtract(i, 'day').toISOString(),
-        remark: '',
-      };
-    });
-  };
 
   const handleUpload = async () => {
     try {
@@ -137,10 +111,10 @@ const BatchList: React.FC = () => {
         setUploadProgress(100);
 
         const displayResult = result || {
-          successCount: Math.floor(Math.random() * 50) + 50,
-          duplicateCount: Math.floor(Math.random() * 10),
-          differenceCount: Math.floor(Math.random() * 8),
-          failCount: Math.floor(Math.random() * 3),
+          successCount: 0,
+          duplicateCount: 0,
+          differenceCount: 0,
+          failCount: 0,
         };
 
         setImportResult(displayResult);

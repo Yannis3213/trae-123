@@ -513,6 +513,7 @@ async def list_ledgers(
             complaint_nos.append(lg.duplicate_of)
 
     complaint_status_map = {}
+    complaint_id_map = {}
     if complaint_nos:
         complaints = (
             db.query(UpgradeComplaint)
@@ -521,18 +522,22 @@ async def list_ledgers(
         )
         for c in complaints:
             complaint_status_map[c.complaint_no] = c.status
+            complaint_id_map[c.complaint_no] = c.id
 
     result = []
     for lg in ledgers:
         resp = OfflineLedgerResponse.model_validate(lg)
-        try:
-            if lg.original_content:
+        if lg.original_content:
+            try:
                 resp.original_parsed = json.loads(lg.original_content)
-        except Exception:
+            except (json.JSONDecodeError, TypeError):
+                resp.original_parsed = {"rawText": lg.original_content}
+        else:
             resp.original_parsed = {}
 
         target_no = lg.complaint_no if not lg.duplicate_of else lg.duplicate_of
         resp.related_complaint_status = complaint_status_map.get(target_no)
+        resp.related_complaint_id = complaint_id_map.get(target_no)
 
         result.append(resp)
     return result

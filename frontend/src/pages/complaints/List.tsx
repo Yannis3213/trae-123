@@ -199,41 +199,11 @@ const ComplaintList: React.FC = () => {
       setGroupedData(result);
     } catch (error) {
       console.error('获取投诉单列表失败:', error);
-      setGroupedData(getMockData());
+      message.error('获取投诉单列表失败，请检查网络连接');
+      setGroupedData(null);
     } finally {
       setLoading(false);
     }
-  };
-
-  const getMockData = (): ComplaintListGrouped => {
-    const mockList: UpgradeComplaint[] = Array.from({ length: 8 }, (_, i) => ({
-      id: 1000 + i + 1,
-      complaintNo: `TS${dayjs().format('YYYYMMDD')}${String(1001 + i).padStart(4, '0')}`,
-      customerName: ['张三', '李四', '王五', '赵六', '钱七', '孙八', '周九', '吴十'][i],
-      customerPhone: `138${String(10000000 + i * 12345).slice(0, 8)}`,
-      source: (['电话', '在线客服', '线下', '微信', '邮件', '电话', '在线客服', '微信'] as string[])[i],
-      complaintType: '服务问题',
-      complaintContent: '客户反馈购买的商品存在质量问题，要求退换货，并赔偿相关损失。客户情绪较为激动，希望尽快处理。',
-      involvedAmount: [500, 1200, 800, 3000, 150, 680, 2000, 999][i],
-      status: activeTab,
-      batchNo: `BATCH${dayjs().format('YYYYMM')}${String(100 + Math.floor(i / 2)).padStart(4, '0')}`,
-      createdAt: dayjs().subtract(i * 2, 'hour').toISOString(),
-      updatedAt: dayjs().subtract(i, 'hour').toISOString(),
-      evidences: [],
-      operations: [],
-    }));
-    const result: ComplaintListGrouped = {
-      pendingSubmit: activeTab === '待提交' ? mockList : [],
-      resubmitted: activeTab === '重新提交' ? mockList : [],
-      pendingQuality: activeTab === '待质检' ? mockList : [],
-      returned: activeTab === '已退回' ? mockList : [],
-      pendingReview: activeTab === '待复核' ? mockList : [],
-      supervisorReturned: activeTab === '主管退回' ? mockList : [],
-      completed: activeTab === '已完成' ? mockList : [],
-      allItems: mockList,
-      total: 36,
-    };
-    return result;
   };
 
   const getBatchActions = (): { key: BatchActionType; label: string; icon: React.ReactNode; danger?: boolean; type?: 'primary' | 'default' | 'dashed' }[] => {

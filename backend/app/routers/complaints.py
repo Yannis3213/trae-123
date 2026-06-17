@@ -53,6 +53,7 @@ ACTION_NAMES = {
     "batch-transfer": "批量转派",
     "batch-confirm": "批量确认",
     "batch-reject": "批量退回",
+    "batch-resubmit": "批量重新提交",
 }
 
 
@@ -390,11 +391,8 @@ async def confirm_complaint(
 
     from_status = c.status
     c.last_status = c.status
+    c.status = new_status
     result = data.result
-    if result == "赔付通过":
-        c.status = new_status
-    else:
-        c.status = "主管退回"
     c.manager_confirm_by = current_user.id
     c.manager_confirm_at = datetime.now()
     c.manager_result = result
@@ -411,7 +409,7 @@ async def confirm_complaint(
         operator_role=current_user.role,
         action="赔付确认",
         from_status=from_status,
-        to_status=c.status,
+        to_status=new_status,
         remark=data.remark,
         evidence_ref=refs,
         extra_data={
@@ -743,8 +741,7 @@ async def batch_confirm(
 
         from_status = c.status
         c.last_status = c.status
-        new_status = "已完成" if result == "赔付通过" else "主管退回"
-        c.status = new_status
+        c.status = expected_status
         c.manager_confirm_by = current_user.id
         c.manager_confirm_at = datetime.now()
         c.manager_result = result
@@ -759,7 +756,7 @@ async def batch_confirm(
             operator_role=current_user.role,
             action="批量确认",
             from_status=from_status,
-            to_status=new_status,
+            to_status=expected_status,
             remark=remark,
             evidence_ref=refs,
             extra_data={"compensationAmount": compensation_amount, "compensationMethod": compensation_method, "result": result},
@@ -768,7 +765,7 @@ async def batch_confirm(
             id=c.id,
             complaint_no=c.complaint_no,
             success=True,
-            new_status=new_status,
+            new_status=expected_status,
         ))
 
     db.commit()
@@ -854,6 +851,69 @@ async def batch_reject(
     )
 
 
+@post("/batch-resubmit")
+async def batch_resubmit(
+    request: Request,
+    state: State,
+    data: Annotated[BatchActionRequest, Body()],
+) -> BatchActionResponse:
+    current_user = await get_current_user(request, state)
+    db: Session = next(get_db())
+    items = process_batch_ids(db, data.ids)
+    payload = data.payload or {}
+    remark = payload.get("remark")
+    ev_list_payload = payload.get("evidences", [])
+    ev_list = [EvidenceCreate(**e) for e in ev_list_payload]
+
+    items_map = {c.id: c for c in items}
+    result_items: List[BatchResultItem] = []
+
+    for cid in data.ids:
+        c = items_map.get(cid)
+        if c is None:
+            result_items.append(BatchResultItem(id=cid, success=False, reason="投诉单不存在"))
+            continue
+
+        new_status = validate_transition(c.status, current_user.role, "resubmit")
+        if new_status is None:
+            result_items.append(BatchResultItem(
+                id=c.id, complaint_no=c.complaint_no, success=False,
+                reason=f"状态流转不允许：当前状态【{c.status}】无法执行批量重新提交",
+            ))
+            continue
+
+        from_status = c.status
+        c.last_status = c.status
+        c.status = new_status
+        if current_user.role == "agent":
+            c.resubmit_count = (c.resubmit_count or 0) + 1
+        refs = add_evidences(db, c.id, current_user.id, ev_list)
+        db.add(OperationLog(
+            complaint_id=c.id,
+            operator_id=current_user.id,
+            operator_role=current_user.role,
+            action="批量重新提交",
+            from_status=from_status,
+            to_status=new_status,
+            remark=remark,
+            evidence_ref=refs,
+        ))
+        result_items.append(BatchResultItem(
+            id=c.id, complaint_no=c.complaint_no, success=True, new_status=new_status,
+        ))
+
+    db.commit()
+    success_count = sum(1 for it in result_items if it.success)
+    fail_count = len(result_items) - success_count
+    return BatchActionResponse(
+        action="batch-resubmit",
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(data.ids),
+        items=result_items,
+    )
+
+
 complaints_router = Router(
     path="/api/complaints",
     route_handlers=[
@@ -871,6 +931,7 @@ complaints_router = Router(
         batch_transfer,
         batch_confirm,
         batch_reject,
+        batch_resubmit,
     ],
     tags=["投诉单管理"],
 )
