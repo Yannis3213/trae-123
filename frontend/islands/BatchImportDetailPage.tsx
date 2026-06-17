@@ -182,12 +182,19 @@ export default function BatchImportDetailPage({ batchId }: BatchImportDetailPage
                         <td class="px-4 py-3 text-sm font-mono text-red-600">
                           {err.error_code}
                         </td>
-                        <td class="px-4 py-3 text-sm text-red-600">{err.error_message}</td>
+                        <td class="px-4 py-3 text-sm text-red-600">
+                          {err.error_message}
+                          {err.error_code === "4003" && err.field_value && (
+                            <span class="ml-1 text-orange-600">
+                              （重复单号: {err.field_value}）
+                            </span>
+                          )}
+                        </td>
                         <td class="px-4 py-3 text-sm text-gray-500">
                           {err.field_name || "-"}
                         </td>
                         <td class="px-4 py-3 text-sm font-mono text-gray-500">
-                          {err.field_value || "-"}
+                          {err.error_code !== "4003" ? (err.field_value || "-") : "-"}
                         </td>
                       </tr>
                     ))}

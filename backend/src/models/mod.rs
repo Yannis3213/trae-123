@@ -150,6 +150,8 @@ pub struct ReplenishmentOrder {
     pub created_at: Option<DateTime<Utc>>,
     pub updated_at: Option<DateTime<Utc>>,
     pub submitted_at: Option<DateTime<Utc>>,
+    pub returned_at: Option<DateTime<Utc>>,
+    pub corrected_at: Option<DateTime<Utc>>,
     pub approved_at: Option<DateTime<Utc>>,
     pub reviewed_at: Option<DateTime<Utc>>,
     pub archived_at: Option<DateTime<Utc>>,

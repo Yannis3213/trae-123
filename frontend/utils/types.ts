@@ -186,6 +186,7 @@ export interface ApiResponse<T> {
 }
 
 export interface AuditTrailRequest {
+  operation_type: string;
   evidence?: string;
   exception_reason?: string;
   remarks?: string;

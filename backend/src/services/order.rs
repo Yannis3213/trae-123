@@ -586,7 +586,7 @@ impl OrderService {
         req: CreateOrderRequest,
         claims: &Claims,
         audit_req: AuditTrailRequest,
-    ) -> AppResult<ReplenishmentOrder> {
+    ) -> AppResult<OrderDetailResponse> {
         if !matches!(claims.role, UserRole::Clerk) {
             return Err(AppError::AuthorizationError("只有补货计划登记员可以补正补货计划单".to_string()));
         }
@@ -754,7 +754,7 @@ impl OrderService {
 
         tx.commit().await?;
 
-        Self::get_order_by_id(pool, order_id).await
+        Self::get_order_detail(pool, order_id, claims).await
     }
 
     pub async fn get_order_by_id(pool: &SqlitePool, order_id: i64) -> AppResult<ReplenishmentOrder> {

@@ -87,6 +87,15 @@ impl ImportService {
 
             if existing_count > 0 {
                 duplicate_count += 1;
+
+                let existing_order_no: String = sqlx::query_scalar(
+                    "SELECT order_no FROM replenishment_orders WHERE order_no = ?"
+                )
+                .bind(&row.order_no)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap_or_default();
+
                 sqlx::query(
                     r#"INSERT INTO import_errors 
                        (batch_import_id, row_number, order_no, error_code, error_message, field_name)
@@ -97,6 +106,19 @@ impl ImportService {
                 .bind(&row.order_no)
                 .execute(&mut *tx)
                 .await?;
+
+                sqlx::query(
+                    r#"INSERT INTO offline_ledgers 
+                       (replenishment_order_id, batch_no, source, original_data, is_duplicate, duplicate_order_no)
+                       VALUES (0, ?, ?, ?, 1, ?)"#
+                )
+                .bind(&batch_no)
+                .bind(source)
+                .bind(&serde_json::to_string(&row.data)?)
+                .bind(&existing_order_no)
+                .execute(&mut *tx)
+                .await?;
+
                 continue;
             }
 
