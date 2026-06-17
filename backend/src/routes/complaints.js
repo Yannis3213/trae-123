@@ -170,6 +170,9 @@ async function complaintRoutes(fastify, options) {
     const { evidence_count, remark } = request.body;
     const complaint = db.prepare('SELECT * FROM complaints WHERE id = ?').get(id);
     if (!complaint) return reply.status(404).send({ error: '投诉工单不存在' });
+    if (!canViewComplaint(complaint, request.user.role, request.user.id)) {
+      return reply.status(403).send({ error: '无权限操作此投诉工单' });
+    }
 
     const now = new Date().toISOString();
     const ec = evidence_count !== undefined ? evidence_count : complaint.evidence_count;
@@ -192,6 +195,9 @@ async function complaintRoutes(fastify, options) {
     const { return_reason } = request.body;
     const complaint = db.prepare('SELECT * FROM complaints WHERE id = ?').get(id);
     if (!complaint) return reply.status(404).send({ error: '投诉工单不存在' });
+    if (!canViewComplaint(complaint, request.user.role, request.user.id)) {
+      return reply.status(403).send({ error: '无权限操作此投诉工单' });
+    }
     if (!return_reason) return reply.status(400).send({ error: '请填写退回原因' });
 
     const now = new Date().toISOString();
@@ -211,6 +217,9 @@ async function complaintRoutes(fastify, options) {
     const { assigned_to, remark } = request.body;
     const complaint = db.prepare('SELECT * FROM complaints WHERE id = ?').get(id);
     if (!complaint) return reply.status(404).send({ error: '投诉工单不存在' });
+    if (!canViewComplaint(complaint, request.user.role, request.user.id)) {
+      return reply.status(403).send({ error: '无权限操作此投诉工单' });
+    }
     if (complaint.has_evidence === 0) return reply.status(400).send({ error: '证据不足，无法办理，请先退回补正' });
     if (complaint.status !== '待分派') return reply.status(400).send({ error: '当前状态不支持此操作' });
 
@@ -233,6 +242,9 @@ async function complaintRoutes(fastify, options) {
     const { remark } = request.body;
     const complaint = db.prepare('SELECT * FROM complaints WHERE id = ?').get(id);
     if (!complaint) return reply.status(404).send({ error: '投诉工单不存在' });
+    if (!canViewComplaint(complaint, request.user.role, request.user.id)) {
+      return reply.status(403).send({ error: '无权限操作此投诉工单' });
+    }
     if (complaint.status !== '已转办') return reply.status(400).send({ error: '当前状态不支持归档操作' });
 
     const now = new Date().toISOString();

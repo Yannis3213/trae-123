@@ -1,5 +1,6 @@
 const { getDB } = require('../lib/db');
 const { authHook, requireRole } = require('../lib/auth');
+const { getVisibilityClause } = require('../lib/visibility');
 
 function addAudit(db, complaintId, user, action, oldStatus, newStatus, detail) {
   db.prepare(`
@@ -141,13 +142,17 @@ async function batchRoutes(fastify, options) {
     `).get(id);
     if (!batch) return reply.status(404).send({ error: '批量导入记录不存在' });
 
+    const vis = getVisibilityClause(request.user.role, request.user.id);
     const details = db.prepare(`
       SELECT d.*, c.complaint_no, c.status, c.customer_name
       FROM batch_import_details d
       LEFT JOIN complaints c ON d.complaint_id = c.id
       WHERE d.batch_id = ?
+        AND (d.success = 0 OR c.id IS NULL OR (c.id IS NOT NULL AND (
+          SELECT COUNT(*) FROM complaints WHERE id = c.id AND ${vis.clause}
+        ) > 0))
       ORDER BY d.row_number
-    `).all(id);
+    `).all(id, ...vis.params);
 
     return { batch, details };
   });

@@ -1,5 +1,6 @@
 const { getDB } = require('../lib/db');
 const { authHook } = require('../lib/auth');
+const { getVisibilityClause } = require('../lib/visibility');
 
 async function auditRoutes(fastify, options) {
   const db = getDB();
@@ -30,6 +31,10 @@ async function auditRoutes(fastify, options) {
       where.push('(a.username LIKE ? OR u.full_name LIKE ?)');
       params.push(`%${username}%`, `%${username}%`);
     }
+
+    const vis = getVisibilityClause(request.user.role, request.user.id);
+    where.push(`a.complaint_id IN (SELECT id FROM complaints WHERE ${vis.clause})`);
+    params.push(...vis.params);
 
     const whereClause = where.length > 0 ? 'WHERE ' + where.join(' AND ') : '';
     const p = Math.max(1, parseInt(page) || 1);

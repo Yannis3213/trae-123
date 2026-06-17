@@ -1,10 +1,5 @@
-import { createRoot } from 'solid-js';
+import { render } from 'solid-js/web';
 import App from './App.jsx';
 import './styles.css';
 
-const rootEl = document.getElementById('root');
-if (!rootEl) {
-  document.body.innerHTML = '<div id="root"></div>';
-}
-
-createRoot(() => <App />, document.getElementById('root'));
+render(() => <App />, document.getElementById('root'));
