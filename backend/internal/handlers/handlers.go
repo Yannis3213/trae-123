@@ -19,6 +19,37 @@ type LoginRequest struct {
 	Password string `json:"password"`
 }
 
+const (
+	SystemName = "财务共享中心-批量导入后校验付款申请单系统"
+	SystemCode = "fsc_payment_verify"
+)
+
+var RoleDefaultStatus = map[string]string{
+	string(models.RoleReimbursementStaff): string(models.StatusPendingAssignment),
+	string(models.RoleCostAccountant):     string(models.StatusTransferred),
+	string(models.RoleFinanceManager):     string(models.StatusRevisited),
+}
+
+var RoleDescription = map[string]string{
+	string(models.RoleReimbursementStaff): "报销专员 - 初始队列",
+	string(models.RoleCostAccountant):     "费用会计 - 中段处理",
+	string(models.RoleFinanceManager):     "财务经理 - 最终复核",
+}
+
+func GetSystemInfo(c echo.Context) error {
+	return c.JSON(http.StatusOK, map[string]interface{}{
+		"system_name":        SystemName,
+		"system_code":        SystemCode,
+		"role_default_status": RoleDefaultStatus,
+		"role_description":    RoleDescription,
+		"statuses": map[string]string{
+			string(models.StatusPendingAssignment): "待分派",
+			string(models.StatusTransferred):       "已转办",
+			string(models.StatusRevisited):         "已回访",
+		},
+	})
+}
+
 func Login(c echo.Context) error {
 	var req LoginRequest
 	if err := c.Bind(&req); err != nil {

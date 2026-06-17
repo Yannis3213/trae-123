@@ -2,6 +2,12 @@ import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import router from '@/router'
 
+const STORAGE_PREFIX = 'fsc_payment_verify_'
+
+export const getStorageItem = (key) => localStorage.getItem(STORAGE_PREFIX + key)
+export const setStorageItem = (key, value) => localStorage.setItem(STORAGE_PREFIX + key, value)
+export const removeStorageItem = (key) => localStorage.removeItem(STORAGE_PREFIX + key)
+
 const request = axios.create({
   baseURL: '/api',
   timeout: 30000
@@ -9,7 +15,7 @@ const request = axios.create({
 
 request.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('fsc_token')
+    const token = getStorageItem('token')
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -22,8 +28,8 @@ request.interceptors.response.use(
   (response) => response.data,
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('fsc_token')
-      localStorage.removeItem('fsc_user')
+      removeStorageItem('token')
+      removeStorageItem('user')
       router.push('/login')
       ElMessage.error('登录已过期，请重新登录')
     } else {
@@ -34,6 +40,7 @@ request.interceptors.response.use(
 )
 
 export const login = (data) => request.post('/login', data)
+export const getSystemInfo = () => request.get('/system/info')
 export const getDashboardStats = () => request.get('/dashboard/stats')
 
 export const getPayments = (params) => request.get('/payments', { params })

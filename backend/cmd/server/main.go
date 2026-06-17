@@ -25,6 +25,7 @@ func main() {
 	api := e.Group("/api")
 
 	api.POST("/login", handlers.Login)
+	api.GET("/system/info", handlers.GetSystemInfo)
 	api.GET("/dashboard/stats", handlers.GetDashboardStats, middleware.JWTMiddleware())
 
 	payments := api.Group("/payments", middleware.JWTMiddleware())

@@ -208,7 +208,7 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(10)
 const keyword = ref('')
-const activeTab = ref('pending_assignment')
+const activeTab = ref(userStore.defaultStatus || 'pending_assignment')
 const statistics = ref({})
 const abnormal = ref({ total: 0, overdue: 0, need_rectify: 0, version_conflict: 0, evidence_missing: 0, import_failed: 0 })
 
