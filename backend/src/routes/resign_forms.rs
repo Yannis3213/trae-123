@@ -1,0 +1,955 @@
+use axum::{
+    extract::{Path, Query, State},
+    routing::{get, patch, post, put},
+    Json, Router,
+};
+use serde::Deserialize;
+use sqlx::SqlitePool;
+
+use crate::{
+    errors::{AppError, AppResult},
+    middleware::{require_roles, AuthUser},
+    models::{
+        AssetItem, Attachment, AttachmentInput, AuditNote, BatchDetail,
+        BatchImportRequest, BatchItem, BatchRecord, CreateAuditNoteRequest, CreateFormRequest,
+        DiffField, ExceptionReason, FormStats, HandoffItem, ListResponse, ProcessRecord,
+        ResignForm, ResignFormDetail, StatusUpdateRequest, SupplementRequest, User,
+    },
+};
+
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    pub status: Option<String>,
+    pub business_line: Option<String>,
+    pub keyword: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+pub fn router() -> Router<SqlitePool> {
+    Router::new()
+        .route("/api/forms", get(list_forms))
+        .route("/api/forms/stats", get(get_stats))
+        .route("/api/forms", post(create_form))
+        .route("/api/forms/batch", post(batch_import))
+        .route("/api/forms/batch/:batch_id", get(get_batch_detail))
+        .route(
+            "/api/forms/batch/:batch_id/audit-notes",
+            get(get_batch_audit_notes),
+        )
+        .route("/api/forms/:id", get(get_form_detail))
+        .route("/api/forms/:id/status", patch(update_status))
+        .route("/api/forms/:id/supplement", put(submit_supplement))
+        .route("/api/forms/:id/attachments", get(list_attachments))
+        .route("/api/forms/:id/attachments", post(add_attachment))
+        .route(
+            "/api/forms/:id/process-records",
+            get(list_process_records),
+        )
+        .route("/api/forms/:id/audit-notes", get(list_audit_notes))
+        .route("/api/forms/:id/audit-notes", post(add_audit_note))
+        .route("/api/forms/:id/exceptions", get(list_exceptions))
+        .route(
+            "/api/forms/:id/exceptions/:ex_id/resolve",
+            patch(resolve_exception),
+        )
+}
+
+fn build_role_filter(user: &AuthUser) -> (String, Vec<String>) {
+    match user.role.as_str() {
+        "hr_specialist" => (
+            "AND (current_handler_id = ? OR created_by = ?)".to_string(),
+            vec![user.id.to_string(), user.id.to_string()],
+        ),
+        "salary_supervisor" => (
+            "AND current_handler_id = ? AND status IN ('pending_review')".to_string(),
+            vec![user.id.to_string()],
+        ),
+        "hrbp_lead" => (
+            "AND current_handler_id = ? AND status IN ('pending_review', 'review_passed', 'synced')"
+                .to_string(),
+            vec![user.id.to_string()],
+        ),
+        _ => ("".to_string(), vec![]),
+    }
+}
+
+async fn get_form_by_id(pool: &SqlitePool, id: i64) -> AppResult<ResignForm> {
+    sqlx::query_as::<_, ResignForm>("SELECT * FROM resign_forms WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("离职办理单 {} 不存在", id)))
+}
+
+fn check_form_access(user: &AuthUser, form: &ResignForm) -> AppResult<()> {
+    match user.role.as_str() {
+        "hr_specialist" => {
+            if form.current_handler_id == Some(user.id) || form.created_by == Some(user.id) {
+                Ok(())
+            } else {
+                Err(AppError::Forbidden("🔒 不可办理".to_string()))
+            }
+        }
+        "salary_supervisor" => {
+            if form.current_handler_id == Some(user.id) {
+                Ok(())
+            } else {
+                Err(AppError::Forbidden("🔒 不可办理".to_string()))
+            }
+        }
+        "hrbp_lead" => {
+            if form.current_handler_id == Some(user.id) {
+                Ok(())
+            } else {
+                Err(AppError::Forbidden("🔒 不可办理".to_string()))
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn list_forms(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Query(q): Query<ListQuery>,
+) -> AppResult<Json<ListResponse<ResignForm>>> {
+    let page = q.page.unwrap_or(1).max(1);
+    let page_size = q.page_size.unwrap_or(20).min(100);
+    let offset = (page - 1) * page_size;
+
+    let (role_filter, role_params) = build_role_filter(&user);
+    let mut conditions: Vec<String> = vec![];
+    let mut params: Vec<String> = vec![];
+
+    if let Some(status) = &q.status {
+        conditions.push("status = ?".to_string());
+        params.push(status.clone());
+    }
+    if let Some(bl) = &q.business_line {
+        conditions.push("business_line = ?".to_string());
+        params.push(bl.clone());
+    }
+    if let Some(kw) = &q.keyword {
+        conditions.push("(form_no LIKE ? OR employee_name LIKE ? OR employee_id LIKE ?)".to_string());
+        params.push(format!("%{}%", kw));
+        params.push(format!("%{}%", kw));
+        params.push(format!("%{}%", kw));
+    }
+
+    let where_clause = if conditions.is_empty() {
+        role_filter.clone()
+    } else {
+        format!("AND {} {}", conditions.join(" AND "), role_filter)
+    };
+
+    params.extend(role_params);
+
+    let sql_total = format!("SELECT COUNT(*) as cnt FROM resign_forms WHERE 1=1 {}", where_clause);
+    let mut query_total = sqlx::query_scalar::<_, i64>(&sql_total);
+    for p in &params {
+        query_total = query_total.bind(p);
+    }
+    let total = query_total.fetch_one(&pool).await.unwrap_or(0);
+
+    let sql = format!(
+        "SELECT * FROM resign_forms WHERE 1=1 {} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+        where_clause
+    );
+    let mut query = sqlx::query_as::<_, ResignForm>(&sql);
+    for p in &params {
+        query = query.bind(p);
+    }
+    query = query.bind(page_size).bind(offset);
+    let data = query.fetch_all(&pool).await?;
+
+    Ok(Json(ListResponse { data, total }))
+}
+
+async fn get_stats(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+) -> AppResult<Json<FormStats>> {
+    let (role_filter, role_params) = build_role_filter(&user);
+
+    let sql = format!(
+        "SELECT
+            COALESCE(SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END), 0) as pending_review,
+            COALESCE(SUM(CASE WHEN status = 'review_passed' THEN 1 ELSE 0 END), 0) as review_passed,
+            COALESCE(SUM(CASE WHEN status = 'synced' THEN 1 ELSE 0 END), 0) as synced,
+            COUNT(*) as total,
+            COALESCE(SUM(CASE WHEN has_exception = 1 THEN 1 ELSE 0 END), 0) as has_exception,
+            COALESCE(SUM(CASE WHEN has_overdue = 1 THEN 1 ELSE 0 END), 0) as has_overdue
+         FROM resign_forms WHERE 1=1 {}",
+        role_filter
+    );
+
+    let mut query = sqlx::query_as::<_, FormStats>(&sql);
+    for p in &role_params {
+        query = query.bind(p);
+    }
+    let stats = query.fetch_one(&pool).await.unwrap_or(FormStats {
+        pending_review: 0,
+        review_passed: 0,
+        synced: 0,
+        total: 0,
+        has_exception: 0,
+        has_overdue: 0,
+    });
+
+    Ok(Json(stats))
+}
+
+async fn create_form(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Json(req): Json<CreateFormRequest>,
+) -> AppResult<Json<ResignForm>> {
+    require_roles(&user, &["hr_specialist", "demo_admin"])?;
+
+    let form_no = format!(
+        "LZ-{}-{:03}",
+        chrono::Utc::now().format("%Y%m%d"),
+        rand::random::<u16>() % 1000
+    );
+
+    let business_line = req.business_line.unwrap_or_else(|| "registration".to_string());
+    let current_handler_id: Option<i64> = Some(user.id);
+    let current_handler = Some(user.real_name.clone());
+
+    let result = sqlx::query(
+        r#"INSERT INTO resign_forms
+           (form_no, employee_name, employee_id, department, position, resign_date, last_working_date, reason,
+            status, current_handler, current_handler_id, business_line, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?)"#,
+    )
+    .bind(&form_no)
+    .bind(&req.employee_name)
+    .bind(&req.employee_id)
+    .bind(&req.department)
+    .bind(&req.position)
+    .bind(&req.resign_date)
+    .bind(&req.last_working_date)
+    .bind(&req.reason)
+    .bind(&current_handler)
+    .bind(current_handler_id)
+    .bind(&business_line)
+    .bind(user.id)
+    .execute(&pool)
+    .await?;
+
+    let id = result.last_insert_rowid();
+
+    sqlx::query(
+        r#"INSERT INTO process_records
+           (form_id, action, operator_id, operator_name, operator_role, from_status, to_status, remark)
+           VALUES (?, 'create', ?, ?, ?, NULL, 'pending_review', ?)"#,
+    )
+    .bind(id)
+    .bind(user.id)
+    .bind(&user.real_name)
+    .bind(&user.role)
+    .bind("人事专员创建离职办理单")
+    .execute(&pool)
+    .await?;
+
+    let form = get_form_by_id(&pool, id).await?;
+    Ok(Json(form))
+}
+
+async fn get_form_detail(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ResignFormDetail>> {
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+
+    let attachments =
+        sqlx::query_as::<_, Attachment>("SELECT * FROM attachments WHERE form_id = ? ORDER BY created_at DESC")
+            .bind(id)
+            .fetch_all(&pool)
+            .await?;
+
+    let process_records = sqlx::query_as::<_, ProcessRecord>(
+        "SELECT * FROM process_records WHERE form_id = ? ORDER BY created_at ASC",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await?;
+
+    let audit_notes = sqlx::query_as::<_, AuditNote>(
+        "SELECT * FROM audit_notes WHERE target_type = 'form' AND target_id = ? ORDER BY created_at DESC",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await?;
+
+    let exceptions = sqlx::query_as::<_, ExceptionReason>(
+        "SELECT * FROM exception_reasons WHERE form_id = ? ORDER BY created_at DESC",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await?;
+
+    let handoff_items = sqlx::query_as::<_, HandoffItem>(
+        "SELECT * FROM handoff_items WHERE form_id = ? ORDER BY id ASC",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await?;
+
+    let asset_items = sqlx::query_as::<_, AssetItem>(
+        "SELECT * FROM asset_items WHERE form_id = ? ORDER BY id ASC",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await?;
+
+    let diff_fields_parsed = form
+        .diff_fields
+        .as_ref()
+        .and_then(|s| serde_json::from_str::<Vec<DiffField>>(s).ok());
+
+    Ok(Json(ResignFormDetail {
+        form,
+        attachments,
+        process_records,
+        audit_notes,
+        exceptions,
+        handoff_items,
+        asset_items,
+        diff_fields_parsed,
+    }))
+}
+
+async fn add_process_record(
+    pool: &SqlitePool,
+    form_id: i64,
+    action: &str,
+    user: &AuthUser,
+    from_status: Option<&str>,
+    to_status: Option<&str>,
+    remark: Option<&str>,
+) -> AppResult<()> {
+    sqlx::query(
+        r#"INSERT INTO process_records
+           (form_id, action, operator_id, operator_name, operator_role, from_status, to_status, remark)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#,
+    )
+    .bind(form_id)
+    .bind(action)
+    .bind(user.id)
+    .bind(&user.real_name)
+    .bind(&user.role)
+    .bind(from_status)
+    .bind(to_status)
+    .bind(remark)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn find_user_by_role(pool: &SqlitePool, role: &str) -> AppResult<Option<User>> {
+    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE role = ? LIMIT 1")
+        .bind(role)
+        .fetch_optional(pool)
+        .await?;
+    Ok(user)
+}
+
+async fn update_status(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+    Json(req): Json<StatusUpdateRequest>,
+) -> AppResult<Json<ResignForm>> {
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+
+    let old_status = form.status.clone();
+    let (new_status, action_name, next_handler_role) = match (user.role.as_str(), req.action.as_str(), old_status.as_str()) {
+        ("hr_specialist", "submit", "pending_review") => ("pending_review", "人事专员提交", Some("salary_supervisor")),
+        ("salary_supervisor", "process_pass", "pending_review") => ("review_passed", "薪酬主管处理通过", Some("hrbp_lead")),
+        ("salary_supervisor", "process_fail", "pending_review") => ("pending_review", "薪酬主管退回补正", Some("hr_specialist")),
+        ("salary_supervisor", "request_supplement", "pending_review") => ("pending_review", "薪酬主管发起补正要求", Some("hr_specialist")),
+        ("hrbp_lead", "review_pass", "review_passed") => ("synced", "HRBP复核通过已同步", None),
+        ("hrbp_lead", "review_fail", "review_passed") => ("pending_review", "HRBP复核退回补正", Some("hr_specialist")),
+        ("hrbp_lead", "review_pass", "pending_review") => ("review_passed", "HRBP复核处理", Some("hrbp_lead")),
+        _ => {
+            return Err(AppError::BadRequest(format!(
+                "非法状态变更: 角色={}, 动作={}, 当前状态={}",
+                user.role, req.action, old_status
+            )))
+        }
+    };
+
+    let mut next_handler: Option<String> = None;
+    let mut next_handler_id: Option<i64> = None;
+    if let Some(role) = next_handler_role {
+        if let Some(u) = find_user_by_role(&pool, role).await? {
+            next_handler = Some(u.real_name.clone());
+            next_handler_id = Some(u.id);
+        }
+    }
+
+    let has_exception = if action_name.contains("退回") || action_name.contains("补正要求") {
+        1
+    } else {
+        0
+    };
+
+    sqlx::query(
+        "UPDATE resign_forms SET status = ?, current_handler = ?, current_handler_id = ?, has_exception = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+    .bind(new_status)
+    .bind(&next_handler)
+    .bind(next_handler_id)
+    .bind(has_exception)
+    .bind(id)
+    .execute(&pool)
+    .await?;
+
+    add_process_record(
+        &pool,
+        id,
+        &req.action,
+        &user,
+        Some(&old_status),
+        Some(new_status),
+        req.remark.as_deref().or(Some(action_name)),
+    )
+    .await?;
+
+    if action_name.contains("退回") || action_name.contains("补正要求") {
+        let exception_type = if action_name.contains("材料") {
+            "missing_material"
+        } else if action_name.contains("超时") || action_name.contains("逾期") {
+            "overdue"
+        } else if action_name.contains("冲突") {
+            "status_conflict"
+        } else {
+            "need_supplement"
+        };
+        sqlx::query(
+            "INSERT INTO exception_reasons (form_id, exception_type, reason) VALUES (?, ?, ?)",
+        )
+        .bind(id)
+        .bind(exception_type)
+        .bind(req.remark.as_deref().unwrap_or(action_name))
+        .execute(&pool)
+        .await?;
+    }
+
+    let form = get_form_by_id(&pool, id).await?;
+    Ok(Json(form))
+}
+
+async fn submit_supplement(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+    Json(req): Json<SupplementRequest>,
+) -> AppResult<Json<ResignForm>> {
+    require_roles(&user, &["hr_specialist", "demo_admin"])?;
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+
+    let old_status = form.status.clone();
+
+    if let Some(attachments) = req.attachments {
+        for att in attachments {
+            sqlx::query(
+                "INSERT INTO attachments (form_id, file_name, file_type, file_size, source, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(&att.file_name)
+            .bind(&att.file_type)
+            .bind(att.file_size)
+            .bind(att.source.as_deref().unwrap_or("supplement"))
+            .bind(user.id)
+            .execute(&pool)
+            .await?;
+        }
+    }
+
+    sqlx::query(
+        "UPDATE exception_reasons SET resolved = 1, resolved_at = CURRENT_TIMESTAMP, resolved_by = ? WHERE form_id = ? AND resolved = 0",
+    )
+    .bind(user.id)
+    .bind(id)
+    .execute(&pool)
+    .await?;
+
+    let supervisor = find_user_by_role(&pool, "salary_supervisor").await?;
+    let (next_handler, next_handler_id) = if let Some(u) = supervisor {
+        (Some(u.real_name.clone()), Some(u.id))
+    } else {
+        (None, None)
+    };
+
+    let new_status = "pending_review";
+    sqlx::query(
+        "UPDATE resign_forms SET status = ?, has_exception = 0, current_handler = ?, current_handler_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+    .bind(new_status)
+    .bind(&next_handler)
+    .bind(next_handler_id)
+    .bind(id)
+    .execute(&pool)
+    .await?;
+
+    add_process_record(
+        &pool,
+        id,
+        "supplement",
+        &user,
+        Some(&old_status),
+        Some(new_status),
+        Some(&format!("提交补正: {}", req.remark)),
+    )
+    .await?;
+
+    let form = get_form_by_id(&pool, id).await?;
+    Ok(Json(form))
+}
+
+async fn list_attachments(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Vec<Attachment>>> {
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+    let items =
+        sqlx::query_as::<_, Attachment>("SELECT * FROM attachments WHERE form_id = ? ORDER BY created_at DESC")
+            .bind(id)
+            .fetch_all(&pool)
+            .await?;
+    Ok(Json(items))
+}
+
+async fn add_attachment(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+    Json(att): Json<AttachmentInput>,
+) -> AppResult<Json<Attachment>> {
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+    let result = sqlx::query(
+        "INSERT INTO attachments (form_id, file_name, file_type, file_size, source, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(&att.file_name)
+    .bind(&att.file_type)
+    .bind(att.file_size)
+    .bind(att.source.as_deref().unwrap_or("online"))
+    .bind(user.id)
+    .execute(&pool)
+    .await?;
+
+    let att_id = result.last_insert_rowid();
+    let item = sqlx::query_as::<_, Attachment>("SELECT * FROM attachments WHERE id = ?")
+        .bind(att_id)
+        .fetch_one(&pool)
+        .await?;
+    Ok(Json(item))
+}
+
+async fn list_process_records(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Vec<ProcessRecord>>> {
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+    let items = sqlx::query_as::<_, ProcessRecord>(
+        "SELECT * FROM process_records WHERE form_id = ? ORDER BY created_at ASC",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await?;
+    Ok(Json(items))
+}
+
+async fn list_audit_notes(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Vec<AuditNote>>> {
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+    let items = sqlx::query_as::<_, AuditNote>(
+        "SELECT * FROM audit_notes WHERE target_type = 'form' AND target_id = ? ORDER BY created_at DESC",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await?;
+    Ok(Json(items))
+}
+
+async fn add_audit_note(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+    Json(req): Json<CreateAuditNoteRequest>,
+) -> AppResult<Json<AuditNote>> {
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+    let result = sqlx::query(
+        "INSERT INTO audit_notes (target_type, target_id, note, created_by, created_by_name, created_by_role) VALUES ('form', ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(&req.note)
+    .bind(user.id)
+    .bind(&user.real_name)
+    .bind(&user.role)
+    .execute(&pool)
+    .await?;
+
+    let note_id = result.last_insert_rowid();
+    let note = sqlx::query_as::<_, AuditNote>("SELECT * FROM audit_notes WHERE id = ?")
+        .bind(note_id)
+        .fetch_one(&pool)
+        .await?;
+    Ok(Json(note))
+}
+
+async fn list_exceptions(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Vec<ExceptionReason>>> {
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+    let items = sqlx::query_as::<_, ExceptionReason>(
+        "SELECT * FROM exception_reasons WHERE form_id = ? ORDER BY created_at DESC",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await?;
+    Ok(Json(items))
+}
+
+async fn resolve_exception(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path((id, ex_id)): Path<(i64, i64)>,
+) -> AppResult<Json<ExceptionReason>> {
+    let form = get_form_by_id(&pool, id).await?;
+    check_form_access(&user, &form)?;
+
+    sqlx::query(
+        "UPDATE exception_reasons SET resolved = 1, resolved_at = CURRENT_TIMESTAMP, resolved_by = ? WHERE id = ? AND form_id = ?",
+    )
+    .bind(user.id)
+    .bind(ex_id)
+    .bind(id)
+    .execute(&pool)
+    .await?;
+
+    let ex = sqlx::query_as::<_, ExceptionReason>("SELECT * FROM exception_reasons WHERE id = ?")
+        .bind(ex_id)
+        .fetch_one(&pool)
+        .await?;
+    Ok(Json(ex))
+}
+
+fn parse_batch_id_param(id: &str) -> (Option<i64>, Option<String>) {
+    if let Ok(numeric_id) = id.parse::<i64>() {
+        (Some(numeric_id), None)
+    } else {
+        (None, Some(id.to_string()))
+    }
+}
+
+async fn get_batch_by_param(pool: &SqlitePool, id_param: &str) -> AppResult<BatchRecord> {
+    let (numeric_id, batch_no) = parse_batch_id_param(id_param);
+    let batch = if let Some(nid) = numeric_id {
+        sqlx::query_as::<_, BatchRecord>("SELECT * FROM batch_records WHERE id = ?")
+            .bind(nid)
+            .fetch_optional(pool)
+            .await?
+    } else if let Some(bno) = batch_no {
+        sqlx::query_as::<_, BatchRecord>("SELECT * FROM batch_records WHERE batch_no = ?")
+            .bind(bno)
+            .fetch_optional(pool)
+            .await?
+    } else {
+        None
+    };
+    batch.ok_or_else(|| AppError::NotFound(format!("批次 {} 不存在", id_param)))
+}
+
+fn check_batch_access(user: &AuthUser, batch: &BatchRecord) -> AppResult<()> {
+    match user.role.as_str() {
+        "demo_admin" | "hr_admin" => Ok(()),
+        _ => {
+            if batch.created_by == Some(user.id) {
+                Ok(())
+            } else {
+                Err(AppError::Forbidden("无权查看此批次".to_string()))
+            }
+        }
+    }
+}
+
+async fn get_batch_detail(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(batch_id): Path<String>,
+) -> AppResult<Json<BatchDetail>> {
+    let batch = get_batch_by_param(&pool, &batch_id).await?;
+    check_batch_access(&user, &batch)?;
+
+    let items =
+        sqlx::query_as::<_, BatchItem>("SELECT * FROM batch_items WHERE batch_id = ? ORDER BY row_index ASC")
+            .bind(batch.id)
+            .fetch_all(&pool)
+            .await?;
+
+    let audit_notes = sqlx::query_as::<_, AuditNote>(
+        "SELECT * FROM audit_notes WHERE target_type = 'batch' AND target_id = ? ORDER BY created_at DESC",
+    )
+    .bind(batch.id)
+    .fetch_all(&pool)
+    .await?;
+
+    Ok(Json(BatchDetail {
+        batch,
+        items,
+        audit_notes,
+    }))
+}
+
+async fn get_batch_audit_notes(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path(batch_id): Path<String>,
+) -> AppResult<Json<Vec<AuditNote>>> {
+    let batch = get_batch_by_param(&pool, &batch_id).await?;
+    check_batch_access(&user, &batch)?;
+    let notes = sqlx::query_as::<_, AuditNote>(
+        "SELECT * FROM audit_notes WHERE target_type = 'batch' AND target_id = ? ORDER BY created_at DESC",
+    )
+    .bind(batch.id)
+    .fetch_all(&pool)
+    .await?;
+    Ok(Json(notes))
+}
+
+async fn batch_import(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Json(req): Json<BatchImportRequest>,
+) -> AppResult<Json<BatchRecord>> {
+    require_roles(&user, &["hr_specialist", "demo_admin"])?;
+
+    let batch_no = format!(
+        "PC-{}-{:03}",
+        chrono::Utc::now().format("%Y%m%d"),
+        rand::random::<u16>() % 1000
+    );
+
+    let result = sqlx::query(
+        "INSERT INTO batch_records (batch_no, created_by, created_by_name) VALUES (?, ?, ?)",
+    )
+    .bind(&batch_no)
+    .bind(user.id)
+    .bind(&user.real_name)
+    .execute(&pool)
+    .await?;
+    let batch_id = result.last_insert_rowid();
+
+    let mut success_count: i64 = 0;
+    let mut fail_count: i64 = 0;
+    let mut conflict_count: i64 = 0;
+    let mut overwrite_count: i64 = 0;
+    let mut new_count: i64 = 0;
+
+    for (idx, item) in req.items.iter().enumerate() {
+        let row_idx = (idx + 1) as i64;
+        let raw_data = serde_json::to_string(&item).ok();
+        let mode = item._mode.clone().unwrap_or_else(|| "auto".to_string());
+
+        if item._version.unwrap_or(2) < 2 {
+            sqlx::query(
+                "INSERT INTO batch_items (batch_id, row_index, form_no, status, result, error_type, error_message, raw_data) VALUES (?, ?, ?, 'fail', '导入失败', 'old_version', ?, ?)",
+            )
+            .bind(batch_id)
+            .bind(row_idx)
+            .bind(&item.form_no)
+            .bind("数据版本过旧，请使用最新模板")
+            .bind(&raw_data)
+            .execute(&pool)
+            .await?;
+            fail_count += 1;
+            continue;
+        }
+
+        let has_required = item.employee_name.is_some()
+            && item.employee_id.is_some()
+            && !item.employee_name.as_ref().unwrap().is_empty()
+            && !item.employee_id.as_ref().unwrap().is_empty();
+        if !has_required {
+            sqlx::query(
+                "INSERT INTO batch_items (batch_id, row_index, form_no, status, result, error_type, error_message, raw_data) VALUES (?, ?, ?, 'fail', '导入失败', 'missing_evidence', ?, ?)",
+            )
+            .bind(batch_id)
+            .bind(row_idx)
+            .bind(&item.form_no)
+            .bind("缺少必填字段：员工姓名、员工工号")
+            .bind(&raw_data)
+            .execute(&pool)
+            .await?;
+            fail_count += 1;
+            continue;
+        }
+
+        if let Some(form_no) = &item.form_no {
+            let existing: Option<ResignForm> =
+                sqlx::query_as::<_, ResignForm>("SELECT * FROM resign_forms WHERE form_no = ?")
+                    .bind(form_no)
+                    .fetch_optional(&pool)
+                    .await?;
+
+            if let Some(existing_form) = existing {
+                if mode == "conflict" || (mode == "auto" && existing_form.status != "pending_review") {
+                    sqlx::query(
+                        "INSERT INTO batch_items (batch_id, row_index, form_no, status, result, error_type, error_message, raw_data) VALUES (?, ?, ?, 'fail', '导入失败', 'status_conflict', ?, ?)",
+                    )
+                    .bind(batch_id)
+                    .bind(row_idx)
+                    .bind(form_no)
+                    .bind(format!("单据号 {} 已存在且状态冲突", form_no))
+                    .bind(&raw_data)
+                    .execute(&pool)
+                    .await?;
+                    fail_count += 1;
+                    conflict_count += 1;
+                    continue;
+                }
+
+                sqlx::query(
+                    "UPDATE resign_forms SET employee_name = ?, employee_id = ?, department = ?, position = ?, resign_date = ?, last_working_date = ?, reason = ?, updated_at = CURRENT_TIMESTAMP WHERE form_no = ?",
+                )
+                .bind(item.employee_name.as_deref())
+                .bind(item.employee_id.as_deref())
+                .bind(item.department.as_deref())
+                .bind(item.position.as_deref())
+                .bind(item.resign_date.as_deref())
+                .bind(item.last_working_date.as_deref())
+                .bind(item.reason.as_deref())
+                .bind(form_no)
+                .execute(&pool)
+                .await?;
+
+                sqlx::query(
+                    "INSERT INTO batch_items (batch_id, row_index, form_no, status, result, raw_data) VALUES (?, ?, ?, 'success', '覆盖更新', ?)",
+                )
+                .bind(batch_id)
+                .bind(row_idx)
+                .bind(form_no)
+                .bind(&raw_data)
+                .execute(&pool)
+                .await?;
+                success_count += 1;
+                overwrite_count += 1;
+                continue;
+            }
+        }
+
+        let form_no = item
+            .form_no
+            .clone()
+            .unwrap_or_else(|| format!("LZ-{}-{:03}", chrono::Utc::now().format("%Y%m%d"), idx + 1));
+        let business_line = item
+            .business_line
+            .clone()
+            .unwrap_or_else(|| "registration".to_string());
+
+        let insert_result = sqlx::query(
+            r#"INSERT INTO resign_forms
+               (form_no, employee_name, employee_id, department, position, resign_date, last_working_date, reason,
+                status, current_handler, current_handler_id, business_line, batch_id, created_by)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?)"#,
+        )
+        .bind(&form_no)
+        .bind(item.employee_name.as_deref())
+        .bind(item.employee_id.as_deref())
+        .bind(item.department.as_deref())
+        .bind(item.position.as_deref())
+        .bind(item.resign_date.as_deref())
+        .bind(item.last_working_date.as_deref())
+        .bind(item.reason.as_deref())
+        .bind(&user.real_name)
+        .bind(user.id)
+        .bind(&business_line)
+        .bind(batch_id)
+        .bind(user.id)
+        .execute(&pool)
+        .await?;
+        let new_form_id = insert_result.last_insert_rowid();
+
+        sqlx::query(
+            r#"INSERT INTO process_records
+               (form_id, action, operator_id, operator_name, operator_role, from_status, to_status, remark)
+               VALUES (?, 'batch_import', ?, ?, ?, NULL, 'pending_review', ?)"#,
+        )
+        .bind(new_form_id)
+        .bind(user.id)
+        .bind(&user.real_name)
+        .bind(&user.role)
+        .bind("批量导入创建")
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO batch_items (batch_id, row_index, form_no, status, result, raw_data) VALUES (?, ?, ?, 'success', '新增成功', ?)",
+        )
+        .bind(batch_id)
+        .bind(row_idx)
+        .bind(&form_no)
+        .bind(&raw_data)
+        .execute(&pool)
+        .await?;
+        success_count += 1;
+        new_count += 1;
+    }
+
+    let total = success_count + fail_count;
+    sqlx::query(
+        "UPDATE batch_records SET total_count = ?, success_count = ?, fail_count = ?, conflict_count = ?, overwrite_count = ?, new_count = ? WHERE id = ?",
+    )
+    .bind(total)
+    .bind(success_count)
+    .bind(fail_count)
+    .bind(conflict_count)
+    .bind(overwrite_count)
+    .bind(new_count)
+    .bind(batch_id)
+    .execute(&pool)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO audit_notes (target_type, target_id, note, created_by, created_by_name, created_by_role) VALUES ('batch', ?, ?, ?, ?, ?)",
+    )
+    .bind(batch_id)
+    .bind(format!(
+        "批量导入完成: 共 {} 条，成功 {} 条，失败 {} 条",
+        total, success_count, fail_count
+    ))
+    .bind(user.id)
+    .bind(&user.real_name)
+    .bind(&user.role)
+    .execute(&pool)
+    .await?;
+
+    let batch = sqlx::query_as::<_, BatchRecord>("SELECT * FROM batch_records WHERE id = ?")
+        .bind(batch_id)
+        .fetch_one(&pool)
+        .await?;
+
+    Ok(Json(batch))
+}
