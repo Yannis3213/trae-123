@@ -14,7 +14,7 @@ export default function BatchImportIsland() {
   const [loading, setLoading] = useState(false);
   const [activeBatchId, setActiveBatchId] = useState<number | null>(null);
   const [selectedItems, setSelectedItems] = useState<Set<number>>(new Set());
-  const [retryMode, setRetryMode] = useState('overwrite');
+  const [retryMode, setRetryMode] = useState('smart');
   const [retryLoading, setRetryLoading] = useState(false);
   const [orderMap, setOrderMap] = useState<Record<number, any>>({});
 
@@ -109,21 +109,25 @@ export default function BatchImportIsland() {
   const getItemDetail = (item: any) => {
     if (item.status === '新增' && item.order_id) {
       const o = orderMap[item.order_id];
-      return o ? `已创建单据 → ${o.status}` : '新增成功';
+      return o ? `已创建单据 → 当前状态：${o.status}` : '新增成功，已创建尾货处理单';
     }
     if (item.status === '覆盖' && item.order_id) {
       const o = orderMap[item.order_id];
-      return o ? `已更新单据 → ${o.status}` : '覆盖成功';
+      return o ? `已覆盖更新 → 当前状态：${o.status}` : '覆盖成功，已更新尾货处理单';
     }
     if (item.status === '已重试' && item.order_id) {
       const o = orderMap[item.order_id];
-      return o ? `重试成功 → ${o.status}` : '重试成功';
+      return o ? `重试成功 → 当前状态：${o.status}` : '重试成功，已更新尾货处理单';
     }
     if (item.status === '冲突') {
-      return item.detail || '状态锁定，无法覆盖';
+      const o = item.order_id ? orderMap[item.order_id] : null;
+      if (o) {
+        return `状态不可覆盖：${o.status}（${item.detail || '单据已锁定'}）`;
+      }
+      return item.detail || '冲突，无法处理';
     }
     if (item.status === '失败') {
-      return item.last_error || item.detail || '导入失败';
+      return item.last_error || item.detail || '导入失败，请检查文件格式';
     }
     return item.detail || '-';
   };

@@ -521,6 +521,7 @@ def seed():
                     order_id=o8_ref.id if o8_ref else None,
                     detail="单号 WH-2024-0018 复核通过待归档，不可覆盖",
                     last_error="单号 WH-2024-0018 复核通过待归档，不可覆盖",
+                    retry_count=1,
                     raw_data=json.dumps({"order_no":"WH-2024-0018","style_no":"OVER2"}, ensure_ascii=False)),
                 BatchImportItem(
                     batch_import_id=demo_batch.id, row_index=7,
@@ -543,8 +544,8 @@ def seed():
             retry_batch = BatchImport(
                 batch_no="B" + datetime.now().strftime("%Y%m%d") + "001001" + "-R1",
                 file_name="尾货处理单-12月第3周导入.xlsx.csv (重试)",
-                total_count=3, success_count=1, fail_count=1,
-                conflict_count=1, new_count=0, overwrite_count=1,
+                total_count=4, success_count=1, fail_count=1,
+                conflict_count=2, new_count=0, overwrite_count=1,
                 status="部分完成", imported_at=today - timedelta(days=1),
                 imported_by_id=user_reg.id, retry_parent_id=demo_batch.id
             )
@@ -559,6 +560,14 @@ def seed():
                     detail="重试冲突：单据已归档，不可覆盖",
                     last_error="重试冲突：单据已归档，不可覆盖，需先解除归档",
                     raw_data=json.dumps({"order_no":"WH-2024-0001","style_no":"OVER","style_name":"覆盖失败-已归档"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=retry_batch.id, row_index=6,
+                    order_no="WH-2024-0018", status=BatchItemStatus.CONFLICT,
+                    order_id=o8_ref.id if o8_ref else None,
+                    retry_count=1,
+                    detail="重试冲突：单据复核通过待归档，不可覆盖",
+                    last_error="重试冲突：单据复核通过待归档，不可覆盖",
+                    raw_data=json.dumps({"order_no":"WH-2024-0018","style_no":"OVER2"}, ensure_ascii=False)),
                 BatchImportItem(
                     batch_import_id=retry_batch.id, row_index=7,
                     order_no="WH-BATCH-004", status=BatchItemStatus.RETRIED,
@@ -582,20 +591,20 @@ def seed():
             if ob4_ref is not None:
                 make_trail(db, ob4_ref, user_reg, "批量重试覆盖更新",
                            OrderStatus.DRAFT, OrderStatus.DRAFT,
-                           remark=f"重试批次 {retry_batch.batch_no} 覆盖更新",
+                           remark=f"重试批次 {retry_batch.batch_no} 覆盖更新尾货描述",
                            created_at_val=today - timedelta(days=1))
                 db.commit()
 
             print("  已创建 2 个批量导入演示批次（含 1 个重试批次）")
             print("  【原始批次 Bxxx001001】:")
-            print("  - 新增 3 条: WH-BATCH-001/002/003（均已创建真实单据，order_id 关联）")
-            print("  - 覆盖 2 条: WH-2024-0041、WH-BATCH-004（均已关联 order_id）")
-            print("  - 冲突 2 条: WH-2024-0001(已归档)、WH-2024-0018(复核通过)（均关联 order_id 可查看）")
-            print("  - 失败 1 条: ROW8 缺少尾货处理单号，占位号禁止创建单据（retry_count=1）")
+            print("  - 新增 3 条: WH-BATCH-001/002/003 → 均创建真实单据，order_id 关联，有审计轨迹")
+            print("  - 覆盖 2 条: WH-2024-0041、WH-BATCH-004 → 均关联 order_id，有覆盖更新审计轨迹")
+            print("  - 冲突 2 条: WH-2024-0001(已归档)、WH-2024-0018(复核通过) → 均关联 order_id 可查看，原因明确")
+            print("  - 失败 1 条: ROW8 占位号 → order_id=None，不污染订单列表，retry_count=1")
             print("  【重试批次 Bxxx001001-R1】retry_parent_id 关联原始批次:")
-            print("  - 重试冲突 1 条: WH-2024-0001 已归档 → 仍冲突，不污染订单列表")
-            print("  - 重试成功 1 条: WH-BATCH-004 覆盖更新 → 写入审计轨迹，order_id 关联")
-            print("  - 重试失败 1 条: ROW8 → 明确说明缺少合法单号，禁止创建，不创建 order_id，不污染订单列表")
+            print("  - 重试冲突 2 条: WH-2024-0001(已归档)、WH-2024-0018(复核通过) → 均仍冲突，保留 order_id")
+            print("  - 重试成功 1 条: WH-BATCH-004 覆盖更新 → 写入「批量重试覆盖更新」审计轨迹，order_id 关联")
+            print("  - 重试失败 1 条: ROW8 → 明确说明缺少合法单号，禁止创建，order_id=None，不污染订单列表")
 
         print("\n" + "=" * 60)
         print("Seed 数据初始化完成！")

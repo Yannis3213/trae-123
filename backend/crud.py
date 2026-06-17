@@ -327,7 +327,7 @@ def batch_import_orders(
     file_name: str,
     mode: str = "smart"
 ) -> schemas.BatchImportOut:
-    batch_no = f"B{datetime.now().strftime('%Y%m%d%H%M%S')}{user.id:03d}"
+    batch_no = f"B{datetime.now().strftime('%Y%m%d%H%M%S%f')[:17]}{user.id:03d}"
     batch = models.BatchImport(
         batch_no=batch_no,
         file_name=file_name,
@@ -377,31 +377,40 @@ def batch_import_orders(
         ).first()
 
         try:
-            strategy = mode
-            if mode == "smart":
-                if existing is None:
-                    strategy = "new"
-                else:
-                    if existing.status in [OrderStatus.ARCHIVED, OrderStatus.REVIEW_APPROVED]:
-                        strategy = "conflict"
-                    else:
-                        strategy = "overwrite"
-
-            if strategy == "new" and existing:
-                strategy = "conflict"
-
-            if strategy == "conflict":
+            if existing and existing.status in [OrderStatus.ARCHIVED, OrderStatus.REVIEW_APPROVED]:
                 conflict += 1
-                detail_msg = f"单号 {order_no} 已存在且状态为「{existing.status if existing else ''}」，无法覆盖"
-                if existing and existing.status == OrderStatus.ARCHIVED:
+                if existing.status == OrderStatus.ARCHIVED:
                     detail_msg = f"单号 {order_no} 已归档，不可覆盖，需先解除归档"
-                elif existing and existing.status == OrderStatus.REVIEW_APPROVED:
+                else:
                     detail_msg = f"单号 {order_no} 复核通过待归档，不可覆盖"
                 item = models.BatchImportItem(
                     batch_import_id=batch.id,
                     row_index=idx,
                     order_no=order_no,
-                    order_id=existing.id if existing else None,
+                    order_id=existing.id,
+                    status=BatchItemStatus.CONFLICT,
+                    detail=detail_msg,
+                    last_error=detail_msg,
+                    raw_data=json.dumps(row, ensure_ascii=False)
+                )
+                db.add(item)
+                continue
+
+            strategy = mode
+            if mode == "smart":
+                if existing is None:
+                    strategy = "new"
+                else:
+                    strategy = "overwrite"
+
+            if strategy == "new" and existing:
+                conflict += 1
+                detail_msg = f"单号 {order_no} 已存在（{existing.status}），新增模式下冲突"
+                item = models.BatchImportItem(
+                    batch_import_id=batch.id,
+                    row_index=idx,
+                    order_no=order_no,
+                    order_id=existing.id,
                     status=BatchItemStatus.CONFLICT,
                     detail=detail_msg,
                     last_error=detail_msg,
@@ -544,7 +553,7 @@ def retry_batch_items(
     if not parent_batch:
         raise ValueError("批次不存在")
 
-    new_batch_no = f"B{datetime.now().strftime('%Y%m%d%H%M%S')}R{user.id:03d}"
+    new_batch_no = f"B{datetime.now().strftime('%Y%m%d%H%M%S%f')[:17]}R{user.id:03d}"
     new_batch = models.BatchImport(
         batch_no=new_batch_no,
         file_name=f"{parent_batch.file_name} (重试)",
@@ -596,27 +605,17 @@ def retry_batch_items(
                 models.TailGoodsOrder.order_no == order_no
             ).first()
 
-            strategy = mode
-            if mode == "smart":
-                if existing is None:
-                    strategy = "new"
-                elif existing.status in [OrderStatus.ARCHIVED, OrderStatus.REVIEW_APPROVED]:
-                    strategy = "conflict"
-                else:
-                    strategy = "overwrite"
-
-            if strategy == "conflict":
+            if existing and existing.status in [OrderStatus.ARCHIVED, OrderStatus.REVIEW_APPROVED]:
                 conflict += 1
-                detail_msg = "重试冲突：状态已锁定"
-                if existing and existing.status == OrderStatus.ARCHIVED:
+                if existing.status == OrderStatus.ARCHIVED:
                     detail_msg = "重试冲突：单据已归档，不可覆盖"
-                elif existing and existing.status == OrderStatus.REVIEW_APPROVED:
+                else:
                     detail_msg = "重试冲突：单据复核通过待归档，不可覆盖"
                 item = models.BatchImportItem(
                     batch_import_id=new_batch.id,
                     row_index=orig_item.row_index,
                     order_no=order_no,
-                    order_id=existing.id if existing else None,
+                    order_id=existing.id,
                     status=BatchItemStatus.CONFLICT,
                     retry_count=orig_item.retry_count,
                     detail=detail_msg,
@@ -625,6 +624,13 @@ def retry_batch_items(
                 )
                 db.add(item)
                 continue
+
+            strategy = mode
+            if mode == "smart":
+                if existing is None:
+                    strategy = "new"
+                else:
+                    strategy = "overwrite"
 
             if strategy == "new" and existing:
                 conflict += 1
