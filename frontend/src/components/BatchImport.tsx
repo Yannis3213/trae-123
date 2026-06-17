@@ -349,7 +349,7 @@ export default function BatchImport() {
                         )}
                       </div>
                     )}
-                    {r.diff_info && (
+                    {r.diff_data && (
                       <div
                         style={{
                           fontSize: 12,
@@ -366,10 +366,10 @@ export default function BatchImport() {
                       >
                         <strong>📋 字段差异 Diff：</strong>
                         <br />
-                        {r.diff_info}
+                        {r.diff_data}
                       </div>
                     )}
-                    {!r.exception_reason && !r.diff_info && (
+                    {!r.exception_reason && !r.diff_data && (
                       <span className="text-muted">-</span>
                     )}
                   </td>

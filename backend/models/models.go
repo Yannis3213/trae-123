@@ -134,7 +134,7 @@ type ImportRecord struct {
 	DuplicateOf   string    `gorm:"size:50" json:"duplicate_of"`
 	ExceptionType string    `gorm:"size:30" json:"exception_type"`
 	ExceptionReason string  `gorm:"type:text" json:"exception_reason"`
-	RawData       string    `gorm:"type:text" json:"raw_data"`
-	DiffInfo      string    `gorm:"type:text" json:"diff_info"`
+	OriginalData  string    `gorm:"type:text" json:"original_data"`
+	DiffData      string    `gorm:"type:text" json:"diff_data"`
 	CreatedAt     time.Time `json:"created_at"`
 }

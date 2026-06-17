@@ -79,7 +79,7 @@ func (h *ImportHandler) BatchImport(c *gin.Context) {
 			BatchNo:     batchNo,
 			ComplaintNo: item.ComplaintNo,
 			RowIndex:    idx + 1,
-			RawData:     string(rawData),
+			OriginalData: string(rawData),
 			IsSuccess:   false,
 		}
 
@@ -110,7 +110,7 @@ func (h *ImportHandler) BatchImport(c *gin.Context) {
 			diffInfo := h.compareAndLogDiff(&existing, item, userID, userName, userRole)
 			if diffInfo != "" {
 				record.IsDiff = true
-				record.DiffInfo = diffInfo
+				record.DiffData = diffInfo
 				diffCount++
 			}
 

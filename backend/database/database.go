@@ -214,13 +214,13 @@ func Seed(db *gorm.DB) error {
 			DuplicateOf: "CP20240007",
 			ExceptionType: models.ExceptionTypeDuplicate,
 			ExceptionReason: "重复导入拦截：投诉单号 CP20240007 已存在（批次 BATCH20240103）",
-			RawData: `{"complaint_no":"CP20240007","guest_name":"吴女士(更新)","room_no":"7702","hotel_name":"集团度假酒店","complaint_content":"住客投诉房间Wi-Fi信号弱"}`,
-			DiffInfo:  `{"guest_name":{"old":"吴女士","new":"吴女士(更新)"},"complaint_content":{"old":"住客投诉房间 Wi-Fi 信号弱，无法正常办公。","new":"住客投诉房间Wi-Fi信号弱"}}`,
+			OriginalData: `{"complaint_no":"CP20240007","guest_name":"吴女士(更新)","room_no":"7702","hotel_name":"集团度假酒店","complaint_content":"住客投诉房间Wi-Fi信号弱"}`,
+			DiffData:  `{"guest_name":{"old":"吴女士","new":"吴女士(更新)"},"complaint_content":{"old":"住客投诉房间 Wi-Fi 信号弱，无法正常办公。","new":"住客投诉房间Wi-Fi信号弱"}}`,
 		},
 		{
 			BatchID: 5, BatchNo: "BATCH20240105", ComplaintID: 8, ComplaintNo: "CP20240008",
 			RowIndex: 1, IsSuccess: true, IsException: false, IsDuplicate: false, IsDiff: false,
-			RawData: `{"complaint_no":"CP20240008","guest_name":"郑先生","room_no":"9903","hotel_name":"集团商务酒店","complaint_content":"住客投诉电梯故障被困，紧急呼叫无人响应。"}`,
+			OriginalData: `{"complaint_no":"CP20240008","guest_name":"郑先生","room_no":"9903","hotel_name":"集团商务酒店","complaint_content":"住客投诉电梯故障被困，紧急呼叫无人响应。"}`,
 		},
 	}
 	for _, r := range importRecords {

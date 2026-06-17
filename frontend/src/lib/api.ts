@@ -101,8 +101,8 @@ export interface ImportRecord {
   duplicate_of: string;
   exception_type: string;
   exception_reason: string;
-  raw_data: string;
-  diff_info: string;
+  original_data: string;
+  diff_data: string;
   created_at: string;
 }
 
