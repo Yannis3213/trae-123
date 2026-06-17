@@ -310,6 +310,8 @@ export class BatchDetail extends LitElement {
               <th>优先级</th>
               <th>指派顾问</th>
               <th style="width: 60px; text-align: center;">覆盖</th>
+              <th style="width: 72px; text-align: center;">重试次数</th>
+              <th style="width: 150px;">最近重试时间</th>
               ${action === 'fail' ? html`<th style="width: 220px;">错误信息</th>` : nothing}
               ${action === 'fail' ? html`<th style="width: 80px;">操作</th>` : nothing}
             </tr>
@@ -320,11 +322,17 @@ export class BatchDetail extends LitElement {
               const assignedId = (raw.assigned_to as string) || (raw.consultant_id as string) || '';
               const consultantName = assignedId ? this.getUserName(assignedId) : '';
               const isOverwrite = raw.overwrite === true;
+              const isRetried = item.status === 'retried';
+              const retryCount = item.retry_count || 0;
+              const lastRetry = item.last_retry_at
+                ? new Date(item.last_retry_at.replace(' ', 'T')).toLocaleString('zh-CN', { hour12: false, minute: '2-digit', second: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit' })
+                : '-';
               return html`
               <tr>
                 <td style="color: #94a3b8;">${item.row_index + 1}</td>
                 <td style="font-family: ui-monospace, monospace; color: #0d9488; font-weight: 500;">
-                  ${item.ticket_no || (raw.ticket_no as string) || (item.ticket_id ? `#${item.ticket_id}` : '-')}
+                  ${isRetried ? html`<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#fef3c7;color:#92400e;font-size:10px;font-weight:600;margin-right:4px;vertical-align:middle;">重试</span>` : nothing}
+                  ${item.ticket_no || (raw.ticket_no as string) || (item.ticket_id ? '#' + item.ticket_id : '-')}
                 </td>
                 <td>${(raw.customer_name as string) || '-'}</td>
                 <td>${(raw.customer_contact as string) || '-'}</td>
@@ -336,6 +344,12 @@ export class BatchDetail extends LitElement {
                     ? html`<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#dbeafe;color:#1e40af;font-size:10px;font-weight:600;">是</span>`
                     : html`<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:10px;font-weight:600;">否</span>`}
                 </td>
+                <td style="text-align: center;">
+                  ${retryCount > 0
+                    ? html`<span style="font-weight:600;color:${retryCount >= 2 ? '#991b1b' : '#0d9488'};">${retryCount}</span>`
+                    : html`<span style="color:#cbd5e1;">0</span>`}
+                </td>
+                <td style="color: #64748b; font-size: 12px;">${lastRetry}</td>
                 ${action === 'fail' ? html`<td style="color: #991b1b;">${item.error_message || '未知错误'}</td>` : nothing}
                 ${action === 'fail'
                   ? html`<td>

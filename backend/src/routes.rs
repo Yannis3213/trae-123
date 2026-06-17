@@ -905,10 +905,10 @@ pub async fn get_batch_import_detail(
 fn process_single_row(
     conn: &rusqlite::Connection,
     item: &BatchImportItem,
-    overwrite: bool,
+    request_overwrite: Option<bool>,
     operator_id: Option<&str>,
 ) -> rusqlite::Result<BatchImportItem> {
-    let row: BatchImportRow = match serde_json::from_str(&item.raw_data) {
+    let mut row: BatchImportRow = match serde_json::from_str(&item.raw_data) {
         Ok(r) => r,
         Err(e) => {
             let mut updated = item.clone();
@@ -927,19 +927,23 @@ fn process_single_row(
         }
     };
 
-    let effective_overwrite = row.overwrite.unwrap_or(overwrite);
+    // 优先级：请求级（重试时强制覆盖）> 行级 > false
+    let effective_overwrite = request_overwrite.or(row.overwrite).unwrap_or(false);
+    row.overwrite = Some(effective_overwrite);
+    let now_ts = now();
 
     if let Err(e) = validate_batch_row(&row) {
         let mut updated = item.clone();
         updated.status = "failed".to_string();
         updated.error_message = Some(e);
         updated.retry_count += 1;
-        updated.last_retry_at = Some(now());
+        updated.last_retry_at = Some(now_ts.clone());
+        let new_raw = serde_json::to_string(&row).unwrap_or_else(|_| item.raw_data.clone());
         conn.execute(
-            "UPDATE batch_import_items SET status = ?1, error_message = ?2, retry_count = ?3, last_retry_at = ?4 WHERE id = ?5",
+            "UPDATE batch_import_items SET status = ?1, error_message = ?2, retry_count = ?3, last_retry_at = ?4, raw_data = ?5 WHERE id = ?6",
             rusqlite::params![
                 updated.status, updated.error_message, updated.retry_count,
-                updated.last_retry_at, updated.id
+                updated.last_retry_at, new_raw, updated.id
             ],
         )?;
         return Ok(updated);
@@ -947,6 +951,7 @@ fn process_single_row(
 
     let operator_name = get_user_name_or_unknown(conn, operator_id);
     let existing = get_ticket_by_no(conn, &row.ticket_no)?;
+    let new_raw = serde_json::to_string(&row).unwrap_or_else(|_| item.raw_data.clone());
 
     match existing {
         None => {
@@ -964,13 +969,13 @@ fn process_single_row(
                 assigned_to: row.assigned_to.clone(),
                 created_by: operator_id.map(|s| s.to_string()),
                 reviewed_by: None,
-                registered_at: now(),
+                registered_at: now_ts.clone(),
                 processed_at: None,
                 verified_at: None,
                 archived_at: None,
                 due_at: row.due_at.clone(),
-                retry_count: 0,
-                last_retry_at: None,
+                retry_count: item.retry_count + 1,
+                last_retry_at: Some(now_ts.clone()),
             };
             let ticket_id = ticket.id.clone();
             insert_ticket(conn, &ticket)?;
@@ -979,7 +984,7 @@ fn process_single_row(
             let remark = format!("重试批量导入创建工单（行号：{}），指派给{}", item.row_index, assignee_name);
             let audit = AuditTrail::new(
                 &ticket_id,
-                "import",
+                "retry",
                 None,
                 Some("registered"),
                 operator_id,
@@ -995,12 +1000,12 @@ fn process_single_row(
             updated.ticket_id = Some(ticket_id);
             updated.error_message = None;
             updated.retry_count += 1;
-            updated.last_retry_at = Some(now());
+            updated.last_retry_at = Some(now_ts.clone());
             conn.execute(
-                "UPDATE batch_import_items SET action = ?1, status = ?2, ticket_id = ?3, error_message = ?4, retry_count = ?5, last_retry_at = ?6 WHERE id = ?7",
+                "UPDATE batch_import_items SET action = ?1, status = ?2, ticket_id = ?3, error_message = ?4, retry_count = ?5, last_retry_at = ?6, raw_data = ?7 WHERE id = ?8",
                 rusqlite::params![
                     updated.action, updated.status, updated.ticket_id, updated.error_message,
-                    updated.retry_count, updated.last_retry_at, updated.id
+                    updated.retry_count, updated.last_retry_at, new_raw, updated.id
                 ],
             )?;
             Ok(updated)
@@ -1008,6 +1013,7 @@ fn process_single_row(
         Some(existing_ticket) => {
             if effective_overwrite {
                 let mut ticket = existing_ticket.clone();
+                let old_ticket_status = ticket.status.clone();
                 ticket.customer_name = row.customer_name.clone();
                 ticket.customer_contact = row.customer_contact.clone();
                 ticket.service_type = row.service_type.clone();
@@ -1018,15 +1024,17 @@ fn process_single_row(
                     ticket.assigned_to = row.assigned_to.clone();
                 }
                 ticket.status = "registered".to_string();
+                ticket.retry_count += 1;
+                ticket.last_retry_at = Some(now_ts.clone());
 
                 conn.execute(
                     "UPDATE service_tickets SET customer_name = ?1, customer_contact = ?2,
                      service_type = ?3, priority = ?4, description = ?5, due_at = ?6,
-                     assigned_to = ?7, status = ?8 WHERE id = ?9",
+                     assigned_to = ?7, status = ?8, retry_count = ?9, last_retry_at = ?10 WHERE id = ?11",
                     rusqlite::params![
                         ticket.customer_name, ticket.customer_contact, ticket.service_type,
                         ticket.priority, ticket.description, ticket.due_at, ticket.assigned_to,
-                        ticket.status, ticket.id
+                        ticket.status, ticket.retry_count, ticket.last_retry_at, ticket.id
                     ],
                 )?;
 
@@ -1038,8 +1046,8 @@ fn process_single_row(
                 let audit = AuditTrail::new(
                     &ticket.id,
                     "retry",
-                    None,
-                    Some(&ticket.status),
+                    Some(&old_ticket_status),
+                    Some("registered"),
                     operator_id,
                     &operator_name,
                     Some(&remark),
@@ -1053,12 +1061,12 @@ fn process_single_row(
                 updated.ticket_id = Some(ticket.id.clone());
                 updated.error_message = None;
                 updated.retry_count += 1;
-                updated.last_retry_at = Some(now());
+                updated.last_retry_at = Some(now_ts.clone());
                 conn.execute(
-                    "UPDATE batch_import_items SET action = ?1, status = ?2, ticket_id = ?3, error_message = ?4, retry_count = ?5, last_retry_at = ?6 WHERE id = ?7",
+                    "UPDATE batch_import_items SET action = ?1, status = ?2, ticket_id = ?3, error_message = ?4, retry_count = ?5, last_retry_at = ?6, raw_data = ?7 WHERE id = ?8",
                     rusqlite::params![
                         updated.action, updated.status, updated.ticket_id, updated.error_message,
-                        updated.retry_count, updated.last_retry_at, updated.id
+                        updated.retry_count, updated.last_retry_at, new_raw, updated.id
                     ],
                 )?;
                 Ok(updated)
@@ -1083,12 +1091,12 @@ fn process_single_row(
                 updated.status = "failed".to_string();
                 updated.error_message = Some("工单号已存在且未指定覆盖".to_string());
                 updated.retry_count += 1;
-                updated.last_retry_at = Some(now());
+                updated.last_retry_at = Some(now_ts.clone());
                 conn.execute(
-                    "UPDATE batch_import_items SET action = ?1, status = ?2, error_message = ?3, retry_count = ?4, last_retry_at = ?5 WHERE id = ?6",
+                    "UPDATE batch_import_items SET action = ?1, status = ?2, error_message = ?3, retry_count = ?4, last_retry_at = ?5, raw_data = ?6 WHERE id = ?7",
                     rusqlite::params![
                         updated.action, updated.status, updated.error_message,
-                        updated.retry_count, updated.last_retry_at, updated.id
+                        updated.retry_count, updated.last_retry_at, new_raw, updated.id
                     ],
                 )?;
                 Ok(updated)
@@ -1138,7 +1146,7 @@ pub async fn retry_batch_item(
     req: Json<RetryRequest>,
 ) -> Result<Json<BatchImportDetail>, Status> {
     let data = req.into_inner();
-    let overwrite = data.overwrite.unwrap_or(false);
+    let overwrite_req = data.overwrite;
     let operator_id = data.operator_id.clone();
     let batch_id_clone = batch_id.clone();
     let item_id_clone = item_id.clone();
@@ -1155,7 +1163,7 @@ pub async fn retry_batch_item(
         };
 
         let op_id = operator_id.as_deref();
-        process_single_row(conn, &item, overwrite, op_id)?;
+        process_single_row(conn, &item, overwrite_req, op_id)?;
 
         update_batch_stats(conn, &batch_id_clone)?;
 
@@ -1183,7 +1191,7 @@ pub async fn retry_all_failed(
     req: Json<RetryRequest>,
 ) -> Result<Json<BatchImportDetail>, Status> {
     let data = req.into_inner();
-    let overwrite = data.overwrite.unwrap_or(false);
+    let overwrite_req = data.overwrite;
     let operator_id = data.operator_id.clone();
     let batch_id_clone = batch_id.clone();
 
@@ -1199,7 +1207,7 @@ pub async fn retry_all_failed(
 
         for item in &items {
             if item.status == "failed" {
-                process_single_row(conn, item, overwrite, op_id)?;
+                process_single_row(conn, item, overwrite_req, op_id)?;
             }
         }
 

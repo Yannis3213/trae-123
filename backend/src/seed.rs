@@ -635,6 +635,173 @@ pub fn seed_data(conn: &Connection) -> anyhow::Result<()> {
     };
     insert_batch_item(conn, &item5)?;
 
+    // =========================================================================
+    // BATCH-003：重试演示批次（包含 new 重试成功 / overwrite 重试成功 / conflict 再次冲突 三类场景）
+    // =========================================================================
+    let batch3 = BatchImport {
+        id: Uuid::new_v4().to_string(),
+        batch_no: "BATCH-003".to_string(),
+        file_name: "retry_demo.json".to_string(),
+        status: "partial".to_string(),
+        total_count: 3,
+        success_count: 2,
+        new_count: 1,
+        overwrite_count: 1,
+        conflict_count: 1,
+        fail_count: 0,
+        imported_by: Some(admin.id.clone()),
+        imported_at: days_ago(1),
+        error_log: None,
+    };
+    insert_batch_import(conn, &batch3)?;
+
+    // --- 场景 R1：初始 fail（字段缺失），重试成功 → retried / new ---
+    let sc008_id = Uuid::new_v4().to_string();
+    let raw_r1 = json!({
+        "ticket_no": "SC008",
+        "customer_name": "深圳新能源科技",
+        "customer_contact": "张工 13700137008",
+        "service_type": "系统部署",
+        "priority": "high",
+        "description": "新能源工厂车间MES系统部署。",
+        "due_at": days_from_now(25),
+        "assigned_to": consultant.id,
+        "overwrite": false
+    }).to_string();
+    // 先 INSERT 工单（外键需要）
+    conn.execute(
+        "INSERT INTO service_tickets (id, ticket_no, customer_name, customer_contact, service_type, priority, description, status, assigned_to, created_by, registered_at, due_at, retry_count, last_retry_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        rusqlite::params![
+            sc008_id, "SC008", "深圳新能源科技", "张工 13700137008", "系统部署", "high",
+            "新能源工厂车间MES系统部署。", "registered", consultant.id,
+            admin.id, days_ago(1), days_from_now(25), 1, days_ago(1)
+        ],
+    )?;
+    // 审计
+    insert_audit(conn, &AuditTrail::new(
+        &sc008_id, "retry", None, Some("registered"),
+        Some(&admin.id), &admin.display_name,
+        Some(&format!("重试批量导入创建工单（行号：0），指派给{}", consultant.display_name)),
+        None,
+    ))?;
+    // 最后插入 batch 明细（外键约束）
+    let item_r1 = BatchImportItem {
+        id: Uuid::new_v4().to_string(),
+        batch_id: batch3.id.clone(),
+        ticket_no: "SC008".to_string(),
+        row_index: 0,
+        action: "new".to_string(),
+        status: "retried".to_string(),
+        ticket_id: Some(sc008_id.clone()),
+        error_message: None,
+        retry_count: 1,
+        last_retry_at: Some(days_ago(1)),
+        raw_data: raw_r1,
+        created_at: days_ago(1),
+    };
+    insert_batch_item(conn, &item_r1)?;
+
+    // --- 场景 R2：初始 conflict（SC003 已存在 overwrite=false），重试 overwrite=true → retried / overwrite ---
+    let raw_r2 = json!({
+        "ticket_no": "SC003",
+        "customer_name": "广州金融服务中心（覆盖更新）",
+        "customer_contact": "刘经理 13900139009",
+        "service_type": "技术支持",
+        "priority": "urgent",
+        "description": "交易系统延迟问题排查与优化（重试覆盖后更新描述）。",
+        "due_at": days_from_now(8),
+        "assigned_to": consultant.id,
+        "overwrite": true
+    }).to_string();
+    let item_r2 = BatchImportItem {
+        id: Uuid::new_v4().to_string(),
+        batch_id: batch3.id.clone(),
+        ticket_no: "SC003".to_string(),
+        row_index: 1,
+        action: "overwrite".to_string(),
+        status: "retried".to_string(),
+        ticket_id: Some(sc003.id.clone()),
+        error_message: None,
+        retry_count: 1,
+        last_retry_at: Some(days_ago(1)),
+        raw_data: raw_r2,
+        created_at: days_ago(1),
+    };
+    insert_batch_item(conn, &item_r2)?;
+    // SC003 原状态 verified，覆盖后 registered
+    conn.execute(
+        "UPDATE service_tickets SET customer_name = ?1, customer_contact = ?2, service_type = ?3,
+         priority = ?4, description = ?5, due_at = ?6, assigned_to = ?7, status = ?8,
+         retry_count = ?9, last_retry_at = ?10 WHERE id = ?11",
+        rusqlite::params![
+            "广州金融服务中心（覆盖更新）", "刘经理 13900139009", "技术支持", "urgent",
+            "交易系统延迟问题排查与优化（重试覆盖后更新描述）。", days_from_now(8), consultant.id,
+            "registered", 1, days_ago(1), sc003.id
+        ],
+    )?;
+    // 首次 conflict 审计
+    insert_audit(conn, &AuditTrail::new(
+        &sc003.id, "conflict", Some("verified"), Some("conflict"),
+        Some(&admin.id), &admin.display_name,
+        Some(&format!("批量导入冲突：工单号SC003已存在，指派给{}，未指定覆盖", consultant.display_name)),
+        None,
+    ))?;
+    // retry 覆盖审计（conflict → registered）
+    insert_audit(conn, &AuditTrail::new(
+        &sc003.id, "retry", Some("conflict"), Some("registered"),
+        Some(&admin.id), &admin.display_name,
+        Some(&format!("重试批量导入覆盖工单（行号：1），指派给{}", consultant.display_name)),
+        None,
+    ))?;
+
+    // --- 场景 R3：初始 conflict（SC004 已存在 overwrite=false），重试仍 overwrite=false → 再次 conflict / failed ---
+    let raw_r3 = json!({
+        "ticket_no": "SC004",
+        "customer_name": "杭州医疗健康集团",
+        "customer_contact": "陈总 13600136004",
+        "service_type": "咨询服务",
+        "priority": "medium",
+        "description": "HIS系统接口改造咨询（重试后仍未指定覆盖，再次冲突）。",
+        "due_at": days_from_now(6),
+        "assigned_to": consultant.id,
+        "overwrite": false
+    }).to_string();
+    let item_r3 = BatchImportItem {
+        id: Uuid::new_v4().to_string(),
+        batch_id: batch3.id.clone(),
+        ticket_no: "SC004".to_string(),
+        row_index: 2,
+        action: "conflict".to_string(),
+        status: "failed".to_string(),
+        ticket_id: Some(sc004.id.clone()),
+        error_message: Some("工单号已存在且未指定覆盖（已重试2次）".to_string()),
+        retry_count: 2,
+        last_retry_at: Some(days_ago(1)),
+        raw_data: raw_r3,
+        created_at: days_ago(1),
+    };
+    insert_batch_item(conn, &item_r3)?;
+    // 首次冲突：returned → conflict
+    insert_audit(conn, &AuditTrail::new(
+        &sc004.id, "conflict", Some("returned"), Some("conflict"),
+        Some(&admin.id), &admin.display_name,
+        Some(&format!("批量导入冲突：工单号SC004已存在，指派给{}，未指定覆盖", consultant.display_name)),
+        None,
+    ))?;
+    // 重试再冲突：conflict → conflict
+    insert_audit(conn, &AuditTrail::new(
+        &sc004.id, "conflict", Some("conflict"), Some("conflict"),
+        Some(&admin.id), &admin.display_name,
+        Some(&format!("重试批量导入冲突：工单号已存在（行号：2），指派给{}，未指定覆盖", consultant.display_name)),
+        None,
+    ))?;
+    // SC004 状态保持 conflict
+    conn.execute(
+        "UPDATE service_tickets SET status = ?1, retry_count = ?2, last_retry_at = ?3 WHERE id = ?4",
+        rusqlite::params!["conflict", 2, days_ago(1), sc004.id],
+    )?;
+
     let _ = now;
     Ok(())
 }
