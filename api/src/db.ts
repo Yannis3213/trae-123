@@ -212,6 +212,7 @@ const SCHEMA_SQL = `
     row_number INTEGER NOT NULL,
     row_data TEXT NOT NULL,
     error_message TEXT NOT NULL,
+    retried INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     FOREIGN KEY (import_id) REFERENCES import_records(id) ON DELETE CASCADE
   );
@@ -229,6 +230,20 @@ const SCHEMA_SQL = `
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     FOREIGN KEY (import_id) REFERENCES import_records(id) ON DELETE CASCADE,
     FOREIGN KEY (complaint_id) REFERENCES complaints(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS import_retries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    import_error_id INTEGER NOT NULL,
+    import_id INTEGER NOT NULL,
+    corrected_data TEXT NOT NULL,
+    success INTEGER NOT NULL DEFAULT 0,
+    new_complaint_id INTEGER,
+    error_message TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (import_error_id) REFERENCES import_errors(id) ON DELETE CASCADE,
+    FOREIGN KEY (import_id) REFERENCES import_records(id) ON DELETE CASCADE,
+    FOREIGN KEY (new_complaint_id) REFERENCES complaints(id) ON DELETE SET NULL
   );
 
   CREATE TABLE IF NOT EXISTS notifications (

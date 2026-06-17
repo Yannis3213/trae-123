@@ -1,5 +1,5 @@
-import { useState, useRef, useCallback } from 'react';
-import { Upload, FileSpreadsheet, CheckCircle, AlertTriangle, XCircle, RefreshCw, Clock } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Upload, FileSpreadsheet, CheckCircle, AlertTriangle, XCircle, RefreshCw, Clock, Edit3, ArrowRight } from 'lucide-react';
 import { api } from '@/utils/api';
 
 interface ConflictItem {
@@ -17,6 +17,7 @@ interface FailedItem {
   row_index: number;
   reason: string;
   data: string;
+  retried?: boolean;
 }
 
 interface UploadResult {
@@ -38,6 +39,15 @@ interface HistoryItem {
   created_at: string;
 }
 
+const FIELD_LABEL_MAP: Record<string, string> = {
+  '游客姓名': 'tourist_name',
+  '联系电话': 'tourist_phone',
+  '景区名称': 'scenic_spot',
+  '投诉类型': 'complaint_type',
+  '投诉内容': 'complaint_content',
+  '优先级': 'priority',
+};
+
 const MODE_OPTIONS = [
   { value: 'new_only', label: '仅新增' },
   { value: 'overwrite', label: '覆盖更新' },
@@ -55,6 +65,8 @@ export default function ImportPage() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [conflictResolutions, setConflictResolutions] = useState<Record<number, boolean>>({});
+  const [correctingId, setCorrectingId] = useState<number | null>(null);
+  const [corrections, setCorrections] = useState<Record<string, string>>({});
   const inputRef = useRef<HTMLInputElement>(null);
 
   const fetchHistory = useCallback(async () => {
@@ -68,6 +80,10 @@ export default function ImportPage() {
       setHistoryLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    fetchHistory();
+  }, [fetchHistory]);
 
   const handleFileSelect = (f: File) => {
     const ext = f.name.split('.').pop()?.toLowerCase();
@@ -128,12 +144,49 @@ export default function ImportPage() {
     }
   };
 
-  const handleRetry = async (id: number) => {
-    setRetriedId(id);
+  const openCorrectionDialog = (failedItem: FailedItem) => {
+    let parsed: Record<string, string> = {};
     try {
-      const res = await api.post<{ failed: FailedItem[] }>(`/import/retry/${id}`);
+      parsed = JSON.parse(failedItem.data);
+    } catch {
+      parsed = {};
+    }
+    const initCorrections: Record<string, string> = {};
+    for (const [cnKey, enKey] of Object.entries(FIELD_LABEL_MAP)) {
+      if (!parsed[cnKey] && !parsed[enKey]) {
+        initCorrections[cnKey] = '';
+      } else {
+        initCorrections[cnKey] = parsed[cnKey] || parsed[enKey] || '';
+      }
+    }
+    setCorrections(initCorrections);
+    setCorrectingId(failedItem.id);
+  };
+
+  const handleRetryWithCorrections = async () => {
+    if (!correctingId) return;
+    setRetriedId(correctingId);
+    try {
+      const correctionPayload: Record<string, string> = {};
+      for (const [cnKey, enKey] of Object.entries(FIELD_LABEL_MAP)) {
+        correctionPayload[enKey] = corrections[cnKey] || '';
+      }
+      const res = await api.post<{ success: boolean; message: string; newComplaintId?: number; complaint_no?: string; failed: FailedItem[] }>(
+        `/import/retry/${correctingId}`,
+        { corrections: correctionPayload },
+      );
       if (result) {
-        setResult({ ...result, failed: res.failed });
+        setResult({
+          ...result,
+          inserted: res.success ? result.inserted + 1 : result.inserted,
+          failed: res.failed,
+        });
+      }
+      if (res.success) {
+        setCorrectingId(null);
+        setCorrections({});
+      } else {
+        alert(res.message);
       }
       fetchHistory();
     } catch (e) {
@@ -149,7 +202,7 @@ export default function ImportPage() {
         { label: '新增', value: result.inserted, icon: CheckCircle, color: 'bg-green-50 text-green-700' },
         { label: '更新', value: result.updated, icon: RefreshCw, color: 'bg-blue-50 text-blue-700' },
         { label: '冲突', value: result.conflicts.length, icon: AlertTriangle, color: 'bg-amber-50 text-amber-700' },
-        { label: '失败', value: result.failed.length, icon: XCircle, color: 'bg-red-50 text-red-700' },
+        { label: '失败', value: result.failed.filter((f) => !f.retried).length, icon: XCircle, color: 'bg-red-50 text-red-700' },
       ]
     : [];
 
@@ -297,13 +350,9 @@ export default function ImportPage() {
                           <td className="px-4 py-2.5 text-amber-700 font-medium">{c.new_value}</td>
                           <td className="px-4 py-2.5">
                             {c.resolved ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-green-100 text-green-700">
-                                已解决
-                              </span>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-green-100 text-green-700">已解决</span>
                             ) : (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700">
-                                待处理
-                              </span>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700">待处理</span>
                             )}
                           </td>
                         </tr>
@@ -319,7 +368,7 @@ export default function ImportPage() {
                 <div className="px-4 py-3 border-b border-zinc-100 bg-red-50/60">
                   <h3 className="text-sm font-semibold text-red-800 flex items-center gap-1.5">
                     <XCircle className="h-4 w-4" />
-                    失败列表
+                    失败列表（点击「补正重试」补充缺失字段后提交）
                   </h3>
                 </div>
                 <div className="overflow-x-auto">
@@ -329,24 +378,38 @@ export default function ImportPage() {
                         <th className="px-4 py-2.5 text-left font-medium text-zinc-600">行号</th>
                         <th className="px-4 py-2.5 text-left font-medium text-zinc-600">原因</th>
                         <th className="px-4 py-2.5 text-left font-medium text-zinc-600">数据</th>
+                        <th className="px-4 py-2.5 text-left font-medium text-zinc-600">状态</th>
                         <th className="px-4 py-2.5 text-left font-medium text-zinc-600">操作</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
                       {result.failed.map((f) => (
-                        <tr key={f.id} className="hover:bg-zinc-50/60">
+                        <tr key={f.id} className={`hover:bg-zinc-50/60 ${f.retried ? 'opacity-60' : ''}`}>
                           <td className="px-4 py-2.5 text-zinc-800">{f.row_index}</td>
                           <td className="px-4 py-2.5 text-red-700">{f.reason}</td>
                           <td className="px-4 py-2.5 text-zinc-600 max-w-[300px] truncate">{f.data}</td>
                           <td className="px-4 py-2.5">
-                            <button
-                              className="text-xs text-scenic-700 hover:text-scenic-900 font-medium flex items-center gap-1"
-                              disabled={retriedId === f.id}
-                              onClick={() => handleRetry(f.id)}
-                            >
-                              <RefreshCw className={`h-3 w-3 ${retriedId === f.id ? 'animate-spin' : ''}`} />
-                              重试
-                            </button>
+                            {f.retried ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-scenic-100 text-scenic-700">
+                                已补正重试
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-red-100 text-red-700">
+                                待补正
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {!f.retried && (
+                              <button
+                                className="text-xs text-scenic-700 hover:text-scenic-900 font-medium flex items-center gap-1"
+                                disabled={retriedId === f.id}
+                                onClick={() => openCorrectionDialog(f)}
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                补正重试
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -360,6 +423,87 @@ export default function ImportPage() {
               <button className="btn-primary" disabled={confirming} onClick={handleConfirm}>
                 {confirming ? '确认中...' : '确认导入'}
               </button>
+            </div>
+          </div>
+        )}
+
+        {correctingId !== null && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-lg p-6">
+              <h3 className="text-lg font-semibold text-zinc-900 mb-4 flex items-center gap-2">
+                <Edit3 className="h-5 w-5 text-amber-600" />
+                补正失败行数据
+              </h3>
+              <p className="text-sm text-zinc-500 mb-4">补充缺失字段后点击「提交重试」，仅带完整数据的行允许创建工单</p>
+              <div className="space-y-3">
+                {Object.entries(FIELD_LABEL_MAP).map(([cnKey, _enKey]) => {
+                  const val = corrections[cnKey] ?? '';
+                  const isMissing = val === '';
+                  return (
+                    <div key={cnKey}>
+                      <label className="block text-sm font-medium text-zinc-700 mb-1">
+                        {cnKey}
+                        {isMissing && <span className="text-red-500 ml-1">*</span>}
+                      </label>
+                      {cnKey === '投诉内容' ? (
+                        <textarea
+                          className={`input-field ${isMissing ? 'border-red-300 focus:ring-red-500' : ''}`}
+                          rows={3}
+                          value={val}
+                          onChange={(e) => setCorrections((prev) => ({ ...prev, [cnKey]: e.target.value }))}
+                        />
+                      ) : cnKey === '优先级' ? (
+                        <select
+                          className="input-field"
+                          value={val || 'normal'}
+                          onChange={(e) => setCorrections((prev) => ({ ...prev, [cnKey]: e.target.value }))}
+                        >
+                          <option value="low">低</option>
+                          <option value="normal">普通</option>
+                          <option value="high">高</option>
+                          <option value="urgent">紧急</option>
+                        </select>
+                      ) : cnKey === '投诉类型' ? (
+                        <select
+                          className={`input-field ${isMissing ? 'border-red-300 focus:ring-red-500' : ''}`}
+                          value={val}
+                          onChange={(e) => setCorrections((prev) => ({ ...prev, [cnKey]: e.target.value }))}
+                        >
+                          <option value="">请选择</option>
+                          <option value="服务态度">服务态度</option>
+                          <option value="设施问题">设施问题</option>
+                          <option value="安全隐患">安全隐患</option>
+                          <option value="价格投诉">价格投诉</option>
+                          <option value="环境卫生">环境卫生</option>
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          className={`input-field ${isMissing ? 'border-red-300 focus:ring-red-500' : ''}`}
+                          value={val}
+                          onChange={(e) => setCorrections((prev) => ({ ...prev, [cnKey]: e.target.value }))}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  className="btn-secondary"
+                  onClick={() => { setCorrectingId(null); setCorrections({}); }}
+                >
+                  取消
+                </button>
+                <button
+                  className="btn-primary flex items-center gap-1.5"
+                  disabled={retriedId !== null}
+                  onClick={handleRetryWithCorrections}
+                >
+                  <ArrowRight className="h-4 w-4" />
+                  {retriedId !== null ? '提交中...' : '提交重试'}
+                </button>
+              </div>
             </div>
           </div>
         )}

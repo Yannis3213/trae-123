@@ -47,10 +47,14 @@ function createNotification(userId: number, title: string, content: string, type
   ).run(userId, title, content, type, complaintId || null);
 }
 
-function notifyDispatchers(title: string, content: string, complaintId?: number) {
+function notifyComplaint(title: string, content: string, complaintId: number) {
   const dispatchers = db.prepare("SELECT id FROM users WHERE role = 'dispatcher'").all() as any[];
   for (const d of dispatchers) {
     createNotification(d.id, title, content, 'info', complaintId);
+  }
+  const managers = db.prepare("SELECT id FROM users WHERE role = 'manager'").all() as any[];
+  for (const m of managers) {
+    createNotification(m.id, title, content, 'info', complaintId);
   }
 }
 
@@ -90,6 +94,7 @@ export default async function importRoutes(app: FastifyInstance) {
 
     const conflictResults: { id: number; row_index: number; field: string; existing_value: string; new_value: string; complaint_id: number }[] = [];
     const failedResults: { id: number; row_index: number; reason: string; data: string }[] = [];
+    const createdComplaintIds: number[] = [];
 
     const insertStmt = db.prepare(
       `INSERT INTO complaints (complaint_no, tourist_name, tourist_phone, scenic_spot, complaint_type, complaint_content, status, priority, created_by)
@@ -157,7 +162,9 @@ export default async function importRoutes(app: FastifyInstance) {
               normalized.scenic_spot, normalized.complaint_type, normalized.complaint_content,
               normalized.priority, request.user.id
             );
-            insertRecordStmt.run(result.lastInsertRowid, request.user.id);
+            const newId = result.lastInsertRowid as number;
+            insertRecordStmt.run(newId, request.user.id);
+            createdComplaintIds.push(newId);
             insertedCount++;
           } catch (err: any) {
             const errResult = insertErrorStmt.run(importId, rowNumber, JSON.stringify(row), err.message);
@@ -179,11 +186,11 @@ export default async function importRoutes(app: FastifyInstance) {
         `UPDATE import_records SET success_count = ?, fail_count = ?, status = 'completed' WHERE id = ?`
       ).run(insertedCount, failedCount + conflictCount, importId);
 
-      if (insertedCount > 0) {
-        notifyDispatchers(
-          '新投诉工单待处理',
-          `批量导入新增 ${insertedCount} 条投诉工单，请到责任分派列表查看`,
-        );
+      for (const cid of createdComplaintIds) {
+        const c = db.prepare('SELECT complaint_no FROM complaints WHERE id = ?').get(cid) as any;
+        if (c) {
+          notifyComplaint('新投诉工单待处理', `批量导入新增工单 ${c.complaint_no}，请到责任分派列表查看`, cid);
+        }
       }
     } catch (err: any) {
       db.prepare(`UPDATE import_records SET status = 'failed' WHERE id = ?`).run(importId);
@@ -217,6 +224,7 @@ export default async function importRoutes(app: FastifyInstance) {
     ).all(importId) as any[];
 
     let updatedCount = 0;
+    const updatedComplaintIds: number[] = [];
 
     if (conflicts && conflicts.length > 0) {
       const insertRecordStmt = db.prepare(
@@ -259,6 +267,7 @@ export default async function importRoutes(app: FastifyInstance) {
           insertExceptionStmt.run(conflictRow.complaint_id);
           db.prepare(`UPDATE import_conflicts SET resolved = 1 WHERE id = ?`).run(conflictRow.id);
           updatedCount++;
+          updatedComplaintIds.push(conflictRow.complaint_id);
         }
       });
 
@@ -277,11 +286,11 @@ export default async function importRoutes(app: FastifyInstance) {
        WHERE id = ?`
     ).run(updatedCount, updatedCount, importId);
 
-    if (updatedCount > 0) {
-      notifyDispatchers(
-        '投诉工单有更新',
-        `批量导入覆盖更新了 ${updatedCount} 条投诉工单，请到责任分派列表查看`,
-      );
+    for (const cid of updatedComplaintIds) {
+      const c = db.prepare('SELECT complaint_no FROM complaints WHERE id = ?').get(cid) as any;
+      if (c) {
+        notifyComplaint('投诉工单有更新', `批量导入覆盖更新工单 ${c.complaint_no}，请到责任分派列表查看`, cid);
+      }
     }
 
     const updatedConflicts = db.prepare(
@@ -323,6 +332,8 @@ export default async function importRoutes(app: FastifyInstance) {
 
   app.post('/retry/:errorId', async (request, reply) => {
     const { errorId } = request.params as { errorId: string };
+    const body = request.body as { corrections?: Record<string, string> } | undefined;
+    const corrections = body?.corrections || {};
 
     const errorRow = db.prepare('SELECT * FROM import_errors WHERE id = ?').get(errorId) as any;
     if (!errorRow) {
@@ -332,10 +343,42 @@ export default async function importRoutes(app: FastifyInstance) {
     const importId = errorRow.import_id;
     let success = false;
     let newComplaintId: number | null = null;
+    let newComplaintNo: string | null = null;
+    let retryErrorMsg: string | null = null;
+
+    const originalData = JSON.parse(errorRow.row_data) as Record<string, string>;
+    const mergedData = { ...originalData, ...corrections };
+
+    const validationError = validateRow(mergedData);
+    if (validationError) {
+      retryErrorMsg = validationError;
+      db.prepare(
+        `INSERT INTO import_retries (import_error_id, import_id, corrected_data, success, error_message) VALUES (?, ?, ?, 0, ?)`
+      ).run(errorRow.id, importId, JSON.stringify(mergedData), retryErrorMsg);
+
+      const allErrors = db.prepare(
+        `SELECT ie.id, ie.row_number as row_index, ie.error_message as reason, ie.row_data as data, ie.retried
+         FROM import_errors ie WHERE ie.import_id = ? ORDER BY ie.row_number`
+      ).all(importId) as any[];
+
+      return {
+        success: false,
+        message: `补正校验未通过: ${retryErrorMsg}`,
+        newComplaintId: null,
+        complaint_no: null,
+        failed: allErrors.map((e: any) => ({
+          id: e.id,
+          row_index: e.row_index,
+          reason: e.reason,
+          data: e.data,
+          retried: !!e.retried,
+        })),
+      };
+    }
+
+    const normalized = normalizeRow(mergedData);
 
     try {
-      const rowData = JSON.parse(errorRow.row_data);
-      const normalized = normalizeRow(rowData);
       const complaintNo = generateComplaintNo();
 
       const result = db.prepare(
@@ -348,44 +391,54 @@ export default async function importRoutes(app: FastifyInstance) {
       );
 
       newComplaintId = result.lastInsertRowid as number;
+      newComplaintNo = complaintNo;
 
       db.prepare(
         `INSERT INTO processing_records (complaint_id, action_type, operator_id, remark) VALUES (?, 'create', ?, '重试导入创建')`
       ).run(newComplaintId, request.user.id);
 
-      db.prepare('DELETE FROM import_errors WHERE id = ?').run(errorId);
+      db.prepare(
+        `INSERT INTO exception_reasons (complaint_id, reason_type, description) VALUES (?, 'missing_evidence', '导入失败后补正重试创建')`
+      ).run(newComplaintId);
+
+      db.prepare(
+        `INSERT INTO import_retries (import_error_id, import_id, corrected_data, success, new_complaint_id) VALUES (?, ?, ?, 1, ?)`
+      ).run(errorRow.id, importId, JSON.stringify(mergedData), newComplaintId);
+
+      db.prepare(
+        `UPDATE import_errors SET retried = 1 WHERE id = ?`
+      ).run(errorRow.id);
 
       db.prepare(
         `UPDATE import_records SET success_count = success_count + 1, fail_count = fail_count - 1 WHERE id = ?`
       ).run(importId);
 
-      notifyDispatchers(
-        '新投诉工单待处理',
-        `重试导入新增 1 条投诉工单，请到责任分派列表查看`,
-        newComplaintId,
-      );
+      notifyComplaint('新投诉工单待处理', `重试导入新增工单 ${complaintNo}，请到责任分派列表查看`, newComplaintId);
 
       success = true;
     } catch (err: any) {
+      retryErrorMsg = err.message || '重试失败';
       db.prepare(
-        `UPDATE import_errors SET error_message = ? WHERE id = ?`
-      ).run(err.message || '重试失败', errorId);
+        `INSERT INTO import_retries (import_error_id, import_id, corrected_data, success, error_message) VALUES (?, ?, ?, 0, ?)`
+      ).run(errorRow.id, importId, JSON.stringify(mergedData), retryErrorMsg);
     }
 
     const updatedErrors = db.prepare(
-      `SELECT ie.id, ie.row_number as row_index, ie.error_message as reason, ie.row_data as data
+      `SELECT ie.id, ie.row_number as row_index, ie.error_message as reason, ie.row_data as data, ie.retried
        FROM import_errors ie WHERE ie.import_id = ? ORDER BY ie.row_number`
     ).all(importId) as any[];
 
     return {
       success,
-      message: success ? '重试成功' : '重试失败',
+      message: success ? '重试成功' : `重试失败: ${retryErrorMsg}`,
       newComplaintId,
+      complaint_no: newComplaintNo,
       failed: updatedErrors.map((e: any) => ({
         id: e.id,
         row_index: e.row_index,
         reason: e.reason,
         data: e.data,
+        retried: !!e.retried,
       })),
     };
   });
@@ -414,16 +467,21 @@ export default async function importRoutes(app: FastifyInstance) {
     ).all(importId) as any[];
 
     const errors = db.prepare(
-      `SELECT ie.id, ie.row_number as row_index, ie.error_message as reason, ie.row_data as data
+      `SELECT ie.id, ie.row_number as row_index, ie.error_message as reason, ie.row_data as data, ie.retried
        FROM import_errors ie WHERE ie.import_id = ? ORDER BY ie.row_number`
+    ).all(importId) as any[];
+
+    const retries = db.prepare(
+      `SELECT ir.id, ir.import_error_id, ir.corrected_data, ir.success, ir.new_complaint_id, ir.error_message, ir.created_at
+       FROM import_retries ir WHERE ir.import_id = ? ORDER BY ir.created_at`
     ).all(importId) as any[];
 
     return {
       importId: importRecord.id,
       filename: importRecord.filename,
       total: importRecord.total_rows,
-      inserted: importRecord.success_count - conflicts.filter(c => c.resolved).length,
-      updated: conflicts.filter(c => c.resolved).length,
+      inserted: importRecord.success_count - conflicts.filter((c: any) => c.resolved).length,
+      updated: conflicts.filter((c: any) => c.resolved).length,
       status: importRecord.status,
       conflicts: conflicts.map((c: any) => ({
         id: c.id,
@@ -439,6 +497,16 @@ export default async function importRoutes(app: FastifyInstance) {
         row_index: e.row_index,
         reason: e.reason,
         data: e.data,
+        retried: !!e.retried,
+      })),
+      retries: retries.map((r: any) => ({
+        id: r.id,
+        import_error_id: r.import_error_id,
+        corrected_data: r.corrected_data,
+        success: !!r.success,
+        new_complaint_id: r.new_complaint_id,
+        error_message: r.error_message,
+        created_at: r.created_at,
       })),
     };
   });
