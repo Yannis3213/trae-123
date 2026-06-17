@@ -9,6 +9,7 @@ use crate::utils::{
     ApiResponse, is_overdue, is_approaching, check_evidence_required,
     validate_role_permission, check_status_transition, get_user_role,
     insert_processing_log, insert_audit_note, insert_anomaly_cause, now_str,
+    normalize_datetime_str,
 };
 
 const BUSINESS_TYPE: &str = "appointment";
@@ -275,13 +276,15 @@ pub async fn create_appointment(
         return Json(ApiResponse::error(403, &e));
     }
 
+    let scheduled_at = normalize_datetime_str(&req.scheduled_at);
+    let deadline_at = normalize_datetime_str(&req.deadline_at);
     let appt = DrillAppointment::new(
         &req.title,
         &req.drill_type,
         &req.location,
-        &req.scheduled_at,
+        &scheduled_at,
         &req.applicant_id,
-        &req.deadline_at,
+        &deadline_at,
     );
 
     if let Err(e) = conn.execute(
@@ -371,8 +374,8 @@ pub async fn update_appointment(
     if let Some(t) = req.title { current.title = t; }
     if let Some(t) = req.drill_type { current.drill_type = t; }
     if let Some(l) = req.location { current.location = l; }
-    if let Some(s) = req.scheduled_at { current.scheduled_at = s; }
-    if let Some(d) = req.deadline_at { current.deadline_at = d; }
+    if let Some(s) = req.scheduled_at { current.scheduled_at = normalize_datetime_str(&s); }
+    if let Some(d) = req.deadline_at { current.deadline_at = normalize_datetime_str(&d); }
     if let Some(e) = req.evidence_json { current.evidence_json = Some(e); }
 
     current.updated_at = now_str();

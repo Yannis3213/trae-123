@@ -35,6 +35,7 @@ import { drillPlansApi } from '../../api/modules/drillPlans';
 import { drillRecordsApi } from '../../api/modules/drillRecords';
 import { useAuth } from '../../stores/auth';
 import { emit } from '../../utils/eventBus';
+import { formatDisplayDate } from '../../utils/dateUtils';
 import type {
   BusinessType,
   Status,
@@ -138,8 +139,7 @@ export default function BatchPage() {
   });
 
   function formatDate(s: string): string {
-    if (!s) return '-';
-    return s.replace('T', ' ').slice(0, 16);
+    return formatDisplayDate(s);
   }
 
   function toggleItem(id: string) {

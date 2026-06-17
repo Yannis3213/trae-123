@@ -45,7 +45,30 @@ pub fn now_str() -> String {
 }
 
 pub fn parse_datetime(s: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").ok()
+    let formats = [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d",
+    ];
+    for fmt in &formats {
+        if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
+            return Some(dt);
+        }
+    }
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        return Some(d.and_hms_opt(0, 0, 0).unwrap());
+    }
+    None
+}
+
+pub fn normalize_datetime_str(s: &str) -> String {
+    if let Some(dt) = parse_datetime(s) {
+        format_datetime(&dt)
+    } else {
+        s.to_string()
+    }
 }
 
 pub fn days_from_now(days: i64) -> String {
@@ -54,7 +77,7 @@ pub fn days_from_now(days: i64) -> String {
 }
 
 pub fn is_overdue(datetime_str: &str) -> bool {
-    if let Ok(dt) = NaiveDateTime::parse_from_str(datetime_str, "%Y-%m-%d %H:%M:%S") {
+    if let Some(dt) = parse_datetime(datetime_str) {
         let now: DateTime<Local> = Local::now();
         let now_naive = now.naive_local();
         dt < now_naive
@@ -64,7 +87,7 @@ pub fn is_overdue(datetime_str: &str) -> bool {
 }
 
 pub fn is_approaching(datetime_str: &str, days_threshold: i64) -> bool {
-    if let Ok(dt) = NaiveDateTime::parse_from_str(datetime_str, "%Y-%m-%d %H:%M:%S") {
+    if let Some(dt) = parse_datetime(datetime_str) {
         let now: DateTime<Local> = Local::now();
         let now_naive = now.naive_local();
         let threshold = now_naive + chrono::Duration::days(days_threshold);

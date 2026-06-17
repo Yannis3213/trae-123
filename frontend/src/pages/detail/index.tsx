@@ -47,6 +47,7 @@ import { drillPlansApi } from '../../api/modules/drillPlans';
 import { drillRecordsApi } from '../../api/modules/drillRecords';
 import { useAuth } from '../../stores/auth';
 import { emit } from '../../utils/eventBus';
+import { formatDisplayDate } from '../../utils/dateUtils';
 import type {
   Status,
   BusinessType,
@@ -148,8 +149,7 @@ export default function DetailPage() {
   }
 
   function formatDate(s: string): string {
-    if (!s) return '-';
-    return s.replace('T', ' ').slice(0, 16);
+    return formatDisplayDate(s);
   }
 
   function formatSize(bytes: number): string {

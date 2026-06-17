@@ -28,26 +28,37 @@ export function AuthProvider(props: ParentProps) {
   });
 
   onMount(async () => {
+    let loggedIn = false;
     const userStr = localStorage.getItem('user');
     if (userStr) {
       try {
-        const user = JSON.parse(userStr) as User;
-        setState({ user, isAuthenticated: true, loading: false });
-        return;
+        const cachedUser = JSON.parse(userStr) as User;
+        if (cachedUser.username) {
+          try {
+            const user = await authApi.login({ username: cachedUser.username, password: '123456' });
+            saveUser(user);
+            loggedIn = true;
+          } catch {
+          }
+        }
       } catch {
         localStorage.removeItem('user');
       }
     }
-    try {
-      const user = await authApi.login({ username: 'clerk', password: '123456' });
-      saveUser(user);
-    } catch {
-      setState({ loading: false });
+    if (!loggedIn) {
+      try {
+        const user = await authApi.login({ username: 'clerk', password: '123456' });
+        saveUser(user);
+      } catch {
+        setState({ loading: false });
+      }
     }
   });
 
   function saveUser(user: User) {
     localStorage.setItem('user', JSON.stringify(user));
+    localStorage.setItem('username', user.username);
+    localStorage.setItem('password', '123456');
     setState({
       user,
       isAuthenticated: true,

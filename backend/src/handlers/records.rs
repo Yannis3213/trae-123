@@ -9,6 +9,7 @@ use crate::utils::{
     ApiResponse, is_overdue, is_approaching, check_evidence_required,
     validate_role_permission, check_status_transition, get_user_role,
     insert_processing_log, insert_audit_note, insert_anomaly_cause, now_str,
+    normalize_datetime_str,
 };
 
 const BUSINESS_TYPE: &str = "record";
@@ -271,11 +272,12 @@ pub async fn create_record(
         return Json(ApiResponse::error(400, "关联的演练方案不存在"));
     }
 
+    let deadline_at = normalize_datetime_str(&req.deadline_at);
     let record = DrillRecord::new(
         &req.plan_id,
         &req.title,
         &req.record_content,
-        &req.deadline_at,
+        &deadline_at,
     );
 
     if let Err(e) = conn.execute(
@@ -348,7 +350,7 @@ pub async fn update_record(
     let old_status = current.status.clone();
     if let Some(t) = req.title { current.title = t; }
     if let Some(c) = req.record_content { current.record_content = c; }
-    if let Some(d) = req.deadline_at { current.deadline_at = d; }
+    if let Some(d) = req.deadline_at { current.deadline_at = normalize_datetime_str(&d); }
     if let Some(e) = req.evidence_json { current.evidence_json = Some(e); }
 
     current.updated_at = now_str();

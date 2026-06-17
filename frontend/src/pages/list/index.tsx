@@ -48,6 +48,7 @@ import { drillRecordsApi } from '../../api/modules/drillRecords';
 import { useAuth } from '../../stores/auth';
 import { authApi } from '../../api/modules/auth';
 import { on, emit, type DrillEvent } from '../../utils/eventBus';
+import { datetimeLocalToBackend, formatDisplayDate } from '../../utils/dateUtils';
 import type {
   DrillAppointment,
   DrillPlan,
@@ -271,8 +272,7 @@ export default function ListPage() {
   }
 
   function formatDate(s: string): string {
-    if (!s) return '-';
-    return s.replace('T', ' ').slice(0, 16);
+    return formatDisplayDate(s);
   }
 
   function getExtraLabel(): string {
@@ -341,34 +341,40 @@ export default function ListPage() {
       let newId: string;
       if (activeTab() === 'appointment') {
         if (!apptTitle().trim()) { setCreateError('请填写标题'); setCreateLoading(false); return; }
+        const scheduledAtVal = apptScheduledAt()
+          ? datetimeLocalToBackend(apptScheduledAt())
+          : datetimeLocalToBackend(new Date().toISOString().slice(0, 16));
+        const deadlineAtVal = datetimeLocalToBackend(apptDeadlineAt());
         const data = await drillAppointmentsApi.create({
           title: apptTitle(),
           drill_type: apptDrillType(),
           location: apptLocation(),
-          scheduled_at: apptScheduledAt() || new Date().toISOString().slice(0,16).replace('T',' '),
+          scheduled_at: scheduledAtVal,
           applicant_id: user.id,
-          deadline_at: apptDeadlineAt() || new Date(Date.now() + 7*86400000).toISOString().slice(0,16).replace('T',' '),
+          deadline_at: deadlineAtVal,
         });
         newId = data.id;
       } else if (activeTab() === 'plan') {
         if (!planTitle().trim()) { setCreateError('请填写标题'); setCreateLoading(false); return; }
         if (!planAppointmentId()) { setCreateError('请选择关联的演练预约'); setCreateLoading(false); return; }
+        const deadlineAtVal = datetimeLocalToBackend(planDeadlineAt());
         const data = await drillPlansApi.create({
           appointment_id: planAppointmentId(),
           title: planTitle(),
           plan_content: planContent(),
-          deadline_at: planDeadlineAt() || new Date(Date.now() + 7*86400000).toISOString().slice(0,16).replace('T',' '),
+          deadline_at: deadlineAtVal,
           operator_id: user.id,
         });
         newId = data.id;
       } else {
         if (!recordTitle().trim()) { setCreateError('请填写标题'); setCreateLoading(false); return; }
         if (!recordPlanId()) { setCreateError('请选择关联的演练方案'); setCreateLoading(false); return; }
+        const deadlineAtVal = datetimeLocalToBackend(recordDeadlineAt());
         const data = await drillRecordsApi.create({
           plan_id: recordPlanId(),
           title: recordTitle(),
           record_content: recordContent(),
-          deadline_at: recordDeadlineAt() || new Date(Date.now() + 7*86400000).toISOString().slice(0,16).replace('T',' '),
+          deadline_at: deadlineAtVal,
           operator_id: user.id,
         });
         newId = data.id;
