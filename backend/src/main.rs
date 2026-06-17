@@ -12,11 +12,17 @@ async fn main() -> std::io::Result<()> {
     dotenv().ok();
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
 
-    let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:./data/visa.db".to_string());
+    let cwd = std::env::current_dir().unwrap();
+    let db_path = cwd.join("data").join("visa.db");
+    let default_url = format!("sqlite://{}?mode=rwc", db_path.display());
+    let database_url = env::var("DATABASE_URL")
+        .unwrap_or_else(|_| default_url.clone());
+    
     let port = env::var("PORT").unwrap_or_else(|_| "8006".to_string());
     let frontend_url = env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:3006".to_string());
 
-    std::fs::create_dir_all("./data").ok();
+    std::fs::create_dir_all(cwd.join("data")).ok();
+    println!("Using database: {}", database_url);
 
     let pool = db::init_db(&database_url).await
         .expect("Failed to initialize database");

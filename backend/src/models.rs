@@ -48,6 +48,9 @@ pub struct VisaApplication {
     pub current_stage: String,
     pub fail_reason: Option<String>,
     pub evidence_count: Option<i32>,
+    pub correction_count: Option<i32>,
+    pub last_correction_at: Option<DateTime<Utc>>,
+    pub batch_audit_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,6 +100,24 @@ pub struct BatchVerifyRequest {
     pub visa_ids: Vec<String>,
     pub result: String,
     pub remark: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct BatchVerifyResultItem {
+    pub visa_id: String,
+    pub visa_no: String,
+    pub success: bool,
+    pub fail_reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BatchVerifyResponse {
+    pub audit_id: String,
+    pub audit_no: String,
+    pub total: i32,
+    pub success_count: i32,
+    pub fail_count: i32,
+    pub items: Vec<BatchVerifyResultItem>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
@@ -175,6 +196,62 @@ pub struct Evidence {
     pub uploaded_by: String,
     pub uploaded_at: Option<DateTime<Utc>>,
     pub description: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
+pub struct VisaCorrection {
+    pub id: String,
+    pub visa_id: String,
+    pub correction_no: String,
+    pub field_name: String,
+    pub old_value: Option<String>,
+    pub new_value: Option<String>,
+    pub reason: String,
+    pub requested_by: String,
+    pub requested_at: Option<DateTime<Utc>>,
+    pub handled_by: Option<String>,
+    pub handled_at: Option<DateTime<Utc>>,
+    pub status: String,
+    pub remark: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCorrectionRequest {
+    pub field_name: String,
+    pub old_value: Option<String>,
+    pub new_value: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HandleCorrectionRequest {
+    pub result: String,
+    pub remark: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
+pub struct BatchAudit {
+    pub id: String,
+    pub audit_no: String,
+    pub action: String,
+    pub target_stage: String,
+    pub total_count: i32,
+    pub success_count: i32,
+    pub fail_count: i32,
+    pub operator: String,
+    pub operator_role: String,
+    pub operated_at: Option<DateTime<Utc>>,
+    pub remark: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
+pub struct BatchAuditItem {
+    pub id: String,
+    pub audit_id: String,
+    pub visa_id: String,
+    pub visa_no: String,
+    pub result: String,
+    pub fail_reason: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

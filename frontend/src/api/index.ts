@@ -9,6 +9,10 @@ import type {
   ApiResponse,
   VisaStats,
   ImportVisaItem,
+  VisaCorrection,
+  BatchAudit,
+  BatchAuditItem,
+  BatchVerifyResponse,
 } from '../types';
 
 const BASE_URL = '/api';
@@ -113,7 +117,7 @@ export const visaApi = {
     }),
 
   batchSiteVerify: (visaIds: string[], result: string, remark?: string) =>
-    request<{ total: number; success_count: number; fail_count: number }>('/visas/batch/site-verify', {
+    request<BatchVerifyResponse>('/visas/batch/site-verify', {
       method: 'POST',
       body: JSON.stringify({ visa_ids: visaIds, result, remark }),
     }),
@@ -123,6 +127,34 @@ export const visaApi = {
 
   getEvidences: (id: string) =>
     request<Evidence[]>(`/visas/${id}/evidences`),
+
+  getCorrections: (id: string) =>
+    request<VisaCorrection[]>(`/visas/${id}/corrections`),
+
+  createCorrection: (id: string, data: {
+    field_name: string;
+    old_value?: string;
+    new_value?: string;
+    reason: string;
+  }) =>
+    request<VisaCorrection>(`/visas/${id}/corrections`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  handleCorrection: (visaId: string, correctionId: string, result: 'completed' | 'rejected', remark?: string) =>
+    request<VisaCorrection>(`/visas/${visaId}/corrections/${correctionId}/handle`, {
+      method: 'POST',
+      body: JSON.stringify({ result, remark }),
+    }),
+};
+
+export const batchAuditApi = {
+  list: () =>
+    request<BatchAudit[]>('/batch-audits'),
+
+  getItems: (auditId: string) =>
+    request<BatchAuditItem[]>(`/batch-audits/${auditId}/items`),
 };
 
 export const importApi = {

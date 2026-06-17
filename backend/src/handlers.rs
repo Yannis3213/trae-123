@@ -1,8 +1,6 @@
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
-use sqlx::SqlitePool;
+use sqlx::{SqlitePool, Row};
 use uuid::Uuid;
-use chrono::Utc;
-
 use crate::models::*;
 
 fn get_current_user(req: &HttpRequest) -> User {
@@ -27,6 +25,18 @@ fn get_current_user(req: &HttpRequest) -> User {
         role: user_role.to_string(),
         name: user_name.to_string(),
         created_at: None,
+    }
+}
+
+fn check_role(user: &User, allowed_roles: &[&str]) -> Result<(), String> {
+    if allowed_roles.contains(&user.role.as_str()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "权限不足：当前角色 {} 无权执行此操作，允许角色：{}",
+            user.role,
+            allowed_roles.join(", ")
+        ))
     }
 }
 
@@ -58,7 +68,7 @@ pub async fn list_visas(
     pool: web::Data<SqlitePool>,
 ) -> impl Responder {
     let page = query.page.unwrap_or(1);
-    let page_size = query.page_size.unwrap_or(20);
+    let page_size = query.page_size.unwrap_or(50);
     let offset = (page - 1) * page_size;
 
     let mut sql = "SELECT * FROM visa_applications WHERE 1=1".to_string();
@@ -146,12 +156,17 @@ pub async fn create_visa(
     pool: web::Data<SqlitePool>,
 ) -> impl Responder {
     let user = get_current_user(&req);
+    
+    if let Err(e) = check_role(&user, &["data_officer"]) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
+    }
+
     let id = Uuid::new_v4().to_string();
 
     let result = sqlx::query(
         r#"INSERT INTO visa_applications 
-           (id, visa_no, project_name, visa_type, description, amount, status, created_by, current_stage, evidence_count)
-           VALUES (?, ?, ?, ?, ?, ?, 'pending_verification', ?, 'engineering_visa', 0)"#
+           (id, visa_no, project_name, visa_type, description, amount, status, created_by, current_stage, evidence_count, correction_count)
+           VALUES (?, ?, ?, ?, ?, ?, 'pending_verification', ?, 'engineering_visa', 0, 0)"#
     )
     .bind(&id)
     .bind(&body.visa_no)
@@ -165,6 +180,18 @@ pub async fn create_visa(
 
     match result {
         Ok(_) => {
+            let log_id = Uuid::new_v4().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, from_status, to_status, remark) 
+                 VALUES (?, ?, 'create', ?, ?, NULL, 'pending_verification', '创建签证单')"
+            )
+            .bind(&log_id)
+            .bind(&id)
+            .bind(&user.id)
+            .bind(&user.role)
+            .execute(pool.get_ref())
+            .await;
+
             let visa = sqlx::query_as::<_, VisaApplication>(
                 "SELECT * FROM visa_applications WHERE id = ?"
             )
@@ -181,9 +208,16 @@ pub async fn create_visa(
 
 pub async fn update_visa(
     id: web::Path<String>,
+    req: HttpRequest,
     body: web::Json<UpdateVisaRequest>,
     pool: web::Data<SqlitePool>,
 ) -> impl Responder {
+    let user = get_current_user(&req);
+    
+    if let Err(e) = check_role(&user, &["data_officer"]) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
+    }
+
     let visa_id = id.into_inner();
     
     let result = sqlx::query(
@@ -219,13 +253,17 @@ pub async fn update_visa(
     }
 }
 
-pub async fn site_verify_visa(
+pub async fn push_to_site_verification(
     id: web::Path<String>,
     req: HttpRequest,
-    body: web::Json<VerifyVisaRequest>,
     pool: web::Data<SqlitePool>,
 ) -> impl Responder {
     let user = get_current_user(&req);
+    
+    if let Err(e) = check_role(&user, &["data_officer"]) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
+    }
+
     let visa_id = id.into_inner();
 
     let visa = match sqlx::query_as::<_, VisaApplication>(
@@ -238,8 +276,81 @@ pub async fn site_verify_visa(
         Err(_) => return HttpResponse::NotFound().json(ApiResponse::<()>::error("签证申请单不存在")),
     };
 
-    if visa.current_stage != "site_verification" && visa.current_stage != "engineering_visa" {
-        return HttpResponse::BadRequest().json(ApiResponse::<()>::error("当前阶段不允许现场核验"));
+    if visa.current_stage != "engineering_visa" {
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+            &format!("当前阶段为 {}, 仅工程签证阶段可提交到现场确认", visa.current_stage)
+        ));
+    }
+
+    let mut tx = pool.begin().await.unwrap();
+
+    sqlx::query(
+        r#"UPDATE visa_applications 
+           SET current_stage = 'site_verification',
+               status = 'pending_verification',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?"#
+    )
+    .bind(&visa_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    let log_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        r#"INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, from_status, to_status, remark)
+           VALUES (?, ?, 'push_to_site', ?, ?, ?, 'pending_verification', '提交到现场确认')"#
+    )
+    .bind(&log_id)
+    .bind(&visa_id)
+    .bind(&user.id)
+    .bind(&user.role)
+    .bind(&visa.status)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    tx.commit().await.unwrap();
+
+    let updated = sqlx::query_as::<_, VisaApplication>(
+        "SELECT * FROM visa_applications WHERE id = ?"
+    )
+    .bind(&visa_id)
+    .fetch_one(pool.get_ref())
+    .await
+    .unwrap();
+
+    HttpResponse::Ok().json(ApiResponse::success(updated))
+}
+
+pub async fn site_verify_visa(
+    id: web::Path<String>,
+    req: HttpRequest,
+    body: web::Json<VerifyVisaRequest>,
+    pool: web::Data<SqlitePool>,
+) -> impl Responder {
+    let user = get_current_user(&req);
+    
+    if let Err(e) = check_role(&user, &["construction_manager"]) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
+    }
+
+    let visa_id = id.into_inner();
+
+    let visa = match sqlx::query_as::<_, VisaApplication>(
+        "SELECT * FROM visa_applications WHERE id = ?"
+    )
+    .bind(&visa_id)
+    .fetch_one(pool.get_ref())
+    .await {
+        Ok(v) => v,
+        Err(_) => return HttpResponse::NotFound().json(ApiResponse::<()>::error("签证申请单不存在")),
+    };
+
+    if visa.current_stage != "site_verification" {
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+            &format!("当前阶段为 {}, 仅现场确认阶段可核验", visa.current_stage)
+        ));
     }
 
     let (new_status, new_stage, fail_reason) = if body.result == "pass" {
@@ -250,6 +361,12 @@ pub async fn site_verify_visa(
 
     let mut tx = pool.begin().await.unwrap();
 
+    let correction_count = if body.result == "fail" {
+        visa.correction_count.unwrap_or(0) + 1
+    } else {
+        visa.correction_count.unwrap_or(0)
+    };
+
     sqlx::query(
         r#"UPDATE visa_applications 
            SET status = ?,
@@ -259,6 +376,8 @@ pub async fn site_verify_visa(
                site_verify_result = ?,
                site_verify_remark = ?,
                fail_reason = ?,
+               correction_count = ?,
+               last_correction_at = CASE WHEN ? = 'fail' THEN CURRENT_TIMESTAMP ELSE last_correction_at END,
                updated_at = CURRENT_TIMESTAMP
            WHERE id = ?"#
     )
@@ -268,10 +387,32 @@ pub async fn site_verify_visa(
     .bind(&body.result)
     .bind(&body.remark)
     .bind(&fail_reason)
+    .bind(correction_count)
+    .bind(&body.result)
     .bind(&visa_id)
     .execute(&mut *tx)
     .await
     .unwrap();
+
+    if body.result == "fail" {
+        let correction_id = Uuid::new_v4().to_string();
+        let correction_no = format!("CORR{}", chrono::Utc::now().format("%Y%m%d%H%M%S"));
+        sqlx::query(
+            r#"INSERT INTO visa_corrections 
+               (id, visa_id, correction_no, field_name, old_value, new_value, reason, requested_by, status)
+               VALUES (?, ?, ?, 'all', ?, ?, ?, ?, 'pending')"#
+        )
+        .bind(&correction_id)
+        .bind(&visa_id)
+        .bind(&correction_no)
+        .bind(&visa.status)
+        .bind(&new_status)
+        .bind(&body.remark.clone().unwrap_or_else(|| "核验不通过".to_string()))
+        .bind(&user.id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
 
     let log_id = Uuid::new_v4().to_string();
     sqlx::query(
@@ -309,6 +450,11 @@ pub async fn cost_review_visa(
     pool: web::Data<SqlitePool>,
 ) -> impl Responder {
     let user = get_current_user(&req);
+    
+    if let Err(e) = check_role(&user, &["project_manager"]) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
+    }
+
     let visa_id = id.into_inner();
 
     let visa = match sqlx::query_as::<_, VisaApplication>(
@@ -322,37 +468,71 @@ pub async fn cost_review_visa(
     };
 
     if visa.current_stage != "cost_review" {
-        return HttpResponse::BadRequest().json(ApiResponse::<()>::error("当前阶段不允许造价复核"));
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+            &format!("当前阶段为 {}, 仅造价复核阶段可复核", visa.current_stage)
+        ));
     }
 
-    let (new_status, fail_reason) = if body.result == "pass" {
-        ("verification_completed".to_string(), None)
+    let (new_status, fail_reason, new_stage) = if body.result == "pass" {
+        ("verification_completed".to_string(), None, "cost_review".to_string())
     } else {
-        ("verification_failed".to_string(), body.remark.clone())
+        ("verification_failed".to_string(), body.remark.clone(), "engineering_visa".to_string())
     };
 
     let mut tx = pool.begin().await.unwrap();
 
+    let correction_count = if body.result == "fail" {
+        visa.correction_count.unwrap_or(0) + 1
+    } else {
+        visa.correction_count.unwrap_or(0)
+    };
+
     sqlx::query(
         r#"UPDATE visa_applications 
            SET status = ?,
+               current_stage = ?,
                cost_review_by = ?,
                cost_review_at = CURRENT_TIMESTAMP,
                cost_review_result = ?,
                cost_review_remark = ?,
                fail_reason = ?,
+               correction_count = ?,
+               last_correction_at = CASE WHEN ? = 'fail' THEN CURRENT_TIMESTAMP ELSE last_correction_at END,
                updated_at = CURRENT_TIMESTAMP
            WHERE id = ?"#
     )
     .bind(&new_status)
+    .bind(&new_stage)
     .bind(&user.id)
     .bind(&body.result)
     .bind(&body.remark)
     .bind(&fail_reason)
+    .bind(correction_count)
+    .bind(&body.result)
     .bind(&visa_id)
     .execute(&mut *tx)
     .await
     .unwrap();
+
+    if body.result == "fail" {
+        let correction_id = Uuid::new_v4().to_string();
+        let correction_no = format!("CORR{}", chrono::Utc::now().format("%Y%m%d%H%M%S"));
+        sqlx::query(
+            r#"INSERT INTO visa_corrections 
+               (id, visa_id, correction_no, field_name, old_value, new_value, reason, requested_by, status)
+               VALUES (?, ?, ?, 'cost', ?, ?, ?, ?, 'pending')"#
+        )
+        .bind(&correction_id)
+        .bind(&visa_id)
+        .bind(&correction_no)
+        .bind(&visa.amount.map(|a| a.to_string()).unwrap_or_default())
+        .bind(&new_status)
+        .bind(&body.remark.clone().unwrap_or_else(|| "造价复核不通过".to_string()))
+        .bind(&user.id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
 
     let log_id = Uuid::new_v4().to_string();
     sqlx::query(
@@ -389,43 +569,77 @@ pub async fn batch_site_verify(
     pool: web::Data<SqlitePool>,
 ) -> impl Responder {
     let user = get_current_user(&req);
-    let mut success_count = 0;
-    let mut fail_count = 0;
+    
+    if let Err(e) = check_role(&user, &["construction_manager"]) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
+    }
+
+    let audit_id = Uuid::new_v4().to_string();
+    let audit_no = format!("AUDIT{}", chrono::Utc::now().format("%Y%m%d%H%M%S"));
+    let mut success_count = 0i32;
+    let mut fail_count = 0i32;
+    let mut items: Vec<BatchVerifyResultItem> = Vec::new();
+
+    let mut tx = pool.begin().await.unwrap();
 
     for visa_id in &body.visa_ids {
-        let visa = match sqlx::query_as::<_, VisaApplication>(
+        let row: Result<sqlx::sqlite::SqliteRow, _> = sqlx::query(
             "SELECT * FROM visa_applications WHERE id = ?"
         )
         .bind(visa_id)
-        .fetch_one(pool.get_ref())
-        .await {
-            Ok(v) => v,
+        .fetch_one(&mut *tx)
+        .await;
+
+        let (visa_no_str, current_stage_str, old_status) = match row {
+            Ok(r) => {
+                let vno: String = r.try_get("visa_no").unwrap_or_default();
+                let stage: String = r.try_get("current_stage").unwrap_or_default();
+                let st: String = r.try_get("status").unwrap_or_default();
+                (vno, stage, st)
+            }
             Err(_) => {
                 fail_count += 1;
+                items.push(BatchVerifyResultItem {
+                    visa_id: visa_id.clone(),
+                    visa_no: "未知".to_string(),
+                    success: false,
+                    fail_reason: Some("签证单不存在".to_string()),
+                });
                 continue;
             }
         };
 
-        if visa.current_stage != "site_verification" && visa.current_stage != "engineering_visa" {
+        if current_stage_str != "site_verification" {
             fail_count += 1;
+            items.push(BatchVerifyResultItem {
+                visa_id: visa_id.clone(),
+                visa_no: visa_no_str.clone(),
+                success: false,
+                fail_reason: Some(format!("当前阶段为 {}, 不在现场确认阶段", current_stage_str)),
+            });
+
+            let item_id = Uuid::new_v4().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO batch_audit_items (id, audit_id, visa_id, visa_no, result, fail_reason)
+                 VALUES (?, ?, ?, ?, 'failed', ?)"
+            )
+            .bind(&item_id)
+            .bind(&audit_id)
+            .bind(visa_id)
+            .bind(&visa_no_str)
+            .bind(format!("当前阶段为 {}, 不在现场确认阶段", current_stage_str))
+            .execute(&mut *tx)
+            .await;
             continue;
         }
 
-        let (new_status, new_stage, fail_reason) = if body.result == "pass" {
-            ("pending_verification".to_string(), "cost_review".to_string(), None)
+        let (new_status, new_stage, fail_reason_val) = if body.result == "pass" {
+            ("pending_verification".to_string(), "cost_review".to_string(), None as Option<String>)
         } else {
             ("verification_failed".to_string(), "engineering_visa".to_string(), body.remark.clone())
         };
 
-        let mut tx = match pool.begin().await {
-            Ok(t) => t,
-            Err(_) => {
-                fail_count += 1;
-                continue;
-            }
-        };
-
-        let _ = sqlx::query(
+        let update_result = sqlx::query(
             r#"UPDATE visa_applications 
                SET status = ?,
                    current_stage = ?,
@@ -442,35 +656,96 @@ pub async fn batch_site_verify(
         .bind(&user.id)
         .bind(&body.result)
         .bind(&body.remark)
-        .bind(&fail_reason)
+        .bind(&fail_reason_val)
         .bind(visa_id)
         .execute(&mut *tx)
         .await;
 
-        let log_id = Uuid::new_v4().to_string();
-        let _ = sqlx::query(
-            r#"INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, from_status, to_status, remark)
-               VALUES (?, ?, 'site_verify_batch', ?, ?, ?, ?, ?)"#
-        )
-        .bind(&log_id)
-        .bind(visa_id)
-        .bind(&user.id)
-        .bind(&user.role)
-        .bind(&visa.status)
-        .bind(&new_status)
-        .bind(&body.remark)
-        .execute(&mut *tx)
-        .await;
+        if update_result.is_ok() {
+            success_count += 1;
+            items.push(BatchVerifyResultItem {
+                visa_id: visa_id.clone(),
+                visa_no: visa_no_str.clone(),
+                success: true,
+                fail_reason: None,
+            });
 
-        let _ = tx.commit().await;
-        success_count += 1;
+            let item_id = Uuid::new_v4().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO batch_audit_items (id, audit_id, visa_id, visa_no, result, fail_reason)
+                 VALUES (?, ?, ?, ?, 'success', NULL)"
+            )
+            .bind(&item_id)
+            .bind(&audit_id)
+            .bind(visa_id)
+            .bind(&visa_no_str)
+            .execute(&mut *tx)
+            .await;
+
+            let log_id = Uuid::new_v4().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, from_status, to_status, remark)
+                 VALUES (?, ?, 'site_verify_batch', ?, ?, ?, ?, ?)"
+            )
+            .bind(&log_id)
+            .bind(visa_id)
+            .bind(&user.id)
+            .bind(&user.role)
+            .bind(&old_status)
+            .bind(&new_status)
+            .bind(&body.remark)
+            .execute(&mut *tx)
+            .await;
+        } else {
+            fail_count += 1;
+            items.push(BatchVerifyResultItem {
+                visa_id: visa_id.clone(),
+                visa_no: visa_no_str.clone(),
+                success: false,
+                fail_reason: Some("数据库更新失败".to_string()),
+            });
+
+            let item_id = Uuid::new_v4().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO batch_audit_items (id, audit_id, visa_id, visa_no, result, fail_reason)
+                 VALUES (?, ?, ?, ?, 'failed', '数据库更新失败')"
+            )
+            .bind(&item_id)
+            .bind(&audit_id)
+            .bind(visa_id)
+            .bind(&visa_no_str)
+            .execute(&mut *tx)
+            .await;
+        }
     }
 
-    HttpResponse::Ok().json(ApiResponse::success(serde_json::json!({
-        "total": body.visa_ids.len(),
-        "success_count": success_count,
-        "fail_count": fail_count,
-    })))
+    let total = body.visa_ids.len() as i32;
+    let _ = sqlx::query(
+        "INSERT INTO batch_audits 
+         (id, audit_no, action, target_stage, total_count, success_count, fail_count, operator, operator_role, remark)
+         VALUES (?, ?, 'batch_site_verify', 'site_verification', ?, ?, ?, ?, ?, ?)"
+    )
+    .bind(&audit_id)
+    .bind(&audit_no)
+    .bind(total)
+    .bind(success_count)
+    .bind(fail_count)
+    .bind(&user.id)
+    .bind(&user.role)
+    .bind(&body.remark)
+    .execute(&mut *tx)
+    .await;
+
+    tx.commit().await.unwrap();
+
+    HttpResponse::Ok().json(ApiResponse::success(BatchVerifyResponse {
+        audit_id,
+        audit_no,
+        total,
+        success_count,
+        fail_count,
+        items,
+    }))
 }
 
 pub async fn list_process_logs(
@@ -503,17 +778,209 @@ pub async fn list_evidences(
     HttpResponse::Ok().json(ApiResponse::success(evidences))
 }
 
+pub async fn list_corrections(
+    visa_id: web::Path<String>,
+    pool: web::Data<SqlitePool>,
+) -> impl Responder {
+    let corrections = sqlx::query_as::<_, VisaCorrection>(
+        "SELECT * FROM visa_corrections WHERE visa_id = ? ORDER BY requested_at DESC"
+    )
+    .bind(visa_id.into_inner())
+    .fetch_all(pool.get_ref())
+    .await
+    .unwrap_or_default();
+
+    HttpResponse::Ok().json(ApiResponse::success(corrections))
+}
+
+pub async fn create_correction(
+    id: web::Path<String>,
+    req: HttpRequest,
+    body: web::Json<CreateCorrectionRequest>,
+    pool: web::Data<SqlitePool>,
+) -> impl Responder {
+    let user = get_current_user(&req);
+    
+    if let Err(e) = check_role(&user, &["construction_manager", "project_manager"]) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
+    }
+
+    let visa_id = id.into_inner();
+    let correction_id = Uuid::new_v4().to_string();
+    let correction_no = format!("CORR{}", chrono::Utc::now().format("%Y%m%d%H%M%S"));
+
+    let result = sqlx::query(
+        r#"INSERT INTO visa_corrections 
+           (id, visa_id, correction_no, field_name, old_value, new_value, reason, requested_by, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')"#
+    )
+    .bind(&correction_id)
+    .bind(&visa_id)
+    .bind(&correction_no)
+    .bind(&body.field_name)
+    .bind(&body.old_value)
+    .bind(&body.new_value)
+    .bind(&body.reason)
+    .bind(&user.id)
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(_) => {
+            let _ = sqlx::query(
+                r#"UPDATE visa_applications 
+                   SET correction_count = COALESCE(correction_count, 0) + 1,
+                       last_correction_at = CURRENT_TIMESTAMP,
+                       updated_at = CURRENT_TIMESTAMP
+                   WHERE id = ?"#
+            )
+            .bind(&visa_id)
+            .execute(pool.get_ref())
+            .await;
+
+            let log_id = Uuid::new_v4().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, remark)
+                 VALUES (?, ?, 'correction_request', ?, ?, ?)"
+            )
+            .bind(&log_id)
+            .bind(&visa_id)
+            .bind(&user.id)
+            .bind(&user.role)
+            .bind(&format!("字段: {}, 原因: {}", body.field_name, body.reason))
+            .execute(pool.get_ref())
+            .await;
+
+            let corr = sqlx::query_as::<_, VisaCorrection>(
+                "SELECT * FROM visa_corrections WHERE id = ?"
+            )
+            .bind(&correction_id)
+            .fetch_one(pool.get_ref())
+            .await
+            .unwrap();
+
+            HttpResponse::Ok().json(ApiResponse::success(corr))
+        }
+        Err(e) => HttpResponse::BadRequest().json(ApiResponse::<()>::error(&format!("创建失败: {}", e))),
+    }
+}
+
+pub async fn handle_correction(
+    path: web::Path<(String, String)>,
+    req: HttpRequest,
+    body: web::Json<HandleCorrectionRequest>,
+    pool: web::Data<SqlitePool>,
+) -> impl Responder {
+    let user = get_current_user(&req);
+    
+    if let Err(e) = check_role(&user, &["data_officer"]) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
+    }
+
+    let (_visa_id, correction_id) = path.into_inner();
+
+    let correction = match sqlx::query_as::<_, VisaCorrection>(
+        "SELECT * FROM visa_corrections WHERE id = ?"
+    )
+    .bind(&correction_id)
+    .fetch_one(pool.get_ref())
+    .await {
+        Ok(c) => c,
+        Err(_) => return HttpResponse::NotFound().json(ApiResponse::<()>::error("补正记录不存在")),
+    };
+
+    if correction.status != "pending" {
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+            &format!("当前状态为 {}, 仅 pending 可处理", correction.status)
+        ));
+    }
+
+    let new_status = if body.result == "completed" { "completed" } else { "rejected" };
+
+    let mut tx = pool.begin().await.unwrap();
+
+    sqlx::query(
+        "UPDATE visa_corrections SET status = ?, handled_by = ?, handled_at = CURRENT_TIMESTAMP, remark = ? WHERE id = ?"
+    )
+    .bind(new_status)
+    .bind(&user.id)
+    .bind(&body.remark)
+    .bind(&correction_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    let log_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, remark)
+         VALUES (?, ?, 'correction_handled', ?, ?, ?)"
+    )
+    .bind(&log_id)
+    .bind(&correction.visa_id)
+    .bind(&user.id)
+    .bind(&user.role)
+    .bind(&format!("补正单 {} 处理结果: {}, 备注: {}", correction.correction_no, new_status, body.remark.clone().unwrap_or_default()))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    tx.commit().await.unwrap();
+
+    let updated = sqlx::query_as::<_, VisaCorrection>(
+        "SELECT * FROM visa_corrections WHERE id = ?"
+    )
+    .bind(&correction_id)
+    .fetch_one(pool.get_ref())
+    .await
+    .unwrap();
+
+    HttpResponse::Ok().json(ApiResponse::success(updated))
+}
+
+pub async fn list_batch_audits(
+    pool: web::Data<SqlitePool>,
+) -> impl Responder {
+    let audits = sqlx::query_as::<_, BatchAudit>(
+        "SELECT * FROM batch_audits ORDER BY operated_at DESC"
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .unwrap_or_default();
+
+    HttpResponse::Ok().json(ApiResponse::success(audits))
+}
+
+pub async fn get_batch_audit_items(
+    audit_id: web::Path<String>,
+    pool: web::Data<SqlitePool>,
+) -> impl Responder {
+    let items = sqlx::query_as::<_, BatchAuditItem>(
+        "SELECT * FROM batch_audit_items WHERE audit_id = ? ORDER BY result DESC"
+    )
+    .bind(audit_id.into_inner())
+    .fetch_all(pool.get_ref())
+    .await
+    .unwrap_or_default();
+
+    HttpResponse::Ok().json(ApiResponse::success(items))
+}
+
 pub async fn batch_import(
     req: HttpRequest,
     body: web::Json<BatchImportRequest>,
     pool: web::Data<SqlitePool>,
 ) -> impl Responder {
     let user = get_current_user(&req);
-    let batch_id = Uuid::new_v4().to_string();
-    let batch_no = format!("BATCH{}", Utc::now().format("%Y%m%d%H%M%S"));
+    
+    if let Err(e) = check_role(&user, &["data_officer"]) {
+        return HttpResponse::Forbidden().json(ApiResponse::<()>::error(&e));
+    }
 
-    let mut success_count = 0;
-    let mut fail_count = 0;
+    let batch_id = Uuid::new_v4().to_string();
+    let batch_no = format!("BATCH{}", chrono::Utc::now().format("%Y%m%d%H%M%S"));
+
+    let mut success_count = 0i32;
+    let mut fail_count = 0i32;
     let mut failed_items: Vec<ImportFailureDetail> = Vec::new();
 
     let mut tx = pool.begin().await.unwrap();
@@ -615,8 +1082,8 @@ pub async fn batch_import(
         let visa_id = Uuid::new_v4().to_string();
         let result = sqlx::query(
             r#"INSERT INTO visa_applications 
-               (id, visa_no, project_name, visa_type, description, amount, status, batch_id, created_by, current_stage, evidence_count)
-               VALUES (?, ?, ?, ?, ?, ?, 'pending_verification', ?, ?, 'engineering_visa', 0)"#
+               (id, visa_no, project_name, visa_type, description, amount, status, batch_id, created_by, current_stage, evidence_count, correction_count)
+               VALUES (?, ?, ?, ?, ?, ?, 'pending_verification', ?, ?, 'engineering_visa', 2, 0)"#
         )
         .bind(&visa_id)
         .bind(&item.visa_no)
@@ -631,6 +1098,19 @@ pub async fn batch_import(
 
         if result.is_ok() {
             success_count += 1;
+
+            let log_id = Uuid::new_v4().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, to_status, remark)
+                 VALUES (?, ?, 'import', ?, ?, 'pending_verification', ?)"
+            )
+            .bind(&log_id)
+            .bind(&visa_id)
+            .bind(&user.id)
+            .bind(&user.role)
+            .bind(&format!("批次: {}", batch_no))
+            .execute(&mut *tx)
+            .await;
         } else {
             fail_count += 1;
             let fail_id = Uuid::new_v4().to_string();
@@ -756,6 +1236,13 @@ pub async fn get_visa_stats(
     .await
     .unwrap_or(0);
 
+    let pending_corrections: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM visa_corrections WHERE status = 'pending'"
+    )
+    .fetch_one(pool.get_ref())
+    .await
+    .unwrap_or(0);
+
     HttpResponse::Ok().json(ApiResponse::success(serde_json::json!({
         "total": total,
         "pending_verification": pending,
@@ -764,71 +1251,8 @@ pub async fn get_visa_stats(
         "engineering_visa": eng_stage,
         "site_verification": site_stage,
         "cost_review": cost_stage,
+        "pending_corrections": pending_corrections,
     })))
-}
-
-pub async fn push_to_site_verification(
-    id: web::Path<String>,
-    req: HttpRequest,
-    pool: web::Data<SqlitePool>,
-) -> impl Responder {
-    let user = get_current_user(&req);
-    let visa_id = id.into_inner();
-
-    let visa = match sqlx::query_as::<_, VisaApplication>(
-        "SELECT * FROM visa_applications WHERE id = ?"
-    )
-    .bind(&visa_id)
-    .fetch_one(pool.get_ref())
-    .await {
-        Ok(v) => v,
-        Err(_) => return HttpResponse::NotFound().json(ApiResponse::<()>::error("签证申请单不存在")),
-    };
-
-    if visa.current_stage != "engineering_visa" {
-        return HttpResponse::BadRequest().json(ApiResponse::<()>::error("当前阶段不允许推进"));
-    }
-
-    let mut tx = pool.begin().await.unwrap();
-
-    sqlx::query(
-        r#"UPDATE visa_applications 
-           SET current_stage = 'site_verification',
-               status = 'pending_verification',
-               updated_at = CURRENT_TIMESTAMP
-           WHERE id = ?"#
-    )
-    .bind(&visa_id)
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-
-    let log_id = Uuid::new_v4().to_string();
-    sqlx::query(
-        r#"INSERT INTO visa_process_logs (id, visa_id, action, actor, actor_role, from_status, to_status, remark)
-           VALUES (?, ?, 'push_to_site', ?, ?, ?, ?, '提交到现场确认')"#
-    )
-    .bind(&log_id)
-    .bind(&visa_id)
-    .bind(&user.id)
-    .bind(&user.role)
-    .bind(&visa.status)
-    .bind("pending_verification")
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-
-    tx.commit().await.unwrap();
-
-    let updated = sqlx::query_as::<_, VisaApplication>(
-        "SELECT * FROM visa_applications WHERE id = ?"
-    )
-    .bind(&visa_id)
-    .fetch_one(pool.get_ref())
-    .await
-    .unwrap();
-
-    HttpResponse::Ok().json(ApiResponse::success(updated))
 }
 
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
@@ -839,14 +1263,19 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
             .route("/visa/stats", web::get().to(get_visa_stats))
             .route("/visas", web::get().to(list_visas))
             .route("/visas", web::post().to(create_visa))
+            .route("/visas/batch/site-verify", web::post().to(batch_site_verify))
             .route("/visas/{id}", web::get().to(get_visa))
             .route("/visas/{id}", web::put().to(update_visa))
+            .route("/visas/{id}/push-site", web::post().to(push_to_site_verification))
             .route("/visas/{id}/site-verify", web::post().to(site_verify_visa))
             .route("/visas/{id}/cost-review", web::post().to(cost_review_visa))
-            .route("/visas/{id}/push-site", web::post().to(push_to_site_verification))
-            .route("/visas/batch/site-verify", web::post().to(batch_site_verify))
             .route("/visas/{id}/logs", web::get().to(list_process_logs))
             .route("/visas/{id}/evidences", web::get().to(list_evidences))
+            .route("/visas/{id}/corrections", web::get().to(list_corrections))
+            .route("/visas/{id}/corrections", web::post().to(create_correction))
+            .route("/visas/{visa_id}/corrections/{correction_id}/handle", web::post().to(handle_correction))
+            .route("/batch-audits", web::get().to(list_batch_audits))
+            .route("/batch-audits/{id}/items", web::get().to(get_batch_audit_items))
             .route("/import/batch", web::post().to(batch_import))
             .route("/import/batches", web::get().to(list_import_batches))
             .route("/import/batches/{id}/failures", web::get().to(get_import_failures))
