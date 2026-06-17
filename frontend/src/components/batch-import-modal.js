@@ -206,15 +206,15 @@ class BatchImportModal extends LitElement {
 
           <div class="result-summary">
             <div class="summary-item success">
-              <div class="summary-count">${this.lastResult.success}</div>
+              <div class="summary-count">${this.lastResult.success_count}</div>
               <div class="summary-label">成功</div>
             </div>
             <div class="summary-item fail">
-              <div class="summary-count">${this.lastResult.fail}</div>
+              <div class="summary-count">${this.lastResult.fail_count}</div>
               <div class="summary-label">失败</div>
             </div>
             <div class="summary-item total">
-              <div class="summary-count">${this.lastResult.total}</div>
+              <div class="summary-count">${this.lastResult.total_count}</div>
               <div class="summary-label">总计</div>
             </div>
           </div>
@@ -232,9 +232,9 @@ class BatchImportModal extends LitElement {
                 </tr>
               </thead>
               <tbody>
-                ${this.lastResult.results.map(item => html`
+                ${this.lastResult.items.map(item => html`
                   <tr>
-                    <td>${item.row}</td>
+                    <td>${item.row_index}</td>
                     <td>
                       <span class="tag ${item.status === 'success' ? 'tag-closed' : 'tag-diff'}">
                         ${item.status === 'success' ? '成功' : '失败'}

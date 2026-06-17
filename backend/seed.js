@@ -116,7 +116,7 @@ async function seedData() {
       import_batch_no: 'PC-2026-001',
       created_by: creditorId,
       assigned_to: reviewerId,
-      current_handler: null,
+      current_handler: reviewerId,
       has_diff: 0,
       diff_fields: null,
       online_data: null,
@@ -205,7 +205,7 @@ async function seedData() {
       valuation_company: '成都蓉城评估有限公司',
       archiving_no: null,
       archiving_date: null,
-      status: 'pending_assign',
+      status: 'processing',
       source: 'import',
       import_batch_no: 'PC-2026-002',
       created_by: creditorId,
@@ -290,7 +290,7 @@ async function seedData() {
     { form_no: 'DY-2026-005', action: 'risk_review', prev_status: 'pending_assign', next_status: 'processing', operator_id: riskId, operator_name: '孙风控', operator_role: 'risk_control', remark: '风控审核通过' },
     { form_no: 'DY-2026-005', action: 'verify_pass', prev_status: 'processing', next_status: 'processing', operator_id: supervisorId, operator_name: '李审核', operator_role: 'supervisor', remark: '抵押资料审核通过' },
     { form_no: 'DY-2026-006', action: 'submit', prev_status: null, next_status: 'pending_assign', operator_id: creditorId, operator_name: '赵信贷', operator_role: 'credit_officer', remark: '信贷员提交抵押资料' },
-    { form_no: 'DY-2026-006', action: 'risk_review', prev_status: 'pending_assign', next_status: 'pending_assign', operator_id: riskId, operator_name: '孙风控', operator_role: 'risk_control', remark: '风控审核通过，待复核归档' },
+    { form_no: 'DY-2026-006', action: 'risk_review', prev_status: 'pending_assign', next_status: 'processing', operator_id: riskId, operator_name: '孙风控', operator_role: 'risk_control', remark: '风控审核通过，派发复核负责人归档' },
   ];
 
   for (const p of processRecords) {

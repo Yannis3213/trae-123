@@ -129,7 +129,7 @@ class FormList extends LitElement {
   canHandle(form) {
     const user = api.user;
     if (user.role === 'supervisor') return form.status === 'processing';
-    if (user.role === 'reviewer') return ['pending_assign', 'processing'].includes(form.status);
+    if (user.role === 'reviewer') return form.status === 'processing';
     return false;
   }
 
@@ -171,7 +171,7 @@ class FormList extends LitElement {
       }
     }
 
-    if (user.role === 'reviewer' && ['pending_assign', 'processing'].includes(form.status)) {
+    if (user.role === 'reviewer' && form.status === 'processing') {
       if (this.viewMode === 'archiving' || this.viewMode === 'list') {
         actions.push('archive_pass', 'archive_fail');
       }

@@ -1,15 +1,5 @@
 import db from '../database.js';
-import { v4 as uuidv4 } from 'uuid';
 import { checkFormAccess } from '../middleware/access.js';
-
-const roleListFilter = {
-  credit_officer: null,
-  risk_control: null,
-  loan_supervisor: null,
-  registrar: (user) => `current_handler = ${user.id} AND status IN ('pending_assign', 'processing')`,
-  supervisor: (user) => `current_handler = ${user.id} AND status = 'processing'`,
-  reviewer: (user) => `current_handler = ${user.id} AND status IN ('pending_assign', 'processing', 'closed')`
-};
 
 const statusMap = {
   pending_assign: '待派发',
@@ -19,8 +9,17 @@ const statusMap = {
 
 const actionMap = {
   registrar: ['supplement', 'request_supplement'],
-  supervisor: ['verify', 'verify_pass', 'verify_fail', 'valuation_pass', 'valuation_fail'],
-  reviewer: ['archive_confirm', 'archive_pass', 'archive_fail']
+  supervisor: ['verify_pass', 'verify_fail', 'valuation_pass', 'valuation_fail', 'request_supplement'],
+  reviewer: ['archive_pass', 'archive_fail']
+};
+
+const roleListFilter = {
+  credit_officer: null,
+  risk_control: null,
+  loan_supervisor: null,
+  registrar: (user) => `current_handler = ${user.id} AND status IN ('pending_assign', 'processing')`,
+  supervisor: (user) => `current_handler = ${user.id} AND status = 'processing'`,
+  reviewer: (user) => `current_handler = ${user.id} AND status IN ('pending_assign', 'processing', 'closed')`
 };
 
 function parseForm(form) {
@@ -49,7 +48,7 @@ async function addAuditNote(formId, content, operator) {
   );
 }
 
-async function addException(formId, type, description, missingFields = null) {
+async function addException(formId, type, description, missingFields) {
   await db.run(
     'INSERT INTO exception_reasons (form_id, type, description, missing_fields) VALUES (?, ?, ?, ?)',
     [formId, type, description, missingFields ? JSON.stringify(missingFields) : null]
@@ -61,6 +60,10 @@ async function resolveExceptions(formId, userId) {
     'UPDATE exception_reasons SET resolved = 1, resolved_at = CURRENT_TIMESTAMP, resolved_by = ? WHERE form_id = ? AND resolved = 0',
     [userId, formId]
   );
+}
+
+async function findUserByRole(role) {
+  return db.queryOne("SELECT id FROM users WHERE role = ? LIMIT 1", [role]);
 }
 
 export default async function formRoutes(fastify) {
@@ -96,17 +99,13 @@ export default async function formRoutes(fastify) {
 
     const whereSql = whereClauses.length > 0 ? 'WHERE ' + whereClauses.join(' AND ') : '';
 
-    const countSql = `SELECT COUNT(*) as total FROM mortgage_forms ${whereSql}`;
-    const total = (await db.queryOne(countSql, params)).total;
+    const total = (await db.queryOne(`SELECT COUNT(*) as total FROM mortgage_forms ${whereSql}`, params)).total;
 
     const offset = (page - 1) * pageSize;
-    const listSql = `
-      SELECT * FROM mortgage_forms
-      ${whereSql}
-      ORDER BY created_at DESC
-      LIMIT ? OFFSET ?
-    `;
-    const forms = await db.query(listSql, [...params, pageSize, offset]);
+    const forms = await db.query(
+      `SELECT * FROM mortgage_forms ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      [...params, pageSize, offset]
+    );
 
     return {
       data: forms.map(parseForm),
@@ -268,7 +267,7 @@ export default async function formRoutes(fastify) {
           'INSERT INTO batch_items (batch_id, form_id, row_index, status, error_type, error_message, raw_data) VALUES (?, ?, ?, ?, ?, ?, ?)',
           [batchId, null, index + 1, 'fail', errorType, errorMessage, JSON.stringify(item)]
         );
-        results.push({ row_index: index + 1, status: 'fail', error_type: errorType, error_message: errorMessage, raw_data: item, form_no: item.form_no });
+        results.push({ row_index: index + 1, status: 'fail', error_type: errorType, error_message: errorMessage, raw_data: item, form_no: item.form_no || null });
       }
     }
 
@@ -328,99 +327,107 @@ export default async function formRoutes(fastify) {
     }
 
     let nextStatus = form.status;
+    let nextHandlerId = form.current_handler;
     let actionRemark = remark || '';
 
     switch (action) {
-      case 'supplement':
+      case 'supplement': {
         if (!['pending_assign', 'processing'].includes(form.status)) {
           return reply.status(400).send({ error: '当前状态不允许补正' });
         }
         nextStatus = 'pending_assign';
         await resolveExceptions(form.id, user.id);
-        await db.run('UPDATE mortgage_forms SET current_handler = ? WHERE id = ?', [user.id, form.id]);
+        nextHandlerId = user.id;
         actionRemark = actionRemark || '提交补正材料，异常已解决';
         break;
+      }
 
-      case 'request_supplement':
-        if (form.status !== 'pending_assign') {
-          return reply.status(400).send({ error: '当前状态不允许发起补正' });
+      case 'request_supplement': {
+        if (form.status === 'closed') {
+          return reply.status(400).send({ error: '已关闭单据不允许发起补正' });
         }
         nextStatus = 'processing';
         await addException(form.id, 'missing_evidence', actionRemark || '需要补充相关证明材料');
-        await db.run('UPDATE mortgage_forms SET current_handler = ? WHERE id = ?', [user.id, form.id]);
+        const registrar = await findUserByRole('registrar');
+        nextHandlerId = registrar?.id || user.id;
         actionRemark = actionRemark || '发起补正要求';
         break;
+      }
 
-      case 'verify_pass':
-        if (form.status !== 'pending_assign') {
+      case 'verify_pass': {
+        if (form.status !== 'processing') {
           return reply.status(400).send({ error: '当前状态不允许办理' });
         }
         nextStatus = 'processing';
-        const supervisorUser = await db.queryOne("SELECT id FROM users WHERE role = 'supervisor' LIMIT 1");
-        await db.run('UPDATE mortgage_forms SET current_handler = ? WHERE id = ?', [supervisorUser?.id || user.id, form.id]);
-        actionRemark = actionRemark || '抵押资料审核通过，进入估值复核';
+        nextHandlerId = form.current_handler;
+        actionRemark = actionRemark || '抵押资料审核通过，待估值复核';
         break;
+      }
 
-      case 'verify_fail':
-        if (form.status !== 'pending_assign') {
+      case 'verify_fail': {
+        if (form.status !== 'processing') {
           return reply.status(400).send({ error: '当前状态不允许办理' });
         }
         nextStatus = 'processing';
         await addException(form.id, 'missing_evidence', actionRemark || '抵押资料审核不通过，需要补正');
-        const registrarUser = await db.queryOne("SELECT id FROM users WHERE role = 'registrar' LIMIT 1");
-        await db.run('UPDATE mortgage_forms SET current_handler = ? WHERE id = ?', [registrarUser?.id || user.id, form.id]);
+        const registrar = await findUserByRole('registrar');
+        nextHandlerId = registrar?.id || form.current_handler;
         actionRemark = actionRemark || '抵押资料审核不通过，退回补正';
         break;
+      }
 
-      case 'valuation_pass':
+      case 'valuation_pass': {
         if (form.status !== 'processing') {
           return reply.status(400).send({ error: '当前状态不允许估值复核' });
         }
         nextStatus = 'processing';
-        const reviewerUser = await db.queryOne("SELECT id FROM users WHERE role = 'reviewer' LIMIT 1");
-        await db.run('UPDATE mortgage_forms SET current_handler = ? WHERE id = ?', [reviewerUser?.id || user.id, form.id]);
+        const reviewer = await findUserByRole('reviewer');
+        nextHandlerId = reviewer?.id || form.current_handler;
         actionRemark = actionRemark || '估值复核通过，进入归档确认';
         break;
+      }
 
-      case 'valuation_fail':
+      case 'valuation_fail': {
         if (form.status !== 'processing') {
           return reply.status(400).send({ error: '当前状态不允许估值复核' });
         }
         nextStatus = 'processing';
         await addException(form.id, 'data_conflict', actionRemark || '估值复核不通过，需要重新评估');
-        const registrarUser2 = await db.queryOne("SELECT id FROM users WHERE role = 'registrar' LIMIT 1");
-        await db.run('UPDATE mortgage_forms SET current_handler = ? WHERE id = ?', [registrarUser2?.id || user.id, form.id]);
+        const registrar = await findUserByRole('registrar');
+        nextHandlerId = registrar?.id || form.current_handler;
         actionRemark = actionRemark || '估值复核不通过，退回补正';
         break;
+      }
 
-      case 'archive_confirm':
-      case 'archive_pass':
+      case 'archive_pass': {
         if (form.status !== 'processing') {
           return reply.status(400).send({ error: '当前状态不允许归档确认' });
         }
         nextStatus = 'closed';
-        await db.run('UPDATE mortgage_forms SET current_handler = NULL WHERE id = ?', [form.id]);
+        nextHandlerId = form.current_handler;
         actionRemark = actionRemark || '归档确认完成';
         break;
+      }
 
-      case 'archive_fail':
+      case 'archive_fail': {
         if (form.status !== 'processing') {
           return reply.status(400).send({ error: '当前状态不允许归档确认' });
         }
         nextStatus = 'processing';
         await addException(form.id, 'data_conflict', actionRemark || '归档确认不通过');
-        const registrarUser3 = await db.queryOne("SELECT id FROM users WHERE role = 'registrar' LIMIT 1");
-        await db.run('UPDATE mortgage_forms SET current_handler = ? WHERE id = ?', [registrarUser3?.id || user.id, form.id]);
+        const registrar = await findUserByRole('registrar');
+        nextHandlerId = registrar?.id || form.current_handler;
         actionRemark = actionRemark || '归档确认不通过，退回补正';
         break;
+      }
 
       default:
         return reply.status(400).send({ error: '未知操作类型' });
     }
 
     await db.run(
-      'UPDATE mortgage_forms SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [nextStatus, form.id]
+      'UPDATE mortgage_forms SET status = ?, current_handler = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [nextStatus, nextHandlerId, form.id]
     );
 
     await addProcessRecord(form.id, action, form.status, nextStatus, user, actionRemark);
@@ -457,10 +464,15 @@ export default async function formRoutes(fastify) {
 
     await resolveExceptions(form.id, user.id);
 
-    await addProcessRecord(form.id, 'supplement', form.status, form.status, user, remark || '提交补正材料');
+    await addProcessRecord(form.id, 'supplement', form.status, 'pending_assign', user, remark || '提交补正材料');
     if (remark) {
       await addAuditNote(form.id, '补正说明：' + remark, user);
     }
+
+    await db.run(
+      'UPDATE mortgage_forms SET status = ?, current_handler = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      ['pending_assign', user.id, form.id]
+    );
 
     return { success: true, message: '补正提交成功，异常已解决' };
   });

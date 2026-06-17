@@ -95,7 +95,7 @@ class FormDetail extends LitElement {
     const user = api.user;
     if (!this.form || this.locked) return false;
     if (user.role === 'supervisor') return this.form.status === 'processing';
-    if (user.role === 'reviewer') return ['pending_assign', 'processing'].includes(this.form.status);
+    if (user.role === 'reviewer') return this.form.status === 'processing';
     return false;
   }
 
@@ -148,7 +148,7 @@ class FormDetail extends LitElement {
       );
     }
 
-    if (user.role === 'reviewer' && ['pending_assign', 'processing'].includes(this.form?.status)) {
+    if (user.role === 'reviewer' && this.form?.status === 'processing') {
       actions.push(
         { key: 'archive_pass', label: '归档确认', type: 'success' },
         { key: 'archive_fail', label: '归档不通过', type: 'danger' }
