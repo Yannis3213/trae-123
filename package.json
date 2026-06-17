@@ -1,0 +1,20 @@
+{
+  "name": "k12-assessment-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "K12培训机构-月底集中处理测评记录系统",
+  "scripts": {
+    "dev": "vite --port 3006",
+    "build": "vite build",
+    "preview": "vite preview --port 3006"
+  },
+  "dependencies": {
+    "@solidjs/router": "^0.13.0",
+    "solid-js": "^1.8.15"
+  },
+  "devDependencies": {
+    "vite": "^5.2.0",
+    "vite-plugin-solid": "^2.10.0"
+  }
+}
