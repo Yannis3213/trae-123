@@ -219,4 +219,12 @@ export class ApiService {
       })
       .pipe(catchError(this.handleError));
   }
+
+  retryBatchItem(batchId: string, itemId: number): Observable<any> {
+    return this.http
+      .post(`${API_BASE}/forms/batch/${batchId}/items/${itemId}/retry`, {}, {
+        headers: this.authHeaders(),
+      })
+      .pipe(catchError(this.handleError));
+  }
 }

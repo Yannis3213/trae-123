@@ -53,6 +53,10 @@ pub fn router() -> Router<SqlitePool> {
             "/api/forms/:id/exceptions/:ex_id/resolve",
             patch(resolve_exception),
         )
+        .route(
+            "/api/forms/batch/:batch_id/items/:item_id/retry",
+            post(retry_batch_item),
+        )
 }
 
 fn build_role_filter(user: &AuthUser) -> (String, Vec<String>) {
@@ -952,4 +956,233 @@ async fn batch_import(
         .await?;
 
     Ok(Json(batch))
+}
+
+async fn retry_batch_item(
+    State(pool): State<SqlitePool>,
+    user: AuthUser,
+    Path((batch_id_param, item_id)): Path<(String, i64)>,
+) -> AppResult<Json<BatchItem>> {
+    require_roles(&user, &["hr_specialist", "demo_admin"])?;
+
+    let batch = get_batch_by_param(&pool, &batch_id_param).await?;
+    check_batch_access(&user, &batch)?;
+
+    let item: BatchItem = sqlx::query_as::<_, BatchItem>(
+        "SELECT * FROM batch_items WHERE id = ? AND batch_id = ?",
+    )
+    .bind(item_id)
+    .bind(batch.id)
+    .fetch_optional(&pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("批次明细 {} 不存在", item_id)))?;
+
+    if item.status.as_deref() == Some("success") {
+        return Err(AppError::BadRequest("已成功的明细无需重试".to_string()));
+    }
+
+    let raw_data = item.raw_data.clone().unwrap_or_default();
+    let parsed: Option<crate::models::BatchImportItem> = serde_json::from_str(&raw_data).ok();
+    let parsed = parsed.ok_or_else(|| AppError::BadRequest("原始数据无法解析，无法重试".to_string()))?;
+
+    let new_retry_count = item.retry_count.unwrap_or(0) + 1;
+
+    let mode = parsed._mode.clone().unwrap_or_else(|| "auto".to_string());
+
+    let (new_status, new_result, new_error_type, new_error_message, form_no_out): (&str, &str, Option<String>, Option<String>, Option<String>) =
+        if parsed._version.unwrap_or(2) < 2 {
+            ("fail", "导入失败", Some("old_version".to_string()), Some("数据版本过旧，请使用最新模板".to_string()), item.form_no.clone())
+        } else {
+            let has_required = parsed.employee_name.as_ref().map_or(false, |v| !v.is_empty())
+                && parsed.employee_id.as_ref().map_or(false, |v| !v.is_empty());
+            if !has_required {
+                ("fail", "导入失败", Some("missing_evidence".to_string()), Some("缺少必填字段：员工姓名、员工工号".to_string()), item.form_no.clone())
+            } else if let Some(form_no) = &parsed.form_no {
+                let existing: Option<ResignForm> =
+                    sqlx::query_as::<_, ResignForm>("SELECT * FROM resign_forms WHERE form_no = ?")
+                        .bind(form_no)
+                        .fetch_optional(&pool)
+                        .await?;
+                if let Some(existing_form) = existing {
+                    if mode == "conflict" || (mode == "auto" && existing_form.status != "pending_review") {
+                        let conflict_msg = format!("单据号 {} 已存在且状态冲突", form_no);
+                        ("fail", "导入失败", Some("status_conflict".to_string()), Some(conflict_msg), Some(form_no.clone()))
+                    } else {
+                        sqlx::query(
+                            "UPDATE resign_forms SET employee_name = ?, employee_id = ?, department = ?, position = ?, resign_date = ?, last_working_date = ?, reason = ?, updated_at = CURRENT_TIMESTAMP WHERE form_no = ?",
+                        )
+                        .bind(parsed.employee_name.as_deref())
+                        .bind(parsed.employee_id.as_deref())
+                        .bind(parsed.department.as_deref())
+                        .bind(parsed.position.as_deref())
+                        .bind(parsed.resign_date.as_deref())
+                        .bind(parsed.last_working_date.as_deref())
+                        .bind(parsed.reason.as_deref())
+                        .bind(form_no)
+                        .execute(&pool)
+                        .await?;
+                        ("success", "覆盖更新", None, None, Some(form_no.clone()))
+                    }
+                } else {
+                    let business_line = parsed.business_line.clone().unwrap_or_else(|| "registration".to_string());
+                    let insert_result = sqlx::query(
+                        r#"INSERT INTO resign_forms
+                           (form_no, employee_name, employee_id, department, position, resign_date, last_working_date, reason,
+                            status, current_handler, current_handler_id, business_line, batch_id, created_by)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?)"#,
+                    )
+                    .bind(form_no)
+                    .bind(parsed.employee_name.as_deref())
+                    .bind(parsed.employee_id.as_deref())
+                    .bind(parsed.department.as_deref())
+                    .bind(parsed.position.as_deref())
+                    .bind(parsed.resign_date.as_deref())
+                    .bind(parsed.last_working_date.as_deref())
+                    .bind(parsed.reason.as_deref())
+                    .bind(&user.real_name)
+                    .bind(user.id)
+                    .bind(&business_line)
+                    .bind(batch.id)
+                    .bind(user.id)
+                    .execute(&pool)
+                    .await?;
+                    let new_form_id = insert_result.last_insert_rowid();
+                    sqlx::query(
+                        r#"INSERT INTO process_records
+                           (form_id, action, operator_id, operator_name, operator_role, from_status, to_status, remark)
+                           VALUES (?, 'batch_retry', ?, ?, ?, NULL, 'pending_review', ?)"#,
+                    )
+                    .bind(new_form_id)
+                    .bind(user.id)
+                    .bind(&user.real_name)
+                    .bind(&user.role)
+                    .bind("批量重试创建")
+                    .execute(&pool)
+                    .await?;
+                    ("success", "新增成功", None, None, Some(form_no.clone()))
+                }
+            } else {
+                let auto_form_no = format!("LZ-{}-{:03}", chrono::Utc::now().format("%Y%m%d"), item.row_index.unwrap_or(1));
+                let business_line = parsed.business_line.clone().unwrap_or_else(|| "registration".to_string());
+                let insert_result = sqlx::query(
+                    r#"INSERT INTO resign_forms
+                       (form_no, employee_name, employee_id, department, position, resign_date, last_working_date, reason,
+                        status, current_handler, current_handler_id, business_line, batch_id, created_by)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?)"#,
+                )
+                .bind(&auto_form_no)
+                .bind(parsed.employee_name.as_deref())
+                .bind(parsed.employee_id.as_deref())
+                .bind(parsed.department.as_deref())
+                .bind(parsed.position.as_deref())
+                .bind(parsed.resign_date.as_deref())
+                .bind(parsed.last_working_date.as_deref())
+                .bind(parsed.reason.as_deref())
+                .bind(&user.real_name)
+                .bind(user.id)
+                .bind(&business_line)
+                .bind(batch.id)
+                .bind(user.id)
+                .execute(&pool)
+                .await?;
+                let new_form_id = insert_result.last_insert_rowid();
+                sqlx::query(
+                    r#"INSERT INTO process_records
+                       (form_id, action, operator_id, operator_name, operator_role, from_status, to_status, remark)
+                       VALUES (?, 'batch_retry', ?, ?, ?, NULL, 'pending_review', ?)"#,
+                )
+                .bind(new_form_id)
+                .bind(user.id)
+                .bind(&user.real_name)
+                .bind(&user.role)
+                .bind("批量重试创建")
+                .execute(&pool)
+                .await?;
+                ("success", "新增成功", None, None, Some(auto_form_no))
+            }
+        };
+
+    let was_success = new_status == "success";
+
+    let new_error_type_str = new_error_type.as_deref();
+    let new_error_message_str = new_error_message.as_deref();
+    let form_no_str = form_no_out.as_deref();
+
+    sqlx::query(
+        r#"UPDATE batch_items SET
+           status = ?, result = ?, error_type = ?, error_message = ?, form_no = ?,
+           retry_count = ?, last_retry_at = CURRENT_TIMESTAMP
+           WHERE id = ?"#,
+    )
+    .bind(new_status)
+    .bind(new_result)
+    .bind(new_error_type_str)
+    .bind(new_error_message_str)
+    .bind(form_no_str)
+    .bind(new_retry_count)
+    .bind(item_id)
+    .execute(&pool)
+    .await?;
+
+    let old_success = batch.success_count.unwrap_or(0);
+    let old_fail = batch.fail_count.unwrap_or(0);
+    let old_conflict = batch.conflict_count.unwrap_or(0);
+    let old_overwrite = batch.overwrite_count.unwrap_or(0);
+    let old_new = batch.new_count.unwrap_or(0);
+
+    let (new_success, new_fail_count, new_conflict, new_overwrite, new_new_count) = if was_success {
+        let is_overwrite = new_result == "覆盖更新";
+        (
+            old_success + 1,
+            old_fail - 1,
+            old_conflict,
+            if is_overwrite { old_overwrite + 1 } else { old_overwrite },
+            if !is_overwrite { old_new + 1 } else { old_new },
+        )
+    } else {
+        (
+            old_success,
+            old_fail,
+            old_conflict,
+            old_overwrite,
+            old_new,
+        )
+    };
+
+    sqlx::query(
+        "UPDATE batch_records SET success_count = ?, fail_count = ?, conflict_count = ?, overwrite_count = ?, new_count = ? WHERE id = ?",
+    )
+    .bind(new_success)
+    .bind(new_fail_count)
+    .bind(new_conflict)
+    .bind(new_overwrite)
+    .bind(new_new_count)
+    .bind(batch.id)
+    .execute(&pool)
+    .await?;
+
+    let retry_outcome = if was_success { "成功" } else { "仍失败" };
+    sqlx::query(
+        "INSERT INTO audit_notes (target_type, target_id, note, created_by, created_by_name, created_by_role) VALUES ('batch', ?, ?, ?, ?, ?)",
+    )
+    .bind(batch.id)
+    .bind(format!(
+        "重试行 {}（原错误: {}）→ {}，第 {} 次重试",
+        item.row_index.unwrap_or(0),
+        item.error_type.as_deref().unwrap_or("-"),
+        retry_outcome,
+        new_retry_count,
+    ))
+    .bind(user.id)
+    .bind(&user.real_name)
+    .bind(&user.role)
+    .execute(&pool)
+    .await?;
+
+    let updated = sqlx::query_as::<_, BatchItem>("SELECT * FROM batch_items WHERE id = ?")
+        .bind(item_id)
+        .fetch_one(&pool)
+        .await?;
+
+    Ok(Json(updated))
 }

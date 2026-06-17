@@ -556,14 +556,28 @@ async fn add_batch_item_fail(
     error_type: &str,
     error_message: &str,
 ) -> AppResult<()> {
+    let raw = serde_json::json!({
+        "form_no": if form_no.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(form_no.to_string()) },
+        "employee_name": if error_type == "missing_evidence" { "" } else { "张三" },
+        "employee_id": if error_type == "missing_evidence" { "" } else { "EMP001" },
+        "department": "研发部",
+        "position": "工程师",
+        "resign_date": "2026-06-30",
+        "last_working_date": "2026-06-28",
+        "reason": "个人原因",
+        "business_line": "registration",
+        "_version": if error_type == "old_version" { 1 } else { 2 },
+        "_mode": if error_type == "status_conflict" { "conflict" } else { "auto" }
+    }).to_string();
     sqlx::query(
-        "INSERT INTO batch_items (batch_id, row_index, form_no, status, result, error_type, error_message, retry_count) VALUES (?, ?, ?, 'fail', '导入失败', ?, ?, 0)",
+        "INSERT INTO batch_items (batch_id, row_index, form_no, status, result, error_type, error_message, retry_count, raw_data) VALUES (?, ?, ?, 'fail', '导入失败', ?, ?, 0, ?)",
     )
     .bind(batch_id)
     .bind(row_index)
     .bind(form_no)
     .bind(error_type)
     .bind(error_message)
+    .bind(&raw)
     .execute(pool).await?;
     Ok(())
 }

@@ -80,7 +80,7 @@ import {
                 <td>{{ it.retry_count || 0 }}</td>
                 <td>
                   <button *ngIf="it.status === 'success' && it.form_no" class="sm" (click)="goToForm(it.form_no!)">查看单据</button>
-                  <button *ngIf="it.status === 'fail'" class="sm warning" (click)="mockRetry(it)">重试</button>
+                  <button *ngIf="it.status === 'fail'" class="sm warning" [disabled]="retrying[it.id]" (click)="retryItem(it)">重试</button>
                 </td>
               </tr>
             </tbody>
@@ -115,6 +115,7 @@ export class BatchResultComponent implements OnInit {
   data: BatchDetail | null = null;
   loading = true;
   error = '';
+  retrying: Record<number, boolean> = {};
   ERROR_TYPE_MAP = ERROR_TYPE_MAP;
   ROLE_MAP = ROLE_MAP;
 
@@ -153,9 +154,19 @@ export class BatchResultComponent implements OnInit {
     this.router.navigate(['/forms']);
   }
 
-  mockRetry(it: any) {
-    it.retry_count = (it.retry_count || 0) + 1;
-    it.last_retry_at = new Date().toISOString();
-    alert(`已对行 ${it.row_index} 发起重试，当前重试次数：${it.retry_count}`);
+  retryItem(it: any) {
+    if (!this.data || this.retrying[it.id]) return;
+    this.retrying[it.id] = true;
+    const batchId = this.route.snapshot.params['batchId'];
+    this.api.retryBatchItem(batchId, it.id).subscribe({
+      next: () => {
+        this.retrying[it.id] = false;
+        this.loadBatch(batchId);
+      },
+      error: (e) => {
+        this.retrying[it.id] = false;
+        alert(e.error?.error || '重试失败');
+      },
+    });
   }
 }
