@@ -18,6 +18,7 @@ import {
   BatchRecord,
   BatchDetail,
   BatchImportItem,
+  RetryBatchItemResponse,
 } from './models';
 import { Router } from '@angular/router';
 
@@ -220,9 +221,9 @@ export class ApiService {
       .pipe(catchError(this.handleError));
   }
 
-  retryBatchItem(batchId: string, itemId: number): Observable<any> {
+  retryBatchItem(batchId: string, itemId: number, body?: any): Observable<RetryBatchItemResponse> {
     return this.http
-      .post(`${API_BASE}/forms/batch/${batchId}/items/${itemId}/retry`, {}, {
+      .post<RetryBatchItemResponse>(`${API_BASE}/forms/batch/${batchId}/items/${itemId}/retry`, body || {}, {
         headers: this.authHeaders(),
       })
       .pipe(catchError(this.handleError));

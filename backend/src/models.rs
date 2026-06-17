@@ -219,10 +219,39 @@ pub struct BatchItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchItemEnriched {
+    #[serde(flatten)]
+    pub item: BatchItem,
+    pub rule_description: Option<String>,
+    pub action_type: Option<String>,
+    pub can_retry: bool,
+    pub can_supplement: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchDetail {
     pub batch: BatchRecord,
-    pub items: Vec<BatchItem>,
+    pub items: Vec<BatchItemEnriched>,
     pub audit_notes: Vec<AuditNote>,
+    pub role_retry_allowed: bool,
+    pub role_supplement_allowed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetryBatchItemResponse {
+    pub item: BatchItemEnriched,
+    pub rule_description: String,
+    pub action_type: String,
+    pub success: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetryBatchItemRequest {
+    pub employee_name: Option<String>,
+    pub employee_id: Option<String>,
+    pub remark: Option<String>,
+    pub supplement_fields: Option<std::collections::HashMap<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

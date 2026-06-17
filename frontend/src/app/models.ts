@@ -186,10 +186,27 @@ export interface BatchItem {
   created_at?: string | null;
 }
 
+export interface BatchItemEnriched extends BatchItem {
+  rule_description?: string | null;
+  action_type?: string | null;
+  can_retry: boolean;
+  can_supplement: boolean;
+}
+
+export interface RetryBatchItemResponse {
+  item: BatchItemEnriched;
+  rule_description: string;
+  action_type: string;
+  success: boolean;
+  message: string;
+}
+
 export interface BatchDetail {
   batch: BatchRecord;
-  items: BatchItem[];
+  items: BatchItemEnriched[];
   audit_notes: AuditNote[];
+  role_retry_allowed: boolean;
+  role_supplement_allowed: boolean;
 }
 
 export interface BatchImportItem {

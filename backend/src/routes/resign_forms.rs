@@ -11,9 +11,10 @@ use crate::{
     middleware::{require_roles, AuthUser},
     models::{
         AssetItem, Attachment, AttachmentInput, AuditNote, BatchDetail,
-        BatchImportRequest, BatchItem, BatchRecord, CreateAuditNoteRequest, CreateFormRequest,
-        DiffField, ExceptionReason, FormStats, HandoffItem, ListResponse, ProcessRecord,
-        ResignForm, ResignFormDetail, StatusUpdateRequest, SupplementRequest, User,
+        BatchImportRequest, BatchItem, BatchItemEnriched, BatchRecord, CreateAuditNoteRequest,
+        CreateFormRequest, DiffField, ExceptionReason, FormStats, HandoffItem, ListResponse,
+        ProcessRecord, ResignForm, ResignFormDetail, RetryBatchItemRequest,
+        RetryBatchItemResponse, StatusUpdateRequest, SupplementRequest, User,
     },
 };
 
@@ -699,6 +700,68 @@ fn check_batch_access(user: &AuthUser, batch: &BatchRecord) -> AppResult<()> {
     }
 }
 
+fn enrich_batch_item(item: BatchItem, user: &AuthUser) -> BatchItemEnriched {
+    let is_success = item.status.as_deref() == Some("success");
+    let error_type = item.error_type.as_deref();
+
+    let (rule_description, action_type) = if is_success {
+        let result = item.result.as_deref().unwrap_or("");
+        if result.contains("覆盖") {
+            (
+                "单据号已存在且状态为待审核，按覆盖模式更新了离职办理单".to_string(),
+                Some("overwrite".to_string()),
+            )
+        } else {
+            (
+                "单据号不存在，按新增模式创建了离职办理单".to_string(),
+                Some("new".to_string()),
+            )
+        }
+    } else {
+        match error_type {
+            Some("missing_evidence") => (
+                "缺少必填字段（员工姓名、员工工号），需补正后重试".to_string(),
+                Some("fail_missing_evidence".to_string()),
+            ),
+            Some("old_version") => (
+                "导入模板版本过旧（_version < 2），请使用最新模板后重试".to_string(),
+                Some("fail_old_version".to_string()),
+            ),
+            Some("status_conflict") => (
+                "单据号已存在且状态非待审核，与线上记录冲突".to_string(),
+                Some("fail_status_conflict".to_string()),
+            ),
+            Some("unauthorized") => (
+                "当前角色无权处理此类人员数据，需 HRBP 负责人处理".to_string(),
+                Some("fail_unauthorized".to_string()),
+            ),
+            _ => (
+                "导入失败，建议查看错误信息后重试或联系管理员".to_string(),
+                Some("fail_unknown".to_string()),
+            ),
+        }
+    };
+
+    let can_retry = !is_success
+        && matches!(
+            user.role.as_str(),
+            "hr_specialist" | "demo_admin" | "hr_admin"
+        );
+    let can_supplement = matches!(error_type, Some("missing_evidence"))
+        && matches!(
+            user.role.as_str(),
+            "hr_specialist" | "demo_admin" | "hr_admin"
+        );
+
+    BatchItemEnriched {
+        item,
+        rule_description: Some(rule_description),
+        action_type,
+        can_retry,
+        can_supplement,
+    }
+}
+
 async fn get_batch_detail(
     State(pool): State<SqlitePool>,
     user: AuthUser,
@@ -707,11 +770,15 @@ async fn get_batch_detail(
     let batch = get_batch_by_param(&pool, &batch_id).await?;
     check_batch_access(&user, &batch)?;
 
-    let items =
+    let items_raw =
         sqlx::query_as::<_, BatchItem>("SELECT * FROM batch_items WHERE batch_id = ? ORDER BY row_index ASC")
             .bind(batch.id)
             .fetch_all(&pool)
             .await?;
+    let items: Vec<BatchItemEnriched> = items_raw
+        .into_iter()
+        .map(|it| enrich_batch_item(it, &user))
+        .collect();
 
     let audit_notes = sqlx::query_as::<_, AuditNote>(
         "SELECT * FROM audit_notes WHERE target_type = 'batch' AND target_id = ? ORDER BY created_at DESC",
@@ -720,10 +787,21 @@ async fn get_batch_detail(
     .fetch_all(&pool)
     .await?;
 
+    let role_retry_allowed = matches!(
+        user.role.as_str(),
+        "hr_specialist" | "demo_admin" | "hr_admin"
+    );
+    let role_supplement_allowed = matches!(
+        user.role.as_str(),
+        "hr_specialist" | "demo_admin" | "hr_admin"
+    );
+
     Ok(Json(BatchDetail {
         batch,
         items,
         audit_notes,
+        role_retry_allowed,
+        role_supplement_allowed,
     }))
 }
 
@@ -962,7 +1040,8 @@ async fn retry_batch_item(
     State(pool): State<SqlitePool>,
     user: AuthUser,
     Path((batch_id_param, item_id)): Path<(String, i64)>,
-) -> AppResult<Json<BatchItem>> {
+    Json(req): Json<RetryBatchItemRequest>,
+) -> AppResult<Json<RetryBatchItemResponse>> {
     require_roles(&user, &["hr_specialist", "demo_admin"])?;
 
     let batch = get_batch_by_param(&pool, &batch_id_param).await?;
@@ -983,7 +1062,63 @@ async fn retry_batch_item(
 
     let raw_data = item.raw_data.clone().unwrap_or_default();
     let parsed: Option<crate::models::BatchImportItem> = serde_json::from_str(&raw_data).ok();
-    let parsed = parsed.ok_or_else(|| AppError::BadRequest("原始数据无法解析，无法重试".to_string()))?;
+    let mut parsed = parsed.ok_or_else(|| AppError::BadRequest("原始数据无法解析，无法重试".to_string()))?;
+
+    if let Some(name) = req.employee_name.clone() {
+        if !name.is_empty() {
+            parsed.employee_name = Some(name);
+        }
+    }
+    if let Some(eid) = req.employee_id.clone() {
+        if !eid.is_empty() {
+            parsed.employee_id = Some(eid);
+        }
+    }
+    if let Some(supp) = req.supplement_fields {
+        for (k, v) in supp.iter() {
+            match k.as_str() {
+                "department" => parsed.department = v.as_str().map(|s| s.to_string()),
+                "position" => parsed.position = v.as_str().map(|s| s.to_string()),
+                "resign_date" => parsed.resign_date = v.as_str().map(|s| s.to_string()),
+                "last_working_date" => parsed.last_working_date = v.as_str().map(|s| s.to_string()),
+                "reason" => parsed.reason = v.as_str().map(|s| s.to_string()),
+                "business_line" => parsed.business_line = v.as_str().map(|s| s.to_string()),
+                "form_no" => parsed.form_no = v.as_str().map(|s| s.to_string()),
+                "_version" => parsed._version = v.as_i64(),
+                "_mode" => parsed._mode = v.as_str().map(|s| s.to_string()),
+                _ => {}
+            }
+        }
+    }
+    parsed._version = parsed._version.or(Some(2));
+
+    if let Some(ref remark_val) = req.remark {
+        if !remark_val.is_empty() {
+            sqlx::query(
+                "INSERT INTO audit_notes (target_type, target_id, note, created_by, created_by_name, created_by_role) VALUES ('batch', ?, ?, ?, ?, ?)",
+            )
+            .bind(batch.id)
+            .bind(format!(
+                "批量明细补正说明（行 {}）：{}",
+                item.row_index.unwrap_or(0),
+                remark_val,
+            ))
+            .bind(user.id)
+            .bind(&user.real_name)
+            .bind(&user.role)
+            .execute(&pool)
+            .await?;
+        }
+    }
+
+    let updated_raw = serde_json::to_string(&parsed).unwrap_or_default();
+    if !updated_raw.is_empty() {
+        sqlx::query("UPDATE batch_items SET raw_data = ? WHERE id = ?")
+            .bind(&updated_raw)
+            .bind(item_id)
+            .execute(&pool)
+            .await?;
+    }
 
     let new_retry_count = item.retry_count.unwrap_or(0) + 1;
 
@@ -1184,5 +1319,40 @@ async fn retry_batch_item(
         .fetch_one(&pool)
         .await?;
 
-    Ok(Json(updated))
+    let enriched = enrich_batch_item(updated.clone(), &user);
+
+    let action_type_out = if was_success {
+        if new_result == "覆盖更新" {
+            "overwrite".to_string()
+        } else {
+            "new".to_string()
+        }
+    } else {
+        format!(
+            "fail_{}",
+            new_error_type.as_deref().unwrap_or("unknown")
+        )
+    };
+
+    let rule_description_out = enriched.rule_description.clone().unwrap_or_default();
+    let message = if was_success {
+        if action_type_out == "overwrite" {
+            format!("重试成功，已覆盖更新单据 {}", form_no_out.as_deref().unwrap_or(""))
+        } else {
+            format!("重试成功，已新增单据 {}", form_no_out.as_deref().unwrap_or(""))
+        }
+    } else {
+        format!(
+            "重试仍失败：{}",
+            new_error_message.as_deref().unwrap_or("未知错误")
+        )
+    };
+
+    Ok(Json(RetryBatchItemResponse {
+        item: enriched,
+        rule_description: rule_description_out,
+        action_type: action_type_out,
+        success: was_success,
+        message,
+    }))
 }

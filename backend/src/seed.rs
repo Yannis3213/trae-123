@@ -281,6 +281,88 @@ pub async fn run_seed(pool: &SqlitePool) -> AppResult<()> {
     add_audit_note(pool, "batch", batch3_id, "行4失败：状态冲突 - LZ-2026-001已存在且非待审核状态", hrbp_lead_id, hrbp_lead_name, "hrbp_lead").await?;
     add_audit_note(pool, "batch", batch3_id, "批次处理完成，4条全部失败，已通知人事专员", hrbp_lead_id, hrbp_lead_name, "hrbp_lead").await?;
 
+    let batch4_id = insert_batch(pool, "PC-2026-004", 1, 0, 1, 0, 0, 0, hr_spec_id, hr_spec_name).await?;
+    add_batch_item_fail_with_raw(pool, batch4_id, 1, "LZ-2026-RETRY-OK", "missing_evidence", "原导入时缺失员工姓名和工号，补齐后可重试成功", &serde_json::json!({
+        "form_no": "LZ-2026-RETRY-OK",
+        "employee_name": "王可重试",
+        "employee_id": "EMP2026100",
+        "department": "业务部",
+        "position": "客户经理",
+        "resign_date": "2026-07-01",
+        "last_working_date": "2026-06-30",
+        "reason": "职业发展调整",
+        "business_line": "registration",
+        "_version": 2,
+        "_mode": "auto"
+    })).await?;
+    add_audit_note(pool, "batch", batch4_id, "【可重试成功】批次演示：1条数据，原始数据齐全但因历史导入校验标记为缺证据，点击重试后将成功创建单据", hr_spec_id, hr_spec_name, "hr_specialist").await?;
+    add_audit_note(pool, "batch", batch4_id, "预期结果：重试后状态→成功，处理结果→新增成功，可通过查看单据跳转到 LZ-2026-RETRY-OK", salary_sup_id, salary_sup_name, "salary_supervisor").await?;
+
+    let batch5_id = insert_batch(pool, "PC-2026-005", 1, 0, 1, 0, 0, 0, hr_spec_id, hr_spec_name).await?;
+    add_batch_item_fail_with_raw(pool, batch5_id, 1, "LZ-2026-RETRY-FAIL", "old_version", "模板版本过低 _version=1，任何重试都会保持失败", &serde_json::json!({
+        "form_no": "LZ-2026-RETRY-FAIL",
+        "employee_name": "李仍然",
+        "employee_id": "EMP2026101",
+        "department": "财务部",
+        "position": "会计",
+        "resign_date": "2026-07-05",
+        "last_working_date": "2026-07-04",
+        "reason": "家庭原因",
+        "business_line": "registration",
+        "_version": 1,
+        "_mode": "auto"
+    })).await?;
+    add_audit_note(pool, "batch", batch5_id, "【仍失败】批次演示：_version=1 < 2，无论重试多少次都会保持失败状态", hr_spec_id, hr_spec_name, "hr_specialist").await?;
+    add_audit_note(pool, "batch", batch5_id, "处理建议：人事专员更换最新模板后重新批量导入", hrbp_lead_id, hrbp_lead_name, "hrbp_lead").await?;
+
+    let batch6_id = insert_batch(pool, "PC-2026-006", 1, 0, 1, 1, 0, 0, hr_spec_id, hr_spec_name).await?;
+    add_batch_item_fail_with_raw(pool, batch6_id, 1, "LZ-2026-003", "status_conflict", "单据号 LZ-2026-003 已同步，状态冲突，导入和重试都会失败", &serde_json::json!({
+        "form_no": "LZ-2026-003",
+        "employee_name": "孙冲突",
+        "employee_id": "EMP2026102",
+        "department": "市场部",
+        "position": "市场经理",
+        "resign_date": "2026-07-10",
+        "last_working_date": "2026-07-09",
+        "reason": "跳槽",
+        "business_line": "registration",
+        "_version": 2,
+        "_mode": "auto"
+    })).await?;
+    add_audit_note(pool, "batch", batch6_id, "【冲突】批次演示：LZ-2026-003 已存在且状态为已同步，与线上记录冲突", hr_spec_id, hr_spec_name, "hr_specialist").await?;
+    add_audit_note(pool, "batch", batch6_id, "处理建议：更换单据号后重新导入，或联系薪酬主管确认线上记录", salary_sup_id, salary_sup_name, "salary_supervisor").await?;
+
+    let batch7_id = insert_batch(pool, "PC-2026-007", 2, 0, 2, 0, 0, 0, hr_spec_id, hr_spec_name).await?;
+    add_batch_item_fail_with_raw(pool, batch7_id, 1, "", "missing_evidence", "缺失员工姓名和员工工号，需要通过补正入口提交后重试", &serde_json::json!({
+        "form_no": serde_json::Value::Null,
+        "employee_name": "",
+        "employee_id": "",
+        "department": "运营部",
+        "position": "运营专员",
+        "resign_date": "2026-07-15",
+        "last_working_date": "2026-07-14",
+        "reason": "创业",
+        "business_line": "registration",
+        "_version": 2,
+        "_mode": "auto"
+    })).await?;
+    add_batch_item_fail_with_raw(pool, batch7_id, 2, "LZ-2026-SUPP-02", "missing_evidence", "缺失员工工号，需要补正后重试", &serde_json::json!({
+        "form_no": "LZ-2026-SUPP-02",
+        "employee_name": "钱补正",
+        "employee_id": "",
+        "department": "产品部",
+        "position": "产品经理",
+        "resign_date": "2026-07-20",
+        "last_working_date": "2026-07-19",
+        "reason": "个人发展",
+        "business_line": "registration",
+        "_version": 2,
+        "_mode": "auto"
+    })).await?;
+    add_audit_note(pool, "batch", batch7_id, "【需补正】批次演示：共2条缺证据数据，需通过『补正』按钮提交员工姓名/工号后重试成功", hr_spec_id, hr_spec_name, "hr_specialist").await?;
+    add_audit_note(pool, "batch", batch7_id, "操作路径：行1/行2点击『补正』→ 填写员工姓名和工号 → 提交补正并重试", salary_sup_id, salary_sup_name, "salary_supervisor").await?;
+    add_audit_note(pool, "batch", batch7_id, "预期：补正提交后自动重试成功，自动新增 LZ-2026-SUPP-02 和行1生成的新单据号", hrbp_lead_id, hrbp_lead_name, "hrbp_lead").await?;
+
     Ok(())
 }
 
@@ -569,6 +651,29 @@ async fn add_batch_item_fail(
         "_version": if error_type == "old_version" { 1 } else { 2 },
         "_mode": if error_type == "status_conflict" { "conflict" } else { "auto" }
     }).to_string();
+    sqlx::query(
+        "INSERT INTO batch_items (batch_id, row_index, form_no, status, result, error_type, error_message, retry_count, raw_data) VALUES (?, ?, ?, 'fail', '导入失败', ?, ?, 0, ?)",
+    )
+    .bind(batch_id)
+    .bind(row_index)
+    .bind(form_no)
+    .bind(error_type)
+    .bind(error_message)
+    .bind(&raw)
+    .execute(pool).await?;
+    Ok(())
+}
+
+async fn add_batch_item_fail_with_raw(
+    pool: &SqlitePool,
+    batch_id: i64,
+    row_index: i64,
+    form_no: &str,
+    error_type: &str,
+    error_message: &str,
+    raw_data: &serde_json::Value,
+) -> AppResult<()> {
+    let raw = raw_data.to_string();
     sqlx::query(
         "INSERT INTO batch_items (batch_id, row_index, form_no, status, result, error_type, error_message, retry_count, raw_data) VALUES (?, ?, ?, 'fail', '导入失败', ?, ?, 0, ?)",
     )
