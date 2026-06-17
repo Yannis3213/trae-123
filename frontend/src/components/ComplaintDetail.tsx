@@ -7,6 +7,7 @@ import {
   reviewComplaint,
   archiveComplaint,
   correctComplaint,
+  addAttachment,
   getCurrentUser,
   type Complaint,
   type Attachment,
@@ -47,6 +48,10 @@ export default function ComplaintDetail({ id }: Props) {
   const [correctRemedy, setCorrectRemedy] = useState('');
   const [correctRemark, setCorrectRemark] = useState('');
   const [showCorrect, setShowCorrect] = useState(false);
+  const [showAddAttachment, setShowAddAttachment] = useState(false);
+  const [newAttachmentName, setNewAttachmentName] = useState('');
+  const [newAttachmentPhase, setNewAttachmentPhase] = useState<'complaint' | 'remedy' | 'review'>('complaint');
+  const [newAttachmentType, setNewAttachmentType] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -116,6 +121,20 @@ export default function ComplaintDetail({ id }: Props) {
     complaint.required_actions.includes('archive') && user.role === 'reviewer';
   const canCorrect =
     complaint.required_actions.includes('correct') && user.role === 'registrar';
+  const canAddAttachment = complaint.required_actions.includes('add_attachment');
+
+  const allowedAttachmentPhases: Record<string, ('complaint' | 'remedy' | 'review')[]> = {
+    registrar: ['complaint'],
+    auditor: ['complaint', 'remedy'],
+    reviewer: ['remedy', 'review'],
+  };
+  const userAllowedPhases = allowedAttachmentPhases[user.role] || [];
+
+  const attachmentsByPhase: Record<string, Attachment[]> = {
+    complaint: attachments.filter((a) => a.phase === 'complaint'),
+    remedy: attachments.filter((a) => a.phase === 'remedy'),
+    review: attachments.filter((a) => a.phase === 'review'),
+  };
 
   return (
     <div>
@@ -277,10 +296,28 @@ export default function ComplaintDetail({ id }: Props) {
               完成于 {formatTime(complaint.remedy_completed_at)}
             </span>
           )}
+          {canReview && complaint.current_phase === 'remedy' && (
+            <button
+              className="btn btn-primary btn-sm"
+              style={{ marginLeft: 'auto' }}
+              onClick={() => {
+                setManagerReview(complaint.manager_review || '');
+                setShowReview(true);
+              }}
+              disabled={loadingAction !== ''}
+            >
+              🏁 进入经理复盘
+            </button>
+          )}
         </div>
         <p style={{ fontSize: 14, lineHeight: 1.7, color: '#374151', whiteSpace: 'pre-wrap' }}>
           {complaint.remedy_content || <span className="text-muted">（尚未办理）</span>}
         </p>
+        {canReview && complaint.current_phase === 'remedy' && !complaint.remedy_content && (
+          <div className="alert alert-info" style={{ marginTop: 12 }}>
+            <strong>审核主管正在办理补救措施。</strong>补救措施完成后，您可点击右上角「进入经理复盘」继续下一阶段。
+          </div>
+        )}
       </div>
 
       <div className="card">
@@ -302,31 +339,92 @@ export default function ComplaintDetail({ id }: Props) {
         )}
       </div>
 
-      {attachments.length > 0 && (
-        <div className="card">
-          <div className="section-title">附件清单</div>
-          <table>
-            <thead>
-              <tr>
-                <th>文件名</th>
-                <th>阶段</th>
-                <th>类型</th>
-                <th>大小</th>
-              </tr>
-            </thead>
-            <tbody>
-              {attachments.map((a) => (
-                <tr key={a.id}>
-                  <td>{a.file_name}</td>
-                  <td><span className="badge badge-phase">{PHASE_MAP[a.phase]}</span></td>
-                  <td>{a.file_type}</td>
-                  <td>{(a.file_size / 1024).toFixed(1)} KB</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="card">
+        <div className="section-title" style={{ display: 'flex', alignItems: 'center' }}>
+          附件清单
+          <span className="text-muted" style={{ fontWeight: 400, marginLeft: 8 }}>
+            共 {attachments.length} 个
+          </span>
+          {canAddAttachment && (
+            <button
+              className="btn btn-primary btn-sm"
+              style={{ marginLeft: 'auto' }}
+              onClick={() => {
+                setNewAttachmentName('');
+                setNewAttachmentType('');
+                setNewAttachmentPhase(
+                  userAllowedPhases.includes(complaint.current_phase as any)
+                    ? (complaint.current_phase as any)
+                    : userAllowedPhases[0]
+                );
+                setShowAddAttachment(true);
+              }}
+              disabled={loadingAction !== ''}
+            >
+              ➕ 补充附件
+            </button>
+          )}
         </div>
-      )}
+
+        {(['complaint', 'remedy', 'review'] as const).map((phase) => {
+          const list = attachmentsByPhase[phase];
+          return (
+            <div key={phase} style={{ marginBottom: list.length === 0 ? 0 : 16 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  marginBottom: list.length === 0 ? 0 : 8,
+                  padding: list.length === 0 ? '6px 0' : 0,
+                }}
+              >
+                <span className="badge badge-phase" style={{ marginRight: 8 }}>
+                  {PHASE_MAP[phase]}
+                </span>
+                <span className="text-muted" style={{ fontSize: 13 }}>
+                  {list.length > 0
+                    ? `${list.length} 个附件`
+                    : list.length === 0 && canAddAttachment && userAllowedPhases.includes(phase)
+                    ? '暂无附件，可点击右上角「补充附件」上传'
+                    : '暂无附件'}
+                </span>
+                {list.length === 0 &&
+                  canAddAttachment &&
+                  userAllowedPhases.includes(phase) && (
+                    <span
+                      className="badge badge-pending"
+                      style={{ marginLeft: 8, fontSize: 12 }}
+                    >
+                      待补充
+                    </span>
+                  )}
+              </div>
+              {list.length > 0 && (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>文件名</th>
+                      <th style={{ width: 160 }}>类型</th>
+                      <th style={{ width: 120 }}>大小</th>
+                      <th style={{ width: 160 }}>上传时间</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((a) => (
+                      <tr key={a.id}>
+                        <td>📎 {a.file_name}</td>
+                        <td>{a.file_type || '-'}</td>
+                        <td>{(a.file_size / 1024).toFixed(1)} KB</td>
+                        <td>{formatTime(a.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
       <div className="card">
         <div className="section-title">办理操作</div>
@@ -769,6 +867,94 @@ export default function ComplaintDetail({ id }: Props) {
                 }
               >
                 {loadingAction === 'correct' ? '提交中...' : '提交补正'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAddAttachment && (
+        <div className="modal-mask" onClick={() => setShowAddAttachment(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">补充阶段附件</div>
+            <div
+              style={{
+                background: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                borderRadius: 4,
+                padding: '10px 14px',
+                marginBottom: 16,
+                fontSize: 13,
+                color: '#1e40af',
+                lineHeight: 1.6,
+              }}
+            >
+              <strong>可上传阶段：</strong>
+              {userAllowedPhases.map((p) => PHASE_MAP[p]).join(' / ')}
+              <br />
+              <br />
+              <span style={{ fontSize: 12, color: '#3b82f6' }}>
+                💡 缺少对应阶段附件将在办理下一阶段被拦截并停回异常回传队列。
+              </span>
+            </div>
+            <div className="form-group">
+              <label>所属阶段</label>
+              <select
+                value={newAttachmentPhase}
+                onChange={(e) => {
+                  setNewAttachmentPhase(e.target.value as any);
+                }}
+              >  {userAllowedPhases.map((p) => (
+                  <option key={p} value={p}>
+                    {PHASE_MAP[p]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label>文件名称</label>
+              <input
+                type="text"
+                value={newAttachmentName}
+                onChange={(e) => setNewAttachmentName(e.target.value)}
+                placeholder="如：投诉记录登记表.pdf"
+              />
+            </div>
+            <div className="form-group">
+              <label>文件类型（可选）</label>
+              <input
+                type="text"
+                value={newAttachmentType}
+                onChange={(e) => setNewAttachmentType(e.target.value)}
+                placeholder="如：application/pdf / image/jpeg"
+              />
+            </div>
+            <div className="modal-footer">
+              <button
+                className="btn btn-secondary"
+                onClick={() => setShowAddAttachment(false)}
+              >
+                取消
+              </button>
+              <button
+                className="btn btn-primary"
+                disabled={!newAttachmentName.trim() || loadingAction !== ''}
+                onClick={() =>
+                  runAction(
+                    'add_attachment',
+                    async () => {
+                      const res = await addAttachment(id, {
+                        file_name: newAttachmentName.trim(),
+                        file_type: newAttachmentType.trim() || undefined,
+                        phase: newAttachmentPhase,
+                      });
+                      setAttachments(res.attachments);
+                    },
+                    () => setShowAddAttachment(false)
+                  )
+                }
+              >
+                {loadingAction === 'add_attachment' ? '登记中...' : '确认登记'}
               </button>
             </div>
           </div>

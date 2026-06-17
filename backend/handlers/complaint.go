@@ -626,6 +626,109 @@ func (h *ComplaintHandler) Correct(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "补正成功", "complaint": complaint})
 }
 
+type AddAttachmentRequest struct {
+	FileName string `json:"file_name" binding:"required"`
+	FileType string `json:"file_type"`
+	Phase    string `json:"phase" binding:"required,oneof=complaint remedy review"`
+	FileSize int64  `json:"file_size"`
+}
+
+func (h *ComplaintHandler) AddAttachment(c *gin.Context) {
+	userID, userName, userRole := middleware.GetCurrentUser(c)
+	id, _ := strconv.Atoi(c.Param("id"))
+
+	var req AddAttachmentRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写文件名和所属阶段"})
+		return
+	}
+
+	allowedPhases := map[string][]string{
+		models.RoleRegistrar: {models.PhaseComplaint},
+		models.RoleAuditor:   {models.PhaseComplaint, models.PhaseRemedy},
+		models.RoleReviewer:  {models.PhaseRemedy, models.PhaseReview},
+	}
+
+	allowed, ok := allowedPhases[userRole]
+	if !ok {
+		c.JSON(http.StatusForbidden, gin.H{"error": "权限不足"})
+		return
+	}
+	phaseAllowed := false
+	for _, p := range allowed {
+		if p == req.Phase {
+			phaseAllowed = true
+			break
+		}
+	}
+	if !phaseAllowed {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "当前角色不可上传「" + req.Phase + "」阶段附件",
+		})
+		return
+	}
+
+	var complaint models.Complaint
+	if err := h.db.First(&complaint, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "投诉处理单不存在"})
+		return
+	}
+
+	if complaint.Status == models.StatusPendingSign {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请先签收投诉处理单后再补充附件"})
+		return
+	}
+
+	now := time.Now()
+	attachment := models.Attachment{
+		ComplaintID: uint(id),
+		FileName:    req.FileName,
+		FileType:    req.FileType,
+		Phase:       req.Phase,
+		UploadedBy:  userID,
+		FileSize:    req.FileSize,
+		CreatedAt:   now,
+	}
+
+	if err := h.db.Create(&attachment).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "附件登记失败"})
+		return
+	}
+
+	originalData, _ := json.Marshal(map[string]interface{}{
+		"phase":         req.Phase,
+		"existing_count": 0,
+	})
+	diffData, _ := json.Marshal(map[string]interface{}{
+		"phase":        req.Phase,
+		"file_name":    req.FileName,
+		"file_type":    req.FileType,
+		"file_size":    req.FileSize,
+		"uploaded_by":  userName,
+		"uploaded_at":  now.Format(time.RFC3339),
+	})
+
+	phaseMap := map[string]string{
+		models.PhaseComplaint: "住客投诉",
+		models.PhaseRemedy:    "补救措施",
+		models.PhaseReview:    "经理复盘",
+	}
+	remark := "补充「" + phaseMap[req.Phase] + "」阶段附件：" + req.FileName
+
+	h.createLedgerWithData(&complaint, "add_attachment", complaint.Status, complaint.Status,
+		complaint.CurrentPhase, complaint.CurrentPhase,
+		remark, "", "", userID, userName, userRole, string(originalData), string(diffData))
+
+	var attachments []models.Attachment
+	h.db.Where("complaint_id = ?", id).Find(&attachments)
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":     "附件登记成功",
+		"attachment":  attachment,
+		"attachments": attachments,
+	})
+}
+
 func (h *ComplaintHandler) createLedgerWithData(complaint *models.Complaint, actionType, fromStatus, toStatus, fromPhase, toPhase, remark, exType, exReason string, operatorID uint, operatorName, operatorRole, originalData, diffData string) error {
 	ledger := models.ComplaintLedger{
 		ComplaintID:     complaint.ID,

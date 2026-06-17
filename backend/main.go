@@ -56,6 +56,7 @@ func main() {
 			authorized.POST("/complaints/:id/review", complaintHandler.Review)
 			authorized.POST("/complaints/:id/archive", complaintHandler.Archive)
 			authorized.POST("/complaints/:id/correct", complaintHandler.Correct)
+			authorized.POST("/complaints/:id/attachments", complaintHandler.AddAttachment)
 
 			authorized.GET("/ledgers", ledgerHandler.List)
 			authorized.GET("/ledgers/:id", ledgerHandler.Get)

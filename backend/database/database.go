@@ -149,6 +149,20 @@ func Seed(db *gorm.DB) error {
 			IsOverdue: false, RemedyDeadline: future,
 			RegistrarID: &users[0].ID,
 		},
+		{
+			ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			GuestName: "黄先生", RoomNo: "6688", HotelName: "集团总部大酒店",
+			ComplaintContent: "住客投诉客房送餐服务超时且餐品温度不足，引发客人强烈不满。",
+			ComplaintTime: now.AddDate(0, 0, -4), CurrentPhase: models.PhaseReview,
+			Status: models.StatusSigned, HasException: false,
+			IsOverdue: false, RemedyDeadline: future,
+			RemedyContent: "已立即为客人重新制作并免费升级至行政酒廊晚餐，赠送餐饮券500元致歉，客人表示接受。",
+			RemedyCompletedAt: &now,
+			ManagerReview: "已约谈餐饮部经理，完善送餐流程时效管控，新增餐品保温盖，培训送餐员路线优化。",
+			ReviewCompletedAt: &now,
+			ArchiveCompletedAt: &now,
+			RegistrarID: &users[0].ID, AuditorID: &users[1].ID, ReviewerID: &users[2].ID,
+		},
 	}
 	for _, c := range complaints {
 		if err := db.Create(&c).Error; err != nil {
@@ -182,6 +196,11 @@ func Seed(db *gorm.DB) error {
 			TotalCount: 1, SuccessCount: 1, ExceptionCount: 0, DuplicateCount: 0, DiffCount: 0,
 			ImportedBy: users[0].ID, ImportedByName: users[0].Name, Status: "completed",
 		},
+		{
+			BatchNo: "BATCH20240106", Source: "总部转办", FileName: "投诉工单_完整闭环演示.xlsx",
+			TotalCount: 1, SuccessCount: 1, ExceptionCount: 0, DuplicateCount: 0, DiffCount: 0,
+			ImportedBy: users[0].ID, ImportedByName: users[0].Name, Status: "completed",
+		},
 	}
 	for _, b := range batches {
 		if err := db.Create(&b).Error; err != nil {
@@ -200,6 +219,12 @@ func Seed(db *gorm.DB) error {
 		{ComplaintID: 6, FileName: "复盘报告_健身房.pdf", FileType: "application/pdf", Phase: models.PhaseReview, UploadedBy: users[2].ID, FileSize: 90000},
 		{ComplaintID: 8, FileName: "电梯故障报告.pdf", FileType: "application/pdf", Phase: models.PhaseComplaint, UploadedBy: users[0].ID, FileSize: 45000},
 		{ComplaintID: 8, FileName: "客人确认签字单.jpg", FileType: "image/jpeg", Phase: models.PhaseComplaint, UploadedBy: users[0].ID, FileSize: 68000},
+		{ComplaintID: 9, FileName: "客房送餐投诉登记表.pdf", FileType: "application/pdf", Phase: models.PhaseComplaint, UploadedBy: users[0].ID, FileSize: 52000},
+		{ComplaintID: 9, FileName: "客人确认单.jpg", FileType: "image/jpeg", Phase: models.PhaseComplaint, UploadedBy: users[0].ID, FileSize: 71000},
+		{ComplaintID: 9, FileName: "补救措施签收单.pdf", FileType: "application/pdf", Phase: models.PhaseRemedy, UploadedBy: users[1].ID, FileSize: 95000},
+		{ComplaintID: 9, FileName: "餐饮部整改报告.pdf", FileType: "application/pdf", Phase: models.PhaseRemedy, UploadedBy: users[1].ID, FileSize: 138000},
+		{ComplaintID: 9, FileName: "经理复盘报告.pdf", FileType: "application/pdf", Phase: models.PhaseReview, UploadedBy: users[2].ID, FileSize: 210000},
+		{ComplaintID: 9, FileName: "整改培训签到表.jpg", FileType: "image/jpeg", Phase: models.PhaseReview, UploadedBy: users[2].ID, FileSize: 156000},
 	}
 	for _, a := range attachments {
 		if err := db.Create(&a).Error; err != nil {
@@ -221,6 +246,11 @@ func Seed(db *gorm.DB) error {
 			BatchID: 5, BatchNo: "BATCH20240105", ComplaintID: 8, ComplaintNo: "CP20240008",
 			RowIndex: 1, IsSuccess: true, IsException: false, IsDuplicate: false, IsDiff: false,
 			OriginalData: `{"complaint_no":"CP20240008","guest_name":"郑先生","room_no":"9903","hotel_name":"集团商务酒店","complaint_content":"住客投诉电梯故障被困，紧急呼叫无人响应。"}`,
+		},
+		{
+			BatchID: 6, BatchNo: "BATCH20240106", ComplaintID: 9, ComplaintNo: "CP20240009",
+			RowIndex: 1, IsSuccess: true, IsException: false, IsDuplicate: false, IsDiff: false,
+			OriginalData: `{"complaint_no":"CP20240009","guest_name":"黄先生","room_no":"6688","hotel_name":"集团总部大酒店","complaint_content":"住客投诉客房送餐服务超时且餐品温度不足，引发客人强烈不满。"}`,
 		},
 	}
 	for _, r := range importRecords {
@@ -460,6 +490,102 @@ func Seed(db *gorm.DB) error {
 			Remark: "登记员补正完成：补充投诉现场照片和客人书面确认材料",
 			OriginalData: toJSON(map[string]interface{}{"complaint_content": "住客投诉电梯故障被困，紧急呼叫无人响应。", "has_exception": true, "exception_type": "missing_material"}),
 			DiffData:     toJSON(map[string]interface{}{"from_status": "exception_back", "to_status": "signed", "has_exception": false, "exception_type": "", "remark": "补充投诉现场照片和客人书面确认材料"}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "import", OperatorID: users[0].ID, OperatorName: users[0].Name, OperatorRole: users[0].Role,
+			Remark: "批量导入创建",
+			OriginalData: `{"complaint_no":"CP20240009","complaint_content":"住客投诉客房送餐服务超时且餐品温度不足，引发客人强烈不满。"}`,
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "add_attachment", FromStatus: models.StatusPendingSign, ToStatus: models.StatusPendingSign,
+			FromPhase: models.PhaseComplaint, ToPhase: models.PhaseComplaint,
+			OperatorID: users[0].ID, OperatorName: users[0].Name, OperatorRole: users[0].Role,
+			Remark: "登记员补充阶段附件：客房送餐投诉登记表.pdf",
+			OriginalData: toJSON(map[string]interface{}{"complaint_id": 9, "phase": "complaint"}),
+			DiffData:     toJSON(map[string]interface{}{"file_name": "客房送餐投诉登记表.pdf", "file_type": "application/pdf", "phase": "complaint", "file_size": 52000}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "add_attachment", FromStatus: models.StatusPendingSign, ToStatus: models.StatusPendingSign,
+			FromPhase: models.PhaseComplaint, ToPhase: models.PhaseComplaint,
+			OperatorID: users[0].ID, OperatorName: users[0].Name, OperatorRole: users[0].Role,
+			Remark: "登记员补充阶段附件：客人确认单.jpg",
+			OriginalData: toJSON(map[string]interface{}{"complaint_id": 9, "phase": "complaint"}),
+			DiffData:     toJSON(map[string]interface{}{"file_name": "客人确认单.jpg", "file_type": "image/jpeg", "phase": "complaint", "file_size": 71000}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "sign", FromStatus: models.StatusPendingSign, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseComplaint, ToPhase: models.PhaseComplaint,
+			OperatorID: users[0].ID, OperatorName: users[0].Name, OperatorRole: users[0].Role,
+			Remark: "登记员签收完成",
+			OriginalData: toJSON(map[string]interface{}{"status": "pending_sign", "registrar_id": nil}),
+			DiffData:     toJSON(map[string]interface{}{"from_status": "pending_sign", "to_status": "signed", "registrar_id": users[0].ID}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "add_attachment", FromStatus: models.StatusSigned, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseComplaint, ToPhase: models.PhaseComplaint,
+			OperatorID: users[1].ID, OperatorName: users[1].Name, OperatorRole: users[1].Role,
+			Remark: "审核主管补充补救措施阶段附件：补救措施签收单.pdf",
+			OriginalData: toJSON(map[string]interface{}{"complaint_id": 9, "phase": "complaint"}),
+			DiffData:     toJSON(map[string]interface{}{"file_name": "补救措施签收单.pdf", "file_type": "application/pdf", "phase": "remedy", "file_size": 95000}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "handle", FromStatus: models.StatusSigned, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseComplaint, ToPhase: models.PhaseRemedy,
+			OperatorID: users[1].ID, OperatorName: users[1].Name, OperatorRole: users[1].Role,
+			Remark: "审核主管办理完成：已为客人升级行政酒廊晚餐并致歉",
+			OriginalData: toJSON(map[string]interface{}{"current_phase": "complaint", "remedy_content": nil, "auditor_id": nil}),
+			DiffData:     toJSON(map[string]interface{}{"from_phase": "complaint", "to_phase": "remedy", "auditor_id": users[1].ID, "remedy_content": "已立即为客人重新制作并免费升级至行政酒廊晚餐，赠送餐饮券500元致歉，客人表示接受。"}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "add_attachment", FromStatus: models.StatusSigned, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseRemedy, ToPhase: models.PhaseRemedy,
+			OperatorID: users[1].ID, OperatorName: users[1].Name, OperatorRole: users[1].Role,
+			Remark: "审核主管补充补救措施阶段附件：餐饮部整改报告.pdf",
+			OriginalData: toJSON(map[string]interface{}{"complaint_id": 9, "phase": "remedy"}),
+			DiffData:     toJSON(map[string]interface{}{"file_name": "餐饮部整改报告.pdf", "file_type": "application/pdf", "phase": "remedy", "file_size": 138000}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "review", FromStatus: models.StatusSigned, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseRemedy, ToPhase: models.PhaseReview,
+			OperatorID: users[2].ID, OperatorName: users[2].Name, OperatorRole: users[2].Role,
+			Remark: "复核负责人经理复盘完成：约谈餐饮部经理，完善送餐流程时效管控",
+			OriginalData: toJSON(map[string]interface{}{"current_phase": "remedy", "manager_review": nil, "reviewer_id": nil}),
+			DiffData:     toJSON(map[string]interface{}{"from_phase": "remedy", "to_phase": "review", "reviewer_id": users[2].ID, "manager_review": "已约谈餐饮部经理，完善送餐流程时效管控，新增餐品保温盖，培训送餐员路线优化。"}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "add_attachment", FromStatus: models.StatusSigned, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseReview, ToPhase: models.PhaseReview,
+			OperatorID: users[2].ID, OperatorName: users[2].Name, OperatorRole: users[2].Role,
+			Remark: "复核负责人补充复盘阶段附件：经理复盘报告.pdf",
+			OriginalData: toJSON(map[string]interface{}{"complaint_id": 9, "phase": "review"}),
+			DiffData:     toJSON(map[string]interface{}{"file_name": "经理复盘报告.pdf", "file_type": "application/pdf", "phase": "review", "file_size": 210000}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "add_attachment", FromStatus: models.StatusSigned, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseReview, ToPhase: models.PhaseReview,
+			OperatorID: users[2].ID, OperatorName: users[2].Name, OperatorRole: users[2].Role,
+			Remark: "复核负责人补充复盘阶段附件：整改培训签到表.jpg",
+			OriginalData: toJSON(map[string]interface{}{"complaint_id": 9, "phase": "review"}),
+			DiffData:     toJSON(map[string]interface{}{"file_name": "整改培训签到表.jpg", "file_type": "image/jpeg", "phase": "review", "file_size": 156000}),
+		},
+		{
+			ComplaintID: 9, ComplaintNo: "CP20240009", BatchNo: "BATCH20240106", Source: "总部转办",
+			ActionType: "archive", FromStatus: models.StatusSigned, ToStatus: models.StatusSigned,
+			FromPhase: models.PhaseReview, ToPhase: models.PhaseReview,
+			OperatorID: users[2].ID, OperatorName: users[2].Name, OperatorRole: users[2].Role,
+			Remark: "复核负责人完成归档：三段式办理闭环结束",
+			OriginalData: toJSON(map[string]interface{}{"archive_completed_at": nil}),
+			DiffData:     toJSON(map[string]interface{}{"archive_completed_at": "now", "remark": "三段式办理闭环结束"}),
 		},
 	}
 	for _, l := range ledgers {

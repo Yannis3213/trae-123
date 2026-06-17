@@ -252,6 +252,18 @@ export async function correctComplaint(id: number, payload: {
   );
 }
 
+export async function addAttachment(id: number, payload: {
+  file_name: string;
+  file_type?: string;
+  phase: 'complaint' | 'remedy' | 'review';
+  file_size?: number;
+}) {
+  return request<{ message: string; attachment: Attachment; attachments: Attachment[] }>(
+    `/complaints/${id}/attachments`,
+    { method: 'POST', body: JSON.stringify(payload) }
+  );
+}
+
 export async function listLedgers(params?: {
   complaint_id?: string;
   complaint_no?: string;

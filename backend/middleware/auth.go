@@ -121,6 +121,17 @@ func DetermineRequiredActions(complaint *models.Complaint, userRole string) []st
 		return actions
 	}
 
+	attachmentPhases := map[string][]string{
+		models.RoleRegistrar: {models.PhaseComplaint},
+		models.RoleAuditor:   {models.PhaseComplaint, models.PhaseRemedy},
+		models.RoleReviewer:  {models.PhaseRemedy, models.PhaseReview},
+	}
+	if complaint.Status != models.StatusPendingSign {
+		if phases, ok := attachmentPhases[userRole]; ok && len(phases) > 0 {
+			actions = append(actions, "add_attachment")
+		}
+	}
+
 	switch complaint.CurrentPhase {
 	case models.PhaseComplaint:
 		if complaint.Status == models.StatusPendingSign && userRole == models.RoleRegistrar {
@@ -133,11 +144,11 @@ func DetermineRequiredActions(complaint *models.Complaint, userRole string) []st
 		if userRole == models.RoleAuditor {
 			actions = append(actions, "handle")
 		}
-		if userRole == models.RoleReviewer && complaint.IsOverdue {
+		if userRole == models.RoleReviewer && complaint.Status == models.StatusSigned {
 			actions = append(actions, "review")
 		}
 	case models.PhaseReview:
-		if userRole == models.RoleReviewer {
+		if userRole == models.RoleReviewer && complaint.Status == models.StatusSigned {
 			actions = append(actions, "review", "archive")
 		}
 	}

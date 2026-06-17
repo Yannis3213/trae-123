@@ -38,6 +38,7 @@ export const ACTION_MAP: Record<string, string> = {
   timeout: '超时标记',
   exception: '异常拦截',
   duplicate: '重复拦截',
+  add_attachment: '补充附件',
 };
 
 export function formatTime(s: string | null | undefined): string {
