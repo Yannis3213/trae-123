@@ -1,0 +1,17 @@
+[default]
+port = 8006
+address = "0.0.0.0"
+workers = 4
+log_level = "normal"
+
+[debug]
+port = 8006
+address = "127.0.0.1"
+workers = 2
+log_level = "debug"
+
+[release]
+port = 8006
+address = "0.0.0.0"
+workers = 4
+log_level = "normal"

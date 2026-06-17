@@ -1,0 +1,502 @@
+use crate::db::DbPool;
+use crate::models::*;
+use anyhow::{Result, anyhow};
+use chrono::Local;
+
+pub async fn get_orders(
+    pool: &DbPool,
+    status: Option<&str>,
+    search: Option<&str>,
+    page: i64,
+    page_size: i64,
+) -> Result<PaginatedResponse<ServiceOrder>> {
+    let offset = (page - 1) * page_size;
+
+    let mut query = String::from("SELECT * FROM service_orders WHERE 1=1");
+    let mut count_query = String::from("SELECT COUNT(*) FROM service_orders WHERE 1=1");
+    let mut params: Vec<String> = Vec::new();
+
+    if let Some(s) = status {
+        if !s.is_empty() {
+            query.push_str(" AND status = ?");
+            count_query.push_str(" AND status = ?");
+            params.push(s.to_string());
+        }
+    }
+
+    if let Some(s) = search {
+        if !s.is_empty() {
+            let like = format!("%{}%", s);
+            query.push_str(" AND (order_no LIKE ? OR plate_number LIKE ? OR owner_name LIKE ?)");
+            count_query.push_str(" AND (order_no LIKE ? OR plate_number LIKE ? OR owner_name LIKE ?)");
+            params.push(like.clone());
+            params.push(like.clone());
+            params.push(like);
+        }
+    }
+
+    query.push_str(" ORDER BY created_at DESC LIMIT ? OFFSET ?");
+
+    let mut query_builder = sqlx::query_as::<_, ServiceOrder>(&query);
+    let mut count_builder = sqlx::query_scalar::<_, i64>(&count_query);
+
+    for p in &params {
+        query_builder = query_builder.bind(p);
+        count_builder = count_builder.bind(p);
+    }
+
+    query_builder = query_builder.bind(page_size).bind(offset);
+
+    let list = query_builder.fetch_all(pool).await?;
+    let total = count_builder.fetch_one(pool).await?;
+
+    Ok(PaginatedResponse {
+        list,
+        total,
+        page,
+        page_size,
+    })
+}
+
+pub async fn get_order_by_id(pool: &DbPool, id: i64) -> Result<Option<ServiceOrder>> {
+    let order = sqlx::query_as::<_, ServiceOrder>(
+        "SELECT * FROM service_orders WHERE id = ?"
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(order)
+}
+
+pub async fn get_order_detail(pool: &DbPool, id: i64) -> Result<Option<ServiceOrderDetail>> {
+    let order = get_order_by_id(pool, id).await?;
+    if order.is_none() {
+        return Ok(None);
+    }
+    let order = order.unwrap();
+
+    let attachments = sqlx::query_as::<_, Attachment>(
+        "SELECT * FROM attachments WHERE order_id = ? ORDER BY created_at DESC"
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+
+    let process_records = sqlx::query_as::<_, ProcessRecord>(
+        "SELECT * FROM process_records WHERE order_id = ? ORDER BY created_at DESC"
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+
+    let audit_notes = sqlx::query_as::<_, AuditNote>(
+        "SELECT * FROM audit_notes WHERE order_id = ? ORDER BY created_at DESC"
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+
+    let exception_reasons = sqlx::query_as::<_, ExceptionReason>(
+        "SELECT * FROM exception_reasons WHERE order_id = ? ORDER BY created_at DESC"
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(Some(ServiceOrderDetail {
+        order,
+        attachments,
+        process_records,
+        audit_notes,
+        exception_reasons,
+    }))
+}
+
+pub async fn create_order(pool: &DbPool, data: OrderCreate, created_by: i64, created_by_name: &str) -> Result<ServiceOrder> {
+    let order_no = if let Some(no) = data.order_no {
+        no
+    } else {
+        generate_order_no()
+    };
+
+    let existing = sqlx::query_as::<_, ServiceOrder>(
+        "SELECT * FROM service_orders WHERE order_no = ?"
+    )
+    .bind(&order_no)
+    .fetch_optional(pool)
+    .await?;
+
+    if existing.is_some() {
+        return Err(anyhow!("服务单号已存在"));
+    }
+
+    let source = data.source.unwrap_or_else(|| "manual".to_string());
+
+    let result = sqlx::query(
+        r#"INSERT INTO service_orders
+           (order_no, plate_number, owner_name, owner_phone, vehicle_model, mileage,
+            service_type, package_name, status, service_date, created_by, source,
+            reminder_sent, package_verified, satisfaction_followed)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)"#
+    )
+    .bind(&order_no)
+    .bind(&data.plate_number)
+    .bind(&data.owner_name)
+    .bind(&data.owner_phone)
+    .bind(data.vehicle_model.unwrap_or_default())
+    .bind(data.mileage.unwrap_or_default())
+    .bind(data.service_type.unwrap_or_default())
+    .bind(data.package_name.unwrap_or_default())
+    .bind(&data.service_date)
+    .bind(created_by)
+    .bind(&source)
+    .bind(if data.reminder_sent.unwrap_or(false) { 1 } else { 0 })
+    .bind(if data.package_verified.unwrap_or(false) { 1 } else { 0 })
+    .bind(if data.satisfaction_followed.unwrap_or(false) { 1 } else { 0 })
+    .execute(pool)
+    .await?;
+
+    let id = result.last_insert_rowid();
+
+    add_record(pool, id, "create", None, Some("pending"), created_by_name, "service_advisor", Some("新建保养服务单")).await?;
+
+    let order = get_order_by_id(pool, id).await?;
+    order.ok_or_else(|| anyhow!("创建失败"))
+}
+
+pub async fn update_order(pool: &DbPool, id: i64, data: OrderUpdate, operator: &str) -> Result<ServiceOrder> {
+    let order = get_order_by_id(pool, id).await?;
+    if order.is_none() {
+        return Err(anyhow!("服务单不存在"));
+    }
+    let order = order.unwrap();
+
+    sqlx::query(
+        r#"UPDATE service_orders SET
+           plate_number = COALESCE(?, plate_number),
+           owner_name = COALESCE(?, owner_name),
+           owner_phone = COALESCE(?, owner_phone),
+           vehicle_model = COALESCE(?, vehicle_model),
+           mileage = COALESCE(?, mileage),
+           service_type = COALESCE(?, service_type),
+           package_name = COALESCE(?, package_name),
+           service_date = COALESCE(?, service_date),
+           updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?"#
+    )
+    .bind(data.plate_number)
+    .bind(data.owner_name)
+    .bind(data.owner_phone)
+    .bind(data.vehicle_model)
+    .bind(data.mileage)
+    .bind(data.service_type)
+    .bind(data.package_name)
+    .bind(data.service_date)
+    .bind(id)
+    .execute(pool)
+    .await?;
+
+    add_record(pool, id, "update", None, None, operator, "service_advisor", Some("编辑服务单信息")).await?;
+
+    let updated = get_order_by_id(pool, id).await?;
+    updated.ok_or_else(|| anyhow!("更新失败"))
+}
+
+pub async fn submit_order(pool: &DbPool, id: i64, operator: &str, operator_role: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+    let order = get_order_by_id(pool, id).await?;
+    if order.is_none() {
+        return Err(anyhow!("服务单不存在"));
+    }
+    let order = order.unwrap();
+
+    if order.status != "pending" {
+        return Err(anyhow!("只有待审核状态的服务单可以提交"));
+    }
+
+    add_record(pool, id, "submit", Some(&order.status), Some("pending"), operator, operator_role, remark).await?;
+
+    let updated = get_order_by_id(pool, id).await?;
+    updated.ok_or_else(|| anyhow!("提交失败"))
+}
+
+pub async fn verify_pass(pool: &DbPool, id: i64, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+    let order = get_order_by_id(pool, id).await?;
+    if order.is_none() {
+        return Err(anyhow!("服务单不存在"));
+    }
+    let order = order.unwrap();
+
+    if order.status != "pending" {
+        return Err(anyhow!("只有待审核状态的服务单可以核验"));
+    }
+
+    sqlx::query(
+        "UPDATE service_orders SET status = 'approved', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+
+    add_record(pool, id, "verify_pass", Some("pending"), Some("approved"), operator, "technician", remark).await?;
+
+    let updated = get_order_by_id(pool, id).await?;
+    updated.ok_or_else(|| anyhow!("核验失败"))
+}
+
+pub async fn verify_reject(pool: &DbPool, id: i64, reject_reason: &str, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+    let order = get_order_by_id(pool, id).await?;
+    if order.is_none() {
+        return Err(anyhow!("服务单不存在"));
+    }
+    let order = order.unwrap();
+
+    if order.status != "pending" {
+        return Err(anyhow!("只有待审核状态的服务单可以核验"));
+    }
+
+    sqlx::query(
+        r#"INSERT INTO exception_reasons (order_id, reason, type, reporter) VALUES (?, ?, 'verify_reject', ?)"#
+    )
+    .bind(id)
+    .bind(reject_reason)
+    .bind(operator)
+    .execute(pool)
+    .await?;
+
+    add_record(pool, id, "verify_reject", Some("pending"), Some("pending"), operator, "technician", Some(reject_reason)).await?;
+
+    let updated = get_order_by_id(pool, id).await?;
+    updated.ok_or_else(|| anyhow!("核验失败"))
+}
+
+pub async fn approve_pass(pool: &DbPool, id: i64, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+    let order = get_order_by_id(pool, id).await?;
+    if order.is_none() {
+        return Err(anyhow!("服务单不存在"));
+    }
+    let order = order.unwrap();
+
+    if order.status != "approved" {
+        return Err(anyhow!("只有审核通过状态的服务单可以复核"));
+    }
+
+    sqlx::query(
+        "UPDATE service_orders SET status = 'synced', satisfaction_followed = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+
+    add_record(pool, id, "approve_pass", Some("approved"), Some("synced"), operator, "aftersales_manager", remark).await?;
+
+    let updated = get_order_by_id(pool, id).await?;
+    updated.ok_or_else(|| anyhow!("复核失败"))
+}
+
+pub async fn approve_reject(pool: &DbPool, id: i64, reject_reason: &str, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+    let order = get_order_by_id(pool, id).await?;
+    if order.is_none() {
+        return Err(anyhow!("服务单不存在"));
+    }
+    let order = order.unwrap();
+
+    if order.status != "approved" {
+        return Err(anyhow!("只有审核通过状态的服务单可以复核"));
+    }
+
+    sqlx::query(
+        r#"INSERT INTO exception_reasons (order_id, reason, type, reporter) VALUES (?, ?, 'approve_reject', ?)"#
+    )
+    .bind(id)
+    .bind(reject_reason)
+    .bind(operator)
+    .execute(pool)
+    .await?;
+
+    add_record(pool, id, "approve_reject", Some("approved"), Some("approved"), operator, "aftersales_manager", Some(reject_reason)).await?;
+
+    let updated = get_order_by_id(pool, id).await?;
+    updated.ok_or_else(|| anyhow!("复核失败"))
+}
+
+pub async fn correct_order(pool: &DbPool, id: i64, correct_content: &str, operator: &str, remark: Option<&str>) -> Result<ServiceOrder> {
+    let order = get_order_by_id(pool, id).await?;
+    if order.is_none() {
+        return Err(anyhow!("服务单不存在"));
+    }
+    let order = order.unwrap();
+
+    add_record(pool, id, "correct", Some(&order.status), Some(&order.status), operator, "service_advisor", Some(correct_content)).await?;
+
+    let updated = get_order_by_id(pool, id).await?;
+    updated.ok_or_else(|| anyhow!("补正失败"))
+}
+
+pub async fn batch_action(
+    pool: &DbPool,
+    ids: &[i64],
+    action: &str,
+    operator: &str,
+    operator_role: &str,
+    remark: Option<&str>,
+) -> Result<BatchActionResult> {
+    let mut success_count = 0;
+    let mut fail_count = 0;
+    let mut failures = Vec::new();
+
+    for &id in ids {
+        let result = match action {
+            "verify-pass" => verify_pass(pool, id, operator, remark).await,
+            "approve-pass" => approve_pass(pool, id, operator, remark).await,
+            _ => Err(anyhow!("不支持的操作")),
+        };
+
+        match result {
+            Ok(_) => success_count += 1,
+            Err(e) => {
+                fail_count += 1;
+                failures.push(BatchFailure {
+                    id,
+                    reason: e.to_string(),
+                });
+            }
+        }
+    }
+
+    Ok(BatchActionResult {
+        success_count,
+        fail_count,
+        failures,
+    })
+}
+
+pub async fn add_record(
+    pool: &DbPool,
+    order_id: i64,
+    action: &str,
+    from_status: Option<&str>,
+    to_status: Option<&str>,
+    operator: &str,
+    operator_role: &str,
+    remark: Option<&str>,
+) -> Result<()> {
+    sqlx::query(
+        r#"INSERT INTO process_records 
+           (order_id, action, from_status, to_status, operator, operator_role, remark)
+           VALUES (?, ?, ?, ?, ?, ?, ?)"#
+    )
+    .bind(order_id)
+    .bind(action)
+    .bind(from_status)
+    .bind(to_status)
+    .bind(operator)
+    .bind(operator_role)
+    .bind(remark)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn get_records(pool: &DbPool, order_id: i64) -> Result<Vec<ProcessRecord>> {
+    let records = sqlx::query_as::<_, ProcessRecord>(
+        "SELECT * FROM process_records WHERE order_id = ? ORDER BY created_at DESC"
+    )
+    .bind(order_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(records)
+}
+
+pub async fn get_audit_notes(pool: &DbPool, order_id: i64) -> Result<Vec<AuditNote>> {
+    let notes = sqlx::query_as::<_, AuditNote>(
+        "SELECT * FROM audit_notes WHERE order_id = ? ORDER BY created_at DESC"
+    )
+    .bind(order_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(notes)
+}
+
+pub async fn add_audit_note(pool: &DbPool, order_id: i64, content: &str, author: &str) -> Result<AuditNote> {
+    let result = sqlx::query(
+        "INSERT INTO audit_notes (order_id, content, author) VALUES (?, ?, ?)"
+    )
+    .bind(order_id)
+    .bind(content)
+    .bind(author)
+    .execute(pool)
+    .await?;
+
+    let id = result.last_insert_rowid();
+    let note = sqlx::query_as::<_, AuditNote>(
+        "SELECT * FROM audit_notes WHERE id = ?"
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(note)
+}
+
+pub async fn get_attachments(pool: &DbPool, order_id: i64) -> Result<Vec<Attachment>> {
+    let attachments = sqlx::query_as::<_, Attachment>(
+        "SELECT * FROM attachments WHERE order_id = ? ORDER BY created_at DESC"
+    )
+    .bind(order_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(attachments)
+}
+
+pub async fn add_attachment(
+    pool: &DbPool,
+    order_id: i64,
+    type_: &str,
+    name: &str,
+    file_path: &str,
+    file_size: &str,
+    uploader: &str,
+) -> Result<Attachment> {
+    let result = sqlx::query(
+        r#"INSERT INTO attachments (order_id, type, name, file_path, file_size, uploader)
+           VALUES (?, ?, ?, ?, ?, ?)"#
+    )
+    .bind(order_id)
+    .bind(type_)
+    .bind(name)
+    .bind(file_path)
+    .bind(file_size)
+    .bind(uploader)
+    .execute(pool)
+    .await?;
+
+    let id = result.last_insert_rowid();
+    let att = sqlx::query_as::<_, Attachment>(
+        "SELECT * FROM attachments WHERE id = ?"
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(att)
+}
+
+pub async fn delete_attachment(pool: &DbPool, id: i64) -> Result<bool> {
+    let result = sqlx::query("DELETE FROM attachments WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+fn generate_order_no() -> String {
+    let now = Local::now();
+    let rand: u32 = rand(10000);
+    format!("BY{}{:04}", now.format("%Y%m%d"), rand)
+}
+
+fn rand(max: u32) -> u32 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u32;
+    now % max
+}

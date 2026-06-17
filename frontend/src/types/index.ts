@@ -1,0 +1,129 @@
+export type UserRole = 'service_advisor' | 'technician' | 'aftersales_manager';
+
+export type OrderStatus = 'pending' | 'approved' | 'synced';
+
+export type AttachmentType = 'process' | 'satisfaction' | 'package';
+
+export interface User {
+  id: number;
+  username: string;
+  name: string;
+  role: UserRole;
+}
+
+export interface ServiceOrder {
+  id: number;
+  order_no: string;
+  plate_number: string;
+  owner_name: string;
+  owner_phone: string;
+  vehicle_model: string;
+  mileage: string;
+  service_type: string;
+  package_name: string;
+  status: OrderStatus;
+  reminder_id?: string;
+  reminder_sent: boolean;
+  package_verified: boolean;
+  satisfaction_followed: boolean;
+  satisfaction_evidence?: string;
+  service_date: string;
+  source: string;
+  batch_id?: number;
+  created_by: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ServiceOrderDetail extends ServiceOrder {
+  attachments: Attachment[];
+  process_records: ProcessRecord[];
+  audit_notes: AuditNote[];
+  exception_reasons: ExceptionReason[];
+}
+
+export interface Attachment {
+  id: number;
+  order_id: number;
+  type: AttachmentType;
+  name: string;
+  file_path: string;
+  file_size: string;
+  uploader: string;
+  created_at: string;
+}
+
+export interface ProcessRecord {
+  id: number;
+  order_id: number;
+  action: string;
+  from_status?: string;
+  to_status?: string;
+  operator: string;
+  operator_role: string;
+  remark?: string;
+  created_at: string;
+}
+
+export interface AuditNote {
+  id: number;
+  order_id: number;
+  content: string;
+  author: string;
+  created_at: string;
+}
+
+export interface ExceptionReason {
+  id: number;
+  order_id: number;
+  reason: string;
+  type: string;
+  reporter: string;
+  created_at: string;
+}
+
+export interface OfflineLedger {
+  id: number;
+  batch_no: string;
+  source: string;
+  total_count: number;
+  success_count: number;
+  diff_count: number;
+  duplicate_count: number;
+  operator: string;
+  created_at: string;
+}
+
+export interface BatchImportResult {
+  batch_no: string;
+  total: number;
+  success: number;
+  duplicate: number;
+  diff: number;
+  failures: { order_no: string; reason: string }[];
+}
+
+export interface PaginatedResponse<T> {
+  list: T[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+  service_advisor: '服务顾问',
+  technician: '维修技师',
+  aftersales_manager: '售后经理',
+};
+
+export const STATUS_LABELS: Record<OrderStatus, string> = {
+  pending: '待审核',
+  approved: '审核通过',
+  synced: '已同步',
+};
+
+export const STATUS_COLORS: Record<OrderStatus, string> = {
+  pending: '#f59e0b',
+  approved: '#3b82f6',
+  synced: '#10b981',
+};
