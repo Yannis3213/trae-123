@@ -57,9 +57,11 @@
 
       <div class="batch-bar mb-16" v-if="selectedIds.length > 0">
         <span>已选择 <b>{{ selectedIds.length }}</b> 条</span>
-        <el-button v-if="canBatch('待分派')" size="small" type="primary" @click="showBatchStatus('待分派')">批量分派</el-button>
-        <el-button v-if="canBatch('已转办')" size="small" type="warning" @click="showBatchStatus('已转办')">批量转办</el-button>
-        <el-button v-if="canBatch('已回访')" size="small" type="success" @click="showBatchStatus('已回访')">批量回访</el-button>
+        <el-button v-if="canBatch('转办')" size="small" type="primary" @click="showBatchStatus('转办')">批量转办</el-button>
+        <el-button v-if="canBatch('回访')" size="small" type="warning" @click="showBatchStatus('回访')">批量回访</el-button>
+        <el-button v-if="canBatch('回退登记员')" size="small" type="danger" @click="showBatchStatus('回退登记员')">批量回退</el-button>
+        <el-button v-if="canBatch('退回补正')" size="small" type="warning" @click="showBatchStatus('退回补正')">批量退回补正</el-button>
+        <el-button v-if="canBatch('归档')" size="small" type="success" @click="showBatchStatus('归档')">批量归档</el-button>
         <el-button size="small" @click="clearSelection">取消选择</el-button>
       </div>
 
@@ -220,73 +222,41 @@ const ROLE_PERMISSIONS = {
   '接诊助理': {
     can_create: true,
     can_edit: true,
-    allowed_transitions: [],
-    allowed_batch: [],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: false,
-    can_archive: false,
-    can_return_correction: false
+    allowed_actions: [],
+    allowed_batch_actions: [],
   },
   '药材验收登记员': {
     can_create: true,
     can_edit: true,
-    allowed_transitions: [
-      ['待分派', '已转办'],
-      ['已转办', '待分派']
-    ],
-    allowed_batch: ['待分派', '已转办'],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: false,
-    can_archive: false,
-    can_return_correction: false
+    allowed_actions: ['转办', '回退登记员', '补正提交'],
+    allowed_batch_actions: ['转办', '回退登记员', '补正提交'],
+    can_resolve_correction: true
   },
   '药材验收审核主管': {
     can_create: false,
     can_edit: true,
-    allowed_transitions: [
-      ['已转办', '已回访'],
-      ['已转办', '待分派'],
-      ['已回访', '已转办']
-    ],
-    allowed_batch: ['已转办', '已回访'],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: false,
-    can_archive: false,
-    can_return_correction: true,
-    return_correction_status: ['已转办']
+    allowed_actions: ['回访', '回退登记员', '退回补正'],
+    allowed_batch_actions: ['回访', '回退登记员', '退回补正'],
+    can_resolve_correction: false
   },
   '中医馆复核负责人': {
     can_create: false,
     can_edit: true,
-    allowed_transitions: [
-      ['已回访', '已转办']
-    ],
-    allowed_batch: ['已回访'],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: false,
-    can_archive: true,
-    can_return_correction: true,
-    return_correction_status: ['已回访']
+    allowed_actions: ['退回补正', '归档'],
+    allowed_batch_actions: ['退回补正', '归档'],
+    can_resolve_correction: false
   },
   '坐诊医师': {
     can_create: false,
     can_edit: false,
-    allowed_transitions: [],
-    allowed_batch: [],
-    can_doctor_confirm: true,
-    can_pharmacy_confirm: false,
-    can_archive: false,
-    can_return_correction: false
+    allowed_actions: ['医师确认'],
+    allowed_batch_actions: [],
   },
   '药房管理员': {
     can_create: false,
     can_edit: false,
-    allowed_transitions: [],
-    allowed_batch: [],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: true,
-    can_archive: false,
-    can_return_correction: false
+    allowed_actions: ['药房确认'],
+    allowed_batch_actions: [],
   }
 }
 
@@ -307,25 +277,50 @@ const roleAction = computed(() => {
 })
 
 const canCreate = computed(() => currentRolePerm.value.can_create)
-const canDoctorConfirm = computed(() => currentRolePerm.value.can_doctor_confirm)
-const canPharmacyConfirm = computed(() => currentRolePerm.value.can_pharmacy_confirm)
-const canArchive = computed(() => currentRolePerm.value.can_archive)
+const canDoctorConfirm = computed(() => currentRolePerm.value.allowed_actions?.includes('医师确认'))
+const canPharmacyConfirm = computed(() => currentRolePerm.value.allowed_actions?.includes('药房确认'))
+const canArchive = computed(() => currentRolePerm.value.allowed_actions?.includes('归档'))
+const canResolveCorrection = computed(() => currentRolePerm.value.can_resolve_correction)
 
-const canTransition = (from, to) => {
-  const allowed = currentRolePerm.value.allowed_transitions || []
-  return allowed.some(([f, t]) => f === from && t === to)
+const ACTION_TARGET_MAP = {
+  '转办': ['待分派', '已转办'],
+  '回访': ['已转办', '已回访'],
+  '回退登记员': ['已转办', '待分派'],
+  '退回补正': [['已转办', '已转办'], ['已回访', '已回访'], ['已回访', '已转办']],
+  '补正提交': [['待分派', '待分派'], ['已转办', '已转办'], ['已回访', '已回访']],
+  '归档': ['已回访', '已回访'],
+  '医师确认': ['待分派', '待分派'],
+  '药房确认': [['已转办', '已转办'], ['已回访', '已回访']]
 }
 
-const canBatch = (target) => {
-  const allowed = currentRolePerm.value.allowed_batch || []
-  return allowed.includes(target)
+const canTransition = (from, to) => {
+  const actions = currentRolePerm.value.allowed_actions || []
+  return actions.some(action => {
+    const map = ACTION_TARGET_MAP[action]
+    if (!map) return false
+    if (Array.isArray(map[0])) {
+      return map.some(([f, t]) => f === from && t === to)
+    }
+    return map[0] === from && map[1] === to
+  })
+}
+
+const canBatch = (action_type) => {
+  const allowed = currentRolePerm.value.allowed_batch_actions || []
+  return allowed.includes(action_type)
 }
 
 const canReturnCorrection = (status) => {
-  if (!currentRolePerm.value.can_return_correction) return false
-  const allowed = currentRolePerm.value.return_correction_status || []
-  return allowed.includes(status)
+  const actions = currentRolePerm.value.allowed_actions || []
+  if (!actions.includes('退回补正')) return false
+  const map = ACTION_TARGET_MAP['退回补正']
+  return map.some(([f, t]) => f === status)
 }
+
+const canAddCorrection = computed(() => {
+  const actions = currentRolePerm.value.allowed_actions || []
+  return actions.includes('退回补正') || actions.includes('补正提交')
+})
 
 const filters = reactive({ status: '', current_role: '', keyword: '' })
 const abnormalFilter = ref('')
@@ -465,20 +460,30 @@ const showSingleStatus = (row, target) => {
   showStatusDialog.value = true
 }
 
-const showBatchStatus = (target) => {
+const showBatchStatus = (action_type) => {
   if (selectedIds.value.length === 0) {
     ElMessage.warning('请先选择单据')
     return
   }
-  statusForm.target_status = target
+  const actionTargetMap = {
+    '转办': '已转办',
+    '回访': '已回访',
+    '回退登记员': '待分派',
+    '退回补正': '已转办',
+    '补正提交': '待分派',
+    '归档': '已回访'
+  }
+  statusForm.target_status = actionTargetMap[action_type] || '已转办'
   statusForm.operator_name = state.user?.full_name || ''
   statusForm.operator_role = state.user?.role || ''
   statusForm.ids = [...selectedIds.value]
   statusForm.singleRow = null
-  statusForm.remark = ''
-  statusForm.action_type = `批量${target}`
-  statusForm.remark_required = false
-  statusForm.remark_placeholder = '批量操作备注（可选）'
+  statusForm.remark = action_type === '退回补正' ? '退回补正：材料不完整，请补充' : ''
+  statusForm.action_type = action_type
+  statusForm.remark_required = ['退回补正', '补正提交', '归档'].includes(action_type)
+  statusForm.remark_placeholder = statusForm.remark_required
+    ? `请填写${action_type}说明（必填）`
+    : '批量操作备注（可选）'
   showStatusDialog.value = true
 }
 

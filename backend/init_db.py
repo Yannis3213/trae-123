@@ -320,7 +320,7 @@ def init_db():
                 ),
                 OperationLog(
                     acceptance_id=8, operator_name="王复核", operator_role="中医馆复核负责人",
-                    action="归档完成", from_status="已回访", to_status="已回访",
+                    action="归档", from_status="已回访", to_status="已回访",
                     remark="全部流程核对无误，正式归档"
                 ),
             ]

@@ -287,77 +287,42 @@ const ROLE_PERMISSIONS = {
     can_add_evidence: true,
     can_create_correction: false,
     can_resolve_correction: false,
-    allowed_transitions: [],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: false,
-    can_archive: false,
-    can_return_correction: false
+    allowed_actions: []
   },
   '药材验收登记员': {
     can_edit: true,
     can_add_evidence: true,
     can_create_correction: true,
     can_resolve_correction: true,
-    allowed_transitions: [
-      ['待分派', '已转办'],
-      ['已转办', '待分派']
-    ],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: false,
-    can_archive: false,
-    can_return_correction: false
+    allowed_actions: ['转办', '回退登记员', '补正提交']
   },
   '药材验收审核主管': {
     can_edit: true,
     can_add_evidence: true,
     can_create_correction: true,
     can_resolve_correction: false,
-    allowed_transitions: [
-      ['已转办', '已回访'],
-      ['已转办', '待分派'],
-      ['已回访', '已转办']
-    ],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: false,
-    can_archive: false,
-    can_return_correction: true,
-    return_correction_status: ['已转办']
+    allowed_actions: ['回访', '回退登记员', '退回补正']
   },
   '中医馆复核负责人': {
     can_edit: true,
     can_add_evidence: true,
     can_create_correction: true,
     can_resolve_correction: false,
-    allowed_transitions: [
-      ['已回访', '已转办']
-    ],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: false,
-    can_archive: true,
-    can_return_correction: true,
-    return_correction_status: ['已回访']
+    allowed_actions: ['退回补正', '归档']
   },
   '坐诊医师': {
     can_edit: false,
     can_add_evidence: true,
     can_create_correction: false,
     can_resolve_correction: false,
-    allowed_transitions: [],
-    can_doctor_confirm: true,
-    can_pharmacy_confirm: false,
-    can_archive: false,
-    can_return_correction: false
+    allowed_actions: ['医师确认']
   },
   '药房管理员': {
     can_edit: false,
     can_add_evidence: true,
     can_create_correction: false,
     can_resolve_correction: false,
-    allowed_transitions: [],
-    can_doctor_confirm: false,
-    can_pharmacy_confirm: true,
-    can_archive: false,
-    can_return_correction: false
+    allowed_actions: ['药房确认']
   }
 }
 
@@ -386,23 +351,42 @@ const roleAction = computed(() => {
   return map[state.user?.role] || ''
 })
 
+const DETAIL_ACTION_TARGET_MAP = {
+  '转办': ['待分派', '已转办'],
+  '回访': ['已转办', '已回访'],
+  '回退登记员': ['已转办', '待分派'],
+  '退回补正': [['已转办', '已转办'], ['已回访', '已回访'], ['已回访', '已转办']],
+  '补正提交': [['待分派', '待分派'], ['已转办', '已转办'], ['已回访', '已回访']],
+  '归档': ['已回访', '已回访'],
+  '医师确认': ['待分派', '待分派'],
+  '药房确认': [['已转办', '已转办'], ['已回访', '已回访']]
+}
+
 const canEdit = computed(() => currentRolePerm.value.can_edit)
 const canAddEvidence = computed(() => currentRolePerm.value.can_add_evidence)
 const canCreateCorrection = computed(() => currentRolePerm.value.can_create_correction)
 const canResolveCorrection = computed(() => currentRolePerm.value.can_resolve_correction)
-const canDoctorConfirm = computed(() => currentRolePerm.value.can_doctor_confirm)
-const canPharmacyConfirm = computed(() => currentRolePerm.value.can_pharmacy_confirm)
-const canArchive = computed(() => currentRolePerm.value.can_archive)
+const canDoctorConfirm = computed(() => currentRolePerm.value.allowed_actions?.includes('医师确认'))
+const canPharmacyConfirm = computed(() => currentRolePerm.value.allowed_actions?.includes('药房确认'))
+const canArchive = computed(() => currentRolePerm.value.allowed_actions?.includes('归档'))
 
 const canTransition = (from, to) => {
-  const allowed = currentRolePerm.value.allowed_transitions || []
-  return allowed.some(([f, t]) => f === from && t === to)
+  const actions = currentRolePerm.value.allowed_actions || []
+  return actions.some(action => {
+    const map = DETAIL_ACTION_TARGET_MAP[action]
+    if (!map) return false
+    if (Array.isArray(map[0])) {
+      return map.some(([f, t]) => f === from && t === to)
+    }
+    return map[0] === from && map[1] === to
+  })
 }
 
 const canReturnCorrection = (status) => {
-  if (!currentRolePerm.value.can_return_correction) return false
-  const allowed = currentRolePerm.value.return_correction_status || []
-  return allowed.includes(status)
+  const actions = currentRolePerm.value.allowed_actions || []
+  if (!actions.includes('退回补正')) return false
+  const map = DETAIL_ACTION_TARGET_MAP['退回补正']
+  return map.some(([f, t]) => f === status)
 }
 
 const hasEvidence = (type) => {

@@ -1,6 +1,9 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from typing import Optional, List
 from datetime import datetime
+
+VALID_ACTION_TYPES = ["转办", "回访", "回退登记员", "退回补正", "补正提交", "归档", "医师确认", "药房确认"]
+REMARK_REQUIRED_ACTIONS = ["退回补正", "补正提交", "归档", "医师确认", "药房确认"]
 
 
 class UserLogin(BaseModel):
@@ -112,7 +115,22 @@ class StatusUpdate(BaseModel):
     operator_name: str
     operator_role: str
     remark: Optional[str] = None
-    action_type: Optional[str] = None
+    action_type: str
+
+    @field_validator("action_type")
+    @classmethod
+    def validate_action_type(cls, v):
+        if v not in VALID_ACTION_TYPES:
+            raise ValueError(f"action_type 必须是以下之一：{VALID_ACTION_TYPES}，收到「{v}」")
+        return v
+
+    @field_validator("remark")
+    @classmethod
+    def validate_remark_by_action(cls, v, info):
+        at = info.data.get("action_type") if hasattr(info, "data") else None
+        if at in REMARK_REQUIRED_ACTIONS and (v is None or not v.strip()):
+            raise ValueError(f"执行「{at}」必须填写备注说明")
+        return v
 
 
 class BatchStatusUpdate(BaseModel):
@@ -121,7 +139,22 @@ class BatchStatusUpdate(BaseModel):
     operator_name: str
     operator_role: str
     remark: Optional[str] = None
-    action_type: Optional[str] = None
+    action_type: str
+
+    @field_validator("action_type")
+    @classmethod
+    def validate_action_type(cls, v):
+        if v not in VALID_ACTION_TYPES:
+            raise ValueError(f"action_type 必须是以下之一：{VALID_ACTION_TYPES}，收到「{v}」")
+        return v
+
+    @field_validator("remark")
+    @classmethod
+    def validate_remark_by_action(cls, v, info):
+        at = info.data.get("action_type") if hasattr(info, "data") else None
+        if at in REMARK_REQUIRED_ACTIONS and (v is None or not v.strip()):
+            raise ValueError(f"执行「{at}」必须填写备注说明")
+        return v
 
 
 class HerbAcceptanceResponse(HerbAcceptanceBase):
