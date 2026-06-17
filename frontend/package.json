@@ -1,0 +1,36 @@
+{
+  "name": "exhibition-approval-frontend",
+  "private": true,
+  "sideEffects": false,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3006 --strictPort",
+    "build": "remix vite:build",
+    "start": "cross-env NODE_ENV=production remix-serve ./build/server/index.js --port 3006"
+  },
+  "dependencies": {
+    "@remix-run/node": "^2.12.1",
+    "@remix-run/react": "^2.12.1",
+    "@remix-run/serve": "^2.12.1",
+    "isbot": "^4.4.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "dayjs": "^1.11.13"
+  },
+  "devDependencies": {
+    "@remix-run/dev": "^2.12.1",
+    "@types/react": "^18.3.10",
+    "@types/react-dom": "^18.3.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.13",
+    "typescript": "^5.6.2",
+    "vite": "^5.4.8",
+    "cross-env": "^7.0.3",
+    "express": "^4.21.0",
+    "@types/express": "^4.17.21"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
