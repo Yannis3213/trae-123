@@ -55,7 +55,12 @@ export const api = {
   approveDeclaration: (id, data = {}) => request(`/declarations/${id}/approve`, { method: 'POST', body: data }),
   rejectDeclaration: (id, reason, data = {}) => request(`/declarations/${id}/reject`, { method: 'POST', body: { reason, ...data } }),
   releaseDeclaration: (id, data = {}) => request(`/declarations/${id}/release`, { method: 'POST', body: data }),
-  batchProcess: (ids, action) => request('/declarations/batch', { method: 'POST', body: { ids, action } }),
+  batchProcess: (items, action) => {
+    const body = Array.isArray(items[0]) || typeof items[0] === 'number'
+      ? { ids: items, action }
+      : { items, action };
+    return request('/declarations/batch', { method: 'POST', body });
+  },
 
   getAttachments: (id) => request(`/declarations/${id}/attachments`),
   addAttachment: (id, data) => request(`/declarations/${id}/attachments`, { method: 'POST', body: data }),

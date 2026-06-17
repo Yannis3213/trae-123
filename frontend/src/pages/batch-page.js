@@ -380,7 +380,11 @@ class BatchPage extends LitElement {
   async doBatch() {
     if (!confirm(`确认对 ${this.selected.length} 条报关单证单执行${this.batchType === 'approve' ? '批量报关校验' : '批量放行回写'}？`)) return;
     this.loading = true;
-    const res = await api.batchProcess(this.selected, this.batchType);
+    const items = this.selected.map(id => {
+      const item = this.list.find(x => x.id === id);
+      return { id, version: item ? item.version : 0 };
+    });
+    const res = await api.batchProcess(items, this.batchType);
     this.loading = false;
     if (res.code === 0) {
       this.result = res.data;

@@ -509,7 +509,15 @@ fastify.post('/api/declarations/batch', (request, reply) => {
   const user = authenticate(request, reply);
   if (!user) return;
 
-  const { ids, action } = request.body || {};
+  const body = request.body || {};
+  const action = body.action;
+  let items = body.items || [];
+  let ids = body.ids || [];
+
+  if (items.length > 0 && Array.isArray(items)) {
+    ids = items.map(it => it.id);
+  }
+
   if (!ids || !Array.isArray(ids) || ids.length === 0) {
     reply.code(400);
     return error(400, '请选择要处理的报关单证单');
@@ -528,6 +536,9 @@ fastify.post('/api/declarations/batch', (request, reply) => {
     return error(403, '只有业务经理可以批量放行回写');
   }
 
+  const versionMap = {};
+  items.forEach(it => { versionMap[it.id] = it.version; });
+
   const successes = [];
   const failures = [];
 
@@ -536,6 +547,28 @@ fastify.post('/api/declarations/batch', (request, reply) => {
 
   for (const decl of decls) {
     try {
+      const clientVersion = versionMap[decl.id];
+
+      if (clientVersion && decl.version !== clientVersion) {
+        const msg = `客户端版本v${clientVersion}与服务器版本v${decl.version}不一致，请刷新后重试`;
+        failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: msg, cause_type: '状态冲突' });
+        if (decl.sub_status !== '状态冲突') {
+          db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('状态冲突', decl.id);
+        }
+        addAnomalyCause(decl.id, '状态冲突', `批量处理版本冲突：${msg}`, null);
+        addProcessingLog(decl.id, action === 'approve' ? '批量报关校验(版本冲突)' : '批量放行回写(版本冲突)',
+          decl.status, decl.status, decl.sub_status, '状态冲突', msg, null);
+        continue;
+      }
+
+      if (decl.sub_status === '状态冲突') {
+        const msg = '当前处于状态冲突，请先进入详情页刷新确认数据后再操作';
+        failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: msg, cause_type: '状态冲突' });
+        addProcessingLog(decl.id, action === 'approve' ? '批量报关校验(状态冲突跳过)' : '批量放行回写(状态冲突跳过)',
+          decl.status, decl.status, decl.sub_status, decl.sub_status, '状态冲突单据已跳过批量处理，请单独确认', null);
+        continue;
+      }
+
       if (action === 'approve') {
         if (decl.status !== '待审核') {
           failures.push({ id: decl.id, declaration_no: decl.declaration_no, reason: `当前状态为「${decl.status}」，不能报关校验`, cause_type: '状态不匹配' });
@@ -546,6 +579,7 @@ fastify.post('/api/declarations/batch', (request, reply) => {
           if (decl.sub_status !== '逾期') {
             db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('逾期', decl.id);
             addAnomalyCause(decl.id, '逾期', '批量处理时检测到逾期，已自动标记', null);
+            addProcessingLog(decl.id, '批量报关校验(逾期拦截)', decl.status, decl.status, decl.sub_status, '逾期', '逾期单据自动拦截', null);
           }
           continue;
         }
@@ -558,6 +592,7 @@ fastify.post('/api/declarations/batch', (request, reply) => {
             db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('缺材料', decl.id);
           }
           addAnomalyCause(decl.id, '缺材料', msg, user);
+          addProcessingLog(decl.id, '批量报关校验(材料不完整)', decl.status, decl.status, decl.sub_status, '缺材料', msg, user);
           continue;
         }
 
