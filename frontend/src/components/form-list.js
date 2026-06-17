@@ -383,6 +383,7 @@ class FormList extends LitElement {
           @close=${() => this.showBatchModal = false}
           @import-success=${this.handleBatchImport}
           @view-detail=${(e) => this.dispatchEvent(new CustomEvent('view-detail', e))}
+          @view-batch=${(e) => this.dispatchEvent(new CustomEvent('view-batch', e))}
         ></batch-import-modal>
       ` : ''}
 

@@ -109,6 +109,10 @@ class ApiClient {
     return this.get(`/forms/batch/${batchId}`);
   }
 
+  getBatchAuditNotes(batchId) {
+    return this.get(`/forms/batch/${batchId}/audit-notes`);
+  }
+
   changeFormStatus(id, action, remark) {
     return this.patch(`/forms/${id}/status`, { action, remark });
   }

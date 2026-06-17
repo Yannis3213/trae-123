@@ -113,6 +113,13 @@ class BatchImportModal extends LitElement {
     this.dispatchEvent(new CustomEvent('view-detail', { detail: { id: formId } }));
   }
 
+  viewBatchResult() {
+    if (this.lastResult && this.lastResult.batch_id) {
+      this.dispatchEvent(new CustomEvent('view-batch', { detail: { batchId: this.lastResult.batch_id } }));
+      this.close();
+    }
+  }
+
   renderStep1() {
     return html`
       <div class="modal-overlay" @click=${(e) => e.target === e.currentTarget && this.close()}>
@@ -263,6 +270,9 @@ class BatchImportModal extends LitElement {
           <div class="modal-footer">
             <button class="btn btn-default" @click=${() => { this.step = 1; this.importData = ''; }}>
               继续导入
+            </button>
+            <button class="btn btn-default" @click=${this.viewBatchResult}>
+              📋 查看批次结果
             </button>
             <button class="btn btn-primary" @click=${this.close}>
               完成

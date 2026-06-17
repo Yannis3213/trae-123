@@ -5,12 +5,14 @@ class BatchResult extends LitElement {
   static properties = {
     batchId: { type: String },
     batch: { type: Object },
+    auditNotes: { type: Array },
     loading: { type: Boolean }
   };
 
   constructor() {
     super();
     this.batch = null;
+    this.auditNotes = [];
     this.loading = false;
   }
 
@@ -31,6 +33,8 @@ class BatchResult extends LitElement {
     this.loading = true;
     try {
       this.batch = await api.getBatch(this.batchId);
+      const notesRes = await api.getBatchAuditNotes(this.batchId);
+      this.auditNotes = notesRes.data || [];
     } catch (err) {
       alert(err.message || '加载失败');
     } finally {
@@ -155,6 +159,25 @@ class BatchResult extends LitElement {
           </div>
         </div>
       </div>
+
+      <div class="card">
+        <h3 style="margin-bottom: 16px;">批次审计备注 (${this.auditNotes.length})</h3>
+        ${this.auditNotes.length === 0 ? html`
+          <div class="empty-state" style="padding: 32px;">暂无审计记录</div>
+        ` : html`
+          <div class="audit-list">
+            ${this.auditNotes.map(note => html`
+              <div class="audit-item">
+                <div class="audit-header">
+                  <span class="audit-operator">${note.operator_name || '-'}</span>
+                  <span class="audit-time">${new Date(note.created_at).toLocaleString('zh-CN')}</span>
+                </div>
+                <div class="audit-content">${note.content}</div>
+              </div>
+            `)}
+          </div>
+        `}
+      </div>
     `;
   }
 
@@ -194,6 +217,43 @@ class BatchResult extends LitElement {
     .legend-desc {
       color: #666;
       font-size: 14px;
+    }
+
+    .audit-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .audit-item {
+      padding: 12px 16px;
+      background: #fafafa;
+      border-left: 3px solid #1890ff;
+      border-radius: 0 4px 4px 0;
+    }
+
+    .audit-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+
+    .audit-operator {
+      font-weight: 500;
+      color: #1890ff;
+      font-size: 13px;
+    }
+
+    .audit-time {
+      color: #999;
+      font-size: 12px;
+    }
+
+    .audit-content {
+      color: #333;
+      font-size: 14px;
+      line-height: 1.6;
     }
   `;
 }

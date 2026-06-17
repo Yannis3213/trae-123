@@ -308,7 +308,9 @@ export default async function formRoutes(fastify) {
     }
 
     const items = await db.query(`
-      SELECT bi.*, mf.form_no, mf.status
+      SELECT bi.id, bi.batch_id, bi.form_id, bi.row_index, bi.status AS item_status,
+             bi.error_type, bi.error_message, bi.raw_data, bi.created_at,
+             mf.form_no, mf.status AS form_status
       FROM batch_items bi
       LEFT JOIN mortgage_forms mf ON bi.form_id = mf.id
       WHERE bi.batch_id = ?
@@ -319,6 +321,7 @@ export default async function formRoutes(fastify) {
       ...batch,
       items: items.map(item => ({
         ...item,
+        status: item.item_status,
         raw_data: item.raw_data ? JSON.parse(item.raw_data) : null
       }))
     };

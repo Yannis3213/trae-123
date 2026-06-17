@@ -348,7 +348,7 @@ async function seedData() {
   );
   await db.run(
     'INSERT INTO batch_items (batch_id, form_id, row_index, status, error_type, error_message, raw_data) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [batch1.lastID, formIds['DY-2026-004'], 3, 'fail', 'missing_evidence', '缺少房产证附件', JSON.stringify({ form_no: 'DY-2026-004' })]
+    [batch1.lastID, null, 3, 'fail', 'missing_evidence', '缺少房产证附件', JSON.stringify({ form_no: 'DY-2026-004' })]
   );
 
   const batch2 = await db.run(
