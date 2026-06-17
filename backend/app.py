@@ -269,6 +269,16 @@ def update_card(card_id):
     if not row:
         conn.close()
         return fail('疗程卡记录不存在', http_status=404)
+    if row['sub_status'] == '已归档':
+        write_log(conn, card_id, '操作拦截-已归档', row['status'], row['status'], '已归档记录禁止变更基本信息')
+        conn.execute(
+            """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+            VALUES (?, '越权操作', '已归档记录禁止更新基本信息', ?, ?, ?)""",
+            (card_id, user['id'], user['real_name'], datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+        )
+        conn.commit()
+        conn.close()
+        return fail('该疗程卡已复核归档，禁止变更基本信息')
     client_version = int(body.get('version', row['version']))
     if client_version != row['version']:
         conn.close()
@@ -311,6 +321,16 @@ def update_evidence(card_id):
     if not row:
         conn.close()
         return fail('疗程卡记录不存在', http_status=404)
+    if row['sub_status'] == '已归档':
+        write_log(conn, card_id, '操作拦截-已归档', row['status'], row['status'], '已归档记录禁止补正证据')
+        conn.execute(
+            """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+            VALUES (?, '越权操作', '已归档记录禁止补正证据材料', ?, ?, ?)""",
+            (card_id, user['id'], user['real_name'], datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+        )
+        conn.commit()
+        conn.close()
+        return fail('该疗程卡已复核归档，禁止补正证据')
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     old_sub = row['sub_status']
     if evidence_json and old_sub in ('缺证据', '退回补正'):
@@ -349,6 +369,16 @@ def add_consumption(card_id):
     if not row:
         conn.close()
         return fail('疗程卡记录不存在', http_status=404)
+    if row['sub_status'] == '已归档':
+        write_log(conn, card_id, '操作拦截-已归档', row['status'], row['status'], '已归档记录禁止登记消耗')
+        conn.execute(
+            """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+            VALUES (?, '越权操作', '已归档记录禁止登记消耗记录', ?, ?, ?)""",
+            (card_id, user['id'], user['real_name'], datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+        )
+        conn.commit()
+        conn.close()
+        return fail('该疗程卡已复核归档，禁止登记消耗')
     if row['remaining_times'] <= 0:
         conn.close()
         return fail('剩余次数为 0，无法继续消耗')
@@ -392,6 +422,16 @@ def approve_card(card_id):
     if not row:
         conn.close()
         return fail('疗程卡记录不存在', http_status=404)
+    if row['sub_status'] == '已归档':
+        write_log(conn, card_id, '操作拦截-已归档', row['status'], row['status'], '已归档记录禁止办理核验')
+        conn.execute(
+            """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+            VALUES (?, '越权操作', '已归档记录禁止办理核验', ?, ?, ?)""",
+            (card_id, user['id'], user['real_name'], datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+        )
+        conn.commit()
+        conn.close()
+        return fail('该疗程卡已复核归档，禁止办理核验')
     if row['status'] not in ('待核验', '核验失败'):
         conn.close()
         return fail(f'当前状态「{row["status"]}」不可办理核验')
@@ -457,6 +497,16 @@ def reject_card(card_id):
     if not row:
         conn.close()
         return fail('疗程卡记录不存在', http_status=404)
+    if row['sub_status'] == '已归档':
+        write_log(conn, card_id, '操作拦截-已归档', row['status'], row['status'], '已归档记录禁止退回补正')
+        conn.execute(
+            """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+            VALUES (?, '越权操作', '已归档记录禁止退回补正', ?, ?, ?)""",
+            (card_id, user['id'], user['real_name'], datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+        )
+        conn.commit()
+        conn.close()
+        return fail('该疗程卡已复核归档，禁止退回补正')
     if row['status'] not in ('待核验', '核验失败'):
         conn.close()
         return fail(f'当前状态「{row["status"]}」不可退回补正')
@@ -532,6 +582,16 @@ def batch_process():
             failures.append({'id': cid, 'reason': '记录不存在'})
             continue
         if action == 'approve':
+            if row['sub_status'] == '已归档':
+                write_log(conn, cid, '批量核验拦截-已归档', row['status'], row['status'], '批量核验时已归档记录被拦截')
+                conn.execute(
+                    """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+                    VALUES (?, '越权操作', '月底批量拦截：已归档记录禁止办理核验', ?, ?, ?)""",
+                    (cid, user['id'], user['real_name'], now)
+                )
+                failures.append({'id': cid, 'card_no': row['card_no'], 'customer': row['customer_name'],
+                                 'reason': '已归档记录禁止办理核验', 'cause_type': '已归档'})
+                continue
             if is_overdue(row['deadline_at']):
                 conn.execute(
                     """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
@@ -571,8 +631,14 @@ def batch_process():
                                  'reason': f'状态「{row["status"]}」不可复核归档', 'cause_type': '状态不符'})
                 continue
             if row['sub_status'] == '已归档':
+                write_log(conn, cid, '批量归档拦截-已归档', row['status'], row['status'], '批量归档时已归档记录被拦截')
+                conn.execute(
+                    """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+                    VALUES (?, '越权操作', '月底批量拦截：已归档记录禁止重复归档', ?, ?, ?)""",
+                    (cid, user['id'], user['real_name'], now)
+                )
                 failures.append({'id': cid, 'card_no': row['card_no'], 'customer': row['customer_name'],
-                                 'reason': '已归档，不可重复操作', 'cause_type': '状态不符'})
+                                 'reason': '已归档，不可重复操作', 'cause_type': '已归档'})
                 continue
             conn.execute(
                 "UPDATE treatment_cards SET sub_status='已归档', version=version+1, updated_at=? WHERE id=?",
@@ -669,6 +735,21 @@ def create_attachment():
     if not biz_id or not file_name or not file_url:
         return fail('缺少必填项')
     conn = get_conn()
+    if biz_type == 'treatment_card':
+        card = conn.execute("SELECT * FROM treatment_cards WHERE id = ?", (biz_id,)).fetchone()
+        if not card:
+            conn.close()
+            return fail('关联疗程卡不存在', http_status=404)
+        if card['sub_status'] == '已归档':
+            write_log(conn, biz_id, '操作拦截-已归档', card['status'], card['status'], '已归档记录禁止上传附件')
+            conn.execute(
+                """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+                VALUES (?, '越权操作', '已归档记录禁止上传附件', ?, ?, ?)""",
+                (biz_id, user['id'], user['real_name'], datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+            )
+            conn.commit()
+            conn.close()
+            return fail('该疗程卡已复核归档，禁止上传附件')
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     cur = conn.execute(
         """INSERT INTO attachments
@@ -694,6 +775,18 @@ def delete_attachment(aid):
     if not row:
         conn.close()
         return fail('附件不存在', http_status=404)
+    if row['business_type'] == 'treatment_card':
+        card = conn.execute("SELECT * FROM treatment_cards WHERE id = ?", (row['business_id'],)).fetchone()
+        if card and card['sub_status'] == '已归档':
+            write_log(conn, row['business_id'], '操作拦截-已归档', card['status'], card['status'], '已归档记录禁止删除附件')
+            conn.execute(
+                """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+                VALUES (?, '越权操作', '已归档记录禁止删除附件', ?, ?, ?)""",
+                (row['business_id'], user['id'], user['real_name'], datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+            )
+            conn.commit()
+            conn.close()
+            return fail('该疗程卡已复核归档，禁止删除附件')
     conn.execute("DELETE FROM attachments WHERE id = ?", (aid,))
     if row['business_type'] == 'treatment_card':
         write_log(conn, row['business_id'], '删除附件', '', '', f'删除文件 {row["file_name"]}')

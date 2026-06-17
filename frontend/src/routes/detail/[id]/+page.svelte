@@ -146,13 +146,13 @@
       <span>📄 {card.card_no} · {card.customer_name} · {card.card_type}</span>
       <div style="display:flex; gap: 8px; flex-wrap: wrap;">
         <button class="btn ghost" on:click={() => goto('/list')}>← 返回列表</button>
-        {#if can($auth, 'consume') && card.remaining_times > 0}
+        {#if can($auth, 'consume') && card.remaining_times > 0 && !card.archived}
           <button class="btn secondary" on:click={openConsume}>📝 消耗登记</button>
         {/if}
-        {#if can($auth, 'evidence') && (card.sub_status === '缺证据' || card.sub_status === '退回补正')}
+        {#if can($auth, 'evidence') && (card.sub_status === '缺证据' || card.sub_status === '退回补正') && !card.archived}
           <button class="btn" on:click={() => showEvidence = true}>补正证据</button>
         {/if}
-        {#if can($auth, 'approve') && (card.status === '待核验' || card.status === '核验失败')}
+        {#if can($auth, 'approve') && (card.status === '待核验' || card.status === '核验失败') && !card.archived}
           <button class="btn" disabled={card.overdue} on:click={() => showApprove = true}>{card.overdue ? '逾期不可核验' : '办理核验'}</button>
           <button class="btn danger" on:click={() => showReject = true}>退回补正</button>
         {/if}
@@ -161,6 +161,9 @@
         {/if}
         {#if card.archived}
           <span class="tag sub-archived" style="font-size:14px;padding:4px 12px;">已归档</span>
+        {/if}
+        {#if can($auth, 'attachment_create') && !card.archived}
+          <button class="btn secondary" on:click={() => showUpload = true}>+ 上传附件</button>
         {/if}
         {#if can($auth, 'note')}
           <button class="btn secondary" on:click={() => showNote = true}>+ 审核备注</button>
@@ -214,7 +217,7 @@
     {#if tab === 'consume'}
       <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;">
         <span style="font-size:13px;color:var(--gray);">共 {card.consumptions?.length || 0} 条消耗记录</span>
-        {#if can($auth, 'consume') && card.remaining_times > 0}
+        {#if can($auth, 'consume') && card.remaining_times > 0 && !card.archived}
           <button class="btn sm" on:click={openConsume}>+ 消耗登记</button>
         {/if}
       </div>
@@ -239,7 +242,7 @@
       <div style="margin-bottom:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <b>证据 JSON</b>
-          {#if can($auth, 'evidence') && (card.sub_status === '缺证据' || card.sub_status === '退回补正')}
+          {#if can($auth, 'evidence') && (card.sub_status === '缺证据' || card.sub_status === '退回补正') && !card.archived}
             <button class="btn sm" on:click={() => showEvidence = true}>补正证据</button>
           {/if}
         </div>
@@ -247,7 +250,7 @@
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
         <b>附件列表（{card.attachments?.length || 0}）</b>
-        {#if can($auth, 'attachment_create')}
+        {#if can($auth, 'attachment_create') && !card.archived}
           <button class="btn sm secondary" on:click={() => showUpload = true}>+ 上传附件</button>
         {/if}
       </div>
@@ -262,7 +265,7 @@
                 <td>{a.operator_name || '-'}</td>
                 <td>{a.created_at?.slice(0,16)}</td>
                 <td>
-                  {#if can($auth, 'attachment_delete')}
+                  {#if can($auth, 'attachment_delete') && !card.archived}
                     <button class="btn sm danger" on:click={() => deleteAttachment(a.id, a.file_name)}>删除</button>
                   {/if}
                 </td>

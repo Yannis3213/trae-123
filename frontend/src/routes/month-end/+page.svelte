@@ -29,8 +29,13 @@
   }
 
   function toggleAll() {
-    if (selected.size === cards.length) selected = new Set();
-    else selected = new Set(cards.map(c => c.id));
+    const unarchived = cards.filter(c => !c.archived).map(c => c.id);
+    const currentUnarchived = [...selected].filter(id => cards.find(c => c.id === id) && !cards.find(c => c.id === id).archived);
+    if (currentUnarchived.length === unarchived.length && unarchived.length > 0) {
+      selected = new Set([...selected].filter(id => !unarchived.includes(id)));
+    } else {
+      selected = new Set([...selected, ...unarchived]);
+    }
   }
 
   async function doBatch() {
@@ -105,7 +110,7 @@
             <li>
               <b>{f.card_no || '#' + f.id} · {f.customer || ''}</b>
               ：<span style="color:var(--danger);">{f.reason}</span>
-              {#if f.cause_type} <span class="tag {f.cause_type === '缺证据' ? 'sub-evidence' : f.cause_type === '逾期' ? 'sub-overdue' : 'sub-conflict'}">{f.cause_type}</span>{/if}
+              {#if f.cause_type} <span class="tag {subTag(f.cause_type)}">{f.cause_type}</span>{/if}
             </li>
           {/each}
         </ul>

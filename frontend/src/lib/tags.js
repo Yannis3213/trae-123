@@ -6,6 +6,8 @@ export function subTag(sub) {
     '退回补正': 'sub-return',
     '状态冲突': 'sub-conflict',
     '已归档': 'sub-archived',
+    '越权操作': 'sub-conflict',
+    '越权': 'sub-conflict',
   };
   return map[sub] || 'sub-normal';
 }

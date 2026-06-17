@@ -154,13 +154,13 @@
                     <td>
                       <div class="actions">
                         <button class="btn sm ghost" on:click={() => goto('/detail/' + c.id)}>详情</button>
-                        {#if can($auth, 'consume') && c.remaining_times > 0}
+                        {#if can($auth, 'consume') && c.remaining_times > 0 && !c.archived}
                           <button class="btn sm secondary" on:click={() => openConsume(c)}>消耗</button>
                         {/if}
-                        {#if can($auth, 'evidence') && (c.sub_status === '缺证据' || c.sub_status === '退回补正')}
+                        {#if can($auth, 'evidence') && (c.sub_status === '缺证据' || c.sub_status === '退回补正') && !c.archived}
                           <button class="btn sm" on:click={() => goto('/detail/' + c.id)}>补正</button>
                         {/if}
-                        {#if can($auth, 'approve') && (c.status === '待核验' || c.status === '核验失败')}
+                        {#if can($auth, 'approve') && (c.status === '待核验' || c.status === '核验失败') && !c.archived}
                           <button class="btn sm" disabled={c.overdue} on:click={() => approveCard(c)}>{c.overdue ? '逾期不可' : '核验'}</button>
                           <button class="btn sm danger" on:click={() => openReject(c)}>退回</button>
                         {/if}
