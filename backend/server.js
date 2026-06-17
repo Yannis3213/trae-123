@@ -345,6 +345,7 @@ fastify.post('/api/declarations/:id/approve', (request, reply) => {
   if (version && decl.version !== version) {
     reply.code(409);
     addAnomalyCause(id, '状态冲突', `乐观锁校验失败：客户端版本v${version}，服务器版本v${decl.version}，请刷新后重试`, null);
+    addProcessingLog(id, '报关校验(版本冲突)', decl.status, decl.status, decl.sub_status, '状态冲突', `客户端版本v${version}与服务器版本v${decl.version}不一致`, null);
     db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('状态冲突', id);
     return error(409, '状态冲突，数据版本不一致，请刷新后重试');
   }
@@ -369,6 +370,7 @@ fastify.post('/api/declarations/:id/approve', (request, reply) => {
       db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('缺材料', id);
     }
     addAnomalyCause(id, '缺材料', msg, user);
+    addProcessingLog(id, '报关校验(材料不完整)', decl.status, decl.status, decl.sub_status, '缺材料', msg, user);
     reply.code(422);
     return error(422, msg);
   }
@@ -415,6 +417,7 @@ fastify.post('/api/declarations/:id/reject', (request, reply) => {
   if (version && decl.version !== version) {
     reply.code(409);
     addAnomalyCause(id, '状态冲突', `乐观锁校验失败：客户端版本v${version}，服务器版本v${decl.version}，请刷新后重试`, null);
+    addProcessingLog(id, '退回补正(版本冲突)', decl.status, decl.status, decl.sub_status, '状态冲突', `客户端版本v${version}与服务器版本v${decl.version}不一致`, null);
     db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('状态冲突', id);
     return error(409, '状态冲突，数据版本不一致，请刷新后重试');
   }
@@ -471,6 +474,7 @@ fastify.post('/api/declarations/:id/release', (request, reply) => {
   if (version && decl.version !== version) {
     reply.code(409);
     addAnomalyCause(id, '状态冲突', `乐观锁校验失败：客户端版本v${version}，服务器版本v${decl.version}，请刷新后重试`, null);
+    addProcessingLog(id, '放行回写(版本冲突)', decl.status, decl.status, decl.sub_status, '状态冲突', `客户端版本v${version}与服务器版本v${decl.version}不一致`, null);
     db.prepare('UPDATE customs_declarations SET sub_status = ?, version = version + 1 WHERE id = ?').run('状态冲突', id);
     return error(409, '状态冲突，数据版本不一致，请刷新后重试');
   }

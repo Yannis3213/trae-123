@@ -11,6 +11,7 @@ class DeclarationListPage extends LitElement {
     showCreateModal: { type: Boolean },
     showRejectModal: { type: Boolean },
     rejectTargetId: { type: Number },
+    rejectTargetVersion: { type: Number },
     rejectReason: { type: String },
     formData: { type: Object }
   };
@@ -25,6 +26,7 @@ class DeclarationListPage extends LitElement {
     this.showCreateModal = false;
     this.showRejectModal = false;
     this.rejectTargetId = null;
+    this.rejectTargetVersion = null;
     this.rejectReason = '';
     this.formData = {
       customer_name: '',
@@ -421,17 +423,19 @@ class DeclarationListPage extends LitElement {
 
   async handleApprove(item) {
     if (!confirm(`确认对 ${item.declaration_no} 执行报关校验？`)) return;
-    const res = await api.approveDeclaration(item.id);
+    const res = await api.approveDeclaration(item.id, { version: item.version });
     if (res.code === 0) {
       this.loadList();
       alert('报关校验通过');
     } else {
+      if (res.code === 409) this.loadList();
       alert(res.message || '操作失败');
     }
   }
 
-  openReject(id) {
-    this.rejectTargetId = id;
+  openReject(item) {
+    this.rejectTargetId = item.id;
+    this.rejectTargetVersion = item.version;
     this.rejectReason = '';
     this.showRejectModal = true;
   }
@@ -439,6 +443,7 @@ class DeclarationListPage extends LitElement {
   closeReject() {
     this.showRejectModal = false;
     this.rejectTargetId = null;
+    this.rejectTargetVersion = null;
   }
 
   async submitReject() {
@@ -446,23 +451,25 @@ class DeclarationListPage extends LitElement {
       alert('请填写退回原因');
       return;
     }
-    const res = await api.rejectDeclaration(this.rejectTargetId, this.rejectReason.trim());
+    const res = await api.rejectDeclaration(this.rejectTargetId, this.rejectReason.trim(), { version: this.rejectTargetVersion });
     if (res.code === 0) {
       this.showRejectModal = false;
       this.loadList();
       alert('已退回补正');
     } else {
+      if (res.code === 409) this.loadList();
       alert(res.message || '操作失败');
     }
   }
 
   async handleRelease(item) {
     if (!confirm(`确认对 ${item.declaration_no} 执行放行回写？`)) return;
-    const res = await api.releaseDeclaration(item.id);
+    const res = await api.releaseDeclaration(item.id, { version: item.version });
     if (res.code === 0) {
       this.loadList();
       alert('放行回写成功');
     } else {
+      if (res.code === 409) this.loadList();
       alert(res.message || '操作失败');
     }
   }
@@ -569,7 +576,7 @@ class DeclarationListPage extends LitElement {
                         <button class="btn btn-success btn-sm" @click=${() => this.handleApprove(item)}>校验通过</button>
                       ` : ''}
                       ${this.canReject(item) ? html`
-                        <button class="btn btn-warning btn-sm" @click=${() => this.openReject(item.id)}>退回补正</button>
+                        <button class="btn btn-warning btn-sm" @click=${() => this.openReject(item)}>退回补正</button>
                       ` : ''}
                       ${this.canRelease(item) ? html`
                         <button class="btn btn-primary btn-sm" @click=${() => this.handleRelease(item)}>放行回写</button>
