@@ -6,6 +6,8 @@ import type {
   BatchResult,
   Statistics,
   User,
+  BatchOperationRecord,
+  DiffSnapshot,
 } from './types';
 
 const API_BASE = '/api';
@@ -93,6 +95,22 @@ export const api = {
     }),
 
   getStatistics: () => request<Statistics>('/statistics'),
+
+  getBatchOperations: (params: Record<string, any> = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        query.append(key, String(value));
+      }
+    });
+    return request<{ list: BatchOperationRecord[]; page: number; page_size: number }>(`/batch-operations?${query.toString()}`);
+  },
+
+  getBatchOperation: (id: string) =>
+    request<BatchOperationRecord>(`/batch-operations/${id}`),
+
+  getOrderDiffSnapshot: (orderId: string) =>
+    request<DiffSnapshot>(`/orders/${orderId}/diff-snapshot`),
 };
 
 export function formatDate(dateStr: string): string {

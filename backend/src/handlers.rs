@@ -6,6 +6,7 @@ use axum::{
     Json,
 };
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -461,4 +462,86 @@ pub async fn get_statistics(
             "completed": completed
         }
     }))
+}
+
+pub async fn list_batch_operations(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response<Body> {
+    let db = state.lock().await;
+    let page = query.get("page").and_then(|s| s.parse::<i32>().ok()).unwrap_or(1);
+    let page_size = query.get("page_size").and_then(|s| s.parse::<i32>().ok()).unwrap_or(20);
+    match db.list_batch_operations(page, page_size) {
+        Ok(list) => json_response(StatusCode::OK, json!({
+            "code": 0,
+            "message": "success",
+            "data": {
+                "list": list,
+                "page": page,
+                "page_size": page_size
+            }
+        })),
+        Err(e) => json_response(StatusCode::INTERNAL_SERVER_ERROR, json!({
+            "code": 500,
+            "message": format!("查询失败: {}", e)
+        }))
+    }
+}
+
+pub async fn get_batch_operation(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response<Body> {
+    let db = state.lock().await;
+    let uuid = match Uuid::parse_str(&id) {
+        Ok(u) => u,
+        Err(_) => return json_response(StatusCode::BAD_REQUEST, json!({
+            "code": 400,
+            "message": "无效的ID格式"
+        }))
+    };
+    match db.get_batch_operation(&uuid) {
+        Ok(Some(record)) => json_response(StatusCode::OK, json!({
+            "code": 0,
+            "message": "success",
+            "data": record
+        })),
+        Ok(None) => json_response(StatusCode::NOT_FOUND, json!({
+            "code": 404,
+            "message": "批量操作记录不存在"
+        })),
+        Err(e) => json_response(StatusCode::INTERNAL_SERVER_ERROR, json!({
+            "code": 500,
+            "message": format!("查询失败: {}", e)
+        }))
+    }
+}
+
+pub async fn get_order_diff_snapshot(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response<Body> {
+    let db = state.lock().await;
+    let uuid = match Uuid::parse_str(&id) {
+        Ok(u) => u,
+        Err(_) => return json_response(StatusCode::BAD_REQUEST, json!({
+            "code": 400,
+            "message": "无效的ID格式"
+        }))
+    };
+    match db.get_order_diff_snapshot(&uuid) {
+        Ok(Some(snapshot)) => json_response(StatusCode::OK, json!({
+            "code": 0,
+            "message": "success",
+            "data": snapshot
+        })),
+        Ok(None) => json_response(StatusCode::NOT_FOUND, json!({
+            "code": 404,
+            "message": "差异快照不存在"
+        })),
+        Err(e) => json_response(StatusCode::INTERNAL_SERVER_ERROR, json!({
+            "code": 500,
+            "message": format!("查询失败: {}", e)
+        }))
+    }
 }

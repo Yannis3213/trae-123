@@ -125,6 +125,7 @@ impl Database {
                 difference_fields TEXT,
                 operator TEXT NOT NULL,
                 operator_role TEXT NOT NULL,
+                action_phase TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (batch_id) REFERENCES batch_operations(id)
             );
@@ -381,23 +382,28 @@ impl Database {
             return Err(anyhow!("无效的动作类型"));
         }
         let action = action.unwrap();
+        let operator_role_str = operator.role.as_str();
+        let handler_match = order.current_handler_role == operator_role_str
+            || order.current_handler_role.is_empty();
 
         let allowed = match (&operator.role, &action) {
             (UserRole::CheckInAgent, ActionPhase::Correction) => {
-                order.status == OrderStatus::VerificationFailed
+                handler_match && (
+                    order.status == OrderStatus::VerificationFailed
                     || order.status == OrderStatus::PendingVerification
+                )
             }
             (UserRole::BaggageSupervisor, ActionPhase::Processing) => {
-                order.status == OrderStatus::PendingVerification
+                handler_match && order.status == OrderStatus::PendingVerification
             }
             (UserRole::BaggageSupervisor, ActionPhase::Reject) => {
-                order.status == OrderStatus::PendingVerification
+                handler_match && order.status == OrderStatus::PendingVerification
             }
             (UserRole::StationManager, ActionPhase::Review) => {
-                order.status == OrderStatus::PendingVerification
+                handler_match && order.status == OrderStatus::PendingVerification
             }
             (UserRole::StationManager, ActionPhase::Reject) => {
-                order.status == OrderStatus::PendingVerification
+                handler_match && order.status == OrderStatus::PendingVerification
             }
             _ => false,
         };
@@ -459,7 +465,13 @@ impl Database {
         let new_version = order.version + 1;
         let now = Utc::now();
         let now_str = now.to_rfc3339();
-        let diff_fields_snapshot = serde_json::to_string(&order.difference_fields)?;
+        let snapshot_obj = serde_json::json!({
+            "difference_fields": order.difference_fields,
+            "online_data": order.online_data,
+            "import_data": order.import_data,
+            "action_at": now_str,
+        });
+        let diff_fields_snapshot = serde_json::to_string(&snapshot_obj)?;
 
         let new_reject_reason = if ActionPhase::from_str(action_type) == Some(ActionPhase::Reject) {
             reject_reason
@@ -802,8 +814,8 @@ impl Database {
                     self.conn.execute(
                         "INSERT INTO batch_operation_items
                          (id, batch_id, order_id, order_no, status, message, reject_reason, process_result,
-                          difference_fields, operator, operator_role, created_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                          difference_fields, operator, operator_role, action_phase, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                         params![
                             Uuid::new_v4().to_string(),
                             batch_id.to_string(),
@@ -818,6 +830,7 @@ impl Database {
                             diff_str,
                             operator.display_name,
                             operator.role.as_str(),
+                            action_type,
                             now_str,
                         ],
                     )?;
@@ -826,8 +839,8 @@ impl Database {
                     self.conn.execute(
                         "INSERT INTO batch_operation_items
                          (id, batch_id, order_id, order_no, status, message, reject_reason, process_result,
-                          difference_fields, operator, operator_role, created_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                          difference_fields, operator, operator_role, action_phase, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                         params![
                             Uuid::new_v4().to_string(),
                             batch_id.to_string(),
@@ -840,6 +853,7 @@ impl Database {
                             Option::<String>::None,
                             operator.display_name,
                             operator.role.as_str(),
+                            action_type,
                             now_str,
                         ],
                     )?;
@@ -859,5 +873,146 @@ impl Database {
             created_at: now_str,
             items,
         })
+    }
+
+    pub fn list_batch_operations(&self, page: i32, page_size: i32) -> Result<Vec<BatchOperationRecord>> {
+        let offset = (page - 1) * page_size;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, batch_no, operator, operator_role, action_phase, new_status,
+                    total_count, success_count, failed_count, remark, created_at
+             FROM batch_operations ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
+        )?;
+        let rows = stmt.query_map(params![page_size, offset], |row| {
+            let created_str: String = row.get(10)?;
+            Ok(BatchOperationRecord {
+                id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap_or_default(),
+                batch_no: row.get(1)?,
+                operator: row.get(2)?,
+                operator_role: row.get(3)?,
+                action_phase: row.get(4)?,
+                new_status: row.get(5)?,
+                total_count: row.get(6)?,
+                success_count: row.get(7)?,
+                failed_count: row.get(8)?,
+                remark: row.get(9)?,
+                created_at: Self::parse_datetime(&created_str),
+                items: vec![],
+            })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn get_batch_operation(&self, id: &Uuid) -> Result<Option<BatchOperationRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, batch_no, operator, operator_role, action_phase, new_status,
+                    total_count, success_count, failed_count, remark, created_at
+             FROM batch_operations WHERE id = ?1"
+        )?;
+        let mut rows = stmt.query(params![id.to_string()])?;
+        let record = if let Some(row) = rows.next()? {
+            let created_str: String = row.get(10)?;
+            Some(BatchOperationRecord {
+                id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap_or_default(),
+                batch_no: row.get(1)?,
+                operator: row.get(2)?,
+                operator_role: row.get(3)?,
+                action_phase: row.get(4)?,
+                new_status: row.get(5)?,
+                total_count: row.get(6)?,
+                success_count: row.get(7)?,
+                failed_count: row.get(8)?,
+                remark: row.get(9)?,
+                created_at: Self::parse_datetime(&created_str),
+                items: vec![],
+            })
+        } else { None };
+        drop(rows);
+        drop(stmt);
+
+        if let Some(mut rec) = record {
+            let mut stmt_items = self.conn.prepare(
+                "SELECT id, batch_id, order_id, order_no, status, message,
+                        reject_reason, process_result, difference_fields,
+                        operator, operator_role, action_phase, created_at
+                 FROM batch_operation_items WHERE batch_id = ?1 ORDER BY created_at DESC"
+            )?;
+            let item_rows = stmt_items.query_map(params![rec.id.to_string()], |row| {
+                let diff_raw: Option<String> = row.get(8)?;
+                let difference_fields: Vec<String> = diff_raw
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
+                let created_str: String = row.get(12)?;
+                Ok(BatchOperationItem {
+                    id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap_or_default(),
+                    batch_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap_or_default(),
+                    order_id: Uuid::parse_str(&row.get::<_, String>(2)?).unwrap_or_default(),
+                    order_no: row.get(3)?,
+                    status: row.get(4)?,
+                    message: row.get(5)?,
+                    reject_reason: row.get(6)?,
+                    process_result: row.get(7)?,
+                    difference_fields: serde_json::to_string(&difference_fields).ok(),
+                    operator: row.get(9)?,
+                    operator_role: row.get(10)?,
+                    action_phase: row.get(11)?,
+                    created_at: Self::parse_datetime(&created_str),
+                })
+            })?;
+            rec.items = item_rows.filter_map(|r| r.ok()).collect();
+            Ok(Some(rec))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn get_order_diff_snapshot(&self, order_id: &Uuid) -> Result<Option<serde_json::Value>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT difference_fields_snapshot, online_data, import_data, difference_fields
+             FROM special_service_orders LEFT JOIN audit_logs ON audit_logs.order_id = special_service_orders.id
+             WHERE special_service_orders.id = ?1 ORDER BY audit_logs.created_at DESC LIMIT 1"
+        )?;
+        let mut rows = stmt.query(params![order_id.to_string()])?;
+        if let Some(row) = rows.next()? {
+            let snapshot_raw: Option<String> = row.get(0)?;
+            let online_data_raw: String = row.get(1)?;
+            let import_data_raw: String = row.get(2)?;
+            let diff_fields_raw: String = row.get(3)?;
+            let snapshot = if let Some(s) = snapshot_raw {
+                let parsed: serde_json::Value = serde_json::from_str(&s).unwrap_or(serde_json::Value::Null);
+                if parsed.is_object() {
+                    parsed
+                } else if parsed.is_array() {
+                    let fields: Vec<String> = serde_json::from_value(parsed).unwrap_or_default();
+                    let online: serde_json::Value = serde_json::from_str(&online_data_raw).unwrap_or(serde_json::Value::Null);
+                    let import: serde_json::Value = serde_json::from_str(&import_data_raw).unwrap_or(serde_json::Value::Null);
+                    serde_json::json!({
+                        "difference_fields": fields,
+                        "online_data": online,
+                        "import_data": import,
+                    })
+                } else {
+                    let online: serde_json::Value = serde_json::from_str(&online_data_raw).unwrap_or(serde_json::Value::Null);
+                    let import: serde_json::Value = serde_json::from_str(&import_data_raw).unwrap_or(serde_json::Value::Null);
+                    let fields: Vec<String> = serde_json::from_str(&diff_fields_raw).unwrap_or_default();
+                    serde_json::json!({
+                        "difference_fields": fields,
+                        "online_data": online,
+                        "import_data": import,
+                    })
+                }
+            } else {
+                let online: serde_json::Value = serde_json::from_str(&online_data_raw).unwrap_or(serde_json::Value::Null);
+                let import: serde_json::Value = serde_json::from_str(&import_data_raw).unwrap_or(serde_json::Value::Null);
+                let fields: Vec<String> = serde_json::from_str(&diff_fields_raw).unwrap_or_default();
+                serde_json::json!({
+                    "difference_fields": fields,
+                    "online_data": online,
+                    "import_data": import,
+                })
+            };
+            Ok(Some(snapshot))
+        } else {
+            Ok(None)
+        }
     }
 }

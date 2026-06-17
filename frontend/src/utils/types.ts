@@ -156,3 +156,92 @@ export const ACTION_PHASE_LABELS: Record<ActionPhase, string> = {
   review: '复核',
   reject: '退回',
 };
+
+export function canDoOrderAction(
+  role: UserRole | undefined,
+  orderStatus: OrderStatus | undefined,
+  handlerRole: string | undefined,
+  action: ActionPhase
+): boolean {
+  if (!role || !orderStatus) return false;
+  const handlerMatch = !handlerRole || handlerRole === role;
+  switch (action) {
+    case 'correction':
+      return role === 'check_in_agent'
+        && handlerMatch
+        && (orderStatus === 'verification_failed' || orderStatus === 'pending_verification');
+    case 'processing':
+      return role === 'baggage_supervisor'
+        && handlerMatch
+        && orderStatus === 'pending_verification';
+    case 'review':
+      return role === 'station_manager'
+        && handlerMatch
+        && orderStatus === 'pending_verification';
+    case 'reject':
+      return (role === 'baggage_supervisor' || role === 'station_manager')
+        && handlerMatch
+        && orderStatus === 'pending_verification';
+    default:
+      return false;
+  }
+}
+
+export interface BatchOperationItem {
+  id: string;
+  batch_id: string;
+  order_id: string;
+  order_no: string;
+  status: string;
+  message: string;
+  reject_reason: string | null;
+  process_result: string | null;
+  difference_fields: string | null;
+  operator: string;
+  operator_role: string;
+  action_phase: string;
+  created_at: string;
+}
+
+export interface BatchOperationRecord {
+  id: string;
+  batch_no: string;
+  operator: string;
+  operator_role: string;
+  action_phase: string;
+  new_status: string;
+  total_count: number;
+  success_count: number;
+  failed_count: number;
+  remark: string | null;
+  created_at: string;
+  items: BatchOperationItem[];
+}
+
+export interface DiffSnapshot {
+  difference_fields: string[];
+  online_data: Record<string, any>;
+  import_data: Record<string, any>;
+  snapshots?: Array<Record<string, any>>;
+}
+
+export function getAllowedActionsForRole(
+  role: UserRole | undefined,
+  orders: SpecialServiceOrder[] = []
+): ActionPhase[] {
+  if (!role) return [];
+  const actions = new Set<ActionPhase>();
+  const sampleOrders = orders.length > 0 ? orders : [null as any];
+  for (const order of sampleOrders) {
+    if (order && order.status && order.current_handler_role) {
+      (['correction', 'processing', 'review', 'reject'] as ActionPhase[]).forEach(a => {
+        if (canDoOrderAction(role, order.status, order.current_handler_role, a)) actions.add(a);
+      });
+    } else {
+      if (role === 'check_in_agent') actions.add('correction');
+      if (role === 'baggage_supervisor') { actions.add('processing'); actions.add('reject'); }
+      if (role === 'station_manager') { actions.add('review'); actions.add('reject'); }
+    }
+  }
+  return Array.from(actions);
+}

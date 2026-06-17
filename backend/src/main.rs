@@ -64,6 +64,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/orders/batch/action", post(handlers::batch_execute_action))
         .route("/api/orders/:id/audit-logs", get(handlers::list_audit_logs))
         .route("/api/orders/:id/attachments", get(handlers::list_attachments))
+        .route("/api/orders/:id/diff-snapshot", get(handlers::get_order_diff_snapshot))
+        .route("/api/batch-operations", get(handlers::list_batch_operations))
+        .route("/api/batch-operations/:id", get(handlers::get_batch_operation))
         .route("/api/statistics", get(handlers::get_statistics))
         .with_state(state)
         .layer(cors);

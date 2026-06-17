@@ -283,6 +283,7 @@ pub struct BatchOperationRecord {
     pub failed_count: i32,
     pub remark: Option<String>,
     pub created_at: DateTime<Utc>,
+    pub items: Vec<BatchOperationItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,6 +299,7 @@ pub struct BatchOperationItem {
     pub difference_fields: Option<String>,
     pub operator: String,
     pub operator_role: String,
+    pub action_phase: String,
     pub created_at: DateTime<Utc>,
 }
 

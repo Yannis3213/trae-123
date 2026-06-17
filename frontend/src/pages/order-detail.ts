@@ -6,6 +6,7 @@ import type {
   OrderAttachment,
   AuditLog,
   User,
+  ActionPhase,
 } from '../utils/types';
 import {
   STATUS_LABELS,
@@ -13,6 +14,7 @@ import {
   PRIORITY_LABELS,
   ROLE_LABELS,
   ACTION_PHASE_LABELS,
+  canDoOrderAction,
 } from '../utils/types';
 
 @customElement('order-detail-page')
@@ -167,23 +169,14 @@ export class OrderDetailPage extends LitElement {
     }));
   }
 
-  canDoAction(action: string): boolean {
+  canDoAction(action: ActionPhase): boolean {
     if (!this.order || !this.currentUser) return false;
-    const role = this.currentUser.role;
-    const status = this.order.status;
-
-    switch (action) {
-      case 'correction':
-        return role === 'check_in_agent' && (status === 'verification_failed' || status === 'pending_verification');
-      case 'processing':
-        return role === 'baggage_supervisor' && status === 'pending_verification';
-      case 'reject':
-        return role === 'baggage_supervisor' && status === 'pending_verification';
-      case 'review':
-        return role === 'station_manager' && status === 'pending_verification';
-      default:
-        return false;
-    }
+    return canDoOrderAction(
+      this.currentUser.role,
+      this.order.status,
+      this.order.current_handler_role,
+      action
+    );
   }
 
   openStatusModal(action: string) {

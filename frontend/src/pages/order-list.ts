@@ -1,10 +1,10 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state, property } from 'lit/decorators.js';
 import { api, formatDate } from '../utils/api';
-import type { SpecialServiceOrder, Statistics, User, BatchResult } from '../utils/types';
+import type { SpecialServiceOrder, Statistics, User, BatchResult, ActionPhase, BatchOperationRecord } from '../utils/types';
 import {
   STATUS_LABELS, SERVICE_TYPE_LABELS, PRIORITY_LABELS,
-  ACTION_PHASE_LABELS, ROLE_LABELS
+  ACTION_PHASE_LABELS, ROLE_LABELS, canDoOrderAction, getAllowedActionsForRole
 } from '../utils/types';
 
 @customElement('order-list-page')
@@ -18,6 +18,13 @@ export class OrderListPage extends LitElement {
   @state() batchResult: BatchResult | null = null;
   @state() showBatchResult: boolean = false;
 
+  @state() activeTab: 'orders' | 'batch' = 'orders';
+  @state() batchRecords: BatchOperationRecord[] = [];
+  @state() batchLoading: boolean = false;
+  @state() selectedBatchId: string | null = null;
+  @state() selectedBatchDetail: BatchOperationRecord | null = null;
+  @state() showBatchDetail: boolean = false;
+
   @state() filterStatus: string = '';
   @state() filterServiceType: string = '';
   @state() filterPriority: string = '';
@@ -30,7 +37,7 @@ export class OrderListPage extends LitElement {
   static styles = css`
     :host { display: block; }
     .checkbox-cell { width: 40px; }
-    .action-cell { width: 120px; }
+    .action-cell { width: 140px; }
     .batch-bar {
       background: #eff6ff;
       padding: 12px 20px;
@@ -65,13 +72,75 @@ export class OrderListPage extends LitElement {
       border-radius: 4px;
       font-size: 11px;
     }
+    .btn-xs {
+      padding: 2px 6px;
+      font-size: 11px;
+      line-height: 1.4;
+    }
+    .page-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    .page-tab {
+      padding: 10px 18px;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      font-size: 14px;
+      color: #6b7280;
+      margin-bottom: -1px;
+    }
+    .page-tab.active {
+      color: #2563eb;
+      border-bottom-color: #2563eb;
+      font-weight: 600;
+    }
+    .batch-history-card {
+      background: #fff;
+      border-radius: 8px;
+      padding: 16px 20px;
+      margin-bottom: 12px;
+      border: 1px solid #e5e7eb;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .batch-history-card:hover {
+      border-color: #2563eb;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+    }
+    .phase-tag-correction { background: #fef3c7; color: #92400e; }
+    .phase-tag-processing { background: #dbeafe; color: #1e40af; }
+    .phase-tag-review { background: #d1fae5; color: #065f46; }
+    .phase-tag-reject { background: #fee2e2; color: #991b1b; }
+    .phase-tag {
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+    }
   `;
 
   async firstUpdated() {
     await Promise.all([
       this.loadStatistics(),
       this.loadOrders(),
+      this.loadBatchHistory(),
     ]);
+  }
+
+  async loadBatchHistory() {
+    try {
+      this.batchLoading = true;
+      const result = await api.getBatchOperations({ page: 1, page_size: 50 });
+      this.batchRecords = result.list;
+    } catch (e) {
+      console.error('Failed to load batch history', e);
+    } finally {
+      this.batchLoading = false;
+    }
   }
 
   async loadStatistics() {
@@ -147,21 +216,20 @@ export class OrderListPage extends LitElement {
     }));
   }
 
-  canDoAction(action: string): boolean {
+  canDoAction(action: ActionPhase): boolean {
     const role = this.currentUser?.role;
     if (!role) return false;
-
-    switch (action) {
-      case 'correction':
-        return role === 'check_in_agent';
-      case 'processing':
-        return role === 'baggage_supervisor';
-      case 'review':
-      case 'reject':
-        return role === 'station_manager';
-      default:
-        return false;
+    const selectedOrders = this.orders.filter(o => this.selectedIds.has(o.id));
+    if (selectedOrders.length === 0) {
+      return getAllowedActionsForRole(role).includes(action);
     }
+    return selectedOrders.some(o =>
+      canDoOrderAction(role, o.status, o.current_handler_role, action)
+    );
+  }
+
+  canDoItemAction(order: SpecialServiceOrder, action: ActionPhase): boolean {
+    return canDoOrderAction(this.currentUser?.role, order.status, order.current_handler_role, action);
   }
 
   async handleBatchAction(actionType: string) {
@@ -181,6 +249,7 @@ export class OrderListPage extends LitElement {
       await Promise.all([
         this.loadStatistics(),
         this.loadOrders(),
+        this.loadBatchHistory(),
       ]);
     } catch (e) {
       console.error('Batch action failed', e);
@@ -191,6 +260,32 @@ export class OrderListPage extends LitElement {
   closeBatchResult() {
     this.showBatchResult = false;
     this.batchResult = null;
+  }
+
+  async handleSingleAction(order: SpecialServiceOrder, action: ActionPhase) {
+    if (!confirm(`确定对单据 ${order.order_no} 执行【${ACTION_PHASE_LABELS[action]}】？`)) return;
+    try {
+      const data: any = { remark: `执行${ACTION_PHASE_LABELS[action]}` };
+      if (action === 'reject') {
+        const reason = prompt('请输入退回原因（必填）：');
+        if (!reason) return alert('退回原因为必填');
+        data.reject_reason = reason;
+      }
+      if (action === 'review' || action === 'processing') {
+        const result = prompt('请输入办理/复核结果（可选）：');
+        if (result) data.result = result;
+      }
+      await api.executeAction(order.id, {
+        action_type: action,
+        ...data
+      });
+      alert('操作成功');
+      this.selectedIds.clear();
+      await Promise.all([this.loadStatistics(), this.loadOrders()]);
+    } catch (e) {
+      console.error('Action failed', e);
+      alert((e as Error).message || '操作失败');
+    }
   }
 
   getStatusClass(status: string) {
@@ -386,9 +481,33 @@ export class OrderListPage extends LitElement {
                       `)}
                     </td>
                     <td>
-                      <button class="btn btn-secondary btn-sm" @click=${() => this.handleViewDetail(order.id)}>
-                        详情
-                      </button>
+                      <div class="flex flex-col gap-1">
+                        <button class="btn btn-secondary btn-sm" @click=${() => this.handleViewDetail(order.id)}>
+                          详情
+                        </button>
+                        <div class="flex gap-1 flex-wrap">
+                          ${this.canDoItemAction(order, 'correction') ? html`
+                            <button class="btn btn-warning btn-xs" @click=${() => this.handleSingleAction(order, 'correction')}>
+                              补正
+                            </button>
+                          ` : ''}
+                          ${this.canDoItemAction(order, 'processing') ? html`
+                            <button class="btn btn-primary btn-xs" @click=${() => this.handleSingleAction(order, 'processing')}>
+                              办理
+                            </button>
+                          ` : ''}
+                          ${this.canDoItemAction(order, 'review') ? html`
+                            <button class="btn btn-success btn-xs" @click=${() => this.handleSingleAction(order, 'review')}>
+                              复核
+                            </button>
+                          ` : ''}
+                          ${this.canDoItemAction(order, 'reject') ? html`
+                            <button class="btn btn-danger btn-xs" @click=${() => this.handleSingleAction(order, 'reject')}>
+                              退回
+                            </button>
+                          ` : ''}
+                        </div>
+                      </div>
                     </td>
                   </tr>
                 `)
@@ -498,17 +617,216 @@ export class OrderListPage extends LitElement {
   render() {
     return html`
       <div class="page-header">
-        <h1 class="page-title">特殊服务单列表</h1>
+        <h1 class="page-title">特殊服务单管理</h1>
         <div class="text-sm text-muted">
           导入来源: 批量导入 / 线上申请 | 当前身份: ${this.currentUser?.display_name}
         </div>
       </div>
 
-      ${this.renderStats()}
-      ${this.renderFilters()}
-      ${this.renderBatchBar()}
-      ${this.renderTable()}
+      <div class="page-tabs">
+        <button class="page-tab ${this.activeTab === 'orders' ? 'active' : ''}" @click=${() => this.switchTab('orders')}>
+          单据列表
+        </button>
+        <button class="page-tab ${this.activeTab === 'batch' ? 'active' : ''}" @click=${() => this.switchTab('batch')}>
+          批量操作历史
+        </button>
+      </div>
+
+      ${this.activeTab === 'orders' ? html`
+        ${this.renderStats()}
+        ${this.renderFilters()}
+        ${this.renderBatchBar()}
+        ${this.renderTable()}
+      ` : html`
+        ${this.renderBatchHistory()}
+      `}
+
       ${this.renderBatchResultModal()}
+      ${this.renderBatchDetailModal()}
+    `;
+  }
+
+  switchTab(tab: 'orders' | 'batch') {
+    this.activeTab = tab;
+    if (tab === 'batch') this.loadBatchHistory();
+  }
+
+  getPhaseTagClass(phase: string) {
+    const map: Record<string, string> = {
+      correction: 'phase-tag-correction',
+      processing: 'phase-tag-processing',
+      review: 'phase-tag-review',
+      reject: 'phase-tag-reject',
+    };
+    return map[phase] || '';
+  }
+
+  renderBatchHistory() {
+    return html`
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">批量操作历史记录</h3>
+          <button class="btn btn-secondary btn-sm" @click=${this.loadBatchHistory}>
+            刷新
+          </button>
+        </div>
+
+        ${this.batchLoading
+          ? html`<div style="text-align: center; padding: 40px; color: #6b7280;">加载中...</div>`
+          : this.batchRecords.length === 0
+            ? html`<div style="text-align: center; padding: 40px; color: #6b7280;">暂无批量操作记录</div>`
+            : this.batchRecords.map(record => html`
+              <div class="batch-history-card" @click=${() => this.openBatchDetail(record.id)}>
+                <div class="flex justify-between items-start">
+                  <div>
+                    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+                      <strong>${record.batch_no}</strong>
+                      <span class="phase-tag ${this.getPhaseTagClass(record.action_phase)}">
+                        ${ACTION_PHASE_LABELS[record.action_phase as keyof typeof ACTION_PHASE_LABELS] || record.action_phase}
+                      </span>
+                    </div>
+                    <div style="color: #6b7280; font-size: 13px; line-height: 1.7;">
+                      <div>操作人: ${record.operator}
+                        ${record.operator_role ? html`(${ROLE_LABELS[record.operator_role as keyof typeof ROLE_LABELS] || record.operator_role})` : ''}
+                      </div>
+                      <div>操作时间: ${formatDate(record.created_at)}</div>
+                      ${record.remark ? html`<div>备注: ${record.remark}</div>` : ''}
+                    </div>
+                  </div>
+                  <div style="text-align: right;">
+                    <div style="font-size: 22px; font-weight: 600; color: #059669;">
+                      ${record.success_count}<span style="font-size: 14px; color: #6b7280;">/${record.total_count}</span>
+                    </div>
+                    ${record.failed_count > 0 ? html`
+                      <div style="font-size: 13px; color: #dc2626;">
+                        失败 ${record.failed_count}
+                      </div>
+                    ` : ''}
+                  </div>
+                </div>
+              </div>
+            `)
+        }
+      </div>
+    `;
+  }
+
+  async openBatchDetail(id: string) {
+    try {
+      this.selectedBatchDetail = await api.getBatchOperation(id);
+      this.showBatchDetail = true;
+    } catch (e) {
+      alert('加载详情失败');
+    }
+  }
+
+  closeBatchDetail() {
+    this.showBatchDetail = false;
+    this.selectedBatchDetail = null;
+  }
+
+  parseDiffFields(raw: string | null): string[] {
+    if (!raw) return [];
+    try { return JSON.parse(raw) || []; } catch { return []; }
+  }
+
+  renderBatchDetailModal() {
+    if (!this.showBatchDetail || !this.selectedBatchDetail) return html``;
+    const rec = this.selectedBatchDetail;
+    return html`
+      <div class="modal-overlay" @click=${this.closeBatchDetail}>
+        <div class="modal" style="max-width: 820px;" @click=${(e: Event) => e.stopPropagation()}>
+          <div class="modal-header">
+            <h3 class="modal-title">批量操作详情 - ${rec.batch_no}</h3>
+            <span class="modal-close" @click=${this.closeBatchDetail}>×</span>
+          </div>
+
+          <div class="modal-body">
+            <div class="flex gap-4 mb-4 p-3 rounded" style="background: #f9fafb;">
+              <div>
+                <div style="color: #6b7280; font-size: 12px;">操作人</div>
+                <div style="font-weight: 600;">${rec.operator}
+                  ${rec.operator_role ? html`(${ROLE_LABELS[rec.operator_role as keyof typeof ROLE_LABELS] || rec.operator_role})` : ''}
+                </div>
+              </div>
+              <div>
+                <div style="color: #6b7280; font-size: 12px;">动作类型</div>
+                <span class="phase-tag ${this.getPhaseTagClass(rec.action_phase)}">
+                  ${ACTION_PHASE_LABELS[rec.action_phase as keyof typeof ACTION_PHASE_LABELS] || rec.action_phase}
+                </span>
+              </div>
+              <div>
+                <div style="color: #6b7280; font-size: 12px;">成功/总数</div>
+                <div style="font-weight: 600; color: #059669;">
+                  ${rec.success_count} / ${rec.total_count}
+                  ${rec.failed_count > 0 ? html`<span style="color: #dc2626; margin-left: 8px;">失败 ${rec.failed_count}</span>` : ''}
+                </div>
+              </div>
+              <div>
+                <div style="color: #6b7280; font-size: 12px;">操作时间</div>
+                <div style="font-weight: 600;">${formatDate(rec.created_at)}</div>
+              </div>
+              ${rec.remark ? html`
+              <div style="flex: 1;">
+                <div style="color: #6b7280; font-size: 12px;">备注</div>
+                <div>${rec.remark}</div>
+              </div>` : ''}
+            </div>
+
+            <h4 style="margin: 0 0 12px; font-size: 14px;">单据明细 (${rec.items.length} 条)</h4>
+            <div style="max-height: 52vh; overflow-y: auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>单据号</th>
+                    <th>状态</th>
+                    <th>操作人</th>
+                    <th>差异</th>
+                    <th>退回/办理/信息</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rec.items.map(item => html`
+                    <tr>
+                      <td><strong>${item.order_no}</strong></td>
+                      <td>
+                        <span class="tag ${item.status === 'success' ? 'tag-completed' : 'tag-failed'}">
+                          ${item.status === 'success' ? '成功' : '失败'}
+                        </span>
+                      </td>
+                      <td style="font-size: 12px;">
+                        ${item.operator}<br>
+                        <span style="color: #6b7280;">
+                          ${ROLE_LABELS[item.operator_role as keyof typeof ROLE_LABELS] || item.operator_role}
+                        </span>
+                      </td>
+                      <td>
+                        ${this.parseDiffFields(item.difference_fields).map(f => html`
+                          <span class="diff-tag">${f}</span>
+                        `)}
+                      </td>
+                      <td style="font-size: 12px; line-height: 1.7; max-width: 220px;">
+                        ${item.reject_reason ? html`<div style="color: #b91c1c;">退回: ${item.reject_reason}</div>` : ''}
+                        ${item.process_result ? html`<div style="color: #065f46;">结果: ${item.process_result}</div>` : ''}
+                        ${item.status === 'failed' && !item.reject_reason ? html`
+                          <div style="color: #991b1b;">${item.message}</div>
+                        ` : ''}
+                        ${!item.reject_reason && !item.process_result && item.status === 'success' ? html`
+                          <div style="color: #6b7280;">${item.message}</div>
+                        ` : ''}
+                      </td>
+                    </tr>
+                  `)}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button class="btn btn-secondary" @click=${this.closeBatchDetail}>关闭</button>
+          </div>
+        </div>
+      </div>
     `;
   }
 }
