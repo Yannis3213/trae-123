@@ -3,6 +3,7 @@ import {
   Card,
   Table,
   Input,
+  InputNumber,
   Select,
   Button,
   Space,
@@ -51,6 +52,15 @@ import dayjs from 'dayjs';
 const { Title, Text } = Typography;
 const { Search } = Input;
 const { Option } = Select;
+
+const COMPENSATION_METHOD_OPTIONS: { value: string; label: string }[] = [
+  { value: '话费充值', label: '话费充值' },
+  { value: '话费返还', label: '话费返还' },
+  { value: '现金赔偿', label: '现金赔偿' },
+  { value: '赠送业务', label: '赠送业务' },
+  { value: '积分补偿', label: '积分补偿' },
+  { value: '其他', label: '其他' },
+];
 
 const SOURCE_OPTIONS: { value: string; label: string }[] = [
   { value: '电话', label: '电话' },
@@ -433,6 +443,7 @@ const ComplaintList: React.FC = () => {
 
   const needExceptionReason = batchModal.action === 'qc_reject' || batchModal.action === 'reject';
   const needTransferTo = batchModal.action === 'qc_pass' || batchModal.action === 'transfer';
+  const needCompensation = batchModal.action === 'confirm';
 
   const renderBatchResult = () => {
     if (!batchResult) return null;
@@ -639,6 +650,47 @@ const ComplaintList: React.FC = () => {
                     ]}
                   />
                 </Form.Item>
+              )}
+              {needCompensation && (
+                <>
+                  <Form.Item
+                    label="赔付金额"
+                    name="compensationAmount"
+                    rules={[{ required: true, message: '请输入赔付金额' }]}
+                  >
+                    <Input.Number
+                      placeholder="请输入赔付金额"
+                      min={0}
+                      precision={2}
+                      style={{ width: '100%' }}
+                      addonBefore="¥"
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    label="赔付方式"
+                    name="compensationMethod"
+                    rules={[{ required: true, message: '请选择赔付方式' }]}
+                  >
+                    <Select
+                      placeholder="请选择赔付方式"
+                      options={COMPENSATION_METHOD_OPTIONS}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    label="结案结果"
+                    name="result"
+                    initialValue="赔付通过"
+                  >
+                    <Select
+                      placeholder="请选择结案结果"
+                      options={[
+                        { value: '赔付通过', label: '赔付通过' },
+                        { value: '部分赔付', label: '部分赔付' },
+                        { value: '不予赔付', label: '不予赔付' },
+                      ]}
+                    />
+                  </Form.Item>
+                </>
               )}
               <Form.Item
                 label="证据上传（可选）"

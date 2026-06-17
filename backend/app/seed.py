@@ -418,6 +418,198 @@ def create_complaints(db, users, batches):
             "compensation_method": "话费返还",
             "manager_remark": "全额退款120元，并关闭所有增值业务",
         },
+        {
+            "complaint_no": f"TS{now.strftime('%Y%m%d')}0013",
+            "batch_id": batches[1].id,
+            "source": "线下CSV导入",
+            "channel": "10086热线",
+            "customer_name": "高批量1",
+            "customer_phone": "13911110013",
+            "id_card": "110101198001011234",
+            "address": "北京市顺义区机场生活区",
+            "complaint_type": "费用争议",
+            "complaint_content": "批量结案演示数据1：客户反映流量费用计算有误，要求核实并赔偿。",
+            "complaint_level": "一般",
+            "involved_product": "流量套餐",
+            "involved_amount": 300.0,
+            "original_dept": "账单中心",
+            "original_handler": "账单专员",
+            "original_status": "已核实",
+            "status": "待复核",
+            "agent_submit_by": agent.id,
+            "agent_submit_at": now - timedelta(hours=48),
+            "agent_remark": "批量结案演示1",
+            "supervisor_handle_by": supervisor.id,
+            "supervisor_handle_at": now - timedelta(hours=24),
+            "supervisor_result": "转派处理",
+            "assigned_dept": "账单中心",
+            "assigned_handler": "账单主管",
+            "exception_reason": "流量话单计算异常",
+            "supervisor_remark": "已核实，建议赔付150元",
+        },
+        {
+            "complaint_no": f"TS{now.strftime('%Y%m%d')}0014",
+            "batch_id": batches[1].id,
+            "source": "线下CSV导入",
+            "channel": "微信公众号",
+            "customer_name": "高批量2",
+            "customer_phone": "13911110014",
+            "id_card": "110101198102022345",
+            "address": "北京市昌平区天通苑",
+            "complaint_type": "服务态度",
+            "complaint_content": "批量结案演示数据2：客户投诉营业厅工作人员服务态度恶劣，要求道歉并赔偿。",
+            "complaint_level": "重要",
+            "involved_product": "营业厅服务",
+            "involved_amount": 500.0,
+            "original_dept": "朝阳营业厅",
+            "original_handler": "厅经理",
+            "original_status": "已道歉",
+            "status": "待复核",
+            "agent_submit_by": agent.id,
+            "agent_submit_at": now - timedelta(hours=50),
+            "agent_remark": "批量结案演示2",
+            "supervisor_handle_by": supervisor.id,
+            "supervisor_handle_at": now - timedelta(hours=26),
+            "supervisor_result": "转派处理",
+            "assigned_dept": "服务质量部",
+            "assigned_handler": "服务主管",
+            "exception_reason": "服务态度投诉",
+            "supervisor_remark": "已核实，建议赠送200元话费",
+        },
+        {
+            "complaint_no": f"TS{now.strftime('%Y%m%d')}0015",
+            "batch_id": batches[1].id,
+            "source": "线下CSV导入",
+            "channel": "APP自助",
+            "customer_name": "高批量3",
+            "customer_phone": "13911110015",
+            "id_card": "110101198203033456",
+            "address": "北京市海淀区五道口",
+            "complaint_type": "业务办理",
+            "complaint_content": "批量结案演示数据3：客户反映业务办理失败，导致错过优惠活动，要求赔偿损失。",
+            "complaint_level": "一般",
+            "involved_product": "新入网优惠",
+            "involved_amount": 800.0,
+            "original_dept": "营销中心",
+            "original_handler": "营销专员",
+            "original_status": "已核实",
+            "status": "待复核",
+            "agent_submit_by": agent.id,
+            "agent_submit_at": now - timedelta(hours=52),
+            "agent_remark": "批量结案演示3",
+            "supervisor_handle_by": supervisor.id,
+            "supervisor_handle_at": now - timedelta(hours=28),
+            "supervisor_result": "转派处理",
+            "assigned_dept": "营销中心",
+            "assigned_handler": "营销主管",
+            "exception_reason": "系统故障导致办理失败",
+            "supervisor_remark": "已核实，建议赔付300元",
+        },
+        {
+            "complaint_no": f"TS{now.strftime('%Y%m%d')}0016",
+            "batch_id": batches[0].id,
+            "source": "线下Excel导入",
+            "channel": "电话",
+            "customer_name": "审计赔付1",
+            "customer_phone": "13911110016",
+            "id_card": "110101197005055678",
+            "address": "北京市西城区金融街",
+            "complaint_type": "费用争议",
+            "complaint_content": "赔付审计样例1：国际漫游费用多收，已核实，双倍赔偿。",
+            "complaint_level": "重要",
+            "involved_product": "国际漫游",
+            "involved_amount": 1200.0,
+            "original_dept": "国际业务部",
+            "original_handler": "国际专员",
+            "original_status": "已处理",
+            "status": "已完成",
+            "agent_submit_by": agent.id,
+            "agent_submit_at": now - timedelta(hours=300),
+            "agent_remark": "赔付审计样例1-双倍赔偿",
+            "supervisor_handle_by": supervisor.id,
+            "supervisor_handle_at": now - timedelta(hours=260),
+            "supervisor_result": "转派处理",
+            "assigned_dept": "国际业务部",
+            "assigned_handler": "国际经理",
+            "exception_reason": "漫游话单计费错误",
+            "supervisor_remark": "计费系统故障，建议双倍赔偿2400元",
+            "manager_confirm_by": manager.id,
+            "manager_confirm_at": now - timedelta(hours=220),
+            "manager_result": "赔付通过",
+            "compensation_amount": 2400.0,
+            "compensation_method": "话费充值",
+            "manager_remark": "审计样例：双倍赔偿，已充值到客户账户",
+        },
+        {
+            "complaint_no": f"TS{now.strftime('%Y%m%d')}0017",
+            "batch_id": batches[0].id,
+            "source": "线下Excel导入",
+            "channel": "营业厅",
+            "customer_name": "审计赔付2",
+            "customer_phone": "13911110017",
+            "id_card": "110101197506066789",
+            "address": "北京市东城区王府井",
+            "complaint_type": "终端质量",
+            "complaint_content": "赔付审计样例2：手机屏幕故障，符合三包换机，已更换新机并补偿。",
+            "complaint_level": "重要",
+            "involved_product": "5G手机合约",
+            "involved_amount": 5999.0,
+            "original_dept": "终端售后中心",
+            "original_handler": "售后经理",
+            "original_status": "已换机",
+            "status": "已完成",
+            "agent_submit_by": agent.id,
+            "agent_submit_at": now - timedelta(hours=280),
+            "agent_remark": "赔付审计样例2-终端质量",
+            "supervisor_handle_by": supervisor.id,
+            "supervisor_handle_at": now - timedelta(hours=240),
+            "supervisor_result": "转派处理",
+            "assigned_dept": "终端售后中心",
+            "assigned_handler": "售后总监",
+            "exception_reason": "手机屏幕出厂缺陷",
+            "supervisor_remark": "符合三包换机，建议补偿500元+赠送6个月会员",
+            "manager_confirm_by": manager.id,
+            "manager_confirm_at": now - timedelta(hours=200),
+            "manager_result": "部分赔付",
+            "compensation_amount": 500.0,
+            "compensation_method": "赠送业务",
+            "manager_remark": "审计样例：已更换新机，额外补偿500元+6个月视频会员",
+        },
+        {
+            "complaint_no": f"TS{now.strftime('%Y%m%d')}0018",
+            "batch_id": batches[0].id,
+            "source": "线下Excel导入",
+            "channel": "10086热线",
+            "customer_name": "审计赔付3",
+            "customer_phone": "13911110018",
+            "id_card": "110101198507077890",
+            "address": "北京市朝阳区三里屯",
+            "complaint_type": "营销骚扰",
+            "complaint_content": "赔付审计样例3：频繁营销电话投诉，工信部备案，全额赔偿。",
+            "complaint_level": "紧急",
+            "involved_product": "全业务",
+            "involved_amount": 3000.0,
+            "original_dept": "营销中心",
+            "original_handler": "外呼总监",
+            "original_status": "已整改",
+            "status": "已完成",
+            "agent_submit_by": agent.id,
+            "agent_submit_at": now - timedelta(hours=320),
+            "agent_remark": "赔付审计样例3-工信部备案",
+            "supervisor_handle_by": supervisor.id,
+            "supervisor_handle_at": now - timedelta(hours=280),
+            "supervisor_result": "转派处理",
+            "assigned_dept": "合规部",
+            "assigned_handler": "合规经理",
+            "exception_reason": "工信部备案投诉",
+            "supervisor_remark": "涉及监管，建议全额赔偿3000元并严肃处理责任人",
+            "manager_confirm_by": manager.id,
+            "manager_confirm_at": now - timedelta(hours=240),
+            "manager_result": "赔付通过",
+            "compensation_amount": 3000.0,
+            "compensation_method": "现金赔偿",
+            "manager_remark": "审计样例：工信部备案投诉，现金赔偿3000元，已整改外呼流程",
+        },
     ]
 
     complaints = []
@@ -444,29 +636,7 @@ def create_operations(db, users, complaints):
     manager = users["manager"]
     now = datetime.now()
 
-    ops_data = [
-        (complaints[2].id, agent.id, "agent", "发起升级", "重新提交", "待质检", "证据已上传", now - timedelta(hours=24)),
-        (complaints[3].id, agent.id, "agent", "发起升级", "待提交", "待质检", "首次提交升级", now - timedelta(hours=72)),
-        (complaints[3].id, supervisor.id, "supervisor", "退回坐席", "待质检", "已退回", "缺少套餐变更协议截图", now - timedelta(hours=36)),
-        (complaints[4].id, agent.id, "agent", "发起升级", "待提交", "待质检", "涉及工信部备案", now - timedelta(hours=96)),
-        (complaints[4].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "已核实外呼记录，建议赔付1000元", now - timedelta(hours=60), "涉及监管投诉，需合规部介入"),
-        (complaints[5].id, agent.id, "agent", "发起升级", "待提交", "待质检", "客户情绪激动", now - timedelta(hours=120)),
-        (complaints[5].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "已核实情况属实", now - timedelta(hours=96)),
-        (complaints[5].id, manager.id, "manager", "退回主管", "待复核", "主管退回", "缺少现场测试报告和施工方案", now - timedelta(hours=48)),
-        (complaints[6].id, agent.id, "agent", "发起升级", "待提交", "待质检", "费用争议金额较大", now - timedelta(hours=240)),
-        (complaints[6].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "话单核实后确有误差，建议赔付3400元", now - timedelta(hours=200), "漫游话单异常"),
-        (complaints[6].id, manager.id, "manager", "赔付确认", "待复核", "已完成", "赔付3400元到客户账户", now - timedelta(hours=160)),
-        (complaints[7].id, agent.id, "agent", "发起升级", "待提交", "待质检", "符合三包换机条件", now - timedelta(hours=12)),
-        (complaints[9].id, agent.id, "agent", "发起升级", "待提交", "待质检", "管局投诉，24小时内需回复", now - timedelta(hours=36)),
-        (complaints[9].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "已解除转网限制，建议赠送话费补偿", now - timedelta(hours=24), "监管投诉"),
-        (complaints[10].id, agent.id, "agent", "发起升级", "待提交", "待质检", "校园用户群体", now - timedelta(hours=48)),
-        (complaints[10].id, supervisor.id, "supervisor", "退回坐席", "待质检", "已退回", "请补充套餐协议截图和近3个月账单", now - timedelta(hours=24)),
-        (complaints[11].id, agent.id, "agent", "发起升级", "待提交", "待质检", "老年用户，按规范处理", now - timedelta(hours=180)),
-        (complaints[11].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "业务开通录音无客户确认，建议全额退款", now - timedelta(hours=150), "疑似不知情开通"),
-        (complaints[11].id, manager.id, "manager", "赔付确认", "待复核", "已完成", "全额退款120元，并关闭所有增值业务", now - timedelta(hours=120)),
-    ]
-
-    for cid, oid, role, action, fs, ts, remark, ts_time, *ex in ops_data:
+    def add_op(cid, oid, role, action, fs, ts, remark, ts_time, exception_reason=None, extra_data=None):
         op = OperationLog(
             complaint_id=cid,
             operator_id=oid,
@@ -475,10 +645,57 @@ def create_operations(db, users, complaints):
             from_status=fs,
             to_status=ts,
             remark=remark,
-            exception_reason=ex[0] if ex else None,
+            exception_reason=exception_reason,
             created_at=ts_time,
+            extra_data=extra_data,
         )
         db.add(op)
+
+    add_op(complaints[2].id, agent.id, "agent", "发起升级", "重新提交", "待质检", "证据已上传", now - timedelta(hours=24))
+    add_op(complaints[3].id, agent.id, "agent", "发起升级", "待提交", "待质检", "首次提交升级", now - timedelta(hours=72))
+    add_op(complaints[3].id, supervisor.id, "supervisor", "退回坐席", "待质检", "已退回", "缺少套餐变更协议截图", now - timedelta(hours=36))
+    add_op(complaints[4].id, agent.id, "agent", "发起升级", "待提交", "待质检", "涉及工信部备案", now - timedelta(hours=96))
+    add_op(complaints[4].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "已核实外呼记录，建议赔付1000元", now - timedelta(hours=60), "涉及监管投诉，需合规部介入")
+    add_op(complaints[5].id, agent.id, "agent", "发起升级", "待提交", "待质检", "客户情绪激动", now - timedelta(hours=120))
+    add_op(complaints[5].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "已核实情况属实", now - timedelta(hours=96))
+    add_op(complaints[5].id, manager.id, "manager", "退回主管", "待复核", "主管退回", "缺少现场测试报告和施工方案", now - timedelta(hours=48))
+    add_op(complaints[6].id, agent.id, "agent", "发起升级", "待提交", "待质检", "费用争议金额较大", now - timedelta(hours=240))
+    add_op(complaints[6].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "话单核实后确有误差，建议赔付3400元", now - timedelta(hours=200), "漫游话单异常")
+    add_op(complaints[6].id, manager.id, "manager", "赔付确认", "待复核", "已完成", "赔付3400元到客户账户", now - timedelta(hours=160),
+           extra_data={"result": "赔付通过", "compensationAmount": 3400.0, "compensationMethod": "话费充值"})
+    add_op(complaints[7].id, agent.id, "agent", "发起升级", "待提交", "待质检", "符合三包换机条件", now - timedelta(hours=12))
+    add_op(complaints[9].id, agent.id, "agent", "发起升级", "待提交", "待质检", "管局投诉，24小时内需回复", now - timedelta(hours=36))
+    add_op(complaints[9].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "已解除转网限制，建议赠送话费补偿", now - timedelta(hours=24), "监管投诉")
+    add_op(complaints[10].id, agent.id, "agent", "发起升级", "待提交", "待质检", "校园用户群体", now - timedelta(hours=48))
+    add_op(complaints[10].id, supervisor.id, "supervisor", "退回坐席", "待质检", "已退回", "请补充套餐协议截图和近3个月账单", now - timedelta(hours=24))
+    add_op(complaints[11].id, agent.id, "agent", "发起升级", "待提交", "待质检", "老年用户，按规范处理", now - timedelta(hours=180))
+    add_op(complaints[11].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "业务开通录音无客户确认，建议全额退款", now - timedelta(hours=150), "疑似不知情开通")
+    add_op(complaints[11].id, manager.id, "manager", "赔付确认", "待复核", "已完成", "全额退款120元，并关闭所有增值业务", now - timedelta(hours=120),
+           extra_data={"result": "赔付通过", "compensationAmount": 120.0, "compensationMethod": "话费返还"})
+
+    for i in [12, 13, 14]:
+        c = complaints[i]
+        add_op(c.id, agent.id, "agent", "发起升级", "待提交", "待质检", c.agent_remark, now - timedelta(hours=48 + i * 2))
+        add_op(c.id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", c.supervisor_remark, now - timedelta(hours=24 + i * 2), c.exception_reason,
+               extra_data={"result": "转派处理", "assignedDept": c.assigned_dept, "assignedHandler": c.assigned_handler})
+
+    add_op(complaints[15].id, agent.id, "agent", "发起升级", "待提交", "待质检", "赔付审计样例1-双倍赔偿", now - timedelta(hours=300))
+    add_op(complaints[15].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "计费系统故障，建议双倍赔偿2400元", now - timedelta(hours=260), "漫游话单计费错误",
+           extra_data={"result": "转派处理", "assignedDept": "国际业务部", "assignedHandler": "国际经理"})
+    add_op(complaints[15].id, manager.id, "manager", "赔付确认", "待复核", "已完成", "审计样例：双倍赔偿，已充值到客户账户", now - timedelta(hours=220),
+           extra_data={"result": "赔付通过", "compensationAmount": 2400.0, "compensationMethod": "话费充值"})
+
+    add_op(complaints[16].id, agent.id, "agent", "发起升级", "待提交", "待质检", "赔付审计样例2-终端质量", now - timedelta(hours=280))
+    add_op(complaints[16].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "符合三包换机，建议补偿500元+赠送6个月会员", now - timedelta(hours=240), "手机屏幕出厂缺陷",
+           extra_data={"result": "转派处理", "assignedDept": "终端售后中心", "assignedHandler": "售后总监"})
+    add_op(complaints[16].id, manager.id, "manager", "赔付确认", "待复核", "已完成", "审计样例：已更换新机，额外补偿500元+6个月视频会员", now - timedelta(hours=200),
+           extra_data={"result": "部分赔付", "compensationAmount": 500.0, "compensationMethod": "赠送业务"})
+
+    add_op(complaints[17].id, agent.id, "agent", "发起升级", "待提交", "待质检", "赔付审计样例3-工信部备案", now - timedelta(hours=320))
+    add_op(complaints[17].id, supervisor.id, "supervisor", "责任转派", "待质检", "待复核", "涉及监管，建议全额赔偿3000元并严肃处理责任人", now - timedelta(hours=280), "工信部备案投诉",
+           extra_data={"result": "转派处理", "assignedDept": "合规部", "assignedHandler": "合规经理"})
+    add_op(complaints[17].id, manager.id, "manager", "赔付确认", "待复核", "已完成", "审计样例：工信部备案投诉，现金赔偿3000元，已整改外呼流程", now - timedelta(hours=240),
+           extra_data={"result": "赔付通过", "compensationAmount": 3000.0, "compensationMethod": "现金赔偿"})
 
 
 def create_evidences(db, users, complaints):

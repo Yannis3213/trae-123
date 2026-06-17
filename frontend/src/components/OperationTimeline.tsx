@@ -108,6 +108,37 @@ const OperationTimeline: React.FC<OperationTimelineProps> = ({ logs }) => {
                 {log.exceptionReason}
               </div>
             )}
+            {log.extraData && (log.extraData.compensationAmount !== undefined || log.extraData.compensationMethod || log.extraData.result) && (
+              <div style={{ marginTop: 8, padding: 12, backgroundColor: '#f6ffed', borderRadius: 8, border: '1px solid #b7eb8f' }}>
+                <div style={{ marginBottom: 4, fontWeight: 600, color: '#389e0d' }}>赔付信息</div>
+                <Descriptions size="small" column={2} bordered>
+                  {log.extraData.result && (
+                    <Descriptions.Item label="结案结果">{log.extraData.result}</Descriptions.Item>
+                  )}
+                  {log.extraData.compensationAmount !== undefined && (
+                    <Descriptions.Item label="赔付金额">
+                      <span style={{ color: '#cf1322', fontWeight: 600 }}>¥{Number(log.extraData.compensationAmount).toLocaleString()}</span>
+                    </Descriptions.Item>
+                  )}
+                  {log.extraData.compensationMethod && (
+                    <Descriptions.Item label="赔付方式">{log.extraData.compensationMethod}</Descriptions.Item>
+                  )}
+                </Descriptions>
+              </div>
+            )}
+            {log.extraData && (log.extraData.assignedDept || log.extraData.assignedHandler) && (
+              <div style={{ marginTop: 8, padding: 12, backgroundColor: '#f9f0ff', borderRadius: 8, border: '1px solid #d3adf7' }}>
+                <div style={{ marginBottom: 4, fontWeight: 600, color: '#531dab' }}>转派信息</div>
+                <Descriptions size="small" column={2} bordered>
+                  {log.extraData.assignedDept && (
+                    <Descriptions.Item label="转派部门">{log.extraData.assignedDept}</Descriptions.Item>
+                  )}
+                  {log.extraData.assignedHandler && (
+                    <Descriptions.Item label="转派处理人">{log.extraData.assignedHandler}</Descriptions.Item>
+                  )}
+                </Descriptions>
+              </div>
+            )}
             {log.evidenceRef && log.evidenceRef.length > 0 && (
               <div style={{ marginTop: 8 }}>
                 <strong>
