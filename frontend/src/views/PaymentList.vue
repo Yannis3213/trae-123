@@ -224,7 +224,12 @@ const stageLabel = (s) => ProcessStageLabel[s] || s
 const roleLabel = (r) => UserRoleLabel[r] || r
 const formatDate = (d) => d ? d.replace('T', ' ').substring(0, 16) : ''
 
-const switchTab = (tab) => { activeTab.value = tab }
+const switchTab = (tab) => {
+  if (activeTab.value === tab) return
+  activeTab.value = tab
+  page.value = 1
+  loadList()
+}
 
 const loadList = async () => {
   loading.value = true

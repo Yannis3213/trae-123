@@ -113,6 +113,13 @@ func GetPayments(c echo.Context) error {
 		case models.RoleFinanceManager:
 			b = b.Where("status = ?", models.StatusRevisited)
 		}
+		if status != "" {
+			b = b.Where("status = ?", status)
+		}
+		if keyword != "" {
+			b = b.Where("application_no LIKE ? OR applicant_name LIKE ? OR contract_no LIKE ? OR payee_name LIKE ?",
+				"%"+keyword+"%", "%"+keyword+"%", "%"+keyword+"%", "%"+keyword+"%")
+		}
 		return b
 	}
 	countDB().Where("status = ?", models.StatusPendingAssignment).Count(&pendingCount)
@@ -123,7 +130,12 @@ func GetPayments(c echo.Context) error {
 	countDB().Where("has_version_conflict = ?", true).Count(&conflictCount)
 	countDB().Where("evidence_missing = ?", true).Count(&evidenceCount)
 	countDB().Where("failed_reason IS NOT NULL AND failed_reason != ''").Count(&importFailedCount)
-	abnormalTotal := overdueCount + needRectifyCount + conflictCount + evidenceCount + importFailedCount
+
+	var abnormalTotal int64
+	countDB().Where(
+		"is_overdue = ? OR need_rectify = ? OR has_version_conflict = ? OR evidence_missing = ? OR (failed_reason IS NOT NULL AND failed_reason != '')",
+		true, true, true, true,
+	).Count(&abnormalTotal)
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"list":  payments,
@@ -355,9 +367,35 @@ func SubmitRectify(c echo.Context) error {
 		payment.EvidenceMissingDesc = ""
 		changedItems = append(changedItems, "证据缺失项")
 	}
+	importResultSynced := false
 	if fixedSet["failed"] && payment.FailedReason != "" {
 		payment.FailedReason = ""
 		changedItems = append(changedItems, "导入异常项")
+
+		if payment.ImportBatchID != nil && payment.ApplicationNo != "" {
+			var importResult models.ImportResult
+			err := database.DB.Where("batch_id = ? AND application_no = ?", *payment.ImportBatchID, payment.ApplicationNo).First(&importResult).Error
+			if err == nil && importResult.Status == models.ImportFailed {
+				importResult.Status = models.ImportSuccess
+				importResult.FailedReason = ""
+				database.DB.Save(&importResult)
+				importResultSynced = true
+
+				var batch models.ImportBatch
+				if err := database.DB.First(&batch, *payment.ImportBatchID).Error; err == nil {
+					if batch.FailedCount > 0 {
+						batch.FailedCount--
+					}
+					batch.SuccessCount++
+					if batch.FailedCount == 0 {
+						batch.Status = models.ImportSuccess
+					} else {
+						batch.Status = models.ImportPartial
+					}
+					database.DB.Save(&batch)
+				}
+			}
+		}
 	}
 
 	if len(changedItems) == 0 && len(req.Attachments) == 0 {
@@ -397,6 +435,12 @@ func SubmitRectify(c echo.Context) error {
 			}
 			changeSummary += ci
 		}
+	}
+	if importResultSynced {
+		if changeSummary != "" {
+			changeSummary += "；"
+		}
+		changeSummary += "导入结果已同步为成功"
 	}
 	if attachedCount > 0 {
 		if changeSummary != "" {
@@ -452,9 +496,10 @@ func SubmitRectify(c echo.Context) error {
 	database.DB.Create(&trail)
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"message":         "补正提交成功",
-		"cleared_markers": changedItems,
-		"attached_count":  attachedCount,
+		"message":              "补正提交成功",
+		"cleared_markers":      changedItems,
+		"attached_count":       attachedCount,
+		"import_result_synced": importResultSynced,
 	})
 }
 
@@ -646,7 +691,12 @@ func GetImportBatchDetail(c echo.Context) error {
 	id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
 
 	var batch models.ImportBatch
-	if err := database.DB.Preload("Results").First(&batch, uint(id)).Error; err != nil {
+	if err := database.DB.Preload("Results").Preload("Results.Payment").
+		Preload("Results.Payment.Attachments").
+		Preload("Results.Payment.AuditTrails", func(db *gorm.DB) *gorm.DB {
+			return db.Order("created_at DESC").Limit(5)
+		}).
+		First(&batch, uint(id)).Error; err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "批次不存在"})
 	}
 

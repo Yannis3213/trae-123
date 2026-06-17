@@ -60,6 +60,16 @@ export const ActionTypeLabel = {
   [ActionType.RETURN]: '退回'
 }
 
+export const ActionTypeColor = {
+  [ActionType.RECTIFY]: 'warning',
+  [ActionType.PROCESS]: 'primary',
+  [ActionType.REVIEW]: 'success',
+  [ActionType.ASSIGN]: 'primary',
+  [ActionType.TRANSFER]: 'primary',
+  [ActionType.REVISIT]: 'success',
+  [ActionType.RETURN]: 'warning'
+}
+
 export const ImportResultStatus = {
   SUCCESS: 'success',
   FAILED: 'failed',

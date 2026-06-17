@@ -90,8 +90,8 @@ type PaymentApplication struct {
 	CreatedAt               time.Time      `json:"created_at"`
 	UpdatedAt               time.Time      `json:"updated_at"`
 	DeletedAt               gorm.DeletedAt `gorm:"index" json:"-"`
-	Attachments             []Attachment   `gorm:"foreignKey:PaymentID" json:"attachments,omitempty"`
-	AuditTrails             []AuditTrail   `gorm:"foreignKey:PaymentID" json:"audit_trails,omitempty"`
+	Attachments             []Attachment   `gorm:"foreignKey:PaymentID" json:"attachments"`
+	AuditTrails             []AuditTrail   `gorm:"foreignKey:PaymentID" json:"audit_trails"`
 }
 
 type Attachment struct {
@@ -143,5 +143,6 @@ type ImportResult struct {
 	Status          ImportResultStatus `gorm:"size:20;not null" json:"status"`
 	FailedReason    string             `gorm:"size:500" json:"failed_reason"`
 	PaymentID       *uint              `json:"payment_id"`
+	Payment         *PaymentApplication `gorm:"foreignKey:PaymentID" json:"payment,omitempty"`
 	CreatedAt       time.Time          `json:"created_at"`
 }
