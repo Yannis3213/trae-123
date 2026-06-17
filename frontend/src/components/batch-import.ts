@@ -12,6 +12,7 @@ interface ImportRow {
   description: string;
   due_at: string;
   assigned_to: string | '';
+  overwrite: boolean;
 }
 
 @customElement('batch-import')
@@ -269,6 +270,7 @@ export class BatchImportComp extends LitElement {
       description: '',
       due_at: '',
       assigned_to: consultants.length > 0 ? consultants[0].id : '',
+      overwrite: false,
     };
   }
 
@@ -313,6 +315,7 @@ export class BatchImportComp extends LitElement {
         description: String(item.description || ''),
         due_at: String(item.due_at || ''),
         assigned_to: item.assigned_to ? String(item.assigned_to) : (item.consultant_id ? String(item.consultant_id) : ''),
+        overwrite: item.overwrite === true,
       }));
       this.importError = null;
     } catch (e) {
@@ -334,6 +337,7 @@ export class BatchImportComp extends LitElement {
         description: '咨询产品功能使用方法',
         due_at: dueDate,
         assigned_to: defaultConsultant,
+        overwrite: false,
       },
       {
         ticket_no: 'SC101',
@@ -343,6 +347,7 @@ export class BatchImportComp extends LitElement {
         priority: 'high',
         description: '系统无法登录，报500错误',
         due_at: dueDate,
+        overwrite: false,
       },
       {
         ticket_no: 'SC001',
@@ -352,6 +357,7 @@ export class BatchImportComp extends LitElement {
         priority: 'urgent',
         description: '强烈建议增加导出功能',
         due_at: dueDate,
+        assigned_to: defaultConsultant,
         overwrite: true,
       },
     ];
@@ -423,6 +429,7 @@ export class BatchImportComp extends LitElement {
         description: r.description,
         due_at: r.due_at,
         assigned_to: r.assigned_to || undefined,
+        overwrite: r.overwrite,
       }));
       const res = await apiClient.batchImport({
         file_name: `manual_import_${Date.now()}.json`,
@@ -617,6 +624,7 @@ export class BatchImportComp extends LitElement {
                 <th>问题描述 *</th>
                 <th>截止时间 *</th>
                 <th>指派顾问</th>
+                <th style="width: 60px; text-align: center;">覆盖</th>
                 <th style="width: 36px;"></th>
               </tr>
             </thead>
@@ -669,6 +677,10 @@ export class BatchImportComp extends LitElement {
                       <option value="">不指定</option>
                       ${consultants.map(u => html`<option value=${u.id}>${u.display_name}</option>`)}
                     </select>
+                  </td>
+                  <td style="text-align: center;">
+                    <input type="checkbox" ?checked=${row.overwrite}
+                      @change=${(e: Event) => this.updateRow(index, 'overwrite', (e.target as HTMLInputElement).checked)} />
                   </td>
                   <td>
                     <button class="row-action" @click=${() => this.removeRow(index)} title="删除行">
@@ -724,6 +736,7 @@ export class BatchImportComp extends LitElement {
               <th>客户名称</th>
               <th>联系方式</th>
               <th>指派顾问</th>
+              <th style="width: 60px; text-align: center;">覆盖</th>
               <th>服务类型</th>
               ${action === 'fail' ? html`<th style="width: 180px;">错误信息</th>` : nothing}
               ${action === 'fail' ? html`<th style="width: 80px;">操作</th>` : nothing}
@@ -732,6 +745,7 @@ export class BatchImportComp extends LitElement {
           <tbody>
             ${items.map(item => {
               const raw = this.parseRawData(item);
+              const isOverwrite = raw.overwrite === true;
               return html`
               <tr>
                 <td style="color: #94a3b8;">${item.row_index + 1}</td>
@@ -739,6 +753,11 @@ export class BatchImportComp extends LitElement {
                 <td>${(raw.customer_name as string) || '-'}</td>
                 <td>${(raw.customer_contact as string) || '-'}</td>
                 <td>${raw.assigned_to ? (this.allUsers.find(u => u.id === raw.assigned_to)?.display_name || raw.assigned_to as string) : '-'}</td>
+                <td style="text-align: center;">
+                  ${isOverwrite
+                    ? html`<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#dbeafe;color:#1e40af;font-size:10px;font-weight:600;">是</span>`
+                    : html`<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:10px;font-weight:600;">否</span>`}
+                </td>
                 <td>${(raw.service_type as string) || '-'}</td>
                 ${action === 'fail' ? html`<td style="color: #991b1b;">${item.error_message || '未知错误'}</td>` : nothing}
                 ${action === 'fail'

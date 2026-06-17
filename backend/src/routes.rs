@@ -748,9 +748,7 @@ pub async fn batch_import(
                         if effective_row.assigned_to.is_some() {
                             ticket.assigned_to = effective_row.assigned_to.clone();
                         }
-                        if ticket.status == "conflict" {
-                            ticket.status = "registered".to_string();
-                        }
+                        ticket.status = "registered".to_string();
 
                         conn.execute(
                             "UPDATE service_tickets SET customer_name = ?1, customer_contact = ?2,
@@ -801,6 +799,8 @@ pub async fn batch_import(
                         conflict_count += 1;
                         update_ticket_status(conn, &existing_ticket.id, "conflict")?;
 
+                        let assignee_name = get_user_name_or_unknown(conn, effective_row.assigned_to.as_deref());
+                        let remark = format!("批量导入冲突：工单号已存在，指派给{}，未指定覆盖", assignee_name);
                         let audit = AuditTrail::new(
                             &existing_ticket.id,
                             "conflict",
@@ -808,7 +808,7 @@ pub async fn batch_import(
                             Some("conflict"),
                             imported_by.as_deref(),
                             &operator_name,
-                            Some("批量导入冲突：工单号已存在"),
+                            Some(&remark),
                             None,
                         );
                         insert_audit(conn, &audit)?;
@@ -927,6 +927,8 @@ fn process_single_row(
         }
     };
 
+    let effective_overwrite = row.overwrite.unwrap_or(overwrite);
+
     if let Err(e) = validate_batch_row(&row) {
         let mut updated = item.clone();
         updated.status = "failed".to_string();
@@ -1004,7 +1006,7 @@ fn process_single_row(
             Ok(updated)
         }
         Some(existing_ticket) => {
-            if overwrite {
+            if effective_overwrite {
                 let mut ticket = existing_ticket.clone();
                 ticket.customer_name = row.customer_name.clone();
                 ticket.customer_contact = row.customer_contact.clone();
@@ -1015,9 +1017,7 @@ fn process_single_row(
                 if row.assigned_to.is_some() {
                     ticket.assigned_to = row.assigned_to.clone();
                 }
-                if ticket.status == "conflict" {
-                    ticket.status = "registered".to_string();
-                }
+                ticket.status = "registered".to_string();
 
                 conn.execute(
                     "UPDATE service_tickets SET customer_name = ?1, customer_contact = ?2,
@@ -1064,7 +1064,8 @@ fn process_single_row(
                 Ok(updated)
             } else {
                 let old_status = existing_ticket.status.clone();
-                let remark = format!("重试批量导入冲突：工单号已存在（行号：{}）", item.row_index);
+                let assignee_name = get_user_name_or_unknown(conn, row.assigned_to.as_deref());
+                let remark = format!("重试批量导入冲突：工单号已存在（行号：{}），指派给{}，未指定覆盖", item.row_index, assignee_name);
                 let audit = AuditTrail::new(
                     &existing_ticket.id,
                     "conflict",

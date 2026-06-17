@@ -439,7 +439,7 @@ pub fn seed_data(conn: &Connection) -> anyhow::Result<()> {
             Some("registered"),
             Some(&admin.id),
             &admin.display_name,
-            Some("批量导入创建工单"),
+            Some(&format!("批量导入创建工单（SC006），指派给{}", consultant.display_name)),
             None,
         ),
     )?;
@@ -505,7 +505,7 @@ pub fn seed_data(conn: &Connection) -> anyhow::Result<()> {
             Some("registered"),
             Some(&admin.id),
             &admin.display_name,
-            Some("批量导入创建工单"),
+            Some(&format!("批量导入创建工单（SC007），指派给{}", consultant.display_name)),
             None,
         ),
     )?;
@@ -539,6 +539,32 @@ pub fn seed_data(conn: &Connection) -> anyhow::Result<()> {
     };
     insert_batch_item(conn, &item3)?;
 
+    conn.execute(
+        "UPDATE service_tickets SET customer_name = ?1, customer_contact = ?2,
+         service_type = ?3, priority = ?4, description = ?5, due_at = ?6,
+         assigned_to = ?7, status = ?8 WHERE id = ?9",
+        rusqlite::params![
+            "北京科技有限公司（升级后）", "张经理 13800138001",
+            "系统部署（升级）", "high",
+            "完成客户ERP系统的部署与配置（更新版，批量导入覆盖）。",
+            days_from_now(15), consultant.id, "registered", sc001.id
+        ],
+    )?;
+
+    insert_audit(
+        conn,
+        &AuditTrail::new(
+            &sc001.id,
+            "import",
+            Some("archived"),
+            Some("registered"),
+            Some(&admin.id),
+            &admin.display_name,
+            Some(&format!("批量导入覆盖工单（SC001），指派给{}，开启覆盖模式", consultant.display_name)),
+            None,
+        ),
+    )?;
+
     // Item 4: conflict（SC002 已存在，overwrite=false）
     let raw4 = json!({
         "ticket_no": "SC002",
@@ -566,6 +592,20 @@ pub fn seed_data(conn: &Connection) -> anyhow::Result<()> {
         created_at: days_ago(1),
     };
     insert_batch_item(conn, &item4)?;
+
+    insert_audit(
+        conn,
+        &AuditTrail::new(
+            &sc002.id,
+            "conflict",
+            Some("processing"),
+            Some("conflict"),
+            Some(&admin.id),
+            &admin.display_name,
+            Some("批量导入冲突：工单号SC002已存在，未指定覆盖"),
+            None,
+        ),
+    )?;
 
     // Item 5: fail（缺少必要字段）
     let raw5 = json!({

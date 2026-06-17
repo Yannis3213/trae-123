@@ -305,9 +305,11 @@ export class BatchDetail extends LitElement {
               <th style="width: 50px;">序号</th>
               <th>工单号</th>
               <th>客户名称</th>
+              <th>联系方式</th>
               <th>服务类型</th>
               <th>优先级</th>
               <th>指派顾问</th>
+              <th style="width: 60px; text-align: center;">覆盖</th>
               ${action === 'fail' ? html`<th style="width: 220px;">错误信息</th>` : nothing}
               ${action === 'fail' ? html`<th style="width: 80px;">操作</th>` : nothing}
             </tr>
@@ -317,6 +319,7 @@ export class BatchDetail extends LitElement {
               const raw = this.parseRawData(item);
               const assignedId = (raw.assigned_to as string) || (raw.consultant_id as string) || '';
               const consultantName = assignedId ? this.getUserName(assignedId) : '';
+              const isOverwrite = raw.overwrite === true;
               return html`
               <tr>
                 <td style="color: #94a3b8;">${item.row_index + 1}</td>
@@ -324,9 +327,15 @@ export class BatchDetail extends LitElement {
                   ${item.ticket_no || (raw.ticket_no as string) || (item.ticket_id ? `#${item.ticket_id}` : '-')}
                 </td>
                 <td>${(raw.customer_name as string) || '-'}</td>
+                <td>${(raw.customer_contact as string) || '-'}</td>
                 <td>${(raw.service_type as string) || '-'}</td>
                 <td>${this.getPriorityBadge(raw.priority)}</td>
                 <td>${consultantName || (assignedId ? 'ID: ' + assignedId : '-')}</td>
+                <td style="text-align: center;">
+                  ${isOverwrite
+                    ? html`<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#dbeafe;color:#1e40af;font-size:10px;font-weight:600;">是</span>`
+                    : html`<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:10px;font-weight:600;">否</span>`}
+                </td>
                 ${action === 'fail' ? html`<td style="color: #991b1b;">${item.error_message || '未知错误'}</td>` : nothing}
                 ${action === 'fail'
                   ? html`<td>
