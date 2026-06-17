@@ -248,6 +248,29 @@ pub async fn create_record(
     Json(req): Json<CreateRecordRequest>,
 ) -> Json<ApiResponse<DrillRecord>> {
     let conn = pool.lock().await;
+
+    let user_role = match get_user_role(&conn, &req.operator_id) {
+        Some(r) => r,
+        None => return Json(ApiResponse::error(403, "越权")),
+    };
+
+    if let Err(e) = validate_role_permission(&user_role, &[Role::Clerk]) {
+        return Json(ApiResponse::error(403, &e));
+    }
+
+    let plan_exists: bool = match conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM drill_plans WHERE id = ?1)",
+        [&req.plan_id],
+        |row| row.get::<_, i32>(0),
+    ) {
+        Ok(v) => v == 1,
+        Err(e) => return Json(ApiResponse::error(500, &format!("数据库错误: {}", e))),
+    };
+
+    if !plan_exists {
+        return Json(ApiResponse::error(400, "关联的演练方案不存在"));
+    }
+
     let record = DrillRecord::new(
         &req.plan_id,
         &req.title,
@@ -291,6 +314,15 @@ pub async fn update_record(
 ) -> Json<ApiResponse<DrillRecord>> {
     let conn = pool.lock().await;
 
+    let user_role = match get_user_role(&conn, &req.operator_id) {
+        Some(r) => r,
+        None => return Json(ApiResponse::error(403, "越权")),
+    };
+
+    if let Err(e) = validate_role_permission(&user_role, &[Role::Clerk]) {
+        return Json(ApiResponse::error(403, &e));
+    }
+
     let current_result = conn.query_row(
         &format!("{} WHERE id = ?1", select_sql()),
         [&id],
@@ -304,6 +336,10 @@ pub async fn update_record(
         }
         Err(e) => return Json(ApiResponse::error(500, &format!("数据库错误: {}", e))),
     };
+
+    if let Err(e) = check_status_transition(&current.status, &Status::Pending) {
+        return Json(ApiResponse::error(409, &e));
+    }
 
     if current.version != req.version {
         return Json(ApiResponse::error(409, "旧版本"));

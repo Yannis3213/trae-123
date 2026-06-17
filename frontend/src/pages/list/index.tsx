@@ -28,18 +28,35 @@ import {
   Alert,
   AlertIcon,
   Heading,
+  Modal,
+  ModalOverlay,
+  ModalContent,
+  ModalHeader,
+  ModalBody,
+  ModalFooter,
+  ModalCloseButton,
+  Textarea,
+  FormControl,
+  FormLabel,
+  Grid,
+  GridItem,
 } from '@hope-ui/solid';
 import { A, useNavigate, useLocation } from '@solidjs/router';
 import { drillAppointmentsApi } from '../../api/modules/drillAppointments';
 import { drillPlansApi } from '../../api/modules/drillPlans';
 import { drillRecordsApi } from '../../api/modules/drillRecords';
 import { useAuth } from '../../stores/auth';
+import { authApi } from '../../api/modules/auth';
 import { on, emit, type DrillEvent } from '../../utils/eventBus';
 import type {
   DrillAppointment,
   DrillPlan,
   DrillRecord,
   Status,
+  CreateAppointmentRequest,
+  CreatePlanRequest,
+  CreateRecordRequest,
+  BusinessType,
 } from '../../types';
 
 type TabKey = 'appointment' | 'plan' | 'record';
@@ -84,7 +101,7 @@ interface GroupedData {
 export default function ListPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { hasRole } = useAuth();
+  const { hasRole, state } = useAuth();
 
   const [activeTab, setActiveTab] = createSignal<TabKey>('appointment');
   const [keyword, setKeyword] = createSignal('');
@@ -96,6 +113,29 @@ export default function ListPage() {
   const [appointments, setAppointments] = createSignal<AnyRow[]>([]);
   const [plans, setPlans] = createSignal<AnyRow[]>([]);
   const [records, setRecords] = createSignal<AnyRow[]>([]);
+
+  const [createModalOpen, setCreateModalOpen] = createSignal(false);
+  const [createLoading, setCreateLoading] = createSignal(false);
+  const [createError, setCreateError] = createSignal('');
+
+  const [apptTitle, setApptTitle] = createSignal('');
+  const [apptDrillType, setApptDrillType] = createSignal('');
+  const [apptLocation, setApptLocation] = createSignal('');
+  const [apptScheduledAt, setApptScheduledAt] = createSignal('');
+  const [apptDeadlineAt, setApptDeadlineAt] = createSignal('');
+
+  const [planAppointmentId, setPlanAppointmentId] = createSignal('');
+  const [planTitle, setPlanTitle] = createSignal('');
+  const [planContent, setPlanContent] = createSignal('');
+  const [planDeadlineAt, setPlanDeadlineAt] = createSignal('');
+
+  const [recordPlanId, setRecordPlanId] = createSignal('');
+  const [recordTitle, setRecordTitle] = createSignal('');
+  const [recordContent, setRecordContent] = createSignal('');
+  const [recordDeadlineAt, setRecordDeadlineAt] = createSignal('');
+
+  const [appointmentOptions, setAppointmentOptions] = createSignal<Array<{id:string;title:string}>>([]);
+  const [planOptions, setPlanOptions] = createSignal<Array<{id:string;title:string}>>([]);
 
   async function loadData() {
     setLoading(true);
@@ -272,6 +312,78 @@ export default function ListPage() {
     return hasRole('消防文员');
   }
 
+  function openCreateModal() {
+    setCreateError('');
+    setApptTitle(''); setApptDrillType(''); setApptLocation(''); setApptScheduledAt(''); setApptDeadlineAt('');
+    setPlanAppointmentId(''); setPlanTitle(''); setPlanContent(''); setPlanDeadlineAt('');
+    setRecordPlanId(''); setRecordTitle(''); setRecordContent(''); setRecordDeadlineAt('');
+    setCreateModalOpen(true);
+    loadParentOptions();
+  }
+
+  async function loadParentOptions() {
+    try {
+      const appts = await drillAppointmentsApi.list();
+      setAppointmentOptions(appts.map(a => ({ id: a.id, title: a.title })));
+    } catch {}
+    try {
+      const plans = await drillPlansApi.list();
+      setPlanOptions(plans.map(p => ({ id: p.id, title: p.title })));
+    } catch {}
+  }
+
+  async function handleCreate() {
+    const user = state.user;
+    if (!user) { setCreateError('未登录'); return; }
+    setCreateLoading(true);
+    setCreateError('');
+    try {
+      let newId: string;
+      if (activeTab() === 'appointment') {
+        if (!apptTitle().trim()) { setCreateError('请填写标题'); setCreateLoading(false); return; }
+        const data = await drillAppointmentsApi.create({
+          title: apptTitle(),
+          drill_type: apptDrillType(),
+          location: apptLocation(),
+          scheduled_at: apptScheduledAt() || new Date().toISOString().slice(0,16).replace('T',' '),
+          applicant_id: user.id,
+          deadline_at: apptDeadlineAt() || new Date(Date.now() + 7*86400000).toISOString().slice(0,16).replace('T',' '),
+        });
+        newId = data.id;
+      } else if (activeTab() === 'plan') {
+        if (!planTitle().trim()) { setCreateError('请填写标题'); setCreateLoading(false); return; }
+        if (!planAppointmentId()) { setCreateError('请选择关联的演练预约'); setCreateLoading(false); return; }
+        const data = await drillPlansApi.create({
+          appointment_id: planAppointmentId(),
+          title: planTitle(),
+          plan_content: planContent(),
+          deadline_at: planDeadlineAt() || new Date(Date.now() + 7*86400000).toISOString().slice(0,16).replace('T',' '),
+          operator_id: user.id,
+        });
+        newId = data.id;
+      } else {
+        if (!recordTitle().trim()) { setCreateError('请填写标题'); setCreateLoading(false); return; }
+        if (!recordPlanId()) { setCreateError('请选择关联的演练方案'); setCreateLoading(false); return; }
+        const data = await drillRecordsApi.create({
+          plan_id: recordPlanId(),
+          title: recordTitle(),
+          record_content: recordContent(),
+          deadline_at: recordDeadlineAt() || new Date(Date.now() + 7*86400000).toISOString().slice(0,16).replace('T',' '),
+          operator_id: user.id,
+        });
+        newId = data.id;
+      }
+      setCreateModalOpen(false);
+      emit({ type: 'drill:updated', businessType: activeTab() });
+      loadData();
+      navigate(`/detail/${activeTab()}/${newId}`);
+    } catch (e: any) {
+      setCreateError(e.message || '创建失败');
+    } finally {
+      setCreateLoading(false);
+    }
+  }
+
   function renderGroupCard(title: string, color: string, rows: AnyRow[], badgeColor: string) {
     if (rows.length === 0) return null;
     const allSelected = rows.length > 0 && rows.every(r => selectedIds().has(r.id));
@@ -409,7 +521,7 @@ export default function ListPage() {
                       <Spacer />
                       <HStack>
                         {canShowAddButton() && (
-                          <Button size="sm" colorScheme="danger" variant="outline">
+                          <Button size="sm" colorScheme="danger" variant="outline" onClick={openCreateModal}>
                             + 新增
                           </Button>
                         )}
@@ -464,6 +576,103 @@ export default function ListPage() {
           </Tabs>
         </CardBody>
       </Card>
+
+      <Modal opened={createModalOpen()} onClose={() => setCreateModalOpen(false)} size="lg">
+        <ModalOverlay />
+        <ModalContent>
+          <ModalHeader>新增{TAB_LABELS[activeTab()]}</ModalHeader>
+          <ModalCloseButton />
+          <ModalBody>
+            {createError() && (
+              <Alert status="warning" mb="$3">
+                <AlertIcon />
+                <Text size="sm">{createError()}</Text>
+              </Alert>
+            )}
+
+            {activeTab() === 'appointment' && (
+              <VStack spacing="$3" align="stretch">
+                <FormControl>
+                  <FormLabel>标题</FormLabel>
+                  <Input value={apptTitle()} onInput={(e: Event) => setApptTitle((e.target as HTMLInputElement).value)} placeholder="请输入标题" />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>演练类型</FormLabel>
+                  <Input value={apptDrillType()} onInput={(e: Event) => setApptDrillType((e.target as HTMLInputElement).value)} placeholder="请输入演练类型" />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>地点</FormLabel>
+                  <Input value={apptLocation()} onInput={(e: Event) => setApptLocation((e.target as HTMLInputElement).value)} placeholder="请输入地点" />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>预约时间</FormLabel>
+                  <Input type="datetime-local" value={apptScheduledAt()} onInput={(e: Event) => setApptScheduledAt((e.target as HTMLInputElement).value)} />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>截止日期</FormLabel>
+                  <Input type="datetime-local" value={apptDeadlineAt()} onInput={(e: Event) => setApptDeadlineAt((e.target as HTMLInputElement).value)} />
+                </FormControl>
+              </VStack>
+            )}
+
+            {activeTab() === 'plan' && (
+              <VStack spacing="$3" align="stretch">
+                <FormControl>
+                  <FormLabel>关联演练预约</FormLabel>
+                  <Select value={planAppointmentId()} onChange={(v: any) => setPlanAppointmentId(v as string)} placeholder="请选择关联预约">
+                    <Option value="">请选择关联预约</Option>
+                    <For each={appointmentOptions()}>
+                      {(opt) => <Option value={opt.id}>{opt.title}</Option>}
+                    </For>
+                  </Select>
+                </FormControl>
+                <FormControl>
+                  <FormLabel>标题</FormLabel>
+                  <Input value={planTitle()} onInput={(e: Event) => setPlanTitle((e.target as HTMLInputElement).value)} placeholder="请输入标题" />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>方案内容</FormLabel>
+                  <Textarea value={planContent()} onInput={(e: Event) => setPlanContent((e.target as HTMLTextAreaElement).value)} placeholder="请输入方案内容" rows={4} />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>截止日期</FormLabel>
+                  <Input type="datetime-local" value={planDeadlineAt()} onInput={(e: Event) => setPlanDeadlineAt((e.target as HTMLInputElement).value)} />
+                </FormControl>
+              </VStack>
+            )}
+
+            {activeTab() === 'record' && (
+              <VStack spacing="$3" align="stretch">
+                <FormControl>
+                  <FormLabel>关联演练方案</FormLabel>
+                  <Select value={recordPlanId()} onChange={(v: any) => setRecordPlanId(v as string)} placeholder="请选择关联方案">
+                    <Option value="">请选择关联方案</Option>
+                    <For each={planOptions()}>
+                      {(opt) => <Option value={opt.id}>{opt.title}</Option>}
+                    </For>
+                  </Select>
+                </FormControl>
+                <FormControl>
+                  <FormLabel>标题</FormLabel>
+                  <Input value={recordTitle()} onInput={(e: Event) => setRecordTitle((e.target as HTMLInputElement).value)} placeholder="请输入标题" />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>记录内容</FormLabel>
+                  <Textarea value={recordContent()} onInput={(e: Event) => setRecordContent((e.target as HTMLTextAreaElement).value)} placeholder="请输入记录内容" rows={4} />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>截止日期</FormLabel>
+                  <Input type="datetime-local" value={recordDeadlineAt()} onInput={(e: Event) => setRecordDeadlineAt((e.target as HTMLInputElement).value)} />
+                </FormControl>
+              </VStack>
+            )}
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="ghost" onClick={() => setCreateModalOpen(false)}>取消</Button>
+            <Button colorScheme="danger" ml="$3" onClick={handleCreate} loading={createLoading()}>提交</Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
     </VStack>
   );
 }

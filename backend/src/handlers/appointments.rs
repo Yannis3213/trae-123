@@ -265,6 +265,16 @@ pub async fn create_appointment(
     Json(req): Json<CreateAppointmentRequest>,
 ) -> Json<ApiResponse<DrillAppointment>> {
     let conn = pool.lock().await;
+
+    let user_role = match get_user_role(&conn, &req.applicant_id) {
+        Some(r) => r,
+        None => return Json(ApiResponse::error(403, "越权")),
+    };
+
+    if let Err(e) = validate_role_permission(&user_role, &[Role::Clerk]) {
+        return Json(ApiResponse::error(403, &e));
+    }
+
     let appt = DrillAppointment::new(
         &req.title,
         &req.drill_type,
@@ -309,6 +319,15 @@ pub async fn update_appointment(
 ) -> Json<ApiResponse<DrillAppointment>> {
     let conn = pool.lock().await;
 
+    let user_role = match get_user_role(&conn, &req.operator_id) {
+        Some(r) => r,
+        None => return Json(ApiResponse::error(403, "越权")),
+    };
+
+    if let Err(e) = validate_role_permission(&user_role, &[Role::Clerk]) {
+        return Json(ApiResponse::error(403, &e));
+    }
+
     let current_result = conn.query_row(
         "SELECT id, title, drill_type, location, scheduled_at, status, applicant_id, handler_id, evidence_json, anomaly_reason, deadline_at, created_at, updated_at, version FROM drill_appointments WHERE id = ?1",
         [&id],
@@ -339,6 +358,10 @@ pub async fn update_appointment(
         }
         Err(e) => return Json(ApiResponse::error(500, &format!("数据库错误: {}", e))),
     };
+
+    if let Err(e) = check_status_transition(&current.status, &Status::Pending) {
+        return Json(ApiResponse::error(409, &e));
+    }
 
     if current.version != req.version {
         return Json(ApiResponse::error(409, "旧版本"));
