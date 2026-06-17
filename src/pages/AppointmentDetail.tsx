@@ -102,8 +102,8 @@ export const AppointmentDetail: React.FC = () => {
     if (!appointment) return;
     setEditName(appointment.patientName);
     setEditPhone(appointment.patientPhone);
-    setEditTime(appointment.appointmentTime.slice(0, 16));
-    setEditDeadline(appointment.deadline.slice(0, 16));
+    setEditTime(appointment.appointmentTime.replace(' ', 'T').slice(0, 16));
+    setEditDeadline(appointment.deadline.replace(' ', 'T').slice(0, 16));
     setEditMode(true);
     setEditError('');
   };
@@ -112,17 +112,33 @@ export const AppointmentDetail: React.FC = () => {
     if (!id || !appointment) return;
     setEditLoading(true);
     setEditError('');
+
+    const originalTime = appointment.appointmentTime.replace(' ', 'T').slice(0, 16);
+    const originalDeadline = appointment.deadline.replace(' ', 'T').slice(0, 16);
+
+    const payload: Record<string, any> = { version: appointment.version };
+
+    if (editName !== appointment.patientName) {
+      payload.patient_name = editName;
+    }
+    if (editPhone !== appointment.patientPhone) {
+      payload.patient_phone = editPhone;
+    }
+    if (editTime !== originalTime) {
+      payload.appointment_time = editTime.replace('T', ' ');
+    }
+    if (editDeadline !== originalDeadline) {
+      payload.deadline = editDeadline.replace('T', ' ');
+    }
+
     try {
-      await api.updateAppointment(id, {
-        patient_name: editName,
-        patient_phone: editPhone,
-        appointment_time: editTime,
-        deadline: editDeadline,
-        version: appointment.version,
-      });
+      const result = await api.updateAppointment(id, payload);
       setEditMode(false);
+      if (result.updated && result.appointment) {
+        setAppointment(prev => prev ? { ...prev, ...result.appointment, tracks: prev.tracks } : null);
+      }
       await loadData();
-      window.dispatchEvent(new CustomEvent('appointment-updated', { detail: { id } }));
+      window.dispatchEvent(new CustomEvent('appointment-updated', { detail: { id, appointment: result.appointment } }));
     } catch (e: any) {
       setEditError(e.message || '保存失败');
     } finally {

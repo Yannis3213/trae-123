@@ -60,3 +60,23 @@ def row_to_dict(row):
     if row is None:
         return None
     return {key: row[key] for key in row.keys()}
+
+def normalize_time(time_str: str) -> str:
+    if not time_str:
+        return ''
+    normalized = time_str.replace('T', ' ')
+    if len(normalized) == 16:
+        normalized = normalized + ':00'
+    return normalized[:19]
+
+def times_equal(time1: str, time2: str) -> bool:
+    norm1 = normalize_time(time1)
+    norm2 = normalize_time(time2)
+    
+    if norm1 == norm2:
+        return True
+    
+    if norm1.endswith(':00') or norm2.endswith(':00'):
+        return norm1[:16] == norm2[:16]
+    
+    return False

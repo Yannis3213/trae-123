@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta
 from flask import Flask, request, jsonify, g
 from flask_cors import CORS
-from database import get_db, close_db, init_db, calculate_warning_level, get_evidence_summary, row_to_dict
+from database import get_db, close_db, init_db, calculate_warning_level, get_evidence_summary, row_to_dict, normalize_time, times_equal
 from middleware import auth_required, generate_token, validate_status_transition, log_exception, verify_demo_password, STATUS_FLOW, EVIDENCE_ROLE_PERMISSIONS
 
 app = Flask(__name__)
@@ -72,7 +72,10 @@ def create_appointment():
         return jsonify({'error': '患者姓名、电话和预约时间不能为空'}), 400
 
     if not deadline:
-        deadline = (datetime.fromisoformat(appointment_time) + timedelta(days=7)).isoformat()
+        deadline = (datetime.fromisoformat(appointment_time.replace('T', ' ')) + timedelta(days=7)).strftime('%Y-%m-%d %H:%M:%S')
+    
+    appointment_time = normalize_time(appointment_time)
+    deadline = normalize_time(deadline)
 
     if not schedule_evidence_name:
         return jsonify({'error': '创建预约记录必须上传预约排班证据'}), 400
@@ -99,10 +102,37 @@ def create_appointment():
 
     db.commit()
 
+    cursor = db.execute('''
+        SELECT a.*, u.name as handler_name
+        FROM appointments a
+        LEFT JOIN users u ON a.current_handler_id = u.id
+        WHERE a.id = ?
+    ''', (apt_id,))
+    new_apt = cursor.fetchone()
+
+    result = {
+        'id': new_apt['id'],
+        'patientName': new_apt['patient_name'],
+        'patientPhone': new_apt['patient_phone'],
+        'appointmentTime': new_apt['appointment_time'],
+        'status': new_apt['status'],
+        'currentHandler': new_apt['handler_name'] or '',
+        'currentHandlerId': new_apt['current_handler_id'],
+        'warningLevel': calculate_warning_level(new_apt['deadline']),
+        'deadline': new_apt['deadline'],
+        'createdAt': new_apt['created_at'],
+        'updatedAt': new_apt['updated_at'],
+        'version': new_apt['version'],
+        'scheduleEvidence': get_evidence_summary(db, new_apt['id'], 'schedule'),
+        'arrivalEvidence': get_evidence_summary(db, new_apt['id'], 'arrival'),
+        'noShowEvidence': get_evidence_summary(db, new_apt['id'], 'no_show')
+    }
+
     return jsonify({
         'success': True,
         'id': apt_id,
-        'message': '预约记录创建成功'
+        'message': '预约记录创建成功',
+        'appointment': result
     }), 201
 
 @app.route('/api/appointments/<appointment_id>', methods=['PUT'])
@@ -157,13 +187,51 @@ def update_appointment(appointment_id):
 
     for field in ['patient_name', 'patient_phone', 'appointment_time', 'deadline']:
         new_val = new_values.get(field)
-        if new_val is not None and new_val != old_values[field]:
-            updates.append(f'{field} = ?')
-            params.append(new_val)
-            changed_fields.append(f'{field_labels[field]}: {old_values[field]} → {new_val}')
+        if new_val is not None:
+            if field in ['appointment_time', 'deadline']:
+                has_change = not times_equal(old_values[field], new_val)
+                if has_change:
+                    old_display = normalize_time(old_values[field])
+                    new_display = normalize_time(new_val)
+                    if old_display.endswith(':00') or new_display.endswith(':00'):
+                        old_display = old_display[:16]
+                        new_display = new_display[:16]
+                    updates.append(f'{field} = ?')
+                    params.append(normalize_time(new_val))
+                    changed_fields.append(f'{field_labels[field]}: {old_display} → {new_display}')
+            else:
+                has_change = new_val != old_values[field]
+                if has_change:
+                    updates.append(f'{field} = ?')
+                    params.append(new_val)
+                    changed_fields.append(f'{field_labels[field]}: {old_values[field]} → {new_val}')
 
     if not updates:
-        return jsonify({'success': True, 'message': '无变更内容', 'updated': False})
+        cursor = db.execute('''
+            SELECT a.*, u.name as handler_name
+            FROM appointments a
+            LEFT JOIN users u ON a.current_handler_id = u.id
+            WHERE a.id = ?
+        ''', (appointment_id,))
+        current_apt = cursor.fetchone()
+        result = {
+            'id': current_apt['id'],
+            'patientName': current_apt['patient_name'],
+            'patientPhone': current_apt['patient_phone'],
+            'appointmentTime': current_apt['appointment_time'],
+            'status': current_apt['status'],
+            'currentHandler': current_apt['handler_name'] or '',
+            'currentHandlerId': current_apt['current_handler_id'],
+            'warningLevel': calculate_warning_level(current_apt['deadline']),
+            'deadline': current_apt['deadline'],
+            'createdAt': current_apt['created_at'],
+            'updatedAt': current_apt['updated_at'],
+            'version': current_apt['version'],
+            'scheduleEvidence': get_evidence_summary(db, current_apt['id'], 'schedule'),
+            'arrivalEvidence': get_evidence_summary(db, current_apt['id'], 'arrival'),
+            'noShowEvidence': get_evidence_summary(db, current_apt['id'], 'no_show')
+        }
+        return jsonify({'success': True, 'message': '无变更内容', 'updated': False, 'appointment': result})
 
     updates.append('version = version + 1')
     updates.append("updated_at = datetime('now')")
@@ -186,7 +254,33 @@ def update_appointment(appointment_id):
 
     db.commit()
 
-    return jsonify({'success': True, 'message': '预约记录更新成功', 'updated': True, 'changes': changed_fields})
+    cursor = db.execute('''
+        SELECT a.*, u.name as handler_name
+        FROM appointments a
+        LEFT JOIN users u ON a.current_handler_id = u.id
+        WHERE a.id = ?
+    ''', (appointment_id,))
+    updated_apt = cursor.fetchone()
+
+    result = {
+        'id': updated_apt['id'],
+        'patientName': updated_apt['patient_name'],
+        'patientPhone': updated_apt['patient_phone'],
+        'appointmentTime': updated_apt['appointment_time'],
+        'status': updated_apt['status'],
+        'currentHandler': updated_apt['handler_name'] or '',
+        'currentHandlerId': updated_apt['current_handler_id'],
+        'warningLevel': calculate_warning_level(updated_apt['deadline']),
+        'deadline': updated_apt['deadline'],
+        'createdAt': updated_apt['created_at'],
+        'updatedAt': updated_apt['updated_at'],
+        'version': updated_apt['version'],
+        'scheduleEvidence': get_evidence_summary(db, updated_apt['id'], 'schedule'),
+        'arrivalEvidence': get_evidence_summary(db, updated_apt['id'], 'arrival'),
+        'noShowEvidence': get_evidence_summary(db, updated_apt['id'], 'no_show')
+    }
+
+    return jsonify({'success': True, 'message': '预约记录更新成功', 'updated': True, 'changes': changed_fields, 'appointment': result})
 
 @app.route('/api/appointments', methods=['GET'])
 @auth_required

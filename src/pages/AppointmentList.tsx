@@ -47,6 +47,15 @@ export const AppointmentList: React.FC = () => {
     setSearchParams(params, { replace: true });
   }, [statusFilter, searchText, setSearchParams]);
 
+  const loadStatistics = useCallback(async () => {
+    try {
+      const statData = await api.getStatistics() as Statistics;
+      setStatistics(statData);
+    } catch (e) {
+      console.error('Failed to load statistics:', e);
+    }
+  }, []);
+
   const loadAppointments = useCallback(async () => {
     setLoading(true);
     try {
@@ -69,12 +78,30 @@ export const AppointmentList: React.FC = () => {
   }, [loadAppointments]);
 
   useEffect(() => {
-    const handleAppointmentUpdated = () => {
-      loadAppointments();
+    const handleAppointmentUpdated = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      const { id, appointment } = customEvent.detail || {};
+      
+      if (appointment) {
+        setAppointments(prev => 
+          prev.map(apt => apt.id === id ? { ...apt, ...appointment } : apt)
+        );
+        setBatchResults(prev => {
+          if (!prev) return null;
+          const updated = prev.map(r => 
+            r.appointmentId === id ? { ...r, success: true, errorCode: undefined, errorMessage: undefined } : r
+          );
+          localStorage.setItem(BATCH_RESULT_KEY, JSON.stringify(updated));
+          return updated;
+        });
+      } else {
+        loadAppointments();
+      }
+      loadStatistics();
     };
     window.addEventListener('appointment-updated', handleAppointmentUpdated);
     return () => window.removeEventListener('appointment-updated', handleAppointmentUpdated);
-  }, [loadAppointments]);
+  }, [loadAppointments, loadStatistics]);
 
   const filteredAppointments = appointments.filter(
     (apt) =>

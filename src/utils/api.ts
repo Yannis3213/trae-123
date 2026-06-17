@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/store/authStore';
+import { UpdateAppointmentResponse } from '@/types';
 
 const API_BASE = '/api';
 
@@ -63,7 +64,7 @@ export const api = {
     deadline?: string;
     version?: number;
   }) =>
-    request(`/appointments/${id}`, {
+    request<UpdateAppointmentResponse>(`/appointments/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
     }),

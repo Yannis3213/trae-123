@@ -80,6 +80,14 @@ export interface ExceptionLog {
   createdAt: string;
 }
 
+export interface UpdateAppointmentResponse {
+  success: boolean;
+  updated: boolean;
+  message: string;
+  changes?: string[];
+  appointment?: Appointment;
+}
+
 export interface Statistics {
   statusCounts: Record<AppointmentStatus, number>;
   roleCounts: Record<string, number>;
