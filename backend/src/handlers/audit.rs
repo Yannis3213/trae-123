@@ -29,12 +29,10 @@ pub fn log_unauthorized_access(
     order_area: &str,
 ) {
     let ctx = serde_json::json!({
+        "attempted_action": action,
+        "denied_reason": "门店/区域无权限",
         "user_role": user.role.to_string(),
-        "user_store": user.store_id,
-        "user_area": user.area_id,
-        "order_store": order_store,
-        "order_area": order_area,
-        "attempted_action": action
+        "order_scope": { "store_id": order_store, "area_id": order_area }
     }).to_string();
     let _ = conn.execute(
         r#"INSERT INTO audit_remarks

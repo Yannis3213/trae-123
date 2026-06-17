@@ -104,12 +104,10 @@ pub fn log_unauthorized_access(
     order_area: &str,
 ) {
     let ctx = serde_json::json!({
+        "attempted_action": action,
+        "denied_reason": "门店/区域无权限",
         "user_role": user.role.to_string(),
-        "user_store": user.store_id,
-        "user_area": user.area_id,
-        "order_store": order_store,
-        "order_area": order_area,
-        "attempted_action": action
+        "order_scope": { "store_id": order_store, "area_id": order_area }
     }).to_string();
     let _ = conn.execute(
         r#"INSERT INTO audit_remarks
@@ -123,6 +121,41 @@ pub fn log_unauthorized_access(
             None::<String>,
             None::<String>,
             format!("角色 {} 尝试 {}，被门店/区域权限边界拒绝", user.name, action),
+            user.id.to_string(),
+            user.name,
+            Some(ctx),
+        ],
+    );
+}
+
+pub fn log_role_denied(
+    conn: &Connection,
+    order_id: &Uuid,
+    action: &str,
+    user: &User,
+    order_store: &str,
+    order_area: &str,
+    required_roles: &str,
+) {
+    let ctx = serde_json::json!({
+        "attempted_action": action,
+        "denied_reason": "角色无权限",
+        "user_role": user.role.to_string(),
+        "order_scope": { "store_id": order_store, "area_id": order_area },
+        "required_roles": required_roles
+    }).to_string();
+    let _ = conn.execute(
+        r#"INSERT INTO audit_remarks
+           (id, order_id, action, from_status, to_status, remark,
+            operator_id, operator_name, context_info)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
+        params![
+            Uuid::new_v4().to_string(),
+            order_id.to_string(),
+            "越权访问拒绝",
+            None::<String>,
+            None::<String>,
+            format!("角色 {} 尝试 {}，被角色权限边界拒绝（需要{}）", user.name, action, required_roles),
             user.id.to_string(),
             user.name,
             Some(ctx),
@@ -710,10 +743,6 @@ pub async fn update_order(
         None => return HttpResponse::Unauthorized().json(serde_json::json!({"error": "未登录"})),
     };
 
-    if !matches!(user.role, UserRole::RegistrationClerk) {
-        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限修改会员用药单"}));
-    }
-
     let conn = match state.db.lock() {
         Ok(conn) => conn,
         Err(_) => return HttpResponse::InternalServerError().json(serde_json::json!({"error": "数据库连接失败"})),
@@ -723,6 +752,16 @@ pub async fn update_order(
         Ok(id) => id,
         Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({"error": "无效的订单ID"})),
     };
+
+    let (order_store, order_area) = match get_order_scope(&conn, &id) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+
+    if !matches!(user.role, UserRole::RegistrationClerk) {
+        log_role_denied(&conn, &id, "修改补正", &user, &order_store, &order_area, "登记员");
+        return HttpResponse::Forbidden().json(serde_json::json!({"error": "无权限修改会员用药单"}));
+    }
 
     if let Err(resp) = check_scope_access(&conn, &id, &user, "修改补正") {
         return resp;
@@ -1790,6 +1829,11 @@ fn batch_op_submit(
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)),
     ).map_err(|_| "单据不存在".to_string())?;
 
+    if !matches!(user.role, UserRole::RegistrationClerk) {
+        log_role_denied(conn, order_id, "批量提交", user, &order_store, &order_area, "登记员");
+        return Err("角色无权限，需要登记员".to_string());
+    }
+
     if !can_access_order(user, &order_store, &order_area) {
         log_unauthorized_access(conn, order_id, "批量提交", user, &order_store, &order_area);
         return Err("无门店/区域权限".to_string());
@@ -1843,6 +1887,11 @@ fn batch_op_start_purchase(
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)),
     ).map_err(|_| "单据不存在".to_string())?;
 
+    if !matches!(user.role, UserRole::AuditSupervisor | UserRole::StoreClerk) {
+        log_role_denied(conn, order_id, "批量开始购药", user, &order_store, &order_area, "审核主管或门店店员");
+        return Err("角色无权限，需要审核主管或门店店员".to_string());
+    }
+
     if !can_access_order(user, &order_store, &order_area) {
         log_unauthorized_access(conn, order_id, "批量开始购药", user, &order_store, &order_area);
         return Err("无门店/区域权限".to_string());
@@ -1890,6 +1939,11 @@ fn batch_op_return(
         params![order_id.to_string()],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)),
     ).map_err(|_| "单据不存在".to_string())?;
+
+    if !matches!(user.role, UserRole::AuditSupervisor | UserRole::ReviewManager) {
+        log_role_denied(conn, order_id, "批量退回", user, &order_store, &order_area, "审核主管或复核负责人");
+        return Err("角色无权限，需要审核主管或复核负责人".to_string());
+    }
 
     if !can_access_order(user, &order_store, &order_area) {
         log_unauthorized_access(conn, order_id, "批量退回", user, &order_store, &order_area);
@@ -1943,6 +1997,11 @@ fn batch_op_archive(
         params![order_id.to_string()],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)),
     ).map_err(|_| "单据不存在".to_string())?;
+
+    if !matches!(user.role, UserRole::ReviewManager) {
+        log_role_denied(conn, order_id, "批量归档", user, &order_store, &order_area, "复核负责人");
+        return Err("角色无权限，需要复核负责人".to_string());
+    }
 
     if !can_access_order(user, &order_store, &order_area) {
         log_unauthorized_access(conn, order_id, "批量归档", user, &order_store, &order_area);
@@ -2005,32 +2064,16 @@ pub async fn batch_operation(
     for order_id in &body.order_ids {
         let result: Result<(), String> = match body.action.as_str() {
             "submit" => {
-                if !matches!(user.role, UserRole::RegistrationClerk) {
-                    Err("无权限提交，请使用登记员账号".to_string())
-                } else {
-                    batch_op_submit(&conn, order_id, &user, body.remark.as_deref().unwrap_or(default_remark))
-                }
+                batch_op_submit(&conn, order_id, &user, body.remark.as_deref().unwrap_or(default_remark))
             }
             "start_purchase" => {
-                if !matches!(user.role, UserRole::AuditSupervisor | UserRole::StoreClerk) {
-                    Err("无权限分配购药".to_string())
-                } else {
-                    batch_op_start_purchase(&conn, order_id, &user)
-                }
+                batch_op_start_purchase(&conn, order_id, &user)
             }
             "return" => {
-                if !matches!(user.role, UserRole::AuditSupervisor | UserRole::ReviewManager) {
-                    Err("无权限退回".to_string())
-                } else {
-                    batch_op_return(&conn, order_id, &user, body.remark.as_deref().unwrap_or(default_remark))
-                }
+                batch_op_return(&conn, order_id, &user, body.remark.as_deref().unwrap_or(default_remark))
             }
             "archive" => {
-                if !matches!(user.role, UserRole::ReviewManager) {
-                    Err("无权限归档".to_string())
-                } else {
-                    batch_op_archive(&conn, order_id, &user, body.remark.as_deref().unwrap_or(default_remark))
-                }
+                batch_op_archive(&conn, order_id, &user, body.remark.as_deref().unwrap_or(default_remark))
             }
             _ => Err(format!("不支持的操作: {}", body.action)),
         };

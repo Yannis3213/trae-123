@@ -283,9 +283,67 @@ export default function OrderListPage() {
     }
   }
 
+  const handleBatchStartPurchase = async () => {
+    if (selectedIds.length === 0) return
+    if (!window.confirm(`确认开始购药选中的 ${selectedIds.length} 条单据吗？`)) return
+    const remark = window.prompt('请输入备注（可选）：', '开始购药办理')
+
+    setActionLoading(true)
+    try {
+      const result = await orderApi.batchOperation({
+        order_ids: selectedIds,
+        action: 'start_purchase',
+        remark: remark || '',
+      })
+      setBatchResult(result)
+      setSelectedIds([])
+      if (activeTab === 'my') {
+        loadMyQueue()
+      } else {
+        loadAllOrders()
+      }
+      loadWarningStats()
+      setTimeout(() => setBatchResult(null), 5000)
+    } catch (err) {
+      alert(err.response?.data?.error || '批量操作失败')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const handleBatchArchive = async () => {
+    if (selectedIds.length === 0) return
+    if (!window.confirm(`确认归档选中的 ${selectedIds.length} 条单据吗？归档后不可修改。`)) return
+    const remark = window.prompt('请输入备注（可选）：', '复核完成，归档')
+
+    setActionLoading(true)
+    try {
+      const result = await orderApi.batchOperation({
+        order_ids: selectedIds,
+        action: 'archive',
+        remark: remark || '',
+      })
+      setBatchResult(result)
+      setSelectedIds([])
+      if (activeTab === 'my') {
+        loadMyQueue()
+      } else {
+        loadAllOrders()
+      }
+      loadWarningStats()
+      setTimeout(() => setBatchResult(null), 5000)
+    } catch (err) {
+      alert(err.response?.data?.error || '批量操作失败')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
   const canCreate = hasRole('registration_clerk')
   const canBatchSubmit = hasRole('registration_clerk')
   const canBatchReturn = hasRole(['audit_supervisor', 'review_manager'])
+  const canBatchStartPurchase = hasRole(['audit_supervisor', 'store_clerk'])
+  const canBatchArchive = hasRole('review_manager')
 
   const handleCreateOrder = async (e) => {
     e.preventDefault()
@@ -458,11 +516,16 @@ export default function OrderListPage() {
               {batchResult.failed_orders.map((f, idx) => {
                 const reason = f.reason || ''
                 let tagColor, tagBg, tagIcon, tagLabel
-                if (reason.includes('无权限') || reason.includes('门店/区域') || reason.includes('越权')) {
+                if (reason.includes('角色无权限') || reason.includes('需要') || reason.includes('角色')) {
                   tagColor = '#ff4d4f'
                   tagBg = '#fff1f0'
                   tagIcon = '🔒'
-                  tagLabel = '无权限'
+                  tagLabel = '角色无权限'
+                } else if (reason.includes('无门店/区域权限') || reason.includes('越权')) {
+                  tagColor = '#ff4d4f'
+                  tagBg = '#fff1f0'
+                  tagIcon = '🔒'
+                  tagLabel = '门店/区域无权限'
                 } else if (reason.includes('状态') || reason.includes('不可')) {
                   tagColor = '#faad14'
                   tagBg = '#fffbe6'
@@ -507,16 +570,42 @@ export default function OrderListPage() {
             已选择 <span>{selectedIds.length}</span> 项
             {selectedIds.length > 0 && (
               <>
-                {canBatchSubmit && (
-                  <button className="btn btn-primary btn-sm" style={{ marginLeft: '12px' }} onClick={handleBatchSubmit} disabled={actionLoading}>
-                    批量提交
-                  </button>
-                )}
-                {canBatchReturn && (
-                  <button className="btn btn-warning btn-sm" style={{ marginLeft: '8px' }} onClick={handleBatchReturn} disabled={actionLoading}>
-                    批量退回
-                  </button>
-                )}
+                <button
+                  className="btn btn-primary btn-sm"
+                  style={{ marginLeft: '12px', ...(!canBatchSubmit ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }}
+                  onClick={handleBatchSubmit}
+                  disabled={actionLoading || !canBatchSubmit}
+                  title={canBatchSubmit ? '' : '需要登记员角色'}
+                >
+                  批量提交
+                </button>
+                <button
+                  className="btn btn-warning btn-sm"
+                  style={{ marginLeft: '8px', ...(!canBatchReturn ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }}
+                  onClick={handleBatchReturn}
+                  disabled={actionLoading || !canBatchReturn}
+                  title={canBatchReturn ? '' : '需要审核主管或复核负责人角色'}
+                >
+                  批量退回
+                </button>
+                <button
+                  className="btn btn-primary btn-sm"
+                  style={{ marginLeft: '8px', ...(!canBatchStartPurchase ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }}
+                  onClick={handleBatchStartPurchase}
+                  disabled={actionLoading || !canBatchStartPurchase}
+                  title={canBatchStartPurchase ? '' : '需要审核主管或门店工作角色'}
+                >
+                  批量开始购药
+                </button>
+                <button
+                  className="btn btn-success btn-sm"
+                  style={{ marginLeft: '8px', ...(!canBatchArchive ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }}
+                  onClick={handleBatchArchive}
+                  disabled={actionLoading || !canBatchArchive}
+                  title={canBatchArchive ? '' : '需要复核负责人角色'}
+                >
+                  批量归档
+                </button>
                 <button className="btn btn-default btn-sm" style={{ marginLeft: '8px' }} onClick={() => setSelectedIds([])}>
                   清空选择
                 </button>

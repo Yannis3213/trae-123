@@ -687,6 +687,11 @@ export default function OrderDetailPage({ id }) {
                       补正修改
                     </button>
                   )}
+                  {!canEdit && hasAccess && order && ['pending_submit', 'returned', 'draft'].includes(order.status) && (
+                    <button className="btn btn-default" disabled title="需要登记员角色才可补正修改" style={{ opacity: 0.5, cursor: 'not-allowed' }}>
+                      补正修改
+                    </button>
+                  )}
                   {canSubmit && (
                     <button className="btn btn-primary" onClick={() => { setRemark(''); setShowRemarkModal(true) }} disabled={actionLoading}>
                       {order.status === 'returned' ? '重新提交' : '提交'}
