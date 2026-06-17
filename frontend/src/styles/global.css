@@ -1,0 +1,96 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary: #1e3a5f;
+  --color-primary-light: #3f6f9a;
+  --color-primary-dark: #152842;
+  --color-accent: #d4a843;
+  --color-accent-light: #e0c25e;
+  --color-accent-dark: #a97924;
+  --color-bg: #f5f7fa;
+  --color-surface: #ffffff;
+  --color-border: #e2e8f0;
+  --color-text: #1a202c;
+  --color-text-secondary: #718096;
+  --color-status-draft: #9ca3af;
+  --color-status-submitted: #3b82f6;
+  --color-status-returned: #ef4444;
+  --color-status-resubmitted: #f97316;
+  --color-status-completed: #22c55e;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html {
+  font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  min-height: 100vh;
+}
+
+@layer components {
+  .card {
+    @apply bg-white rounded-[6px] shadow-sm border border-gray-100;
+  }
+
+  .btn-primary {
+    @apply bg-primary-800 text-white px-4 py-2 rounded-[6px] hover:bg-primary-700 transition-colors font-medium text-sm;
+  }
+
+  .btn-accent {
+    @apply bg-accent-400 text-white px-4 py-2 rounded-[6px] hover:bg-accent-500 transition-colors font-medium text-sm;
+  }
+
+  .btn-outline {
+    @apply border border-primary-800 text-primary-800 px-4 py-2 rounded-[6px] hover:bg-primary-50 transition-colors font-medium text-sm;
+  }
+
+  .btn-danger {
+    @apply bg-red-500 text-white px-4 py-2 rounded-[6px] hover:bg-red-600 transition-colors font-medium text-sm;
+  }
+
+  .input-field {
+    @apply w-full border border-gray-300 rounded-[6px] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-400 focus:border-transparent transition-all;
+  }
+
+  .select-field {
+    @apply border border-gray-300 rounded-[6px] px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-400 focus:border-transparent transition-all;
+  }
+
+  .badge {
+    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium;
+  }
+
+  .badge-draft {
+    @apply badge bg-gray-100 text-gray-700;
+  }
+
+  .badge-submitted {
+    @apply badge bg-blue-100 text-blue-700;
+  }
+
+  .badge-returned {
+    @apply badge bg-red-100 text-red-700;
+  }
+
+  .badge-resubmitted {
+    @apply badge bg-orange-100 text-orange-700;
+  }
+
+  .badge-completed {
+    @apply badge bg-green-100 text-green-700;
+  }
+}

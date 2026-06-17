@@ -1,0 +1,8 @@
+---
+import MainLayout from '@/layouts/MainLayout.astro';
+import ComplaintDetail from '@/components/ComplaintDetail';
+---
+
+<MainLayout title="投诉单详情 - 投诉管理系统">
+  <ComplaintDetail client:load id={Astro.params.id!} />
+</MainLayout>
