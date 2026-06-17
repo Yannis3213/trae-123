@@ -1,9 +1,9 @@
 import { createSignal, onMount, For, Show } from 'solid-js';
-import { useNavigate } from '../router.jsx';
-import { api } from '../lib/api.js';
-import { STATUS_COLORS, WARNING_COLORS } from '../lib/store.js';
+import { useNavigate } from '@solidjs/router';
+import { api } from '~/lib/api';
+import { STATUS_COLORS, WARNING_COLORS } from '~/lib/store';
 
-const MonthlyQueue = () => {
+export default function MonthlyQueue() {
   const nav = useNavigate();
   const [queue, setQueue] = createSignal([]);
   const [fMonth, setFMonth] = createSignal(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`);
@@ -103,6 +103,4 @@ const MonthlyQueue = () => {
       </div>
     </div>
   );
-};
-
-export default MonthlyQueue;
+}

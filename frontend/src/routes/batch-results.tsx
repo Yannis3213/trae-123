@@ -1,7 +1,7 @@
 import { createSignal, onMount, For, Show } from 'solid-js';
-import { api } from '../lib/api.js';
+import { api } from '~/lib/api';
 
-const BatchResults = () => {
+export default function BatchResults() {
   const [results, setResults] = createSignal([]);
   const [expanded, setExpanded] = createSignal(new Set());
 
@@ -59,25 +59,44 @@ const BatchResults = () => {
                   <td style={{color:'#f56c6c',fontWeight:600}}>{r.fail_count}</td>
                   <td>{r.created_at}</td>
                 </tr>
-                <Show when={expanded().has(r.id) && r.fail_details?.length > 0}>
+                <Show when={expanded().has(r.id) && (r.success_details?.length > 0 || r.fail_details?.length > 0)}>
                   <tr>
                     <td></td>
                     <td colspan="7" style="background:#fafafa;padding:16px;">
-                      <div style="color:#f56c6c;font-weight:600;margin-bottom:8px;">失败详情（{r.fail_details.length}）：</div>
-                      <table style="margin-bottom:0;">
-                        <thead>
-                          <tr><th>ID</th><th>单号</th><th>失败原因</th></tr>
-                        </thead>
-                        <tbody>
-                          <For each={r.fail_details}>{d => (
-                            <tr>
-                              <td>{d.id}</td>
-                              <td>{d.order_no || '-'}</td>
-                              <td style={{color:'#f56c6c'}}>{d.reason}</td>
-                            </tr>
-                          )}</For>
-                        </tbody>
-                      </table>
+                      <Show when={r.success_details?.length > 0}>
+                        <div style="color:#67c23a;font-weight:600;margin-bottom:8px;">成功详情（{r.success_details.length}）：</div>
+                        <table style="margin-bottom:12px;">
+                          <thead>
+                            <tr><th>ID</th><th>单号</th><th>下一处理人</th></tr>
+                          </thead>
+                          <tbody>
+                            <For each={r.success_details}>{d => (
+                              <tr>
+                                <td>{d.id}</td>
+                                <td>{d.order_no || '-'}</td>
+                                <td>{d.next_handler_name || '-'}</td>
+                              </tr>
+                            )}</For>
+                          </tbody>
+                        </table>
+                      </Show>
+                      <Show when={r.fail_details?.length > 0}>
+                        <div style="color:#f56c6c;font-weight:600;margin-bottom:8px;">失败详情（{r.fail_details.length}）：</div>
+                        <table style="margin-bottom:0;">
+                          <thead>
+                            <tr><th>ID</th><th>单号</th><th>失败原因</th></tr>
+                          </thead>
+                          <tbody>
+                            <For each={r.fail_details}>{d => (
+                              <tr>
+                                <td>{d.id}</td>
+                                <td>{d.order_no || '-'}</td>
+                                <td style={{color:'#f56c6c'}}>{d.reason}</td>
+                              </tr>
+                            )}</For>
+                          </tbody>
+                        </table>
+                      </Show>
                     </td>
                   </tr>
                 </Show>
@@ -88,6 +107,4 @@ const BatchResults = () => {
       </div>
     </div>
   );
-};
-
-export default BatchResults;
+}

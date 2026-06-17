@@ -1,9 +1,9 @@
 import { createSignal, onMount, For } from 'solid-js';
-import { useNavigate } from '../router.jsx';
-import { api } from '../lib/api.js';
-import { ROLE_LABELS } from '../lib/store.js';
+import { useNavigate } from '@solidjs/router';
+import { api } from '~/lib/api';
+import { ROLE_LABELS } from '~/lib/store';
 
-const AuditTrails = () => {
+export default function AuditTrails() {
   const nav = useNavigate();
   const [trails, setTrails] = createSignal([]);
   const [fOrderId, setFOrderId] = createSignal('');
@@ -61,6 +61,4 @@ const AuditTrails = () => {
       </div>
     </div>
   );
-};
-
-export default AuditTrails;
+}

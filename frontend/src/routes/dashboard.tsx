@@ -1,8 +1,8 @@
 import { createSignal, onMount, For } from 'solid-js';
-import { api } from '../lib/api.js';
-import { STATUS_COLORS, WARNING_COLORS, ROLE_LABELS, BUSINESS_LINES } from '../lib/store.js';
+import { api } from '~/lib/api';
+import { STATUS_COLORS, WARNING_COLORS, ROLE_LABELS, BUSINESS_LINES } from '~/lib/store';
 
-const Dashboard = () => {
+export default function Dashboard() {
   const [data, setData] = createSignal(null);
 
   onMount(async () => {
@@ -90,6 +90,4 @@ const Dashboard = () => {
       </div>
     </div>
   );
-};
-
-export default Dashboard;
+}

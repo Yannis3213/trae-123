@@ -1,9 +1,9 @@
 import { createSignal, onMount, For, Show } from 'solid-js';
-import { useNavigate } from '../router.jsx';
-import { api } from '../lib/api.js';
-import { STATUS_COLORS, WARNING_COLORS } from '../lib/store.js';
+import { useNavigate } from '@solidjs/router';
+import { api } from '~/lib/api';
+import { STATUS_COLORS, WARNING_COLORS } from '~/lib/store';
 
-const BusinessBudget = () => {
+export default function BusinessBudget() {
   const nav = useNavigate();
   const [orders, setOrders] = createSignal([]);
   const [stats, setStats] = createSignal([]);
@@ -57,6 +57,4 @@ const BusinessBudget = () => {
       </div>
     </div>
   );
-};
-
-export default BusinessBudget;
+}

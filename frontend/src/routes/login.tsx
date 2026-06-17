@@ -1,9 +1,9 @@
 import { createSignal } from 'solid-js';
-import { useNavigate } from '../router.jsx';
-import { api } from '../lib/api.js';
-import { loginStore } from '../lib/store.js';
+import { useNavigate } from '@solidjs/router';
+import { api } from '~/lib/api';
+import { loginStore } from '~/lib/store';
 
-const Login = () => {
+export default function Login() {
   const nav = useNavigate();
   const [username, setUsername] = createSignal('operator01');
   const [password, setPassword] = createSignal('123456');
@@ -67,6 +67,4 @@ const Login = () => {
       </div>
     </div>
   );
-};
-
-export default Login;
+}

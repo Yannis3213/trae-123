@@ -1,9 +1,9 @@
 import { createSignal, onMount, For, Show } from 'solid-js';
-import { useNavigate, useParams } from '../router.jsx';
-import { api } from '../lib/api.js';
-import { user, STATUS_COLORS, WARNING_COLORS, ROLE_LABELS, STATUSES } from '../lib/store.js';
+import { useNavigate, useParams } from '@solidjs/router';
+import { api } from '~/lib/api';
+import { user, STATUS_COLORS, WARNING_COLORS, ROLE_LABELS, STATUSES } from '~/lib/store';
 
-const PlanOrderDetail = () => {
+export default function PlanOrderDetail() {
   const nav = useNavigate();
   const params = useParams();
   const [order, setOrder] = createSignal(null);
@@ -29,6 +29,11 @@ const PlanOrderDetail = () => {
     try { setHandlers(await api.getHandlers()); } catch (e) {}
   });
 
+  const filteredHandlers = () => {
+    if (newStatus() === '已接单') return handlers().filter(h => h.role === 'shop_owner');
+    return handlers();
+  };
+
   const submitStatus = async () => {
     try {
       await api.updateStatus(order().id, {
@@ -43,6 +48,15 @@ const PlanOrderDetail = () => {
       setNewStatus(''); setStatusRemark(''); setStatusEvidence(''); setStatusAbnormal(''); setNextHandlerId('');
       load();
     } catch (e) { alert(e.message); }
+  };
+
+  const openStatusModal = (status) => {
+    setNewStatus(status);
+    setNextHandlerId('');
+    setStatusRemark('');
+    setStatusEvidence('');
+    setStatusAbnormal('');
+    setShowStatus(true);
   };
 
   const submitReturn = async () => {
@@ -82,10 +96,10 @@ const PlanOrderDetail = () => {
             </div>
             <div style="display:flex;gap:8px;">
               <Show when={canTakeOrder()}>
-                <button class="btn" onClick={() => { setNewStatus('已接单'); setShowStatus(true); }}>接单</button>
+                <button class="btn" onClick={() => openStatusModal('已接单')}>接单</button>
               </Show>
               <Show when={canAccept()}>
-                <button class="btn btn-success" onClick={() => { setNewStatus('验收通过'); setShowStatus(true); }}>验收通过</button>
+                <button class="btn btn-success" onClick={() => openStatusModal('验收通过')}>验收通过</button>
               </Show>
               <Show when={canReturn()}>
                 <button class="btn btn-warning" onClick={() => setShowReturn(true)}>退回补正</button>
@@ -159,6 +173,7 @@ const PlanOrderDetail = () => {
                       <Show when={t.remark}><div>备注：{t.remark}</div></Show>
                       <Show when={t.evidence}><div style="color:#67c23a;">证据：{t.evidence}</div></Show>
                       <Show when={t.abnormal_reason}><div style="color:#f56c6c;">异常原因：{t.abnormal_reason}</div></Show>
+                      <Show when={t.next_handler_name}><div style="color:#409eff;">指定下一处理人：{t.next_handler_name}</div></Show>
                     </div>
                     <div class="tl-user">操作人：{t.operator_name}（{ROLE_LABELS[t.operator_role] || t.operator_role}）</div>
                   </div>
@@ -216,16 +231,19 @@ const PlanOrderDetail = () => {
               <div class="modal-body">
                 <div class="form-item">
                   <label>目标状态</label>
-                  <select value={newStatus()} onChange={(e) => setNewStatus(e.target.value)}>
+                  <select value={newStatus()} onChange={(e) => { setNewStatus(e.target.value); setNextHandlerId(''); }}>
                     <For each={STATUSES}>{s => <option value={s}>{s}</option>}</For>
                   </select>
                 </div>
                 <div class="form-item">
-                  <label>下一处理人</label>
+                  <label>下一处理人{newStatus() === '已接单' ? '（店铺负责人）' : ''}</label>
                   <select value={nextHandlerId()} onChange={(e) => setNextHandlerId(e.target.value)}>
-                    <option value="">请选择</option>
-                    <For each={handlers()}>{h => <option value={h.id}>{h.name}（{ROLE_LABELS[h.role]}）</option>}</For>
+                    <option value="">请选择{newStatus() === '已接单' ? '店铺负责人' : '处理人'}</option>
+                    <For each={filteredHandlers()}>{h => <option value={h.id}>{h.name}（{ROLE_LABELS[h.role]}）</option>}</For>
                   </select>
+                  <Show when={newStatus() === '已接单'}>
+                    <div style="color:#909399;font-size:12px;margin-top:4px;">接单时建议选择店铺负责人作为下一处理人</div>
+                  </Show>
                 </div>
                 <div class="form-item">
                   <label>证据（可选）</label>
@@ -268,6 +286,4 @@ const PlanOrderDetail = () => {
       </Show>
     </div>
   );
-};
-
-export default PlanOrderDetail;
+}
