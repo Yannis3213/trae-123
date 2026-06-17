@@ -132,7 +132,7 @@ export default function CorrectionModal({
 
   if (loading) {
     return (
-      <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div class="modal-overlay">
         <div class="bg-white rounded-xl p-8 text-center">
           <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
           <p class="text-gray-500">加载中...</p>
@@ -146,8 +146,8 @@ export default function CorrectionModal({
   }
 
   return (
-    <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div class="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+    <div class="modal-overlay">
+      <div class="modal-content max-w-2xl w-full">
         <div class="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
           <h3 class="text-lg font-bold text-gray-800">
             {mode === "request" ? "发起补正申请" : "提交补正材料"}
@@ -166,7 +166,7 @@ export default function CorrectionModal({
               {confirmation.child_name} - {confirmation.child_class}
             </div>
             <div class="text-sm text-blue-600">
-              单号：{confirmation.confirmation_no} | 当前状态：{confirmation.status_name}
+              单号：{confirmation.confirmation_no} | 队列：{confirmation.queue_label}
             </div>
           </div>
 

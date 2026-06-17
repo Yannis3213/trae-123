@@ -72,6 +72,19 @@ export function getStatusClass(status: string): string {
   }
 }
 
+export function getQueueLabelClass(queueLabel: string): string {
+  switch (queueLabel) {
+    case '待确认':
+      return 'bg-blue-100 text-blue-800';
+    case '异常':
+      return 'bg-red-100 text-red-800';
+    case '已复查':
+      return 'bg-green-100 text-green-800';
+    default:
+      return 'bg-gray-100 text-gray-800';
+  }
+}
+
 export function getRoleBadgeClass(role: string): string {
   switch (role) {
     case 'registrar':

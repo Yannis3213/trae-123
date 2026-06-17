@@ -5,7 +5,7 @@ import {
   formatDateOnly,
   getUrgencyClass,
   getUrgencyText,
-  getStatusClass,
+  getQueueLabelClass,
 } from "../utils/store.ts";
 import CorrectionModal from "./CorrectionModal.tsx";
 
@@ -230,8 +230,8 @@ export default function ConfirmationList({ initialTab }: ConfirmationListProps) 
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-semibold text-gray-900">{item.child_name}</span>
                 <span class="text-xs text-gray-500">{item.child_class}</span>
-                <span class={`px-2 py-0.5 rounded text-xs font-medium ${getStatusClass(item.status)}`}>
-                  {item.status_name}
+                <span class={`px-2 py-0.5 rounded text-xs font-medium ${getQueueLabelClass(item.queue_label)}`}>
+                  {item.queue_label}
                 </span>
                 <span
                   class={`px-2 py-0.5 rounded-full text-xs font-medium border ${getUrgencyClass(item.urgency)}`}
@@ -441,8 +441,8 @@ export default function ConfirmationList({ initialTab }: ConfirmationListProps) 
       </div>
 
       {showBatchModal && (
-        <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
+        <div class="modal-overlay">
+          <div class="modal-content max-w-md w-full p-6">
             <h3 class="text-lg font-bold text-gray-800 mb-4">批量处理</h3>
             <p class="text-sm text-gray-600 mb-4">
               已选择 <span class="font-semibold text-blue-600">{selectedIds.length}</span> 项进行批量处理

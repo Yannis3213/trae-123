@@ -578,7 +578,9 @@ def batch_process():
                 processed_by=user.id
             )
             db.session.add(result)
-            results.append(result.to_dict())
+            result_dict = result.to_dict()
+            result_dict['queue_label'] = MealConfirmation.QUEUE_LABELS.get(confirmation.status, confirmation.status)
+            results.append(result_dict)
             continue
 
         old_status = confirmation.status
@@ -602,7 +604,10 @@ def batch_process():
             processed_by=user.id
         )
         db.session.add(result)
-        results.append(result.to_dict())
+        db.session.flush()
+        result_dict = result.to_dict()
+        result_dict['queue_label'] = MealConfirmation.QUEUE_LABELS.get(confirmation.status, confirmation.status)
+        results.append(result_dict)
 
         action_name = {
             'review': '批量办理',

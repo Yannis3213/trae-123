@@ -9,7 +9,7 @@ import {
   formatDateOnly,
   getUrgencyClass,
   getUrgencyText,
-  getStatusClass,
+  getQueueLabelClass,
   getRoleBadgeClass,
 } from "../utils/store.ts";
 import CorrectionModal from "./CorrectionModal.tsx";
@@ -242,9 +242,9 @@ export default function ConfirmationDetail({
                 <span>{confirmation.correction_count} 次</span>
               </div>
               <div class="flex justify-between">
-                <span class="text-gray-500">状态</span>
-                <span class={`px-2 py-0.5 rounded text-xs font-medium ${getStatusClass(confirmation.status)}`}>
-                  {confirmation.status_name}
+                <span class="text-gray-500">队列</span>
+                <span class={`px-2 py-0.5 rounded text-xs font-medium ${getQueueLabelClass(confirmation.queue_label)}`}>
+                  {confirmation.queue_label}
                 </span>
               </div>
               <div class="flex justify-between">
@@ -632,38 +632,25 @@ export default function ConfirmationDetail({
                             <div class="bg-gray-50 rounded-lg p-4">
                               <div class="flex items-center justify-between mb-2">
                                 <div class="flex items-center gap-2">
-                                  <span class="font-medium text-gray-800">{log.action}</span>
+                                  <span class="font-medium text-gray-800">{log.action_description || log.action}</span>
                                   <span class={`px-2 py-0.5 rounded text-xs font-medium ${getRoleBadgeClass(log.user_role)}`}>
                                     {log.user_name}
                                   </span>
                                 </div>
                                 <span class="text-xs text-gray-400">{formatDate(log.created_at)}</span>
                               </div>
-                              {(log.old_status || log.new_status) && (
+                              {(log.old_queue_label || log.new_queue_label) && (
                                 <div class="text-sm text-gray-600 mb-1">
-                                  {log.old_status && (
+                                  {log.old_queue_label && (
                                     <span>
-                                      状态变更：
-                                      <span class="text-gray-500">
-                                        {log.old_status === "pending" ? "待确认" :
-                                         log.old_status === "correction_requested" ? "待补正" :
-                                         log.old_status === "corrected" ? "已补正" :
-                                         log.old_status === "abnormal" ? "异常" :
-                                         log.old_status === "reviewed" ? "已复查" : log.old_status}
-                                      </span>
+                                      队列变更：
+                                      <span class="text-gray-500">{log.old_queue_label}</span>
                                     </span>
                                   )}
-                                  {log.new_status && (
+                                  {log.new_queue_label && (
                                     <span>
                                       {" → "}
-                                      <span class="text-blue-600 font-medium">
-                                        {log.new_status === "pending" ? "待确认" :
-                                         log.new_status === "correction_requested" ? "待补正" :
-                                         log.new_status === "corrected" ? "已补正" :
-                                         log.new_status === "abnormal" ? "异常" :
-                                         log.new_status === "reviewed" ? "已复查" :
-                                         log.new_status === "archived" ? "已归档" : log.new_status}
-                                      </span>
+                                      <span class="text-blue-600 font-medium">{log.new_queue_label}</span>
                                     </span>
                                   )}
                                 </div>
@@ -690,8 +677,8 @@ export default function ConfirmationDetail({
       </div>
 
       {showActionModal && (
-        <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
+        <div class="modal-overlay">
+          <div class="modal-content max-w-md w-full p-6">
             <h3 class="text-lg font-bold text-gray-800 mb-4">
               {getActionLabel(showActionModal)}
             </h3>

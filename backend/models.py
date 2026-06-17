@@ -83,6 +83,15 @@ class MealConfirmation(db.Model):
         STATUS_ARCHIVED: '已归档'
     }
 
+    QUEUE_LABELS = {
+        STATUS_PENDING: '待确认',
+        STATUS_CORRECTION_REQUESTED: '待确认',
+        STATUS_CORRECTED: '待确认',
+        STATUS_ABNORMAL: '异常',
+        STATUS_REVIEWED: '已复查',
+        STATUS_ARCHIVED: '已复查'
+    }
+
     TAB_PENDING = 'pending'
     TAB_ABNORMAL = 'abnormal'
     TAB_REVIEWED = 'reviewed'
@@ -122,6 +131,7 @@ class MealConfirmation(db.Model):
             'month': self.month,
             'status': self.status,
             'status_name': self.STATUS_NAMES.get(self.status, self.status),
+            'queue_label': self.QUEUE_LABELS.get(self.status, self.status),
             'tab_category': self.tab_category,
             'urgency': self.urgency,
             'created_at': self.created_at.isoformat() if self.created_at else None,
@@ -249,6 +259,9 @@ class AuditLog(db.Model):
     user = db.relationship('User', backref='audit_logs')
 
     def to_dict(self):
+        from services import get_action_description
+        old_queue = MealConfirmation.QUEUE_LABELS.get(self.old_status, self.old_status) if self.old_status else None
+        new_queue = MealConfirmation.QUEUE_LABELS.get(self.new_status, self.new_status) if self.new_status else None
         return {
             'id': self.id,
             'confirmation_id': self.confirmation_id,
@@ -256,8 +269,11 @@ class AuditLog(db.Model):
             'user_name': self.user_name,
             'user_role': self.user_role,
             'action': self.action,
+            'action_description': get_action_description(self.action),
             'old_status': self.old_status,
             'new_status': self.new_status,
+            'old_queue_label': old_queue,
+            'new_queue_label': new_queue,
             'details': self.details,
             'created_at': self.created_at.isoformat() if self.created_at else None
         }
@@ -291,6 +307,9 @@ class BatchResult(db.Model):
     confirmation = db.relationship('MealConfirmation', backref='batch_results')
 
     def to_dict(self):
+        queue_label = None
+        if self.confirmation:
+            queue_label = MealConfirmation.QUEUE_LABELS.get(self.confirmation.status, self.confirmation.status)
         return {
             'id': self.id,
             'batch_no': self.batch_no,
@@ -300,5 +319,6 @@ class BatchResult(db.Model):
             'error_type': self.error_type,
             'error_type_name': self.ERROR_NAMES.get(self.error_type, self.error_type) if self.error_type else None,
             'error_message': self.error_message,
+            'queue_label': queue_label,
             'created_at': self.created_at.isoformat() if self.created_at else None
         }

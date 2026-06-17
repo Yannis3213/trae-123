@@ -16,6 +16,7 @@ export interface MealConfirmation {
   month: string;
   status: string;
   status_name: string;
+  queue_label: string;
   tab_category: string;
   urgency: string;
   created_at: string;
@@ -75,8 +76,11 @@ export interface AuditLog {
   user_name: string;
   user_role: string;
   action: string;
+  action_description: string;
   old_status: string;
   new_status: string;
+  old_queue_label: string;
+  new_queue_label: string;
   details: string;
   created_at: string;
 }
@@ -90,6 +94,7 @@ export interface BatchResultItem {
   error_type: string;
   error_type_name: string;
   error_message: string;
+  queue_label: string;
   created_at: string;
 }
 

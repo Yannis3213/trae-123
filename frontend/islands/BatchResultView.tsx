@@ -177,7 +177,7 @@ export default function BatchResultView({ batchNo }: BatchResultViewProps) {
                         {item.confirmation_no}
                       </div>
                       <div class="text-xs text-gray-500">
-                        确认单ID: {item.confirmation_id} | {formatDate(item.created_at)}
+                        确认单ID: {item.confirmation_id} | {item.queue_label ? `队列：${item.queue_label}` : ''} | {formatDate(item.created_at)}
                       </div>
                     </div>
                   </div>
@@ -225,7 +225,7 @@ export default function BatchResultView({ batchNo }: BatchResultViewProps) {
                           {item.error_message}
                         </div>
                         <div class="text-xs text-gray-500 mt-1">
-                          确认单ID: {item.confirmation_id} | {formatDate(item.created_at)}
+                          确认单ID: {item.confirmation_id} | {item.queue_label ? `队列：${item.queue_label}` : ''} | {formatDate(item.created_at)}
                         </div>
                       </div>
                     </div>

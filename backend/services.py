@@ -68,6 +68,26 @@ ACTION_AUDIT_MESSAGES = {
     'submit_correction': '提交补正材料',
 }
 
+ACTION_DESCRIPTIONS = {
+    'review': '审核主管办理确认，将单据从「待确认」推进到「已复查」',
+    'mark_abnormal': '审核主管标记异常，将单据转入「异常」队列',
+    're_review': '审核主管复查异常单据，将单据从「异常」转回「已复查」',
+    'archive': '园长归档确认单，将单据从「已复查」推进到归档完成',
+    'request_correction': '登记员发起补正，将单据标记为待补正',
+    'submit_correction': '登记员提交补正材料，将单据从待补正恢复为待确认',
+    '创建膳食确认单': '登记员新建膳食确认单，单据进入「待确认」队列',
+    '批量办理': '审核主管批量办理确认，将多份单据推进到「已复查」',
+    '批量归档': '园长批量归档确认单，将多份单据推进到归档完成',
+    '批量发起补正': '登记员批量发起补正，将多份单据标记为待补正',
+    '批量复查': '审核主管批量复查异常单据',
+    '批量标记异常': '审核主管批量标记异常',
+    '批量处理': '批量处理操作',
+}
+
+
+def get_action_description(action: str) -> str:
+    return ACTION_DESCRIPTIONS.get(action, action)
+
 
 def check_evidence_complete(confirmation: MealConfirmation) -> tuple[bool, list[str]]:
     missing = []

@@ -245,34 +245,42 @@ def seed_database():
             audit_actions = []
             if data['status'] == MealConfirmation.STATUS_PENDING:
                 audit_actions = [
-                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '班主任建单完成')
+                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '单据进入「待确认」队列')
                 ]
             elif data['status'] == MealConfirmation.STATUS_CORRECTION_REQUESTED:
                 audit_actions = [
-                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '班主任建单完成'),
+                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '单据进入「待确认」队列'),
                     ('发起补正申请', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTION_REQUESTED, data.get('correction_note', ''))
                 ]
             elif data['status'] == MealConfirmation.STATUS_CORRECTED:
                 audit_actions = [
-                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '班主任建单完成'),
+                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '单据进入「待确认」队列'),
                     ('发起补正申请', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_CORRECTION_REQUESTED, '餐食计划需要调整'),
-                    ('提交补正材料', MealConfirmation.STATUS_CORRECTION_REQUESTED, MealConfirmation.STATUS_CORRECTED, '版本更新至 v2')
+                    ('提交补正材料', MealConfirmation.STATUS_CORRECTION_REQUESTED, MealConfirmation.STATUS_CORRECTED, '补正完成，单据留在「待确认」队列，版本更新至 v2')
                 ]
             elif data['status'] == MealConfirmation.STATUS_ABNORMAL:
+                missing = []
+                if not data['has_meal_plan']:
+                    missing.append('餐食计划')
+                if not data['has_allergy_check']:
+                    missing.append('过敏校验')
+                if not data['has_parent_feedback']:
+                    missing.append('家长反馈')
+                missing_str = '、'.join(missing) if missing else '材料'
                 audit_actions = [
-                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '班主任建单完成'),
-                    ('标记异常', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_ABNORMAL, '缺少家长反馈材料')
+                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '单据进入「待确认」队列'),
+                    ('标记异常', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_ABNORMAL, f'缺少{missing_str}，单据转入「异常」队列')
                 ]
             elif data['status'] == MealConfirmation.STATUS_REVIEWED:
                 audit_actions = [
-                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '班主任建单完成'),
-                    ('办理膳食确认', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_REVIEWED, '材料齐全，审核通过')
+                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '单据进入「待确认」队列'),
+                    ('办理膳食确认', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_REVIEWED, '材料齐全，单据从「待确认」推进到「已复查」队列')
                 ]
             elif data['status'] == MealConfirmation.STATUS_ARCHIVED:
                 audit_actions = [
-                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '班主任建单完成'),
-                    ('办理膳食确认', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_REVIEWED, '材料齐全，审核通过'),
-                    ('归档膳食确认单', MealConfirmation.STATUS_REVIEWED, MealConfirmation.STATUS_ARCHIVED, data.get('archive_note', ''))
+                    ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '单据进入「待确认」队列'),
+                    ('办理膳食确认', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_REVIEWED, '材料齐全，单据从「待确认」推进到「已复查」队列'),
+                    ('归档膳食确认单', MealConfirmation.STATUS_REVIEWED, MealConfirmation.STATUS_ARCHIVED, data.get('archive_note', '单据留在「已复查」队列，归档完成'))
                 ]
 
             for action_name, old_status, new_status, details in audit_actions:
