@@ -12,11 +12,14 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-func addProcessRecord(appID, operatorID int64, operatorName, action, fromStatus, toStatus, remark string) {
+func addProcessRecordWithPhase(appID, operatorID int64, operatorName, action, fromStatus, toStatus, fromPhase, toPhase, remark string) {
 	db.GetDB().Exec(`
-		INSERT INTO process_records (application_id, operator_id, action, from_status, to_status, remark)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, appID, operatorID, action, fromStatus, toStatus, remark)
+		INSERT INTO process_records (
+			application_id, operator_id, action,
+			from_status, to_status, from_phase, to_phase,
+			remark, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, appID, operatorID, action, fromStatus, toStatus, fromPhase, toPhase, remark, time.Now())
 }
 
 func addAuditNote(appID, operatorID int64, operatorName, noteType, content string) {
@@ -26,34 +29,43 @@ func addAuditNote(appID, operatorID int64, operatorName, noteType, content strin
 	`, appID, operatorID, noteType, content)
 }
 
-func getCurrentStatus(id int64) string {
-	var status string
-	db.GetDB().QueryRow("SELECT status FROM applications WHERE id = ?", id).Scan(&status)
-	return status
-}
-
 func SubmitApplication(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
 
-	currentStatus := getCurrentStatus(id)
-	if currentStatus != "draft" && currentStatus != "correction" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前状态不允许提交"})
+	app, err := getAppByID(id)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	// 权限：登记员只能提交自己的草稿/退回补正申请
+	if userRole == "registrar" && app.CreatedBy != userID {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "只能提交自己创建的申请"})
+	}
+	if app.FlowPhase != "draft" && app.FlowPhase != "correction" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前流程阶段不允许提交"})
 	}
 
 	var req models.ActionRequest
 	c.Bind(&req)
 
+	fromStatus := string(app.Status)
+	fromPhase := string(app.FlowPhase)
+	toStatus := "pending_receive"
+	toPhase := "submitted"
+
 	now := time.Now()
-	_, err := db.GetDB().Exec(`
+	_, err = db.GetDB().Exec(`
 		UPDATE applications SET
-			status = 'pending_receive',
+			status = ?, flow_phase = ?,
 			submitted_at = ?,
-			updated_at = ?,
-			exception_reason = CASE WHEN status = 'correction' THEN '' ELSE exception_reason END
+			correction_note = CASE WHEN flow_phase = 'correction' THEN '' ELSE correction_note END,
+			exception_reason = CASE WHEN flow_phase = 'correction' THEN '' ELSE exception_reason END,
+			updated_at = ?
 		WHERE id = ?
-	`, now, now, id)
+	`, toStatus, toPhase, now, now, id)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "提交失败"})
 	}
@@ -62,7 +74,7 @@ func SubmitApplication(c echo.Context) error {
 	if req.Remark != "" {
 		remark += ": " + req.Remark
 	}
-	addProcessRecord(id, userID, userName, "submit", currentStatus, "pending_receive", remark)
+	addProcessRecordWithPhase(id, userID, userName, "submit", fromStatus, toStatus, fromPhase, toPhase, remark)
 	addAuditNote(id, userID, userName, "submit", remark)
 
 	return GetApplication(c)
@@ -72,34 +84,49 @@ func ReturnForCorrection(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
 
-	currentStatus := getCurrentStatus(id)
-	if currentStatus != "pending_receive" && currentStatus != "exception" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前状态不允许退回补正"})
+	if userRole != "supervisor" && userRole != "reviewer" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "权限不足"})
+	}
+
+	app, err := getAppByID(id)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	// 只允许从待签收或异常回传阶段退回补正
+	if app.Status != "pending_receive" && app.Status != "exception" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前主状态不允许退回补正"})
+	}
+	if app.FlowPhase != "submitted" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前流程阶段不允许退回补正"})
 	}
 
 	var req models.ActionRequest
 	c.Bind(&req)
-
 	if req.Reason == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请填写退回原因"})
 	}
 
+	fromStatus := string(app.Status)
+	fromPhase := string(app.FlowPhase)
+	toStatus := "pending_receive"
+	toPhase := "correction"
+
 	now := time.Now()
-	_, err := db.GetDB().Exec(`
+	_, err = db.GetDB().Exec(`
 		UPDATE applications SET
-			status = 'correction',
-			correction_note = ?,
-			supervisor_id = ?,
-			updated_at = ?
+			status = ?, flow_phase = ?, correction_note = ?,
+			supervisor_id = ?, updated_at = ?
 		WHERE id = ?
-	`, req.Reason, userID, now, id)
+	`, toStatus, toPhase, req.Reason, userID, now, id)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "退回失败"})
 	}
 
 	remark := "退回补正: " + req.Reason
-	addProcessRecord(id, userID, userName, "return_for_correction", currentStatus, "correction", remark)
+	addProcessRecordWithPhase(id, userID, userName, "return_for_correction", fromStatus, toStatus, fromPhase, toPhase, remark)
 	addAuditNote(id, userID, userName, "return_for_correction", remark)
 
 	return GetApplication(c)
@@ -109,22 +136,31 @@ func ApproveApplication(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
 
-	currentStatus := getCurrentStatus(id)
-	if currentStatus != "pending_receive" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前状态不允许审核通过"})
+	if userRole != "supervisor" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "权限不足"})
+	}
+
+	app, err := getAppByID(id)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if app.FlowPhase != "submitted" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前流程阶段不允许审核"})
 	}
 
 	var req models.ActionRequest
 	c.Bind(&req)
 
+	fromStatus := string(app.Status)
+	fromPhase := string(app.FlowPhase)
+
 	now := time.Now()
-	_, err := db.GetDB().Exec(`
+	_, err = db.GetDB().Exec(`
 		UPDATE applications SET
-			status = 'pending_receive',
-			supervisor_id = ?,
-			approved_at = ?,
-			updated_at = ?
+			supervisor_id = ?, approved_at = ?, updated_at = ?
 		WHERE id = ?
 	`, userID, now, now, id)
 	if err != nil {
@@ -135,7 +171,7 @@ func ApproveApplication(c echo.Context) error {
 	if req.Remark != "" {
 		remark += ": " + req.Remark
 	}
-	addProcessRecord(id, userID, userName, "approve", currentStatus, "pending_receive", remark)
+	addProcessRecordWithPhase(id, userID, userName, "approve", fromStatus, fromStatus, fromPhase, fromPhase, remark)
 	addAuditNote(id, userID, userName, "approve", remark)
 
 	return GetApplication(c)
@@ -145,26 +181,39 @@ func ReceiveApplication(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
 
-	currentStatus := getCurrentStatus(id)
-	if currentStatus != "pending_receive" && currentStatus != "exception" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前状态不允许签收"})
+	if userRole != "supervisor" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "权限不足"})
+	}
+
+	app, err := getAppByID(id)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if app.Status != "pending_receive" && app.Status != "exception" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前主状态不允许签收"})
 	}
 
 	var req models.ActionRequest
 	c.Bind(&req)
 
+	fromStatus := string(app.Status)
+	fromPhase := string(app.FlowPhase)
+	toStatus := "received"
+	toPhase := fromPhase
+
 	now := time.Now()
-	_, err := db.GetDB().Exec(`
+	_, err = db.GetDB().Exec(`
 		UPDATE applications SET
-			status = 'received',
-			supervisor_id = ?,
-			received_at = ?,
+			status = ?,
+			supervisor_id = ?, received_at = ?,
 			exception_reason = '',
 			is_overdue = 0,
 			updated_at = ?
 		WHERE id = ?
-	`, userID, now, now, id)
+	`, toStatus, userID, now, now, id)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "签收失败"})
 	}
@@ -173,7 +222,7 @@ func ReceiveApplication(c echo.Context) error {
 	if req.Remark != "" {
 		remark += ": " + req.Remark
 	}
-	addProcessRecord(id, userID, userName, "receive", currentStatus, "received", remark)
+	addProcessRecordWithPhase(id, userID, userName, "receive", fromStatus, toStatus, fromPhase, toPhase, remark)
 	addAuditNote(id, userID, userName, "receive", remark)
 
 	return GetApplication(c)
@@ -183,34 +232,45 @@ func MarkException(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
 
-	currentStatus := getCurrentStatus(id)
-	if currentStatus != "pending_receive" && currentStatus != "received" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前状态不允许标记异常"})
+	if userRole != "supervisor" && userRole != "reviewer" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "权限不足"})
+	}
+
+	app, err := getAppByID(id)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if app.Status != "pending_receive" && app.Status != "received" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前主状态不允许标记异常"})
 	}
 
 	var req models.ActionRequest
 	c.Bind(&req)
-
 	if req.Reason == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请填写异常原因"})
 	}
 
+	fromStatus := string(app.Status)
+	fromPhase := string(app.FlowPhase)
+	toStatus := "exception"
+	toPhase := fromPhase
+
 	now := time.Now()
-	_, err := db.GetDB().Exec(`
+	_, err = db.GetDB().Exec(`
 		UPDATE applications SET
-			status = 'exception',
-			exception_reason = ?,
-			supervisor_id = ?,
-			updated_at = ?
+			status = ?, exception_reason = ?,
+			supervisor_id = ?, updated_at = ?
 		WHERE id = ?
-	`, req.Reason, userID, now, id)
+	`, toStatus, req.Reason, userID, now, id)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "标记失败"})
 	}
 
 	remark := "异常回传: " + req.Reason
-	addProcessRecord(id, userID, userName, "mark_exception", currentStatus, "exception", remark)
+	addProcessRecordWithPhase(id, userID, userName, "mark_exception", fromStatus, toStatus, fromPhase, toPhase, remark)
 	addAuditNote(id, userID, userName, "exception", remark)
 
 	return GetApplication(c)
@@ -220,25 +280,38 @@ func ReviewApplication(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
 
-	currentStatus := getCurrentStatus(id)
-	if currentStatus != "received" {
+	if userRole != "reviewer" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "权限不足"})
+	}
+
+	app, err := getAppByID(id)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if app.Status != "received" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "仅签收完成的申请可复核"})
+	}
+	if app.FlowPhase != "submitted" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前流程阶段不允许复核"})
 	}
 
 	var req models.ActionRequest
 	c.Bind(&req)
 
+	fromStatus := string(app.Status)
+	fromPhase := string(app.FlowPhase)
+	toStatus := "received"
+	toPhase := "reviewed"
+
 	now := time.Now()
-	_, err := db.GetDB().Exec(`
+	_, err = db.GetDB().Exec(`
 		UPDATE applications SET
-			status = 'reviewed',
-			reviewer_id = ?,
-			review_note = ?,
-			reviewed_at = ?,
-			updated_at = ?
+			flow_phase = ?, reviewer_id = ?, review_note = ?, reviewed_at = ?, updated_at = ?
 		WHERE id = ?
-	`, userID, req.Remark, now, now, id)
+	`, toPhase, userID, req.Remark, now, now, id)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "复核失败"})
 	}
@@ -247,7 +320,7 @@ func ReviewApplication(c echo.Context) error {
 	if req.Remark != "" {
 		remark += ": " + req.Remark
 	}
-	addProcessRecord(id, userID, userName, "review", currentStatus, "reviewed", remark)
+	addProcessRecordWithPhase(id, userID, userName, "review", fromStatus, toStatus, fromPhase, toPhase, remark)
 	addAuditNote(id, userID, userName, "review", remark)
 
 	return GetApplication(c)
@@ -257,23 +330,35 @@ func ArchiveApplication(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
 
-	currentStatus := getCurrentStatus(id)
-	if currentStatus != "reviewed" {
+	if userRole != "reviewer" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "权限不足"})
+	}
+
+	app, err := getAppByID(id)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if app.FlowPhase != "reviewed" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "仅已复核的申请可归档"})
 	}
 
 	var req models.ActionRequest
 	c.Bind(&req)
 
+	fromStatus := string(app.Status)
+	fromPhase := string(app.FlowPhase)
+	toStatus := "received"
+	toPhase := "archived"
+
 	now := time.Now()
-	_, err := db.GetDB().Exec(`
+	_, err = db.GetDB().Exec(`
 		UPDATE applications SET
-			status = 'archived',
-			archived_at = ?,
-			updated_at = ?
+			flow_phase = ?, is_archived = 1, archived_at = ?, updated_at = ?
 		WHERE id = ?
-	`, now, now, id)
+	`, toPhase, now, now, id)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "归档失败"})
 	}
@@ -282,7 +367,7 @@ func ArchiveApplication(c echo.Context) error {
 	if req.Remark != "" {
 		remark += ": " + req.Remark
 	}
-	addProcessRecord(id, userID, userName, "archive", currentStatus, "archived", remark)
+	addProcessRecordWithPhase(id, userID, userName, "archive", fromStatus, toStatus, fromPhase, toPhase, remark)
 	addAuditNote(id, userID, userName, "archive", remark)
 
 	return GetApplication(c)
@@ -291,6 +376,11 @@ func ArchiveApplication(c echo.Context) error {
 func BatchProcess(c echo.Context) error {
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
+
+	if userRole != "supervisor" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "权限不足"})
+	}
 
 	var req models.BatchProcessRequest
 	if err := c.Bind(&req); err != nil {
@@ -304,41 +394,48 @@ func BatchProcess(c echo.Context) error {
 	}
 
 	for _, id := range req.IDs {
-		currentStatus := getCurrentStatus(id)
+		app, err := getAppByID(id)
+		if err != nil {
+			result.Failed = append(result.Failed, id)
+			result.Reasons[id] = "申请不存在"
+			continue
+		}
 
 		if req.Action == "receive" {
-			if currentStatus != "pending_receive" && currentStatus != "exception" {
+			if app.Status != "pending_receive" && app.Status != "exception" {
 				result.Failed = append(result.Failed, id)
-				result.Reasons[id] = "状态不允许签收"
+				result.Reasons[id] = "主状态不允许签收"
 				continue
 			}
 
-			var isOverdue int
-			db.GetDB().QueryRow("SELECT is_overdue FROM applications WHERE id = ?", id).Scan(&isOverdue)
-			if isOverdue == 1 && !req.AllowOverdue {
+			if app.IsOverdue && !req.AllowOverdue {
 				result.Failed = append(result.Failed, id)
 				result.Reasons[id] = "逾期单据不能整批放行"
 				continue
 			}
 
+			fromStatus := string(app.Status)
+			fromPhase := string(app.FlowPhase)
+			toStatus := "received"
+
 			now := time.Now()
 			_, err := db.GetDB().Exec(`
 				UPDATE applications SET
-					status = 'received',
-					supervisor_id = ?,
-					received_at = ?,
-					exception_reason = '',
-					is_overdue = 0,
+					status = ?,
+					supervisor_id = ?, received_at = ?,
+					exception_reason = '', is_overdue = 0,
 					updated_at = ?
 				WHERE id = ?
-			`, userID, now, now, id)
+			`, toStatus, userID, now, now, id)
 			if err != nil {
 				result.Failed = append(result.Failed, id)
 				result.Reasons[id] = "处理失败"
 				continue
 			}
 
-			addProcessRecord(id, userID, userName, "batch_receive", currentStatus, "received", "月底批量签收")
+			addProcessRecordWithPhase(id, userID, userName, "batch_receive",
+				fromStatus, toStatus, fromPhase, fromPhase,
+				"月底批量签收")
 			addAuditNote(id, userID, userName, "batch", "月底批量处理-签收")
 			result.Success = append(result.Success, id)
 		}

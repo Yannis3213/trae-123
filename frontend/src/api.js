@@ -1,13 +1,39 @@
 const API_BASE = '/api'
 
-export const statusMap = {
-  draft: { label: '草稿', color: '#9ca3af' },
+const _statusBase = {
   pending_receive: { label: '待签收', color: '#3b82f6' },
   exception: { label: '异常回传', color: '#ef4444' },
-  received: { label: '签收完成', color: '#10b981' },
-  correction: { label: '退回补正', color: '#f59e0b' },
-  reviewed: { label: '已复核', color: '#8b5cf6' },
-  archived: { label: '已归档', color: '#6b7280' }
+  received: { label: '签收完成', color: '#10b981' }
+}
+
+export function getStatusDisplay(app) {
+  if (!app) return { label: '-', color: '#9ca3af', subLabel: '' }
+  const base = _statusBase[app.status] || { label: app.status, color: '#9ca3af' }
+  let subLabel = ''
+  if (app.flow_phase === 'draft') subLabel = '草稿'
+  else if (app.flow_phase === 'correction') subLabel = '退回补正'
+  else if (app.flow_phase === 'reviewed') subLabel = '已复核'
+  else if (app.flow_phase === 'archived' || app.is_archived) subLabel = '已归档'
+  return {
+    label: base.label,
+    color: base.color,
+    subLabel,
+    fullLabel: subLabel ? `${base.label}·${subLabel}` : base.label
+  }
+}
+
+export const statusFilterOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'pending_receive', label: '待签收', color: '#3b82f6' },
+  { value: 'exception', label: '异常回传', color: '#ef4444' },
+  { value: 'received', label: '签收完成', color: '#10b981' }
+]
+
+export const evidenceTypeMap = {
+  document: { label: '申请文档', color: '#3b82f6' },
+  evidence: { label: '流转证据', color: '#10b981' },
+  exception: { label: '异常凭证', color: '#ef4444' },
+  archive: { label: '归档材料', color: '#6b7280' }
 }
 
 export const roleMap = {
@@ -121,6 +147,12 @@ export const api = {
       body: JSON.stringify({ ids, action, allow_overdue: allowOverdue })
     }),
 
+  updateException: (id, exceptionReason) =>
+    request(`/applications/${id}/update-exception`, {
+      method: 'POST',
+      body: JSON.stringify({ exception_reason: exceptionReason })
+    }),
+
   listRecords: (id) => request(`/applications/${id}/records`),
   addRecord: (id, remark) =>
     request(`/applications/${id}/records`, {
@@ -129,9 +161,11 @@ export const api = {
     }),
 
   listAttachments: (id) => request(`/applications/${id}/attachments`),
-  uploadAttachment: (id, file) => {
+  uploadAttachment: (id, file, meta = {}) => {
     const formData = new FormData()
     formData.append('file', file)
+    if (meta.evidence_type) formData.append('evidence_type', meta.evidence_type)
+    if (meta.description) formData.append('description', meta.description)
     const token = localStorage.getItem('token')
     return fetch(`${API_BASE}/applications/${id}/attachments`, {
       method: 'POST',
@@ -139,6 +173,16 @@ export const api = {
       body: formData
     }).then(res => res.json())
   },
+  uploadAttachmentJson: (id, meta) =>
+    request(`/applications/${id}/attachments`, {
+      method: 'POST',
+      body: JSON.stringify({
+        file_name: meta.file_name,
+        file_type: meta.file_type || 'application/octet-stream',
+        evidence_type: meta.evidence_type || 'document',
+        description: meta.description || ''
+      })
+    }),
 
   listAuditNotes: (id) => request(`/applications/${id}/audit`),
   addAuditNote: (id, noteType, content) =>

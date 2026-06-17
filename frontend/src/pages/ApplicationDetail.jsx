@@ -1,5 +1,5 @@
-import { createSignal, onMount, Show } from 'solid-js'
-import { api, statusMap, formatDate } from '../api.js'
+import { createSignal, onMount, Show, createMemo } from 'solid-js'
+import { api, getStatusDisplay, evidenceTypeMap, formatDate } from '../api.js'
 
 export default function ApplicationDetail({ id, user, onBack }) {
   const [application, setApplication] = createSignal(null)
@@ -14,6 +14,19 @@ export default function ApplicationDetail({ id, user, onBack }) {
   const [newAuditNote, setNewAuditNote] = createSignal('')
   const [uploadFileName, setUploadFileName] = createSignal('')
   const [uploadFileType, setUploadFileType] = createSignal('')
+  const [uploadEvidenceType, setUploadEvidenceType] = createSignal('document')
+  const [uploadDescription, setUploadDescription] = createSignal('')
+  const [exceptionEditMode, setExceptionEditMode] = createSignal(false)
+  const [exceptionText, setExceptionText] = createSignal('')
+  const [editFormData, setEditFormData] = createSignal({
+    title: '',
+    borrower_library: '',
+    lender_library: '',
+    book_title: '',
+    book_author: '',
+    isbn: '',
+    expected_return_date: ''
+  })
 
   const loadData = async () => {
     setLoading(true)
@@ -28,6 +41,16 @@ export default function ApplicationDetail({ id, user, onBack }) {
       setRecords(rec || [])
       setAttachments(att || [])
       setAuditNotes(audit || [])
+      setEditFormData({
+        title: app.title,
+        borrower_library: app.borrower_library,
+        lender_library: app.lender_library,
+        book_title: app.book_title,
+        book_author: app.book_author,
+        isbn: app.isbn || '',
+        expected_return_date: app.expected_return_date || ''
+      })
+      setExceptionText(app.exception_reason || '')
     } finally {
       setLoading(false)
     }
@@ -36,6 +59,41 @@ export default function ApplicationDetail({ id, user, onBack }) {
   onMount(() => {
     loadData()
   })
+
+  const app = () => application()
+  const statusDisp = createMemo(() => getStatusDisplay(app()))
+  const isOwner = createMemo(() => user.id === app()?.created_by)
+
+  const canEditDraft = createMemo(() =>
+    user.role === 'registrar' && isOwner() &&
+    (app()?.flow_phase === 'draft' || app()?.flow_phase === 'correction')
+  )
+  const canSubmit = createMemo(() =>
+    user.role === 'registrar' && isOwner() &&
+    (app()?.flow_phase === 'draft' || app()?.flow_phase === 'correction')
+  )
+  const canReturn = createMemo(() =>
+    (user.role === 'supervisor' || user.role === 'reviewer') &&
+    (app()?.status === 'pending_receive' || app()?.status === 'exception') &&
+    app()?.flow_phase === 'submitted'
+  )
+  const canReceive = createMemo(() =>
+    user.role === 'supervisor' &&
+    (app()?.status === 'pending_receive' || app()?.status === 'exception')
+  )
+  const canMarkException = createMemo(() =>
+    (user.role === 'supervisor' || user.role === 'reviewer') &&
+    (app()?.status === 'pending_receive' || app()?.status === 'received')
+  )
+  const canMaintainException = createMemo(() =>
+    (user.role === 'supervisor' || user.role === 'reviewer') && app()?.status === 'exception'
+  )
+  const canReview = createMemo(() =>
+    user.role === 'reviewer' && app()?.status === 'received' && app()?.flow_phase === 'submitted'
+  )
+  const canArchive = createMemo(() =>
+    user.role === 'reviewer' && app()?.flow_phase === 'reviewed'
+  )
 
   const executeAction = async (action) => {
     try {
@@ -88,7 +146,11 @@ export default function ApplicationDetail({ id, user, onBack }) {
     const file = e.target.files?.[0]
     if (!file) return
     try {
-      await api.uploadAttachment(id, file)
+      await api.uploadAttachment(id, file, {
+        evidence_type: uploadEvidenceType(),
+        description: uploadDescription()
+      })
+      setUploadDescription('')
       loadData()
     } catch (err) {
       alert(err.message)
@@ -101,35 +163,41 @@ export default function ApplicationDetail({ id, user, onBack }) {
       return
     }
     try {
-      const token = localStorage.getItem('token')
-      await fetch(`/api/applications/${id}/attachments`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          file_name: uploadFileName(),
-          file_type: uploadFileType() || 'application/octet-stream'
-        })
+      await api.uploadAttachmentJson(id, {
+        file_name: uploadFileName(),
+        file_type: uploadFileType() || 'application/octet-stream',
+        evidence_type: uploadEvidenceType(),
+        description: uploadDescription()
       })
       setUploadFileName('')
       setUploadFileType('')
+      setUploadDescription('')
       loadData()
     } catch (err) {
       alert(err.message)
     }
   }
 
-  const app = () => application()
+  const saveEditForm = async () => {
+    try {
+      await api.updateApplication(id, editFormData())
+      loadData()
+      alert('已保存修改')
+    } catch (err) {
+      alert(err.message)
+    }
+  }
 
-  const canSubmit = user.role === 'registrar' && (app()?.status === 'draft' || app()?.status === 'correction')
-  const canEdit = user.role === 'registrar' && (app()?.status === 'draft' || app()?.status === 'correction')
-  const canReturn = user.role === 'supervisor' && (app()?.status === 'pending_receive' || app()?.status === 'exception')
-  const canReceive = user.role === 'supervisor' && (app()?.status === 'pending_receive' || app()?.status === 'exception')
-  const canMarkException = user.role === 'supervisor' && (app()?.status === 'pending_receive' || app()?.status === 'received')
-  const canReview = user.role === 'reviewer' && app()?.status === 'received'
-  const canArchive = user.role === 'reviewer' && app()?.status === 'reviewed'
+  const saveExceptionReason = async () => {
+    try {
+      await api.updateException(id, exceptionText())
+      setExceptionEditMode(false)
+      loadData()
+      alert('异常原因已更新')
+    } catch (err) {
+      alert(err.message)
+    }
+  }
 
   const actionLabel = {
     submit: '提交申请',
@@ -138,6 +206,14 @@ export default function ApplicationDetail({ id, user, onBack }) {
     exception: '标记异常',
     review: '复核通过',
     archive: '归档'
+  }
+
+  const phaseLabel = {
+    draft: '草稿',
+    correction: '退回补正',
+    submitted: '已提交',
+    reviewed: '已复核',
+    archived: '已归档'
   }
 
   if (loading()) {
@@ -165,42 +241,43 @@ export default function ApplicationDetail({ id, user, onBack }) {
               <span style="font-family: monospace; color: #6b7280; margin-right: 16px;">
                 {app().application_no}
               </span>
-              <span
-                class="status-badge"
-                style={{ background: statusMap[app().status]?.color || '#9ca3af' }}
-              >
-                {statusMap[app().status]?.label || app().status}
+              <span class="status-badge" style={{ background: statusDisp().color }}>
+                {statusDisp().fullLabel}
+              </span>
+              <span style="margin-left: 12px; font-size: 12px; color: #6b7280;">
+                流程阶段：{phaseLabel[app().flow_phase] || app().flow_phase}
+                {app().is_archived && ' · 已归档'}
               </span>
               {app().is_overdue && <span class="overdue-tag">已逾期</span>}
             </div>
           </div>
           <div class="action-buttons">
-            {canSubmit && (
+            {canSubmit() && (
               <button class="btn btn-primary btn-sm" onClick={() => setShowActionModal('submit')}>
                 提交申请
               </button>
             )}
-            {canReturn && (
+            {canReturn() && (
               <button class="btn btn-warning btn-sm" onClick={() => setShowActionModal('return')}>
                 退回补正
               </button>
             )}
-            {canReceive && (
+            {canReceive() && (
               <button class="btn btn-success btn-sm" onClick={() => setShowActionModal('receive')}>
                 签收完成
               </button>
             )}
-            {canMarkException && (
+            {canMarkException() && (
               <button class="btn btn-danger btn-sm" onClick={() => setShowActionModal('exception')}>
                 标记异常
               </button>
             )}
-            {canReview && (
+            {canReview() && (
               <button class="btn btn-primary btn-sm" onClick={() => setShowActionModal('review')}>
                 复核通过
               </button>
             )}
-            {canArchive && (
+            {canArchive() && (
               <button class="btn btn-success btn-sm" onClick={() => setShowActionModal('archive')}>
                 归档
               </button>
@@ -208,19 +285,116 @@ export default function ApplicationDetail({ id, user, onBack }) {
           </div>
         </div>
 
-        {app().exception_reason && (
-          <div class="exception-box">
-            <div class="label">⚠️ 异常原因</div>
-            <div class="content">{app().exception_reason}</div>
-          </div>
-        )}
-
         {app().correction_note && (
           <div class="correction-box">
-            <div class="label">📝 补正要求</div>
+            <div class="label">📝 补正要求（退回原因）</div>
             <div class="content">{app().correction_note}</div>
           </div>
         )}
+
+        {app().status === 'exception' && (
+          <div class="exception-box">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div class="label">⚠️ 异常原因</div>
+              {canMaintainException() && (
+                !exceptionEditMode() ? (
+                  <button class="btn btn-primary btn-xs" onClick={() => setExceptionEditMode(true)}>
+                    编辑异常原因
+                  </button>
+                ) : (
+                  <div style="display: flex; gap: 6px;">
+                    <button class="btn btn-secondary btn-xs" onClick={() => { setExceptionEditMode(false); setExceptionText(app().exception_reason || '') }}>
+                      取消
+                    </button>
+                    <button class="btn btn-primary btn-xs" onClick={saveExceptionReason}>
+                      保存
+                    </button>
+                  </div>
+                )
+              )}
+            </div>
+            {exceptionEditMode() ? (
+              <textarea
+                rows="3"
+                value={exceptionText()}
+                onInput={(e) => setExceptionText(e.target.value)}
+                placeholder="请输入或更新异常原因..."
+                style="margin-top: 8px;"
+              />
+            ) : (
+              <div class="content">{app().exception_reason || '（未填写异常原因）'}</div>
+            )}
+          </div>
+        )}
+
+        <Show when={canEditDraft()}>
+          <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 16px; margin: 16px 0;">
+            <div style="font-weight: 600; color: #1e40af; margin-bottom: 12px;">
+              {app().flow_phase === 'correction' ? '📝 退回补正 - 请编辑后重新提交' : '✏️ 草稿编辑'}
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>申请标题 *</label>
+                <input
+                  type="text"
+                  value={editFormData().title}
+                  onInput={(e) => setEditFormData({ ...editFormData(), title: e.target.value })}
+                />
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>ISBN</label>
+                <input
+                  type="text"
+                  value={editFormData().isbn}
+                  onInput={(e) => setEditFormData({ ...editFormData(), isbn: e.target.value })}
+                />
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>借入馆 *</label>
+                <input
+                  type="text"
+                  value={editFormData().borrower_library}
+                  onInput={(e) => setEditFormData({ ...editFormData(), borrower_library: e.target.value })}
+                />
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>借出馆 *</label>
+                <input
+                  type="text"
+                  value={editFormData().lender_library}
+                  onInput={(e) => setEditFormData({ ...editFormData(), lender_library: e.target.value })}
+                />
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>图书名称 *</label>
+                <input
+                  type="text"
+                  value={editFormData().book_title}
+                  onInput={(e) => setEditFormData({ ...editFormData(), book_title: e.target.value })}
+                />
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>作者</label>
+                <input
+                  type="text"
+                  value={editFormData().book_author}
+                  onInput={(e) => setEditFormData({ ...editFormData(), book_author: e.target.value })}
+                />
+              </div>
+              <div class="form-group" style="grid-column: span 2; margin-bottom: 0;">
+                <label>预计归还日期</label>
+                <input
+                  type="date"
+                  value={editFormData().expected_return_date}
+                  onInput={(e) => setEditFormData({ ...editFormData(), expected_return_date: e.target.value })}
+                />
+              </div>
+            </div>
+            <div style="margin-top: 12px; text-align: right;">
+              <button class="btn btn-primary btn-sm" onClick={saveEditForm}>💾 保存修改</button>
+            </div>
+          </div>
+        </Show>
 
         <div class="tabs">
           <div class={'tab ' + (activeTab() === 'info' ? 'active' : '')} onClick={() => setActiveTab('info')}>
@@ -309,64 +483,89 @@ export default function ApplicationDetail({ id, user, onBack }) {
             {records().length === 0 ? (
               <div class="empty-state">暂无处理记录</div>
             ) : (
-              records().map(r => (
-                <div class="timeline-item">
-                  <div class="time">{formatDate(r.created_at)}</div>
-                  <div class="content">
-                    <strong>{r.remark || r.action}</strong>
-                    <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">
-                      {r.from_status && r.to_status && r.from_status !== r.to_status && (
-                        <>
-                          <span style={{ color: statusMap[r.from_status]?.color }}>
-                            {statusMap[r.from_status]?.label || r.from_status}
-                          </span>
-                          {' → '}
-                          <span style={{ color: statusMap[r.to_status]?.color, fontWeight: 600 }}>
-                            {statusMap[r.to_status]?.label || r.to_status}
-                          </span>
-                        </>
-                      )}
+              records().map(r => {
+                const fromDisp = getStatusDisplay({ status: r.from_status, flow_phase: r.from_phase })
+                const toDisp = getStatusDisplay({ status: r.to_status, flow_phase: r.to_phase })
+                return (
+                  <div class="timeline-item">
+                    <div class="time">{formatDate(r.created_at)}</div>
+                    <div class="content">
+                      <strong>{r.remark || r.action}</strong>
+                      <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">
+                        {(r.from_status !== r.to_status || r.from_phase !== r.to_phase) && (
+                          <>
+                            <span>
+                              {fromDisp.fullLabel}
+                              <Show when={r.from_phase && r.from_phase !== r.to_phase}>
+                                （{phaseLabel[r.from_phase] || r.from_phase}）
+                              </Show>
+                            </span>
+                            {' → '}
+                            <span style={{ fontWeight: 600, color: toDisp.color }}>
+                              {toDisp.fullLabel}
+                              <Show when={r.to_phase && r.from_phase !== r.to_phase}>
+                                （{phaseLabel[r.to_phase] || r.to_phase}）
+                              </Show>
+                            </span>
+                          </>
+                        )}
+                      </div>
                     </div>
+                    <div class="operator">操作人：{r.operator_name}</div>
                   </div>
-                  <div class="operator">操作人：{r.operator_name}</div>
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         </Show>
 
         <Show when={activeTab() === 'files'}>
-          <div style="margin-bottom: 16px; display: flex; gap: 8px; align-items: flex-end;">
-            <div class="form-group" style="flex: 1; margin-bottom: 0;">
-              <label>快速添加附件（模拟）</label>
-              <div style="display: flex; gap: 8px;">
-                <input
-                  type="text"
-                  placeholder="输入文件名，如：借阅介绍信.pdf"
-                  value={uploadFileName()}
-                  onInput={(e) => setUploadFileName(e.target.value)}
-                  style="flex: 1;"
-                />
-                <select
-                  value={uploadFileType()}
-                  onChange={(e) => setUploadFileType(e.target.value)}
-                  style="width: 120px;"
-                >
-                  <option value="">类型</option>
-                  <option value="application/pdf">PDF</option>
-                  <option value="image/jpeg">图片</option>
-                  <option value="application/msword">Word</option>
-                </select>
-                <button class="btn btn-primary btn-sm" onClick={simUpload}>添加</button>
-              </div>
-            </div>
-            <div style="position: relative;">
+          <div style="margin-bottom: 16px; padding: 12px; background: #f9fafb; border-radius: 8px;">
+            <div style="font-weight: 600; margin-bottom: 10px; color: #374151;">📎 添加附件证据</div>
+            <div style="display: grid; grid-template-columns: 1fr 140px 1fr; gap: 10px; margin-bottom: 10px;">
               <input
-                type="file"
-                style="position: absolute; opacity: 0; width: 100%; height: 100%; cursor: pointer;"
-                onChange={handleFileUpload}
+                type="text"
+                placeholder="文件名（模拟上传），如：借阅介绍信.pdf"
+                value={uploadFileName()}
+                onInput={(e) => setUploadFileName(e.target.value)}
               />
-              <button class="btn btn-secondary btn-sm">📎 上传文件</button>
+              <select
+                value={uploadFileType()}
+                onChange={(e) => setUploadFileType(e.target.value)}
+              >
+                <option value="">文件格式</option>
+                <option value="application/pdf">PDF</option>
+                <option value="image/jpeg">图片</option>
+                <option value="application/msword">Word</option>
+                <option value="application/vnd.ms-excel">Excel</option>
+              </select>
+              <select
+                value={uploadEvidenceType()}
+                onChange={(e) => setUploadEvidenceType(e.target.value)}
+              >
+                <option value="document">申请文档</option>
+                <option value="evidence">流转证据</option>
+                <option value="exception">异常凭证</option>
+                <option value="archive">归档材料</option>
+              </select>
+            </div>
+            <div style="display: flex; gap: 10px; align-items: flex-end;">
+              <input
+                type="text"
+                placeholder="附件说明（可选），如：对方馆签字回传"
+                value={uploadDescription()}
+                onInput={(e) => setUploadDescription(e.target.value)}
+                style="flex: 1;"
+              />
+              <button class="btn btn-primary btn-sm" onClick={simUpload}>➕ 模拟添加</button>
+              <div style="position: relative;">
+                <input
+                  type="file"
+                  style="position: absolute; opacity: 0; width: 100%; height: 100%; cursor: pointer;"
+                  onChange={handleFileUpload}
+                />
+                <button class="btn btn-secondary btn-sm">📎 真实上传</button>
+              </div>
             </div>
           </div>
 
@@ -374,17 +573,26 @@ export default function ApplicationDetail({ id, user, onBack }) {
             {attachments().length === 0 ? (
               <div class="empty-state">暂无附件</div>
             ) : (
-              attachments().map(a => (
-                <div class="attachment-item">
-                  <span class="icon">📄</span>
-                  <div class="info">
-                    <div class="name">{a.file_name}</div>
-                    <div class="meta">
-                      {a.file_type} · 上传人：{a.uploaded_by_name} · {formatDate(a.created_at)}
+              attachments().map(a => {
+                const et = evidenceTypeMap[a.evidence_type] || { label: a.evidence_type, color: '#6b7280' }
+                return (
+                  <div class="attachment-item">
+                    <span class="icon">📄</span>
+                    <div class="info">
+                      <div style="display: flex; align-items: center; gap: 8px;">
+                        <div class="name">{a.file_name}</div>
+                        <span style={{ 'font-size': '11px', padding: '2px 6px', 'border-radius': '4px', color: '#fff', background: et.color }}>
+                          {et.label}
+                        </span>
+                      </div>
+                      <div class="meta">
+                        {a.description && <span style="color: #374151;">{a.description} · </span>}
+                        {a.file_type} · 上传人：{a.uploaded_by_name} · {formatDate(a.created_at)}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         </Show>

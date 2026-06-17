@@ -20,11 +20,12 @@ func scanApplication(row *sql.Row) (*models.Application, error) {
 	var supervisorID, reviewerID sql.NullInt64
 	var submittedAt, approvedAt, receivedAt, reviewedAt, archivedAt sql.NullTime
 	var exceptionReason, correctionNote, reviewNote, actualReturnDate sql.NullString
-	var isOverdue, isMonthlyBatch int
+	var isOverdue, isMonthlyBatch, isArchived int
+	var status, flowPhase string
 
 	err := row.Scan(
 		&app.ID, &app.ApplicationNo, &app.Title, &app.BorrowerLibrary, &app.LenderLibrary,
-		&app.BookTitle, &app.BookAuthor, &app.ISBN, &app.Status,
+		&app.BookTitle, &app.BookAuthor, &app.ISBN, &status, &flowPhase, &isArchived,
 		&exceptionReason, &correctionNote, &reviewNote,
 		&app.CreatedBy, &createdByName,
 		&supervisorID, &supervisorName,
@@ -38,6 +39,9 @@ func scanApplication(row *sql.Row) (*models.Application, error) {
 		return nil, err
 	}
 
+	app.Status = models.ApplicationStatus(status)
+	app.FlowPhase = models.FlowPhase(flowPhase)
+	app.IsArchived = isArchived == 1
 	app.CreatedByName = createdByName.String
 	app.SupervisorName = supervisorName.String
 	app.ReviewerName = reviewerName.String
@@ -72,16 +76,10 @@ func scanApplication(row *sql.Row) (*models.Application, error) {
 	return &app, nil
 }
 
-func ListApplications(c echo.Context) error {
-	status := c.QueryParam("status")
-	keyword := c.QueryParam("keyword")
-	monthly := c.QueryParam("monthly")
-	userRole := middleware.GetUserRole(c)
-	userID := middleware.GetUserID(c)
-
-	baseQuery := `
+func getBaseQuery() string {
+	return `
 		SELECT a.id, a.application_no, a.title, a.borrower_library, a.lender_library,
-		       a.book_title, a.book_author, a.isbn, a.status,
+		       a.book_title, a.book_author, a.isbn, a.status, a.flow_phase, a.is_archived,
 		       a.exception_reason, a.correction_note, a.review_note,
 		       a.created_by, uc.name as created_by_name,
 		       a.supervisor_id, us.name as supervisor_name,
@@ -94,25 +92,42 @@ func ListApplications(c echo.Context) error {
 		LEFT JOIN users uc ON a.created_by = uc.id
 		LEFT JOIN users us ON a.supervisor_id = us.id
 		LEFT JOIN users ur ON a.reviewer_id = ur.id
-		WHERE 1=1
 	`
+}
+
+func ListApplications(c echo.Context) error {
+	status := c.QueryParam("status")
+	keyword := c.QueryParam("keyword")
+	monthly := c.QueryParam("monthly")
+	phase := c.QueryParam("phase")
+	archived := c.QueryParam("archived")
+	userRole := middleware.GetUserRole(c)
+	userID := middleware.GetUserID(c)
+
+	baseQuery := getBaseQuery() + " WHERE 1=1"
 	params := []interface{}{}
 
 	if status != "" && status != "all" {
 		baseQuery += " AND a.status = ?"
 		params = append(params, status)
 	}
-
+	if phase != "" && phase != "all" {
+		baseQuery += " AND a.flow_phase = ?"
+		params = append(params, phase)
+	}
+	if archived == "0" {
+		baseQuery += " AND a.is_archived = 0"
+	} else if archived == "1" {
+		baseQuery += " AND a.is_archived = 1"
+	}
 	if keyword != "" {
 		baseQuery += " AND (a.application_no LIKE ? OR a.title LIKE ? OR a.book_title LIKE ? OR a.borrower_library LIKE ?)"
 		kw := "%" + keyword + "%"
 		params = append(params, kw, kw, kw, kw)
 	}
-
 	if monthly == "1" {
 		baseQuery += " AND a.is_monthly_batch = 1"
 	}
-
 	if userRole == "registrar" {
 		baseQuery += " AND a.created_by = ?"
 		params = append(params, userID)
@@ -133,11 +148,12 @@ func ListApplications(c echo.Context) error {
 		var supervisorID, reviewerID sql.NullInt64
 		var submittedAt, approvedAt, receivedAt, reviewedAt, archivedAt sql.NullTime
 		var exceptionReason, correctionNote, reviewNote, actualReturnDate sql.NullString
-		var isOverdue, isMonthlyBatch int
+		var isOverdue, isMonthlyBatch, isArchived int
+		var status, flowPhase string
 
 		err := rows.Scan(
 			&app.ID, &app.ApplicationNo, &app.Title, &app.BorrowerLibrary, &app.LenderLibrary,
-			&app.BookTitle, &app.BookAuthor, &app.ISBN, &app.Status,
+			&app.BookTitle, &app.BookAuthor, &app.ISBN, &status, &flowPhase, &isArchived,
 			&exceptionReason, &correctionNote, &reviewNote,
 			&app.CreatedBy, &createdByName,
 			&supervisorID, &supervisorName,
@@ -151,6 +167,9 @@ func ListApplications(c echo.Context) error {
 			continue
 		}
 
+		app.Status = models.ApplicationStatus(status)
+		app.FlowPhase = models.FlowPhase(flowPhase)
+		app.IsArchived = isArchived == 1
 		app.CreatedByName = createdByName.String
 		app.SupervisorName = supervisorName.String
 		app.ReviewerName = reviewerName.String
@@ -191,24 +210,7 @@ func ListApplications(c echo.Context) error {
 func GetApplication(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 
-	row := db.GetDB().QueryRow(`
-		SELECT a.id, a.application_no, a.title, a.borrower_library, a.lender_library,
-		       a.book_title, a.book_author, a.isbn, a.status,
-		       a.exception_reason, a.correction_note, a.review_note,
-		       a.created_by, uc.name as created_by_name,
-		       a.supervisor_id, us.name as supervisor_name,
-		       a.reviewer_id, ur.name as reviewer_name,
-		       a.expected_return_date, a.actual_return_date,
-		       a.is_overdue, a.is_monthly_batch,
-		       a.created_at, a.updated_at,
-		       a.submitted_at, a.approved_at, a.received_at, a.reviewed_at, a.archived_at
-		FROM applications a
-		LEFT JOIN users uc ON a.created_by = uc.id
-		LEFT JOIN users us ON a.supervisor_id = us.id
-		LEFT JOIN users ur ON a.reviewer_id = ur.id
-		WHERE a.id = ?
-	`, id)
-
+	row := db.GetDB().QueryRow(getBaseQuery()+" WHERE a.id = ?", id)
 	app, err := scanApplication(row)
 	if err == sql.ErrNoRows {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
@@ -228,15 +230,15 @@ func CreateApplication(c echo.Context) error {
 
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
-
 	appNo := generateAppNo()
 
 	result, err := db.GetDB().Exec(`
 		INSERT INTO applications (
 			application_no, title, borrower_library, lender_library,
-			book_title, book_author, isbn, status, created_by,
-			expected_return_date, is_monthly_batch, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, 1, ?, ?)
+			book_title, book_author, isbn, status, flow_phase, is_archived,
+			created_by, expected_return_date, is_monthly_batch,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_receive', 'draft', 0, ?, ?, 1, ?, ?)
 	`,
 		appNo, req.Title, req.BorrowerLibrary, req.LenderLibrary,
 		req.BookTitle, req.BookAuthor, req.ISBN,
@@ -248,66 +250,131 @@ func CreateApplication(c echo.Context) error {
 	}
 
 	id, _ := result.LastInsertId()
+	addProcessRecordWithPhase(id, userID, userName, "create", "", "pending_receive", "", "draft", "创建互借申请")
 
-	addProcessRecord(id, userID, userName, "create", "", "draft", "创建互借申请")
-
-	row := db.GetDB().QueryRow(`
-		SELECT a.id, a.application_no, a.title, a.borrower_library, a.lender_library,
-		       a.book_title, a.book_author, a.isbn, a.status,
-		       a.exception_reason, a.correction_note, a.review_note,
-		       a.created_by, uc.name as created_by_name,
-		       a.supervisor_id, us.name as supervisor_name,
-		       a.reviewer_id, ur.name as reviewer_name,
-		       a.expected_return_date, a.actual_return_date,
-		       a.is_overdue, a.is_monthly_batch,
-		       a.created_at, a.updated_at,
-		       a.submitted_at, a.approved_at, a.received_at, a.reviewed_at, a.archived_at
-		FROM applications a
-		LEFT JOIN users uc ON a.created_by = uc.id
-		LEFT JOIN users us ON a.supervisor_id = us.id
-		LEFT JOIN users ur ON a.reviewer_id = ur.id
-		WHERE a.id = ?
-	`, id)
-
+	row := db.GetDB().QueryRow(getBaseQuery()+" WHERE a.id = ?", id)
 	app, _ := scanApplication(row)
 	return c.JSON(http.StatusCreated, app)
 }
 
 func UpdateApplication(c echo.Context) error {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	userID := middleware.GetUserID(c)
+	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
 
 	var req models.UpdateApplicationRequest
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请求参数错误"})
 	}
 
-	var currentStatus string
-	db.GetDB().QueryRow("SELECT status FROM applications WHERE id = ?", id).Scan(&currentStatus)
-
-	if currentStatus != "draft" && currentStatus != "correction" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前状态不允许修改"})
+	app, err := getAppByID(id)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
 	}
 
-	_, err := db.GetDB().Exec(`
-		UPDATE applications SET
-			title = ?, borrower_library = ?, lender_library = ?,
-			book_title = ?, book_author = ?, isbn = ?,
-			expected_return_date = ?, updated_at = ?
-		WHERE id = ?
-	`,
-		req.Title, req.BorrowerLibrary, req.LenderLibrary,
-		req.BookTitle, req.BookAuthor, req.ISBN,
-		req.ExpectedReturnDate, time.Now(), id,
-	)
+	// 权限检查：登记员只能编辑自己的草稿/退回补正；审核主管可以编辑异常原因；复核负责人只读
+	if userRole == "registrar" {
+		if app.CreatedBy != userID {
+			return c.JSON(http.StatusForbidden, map[string]string{"error": "只能编辑自己创建的申请"})
+		}
+		if app.FlowPhase != "draft" && app.FlowPhase != "correction" {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前流程阶段不允许修改"})
+		}
+	} else if userRole == "supervisor" {
+		// 审核主管只能更新异常原因
+		if app.Status != "exception" {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "仅异常状态可维护异常原因"})
+		}
+	} else if userRole == "reviewer" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "复核负责人不修改申请内容"})
+	}
+
+	fromStatus := string(app.Status)
+	fromPhase := string(app.FlowPhase)
+
+	if userRole == "registrar" {
+		_, err = db.GetDB().Exec(`
+			UPDATE applications SET
+				title = ?, borrower_library = ?, lender_library = ?,
+				book_title = ?, book_author = ?, isbn = ?,
+				expected_return_date = ?, exception_reason = ?,
+				updated_at = ?
+			WHERE id = ?
+		`,
+			req.Title, req.BorrowerLibrary, req.LenderLibrary,
+			req.BookTitle, req.BookAuthor, req.ISBN,
+			req.ExpectedReturnDate, req.ExceptionReason,
+			time.Now(), id,
+		)
+		if err != nil {
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "更新失败"})
+		}
+		addProcessRecordWithPhase(id, userID, userName, "update", fromStatus, fromStatus, fromPhase, fromPhase,
+			"修改申请信息")
+	} else if userRole == "supervisor" {
+		_, err = db.GetDB().Exec(`
+			UPDATE applications SET exception_reason = ?, updated_at = ? WHERE id = ?
+		`, req.ExceptionReason, time.Now(), id)
+		if err != nil {
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "更新失败"})
+		}
+		addProcessRecordWithPhase(id, userID, userName, "update_exception",
+			fromStatus, fromStatus, fromPhase, fromPhase,
+			"维护异常原因: "+req.ExceptionReason)
+		addAuditNote(id, userID, userName, "exception_update", req.ExceptionReason)
+	}
+
+	return GetApplication(c)
+}
+
+func UpdateExceptionReason(c echo.Context) error {
+	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	userID := middleware.GetUserID(c)
+	userName := middleware.GetUserName(c)
+	userRole := middleware.GetUserRole(c)
+
+	if userRole != "supervisor" && userRole != "reviewer" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "权限不足"})
+	}
+
+	var req models.UpdateExceptionRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请求参数错误"})
+	}
+
+	app, err := getAppByID(id)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	fromStatus := string(app.Status)
+	fromPhase := string(app.FlowPhase)
+
+	_, err = db.GetDB().Exec(`
+		UPDATE applications SET exception_reason = ?, updated_at = ? WHERE id = ?
+	`, req.ExceptionReason, time.Now(), id)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "更新失败"})
 	}
 
-	userID := middleware.GetUserID(c)
-	userName := middleware.GetUserName(c)
-	addProcessRecord(id, userID, userName, "update", currentStatus, currentStatus, "修改申请信息")
+	addProcessRecordWithPhase(id, userID, userName, "update_exception",
+		fromStatus, fromStatus, fromPhase, fromPhase,
+		"维护异常原因: "+req.ExceptionReason)
+	addAuditNote(id, userID, userName, "exception_update", req.ExceptionReason)
 
 	return GetApplication(c)
+}
+
+func getAppByID(id int64) (*models.Application, error) {
+	row := db.GetDB().QueryRow(getBaseQuery()+" WHERE a.id = ?", id)
+	return scanApplication(row)
+}
+
+func getCurrentStatusAndPhase(id int64) (string, string) {
+	var status, phase string
+	db.GetDB().QueryRow("SELECT status, flow_phase FROM applications WHERE id = ?", id).Scan(&status, &phase)
+	return status, phase
 }
 
 func generateAppNo() string {

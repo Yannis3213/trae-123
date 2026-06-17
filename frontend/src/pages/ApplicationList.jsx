@@ -1,11 +1,12 @@
 import { createSignal, onMount, createMemo, Show } from 'solid-js'
-import { api, statusMap, formatDate } from '../api.js'
+import { api, getStatusDisplay, statusFilterOptions, formatDate } from '../api.js'
 import CreateApplicationModal from '../components/CreateApplicationModal.jsx'
 import BatchProcessModal from '../components/BatchProcessModal.jsx'
 
 export default function ApplicationList({ user, onViewDetail }) {
   const [applications, setApplications] = createSignal([])
   const [statusFilter, setStatusFilter] = createSignal('all')
+  const [phaseFilter, setPhaseFilter] = createSignal('all')
   const [keyword, setKeyword] = createSignal('')
   const [monthlyOnly, setMonthlyOnly] = createSignal(false)
   const [showCreateModal, setShowCreateModal] = createSignal(false)
@@ -19,6 +20,7 @@ export default function ApplicationList({ user, onViewDetail }) {
     try {
       const params = {}
       if (statusFilter() !== 'all') params.status = statusFilter()
+      if (phaseFilter() !== 'all') params.phase = phaseFilter()
       if (keyword()) params.keyword = keyword()
       if (monthlyOnly()) params.monthly = '1'
 
@@ -68,13 +70,11 @@ export default function ApplicationList({ user, onViewDetail }) {
   const canCreate = user.role === 'registrar'
   const canBatch = user.role === 'supervisor' || user.role === 'reviewer'
 
-  const statusOptions = [
-    { value: 'all', label: '全部状态' },
-    { value: 'pending_receive', label: '待签收' },
-    { value: 'exception', label: '异常回传' },
-    { value: 'received', label: '签收完成' },
-    { value: 'correction', label: '退回补正' },
-    { value: 'draft', label: '草稿' },
+  const phaseOptions = [
+    { value: 'all', label: '全部流程' },
+    { value: 'draft', label: '仅草稿' },
+    { value: 'correction', label: '退回补正中' },
+    { value: 'submitted', label: '已提交' },
     { value: 'reviewed', label: '已复核' },
     { value: 'archived', label: '已归档' }
   ]
@@ -130,12 +130,23 @@ export default function ApplicationList({ user, onViewDetail }) {
             />
           </div>
           <div class="form-group">
-            <label>状态筛选</label>
+            <label>主状态</label>
             <select
               value={statusFilter()}
               onChange={(e) => setStatusFilter(e.target.value)}
             >
-              {statusOptions.map(opt => (
+              {statusFilterOptions.map(opt => (
+                <option value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>流程阶段</label>
+            <select
+              value={phaseFilter()}
+              onChange={(e) => setPhaseFilter(e.target.value)}
+            >
+              {phaseOptions.map(opt => (
                 <option value={opt.value}>{opt.label}</option>
               ))}
             </select>
@@ -205,46 +216,49 @@ export default function ApplicationList({ user, onViewDetail }) {
                   </td>
                 </tr>
               ) : (
-                applications().map(app => (
-                  <tr>
-                    {canBatch && <td><input type="checkbox" checked={selectedIds().includes(app.id)} onChange={() => toggleSelect(app.id)} /></td>}
-                    <td style="font-family: monospace; color: #1e3a8a; font-weight: 500;">
-                      {app.application_no}
-                      {app.is_monthly_batch && <span class="monthly-tag">本月</span>}
-                    </td>
-                    <td>{app.title}</td>
-                    <td>
-                      <div style="font-size: 12px;">{app.book_title}</div>
-                      <div style="font-size: 11px; color: #9ca3af;">{app.book_author}</div>
-                    </td>
-                    <td>
-                      <div style="font-size: 12px;">借: {app.borrower_library}</div>
-                      <div style="font-size: 12px;">还: {app.lender_library}</div>
-                    </td>
-                    <td>
-                      <span
-                        class="status-badge"
-                        style={{ background: statusMap[app.status]?.color || '#9ca3af' }}
-                      >
-                        {statusMap[app.status]?.label || app.status}
-                      </span>
-                      {app.is_overdue && <span class="overdue-tag">逾期</span>}
-                    </td>
-                    <td>{app.created_by_name}</td>
-                    <td style="font-size: 12px;">{app.expected_return_date || '-'}</td>
-                    <td style="font-size: 12px; color: #6b7280;">
-                      {formatDate(app.created_at)}
-                    </td>
-                    <td>
-                      <button
-                        class="link-btn"
-                        onClick={() => onViewDetail(app.id)}
-                      >
-                        查看详情
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                applications().map(app => {
+                  const sd = getStatusDisplay(app)
+                  return (
+                    <tr>
+                      {canBatch && <td><input type="checkbox" checked={selectedIds().includes(app.id)} onChange={() => toggleSelect(app.id)} /></td>}
+                      <td style="font-family: monospace; color: #1e3a8a; font-weight: 500;">
+                        {app.application_no}
+                        {app.is_monthly_batch && <span class="monthly-tag">本月</span>}
+                      </td>
+                      <td>{app.title}</td>
+                      <td>
+                        <div style="font-size: 12px;">{app.book_title}</div>
+                        <div style="font-size: 11px; color: #9ca3af;">{app.book_author}</div>
+                      </td>
+                      <td>
+                        <div style="font-size: 12px;">借: {app.borrower_library}</div>
+                        <div style="font-size: 12px;">还: {app.lender_library}</div>
+                      </td>
+                      <td>
+                        <span
+                          class="status-badge"
+                          style={{ background: sd.color }}
+                        >
+                          {sd.fullLabel}
+                        </span>
+                        {app.is_overdue && <span class="overdue-tag">逾期</span>}
+                      </td>
+                      <td>{app.created_by_name}</td>
+                      <td style="font-size: 12px;">{app.expected_return_date || '-'}</td>
+                      <td style="font-size: 12px; color: #6b7280;">
+                        {formatDate(app.created_at)}
+                      </td>
+                      <td>
+                        <button
+                          class="link-btn"
+                          onClick={() => onViewDetail(app.id)}
+                        >
+                          查看详情
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>

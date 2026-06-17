@@ -57,7 +57,9 @@ func createTables() error {
 			book_title TEXT NOT NULL,
 			book_author TEXT NOT NULL,
 			isbn TEXT,
-			status TEXT NOT NULL DEFAULT 'draft',
+			status TEXT NOT NULL DEFAULT 'pending_receive',
+			flow_phase TEXT NOT NULL DEFAULT 'draft',
+			is_archived INTEGER DEFAULT 0,
 			exception_reason TEXT,
 			correction_note TEXT,
 			review_note TEXT,
@@ -84,8 +86,10 @@ func createTables() error {
 			application_id INTEGER NOT NULL,
 			operator_id INTEGER NOT NULL,
 			action TEXT NOT NULL,
-			from_status TEXT NOT NULL,
-			to_status TEXT NOT NULL,
+			from_status TEXT NOT NULL DEFAULT '',
+			to_status TEXT NOT NULL DEFAULT '',
+			from_phase TEXT NOT NULL DEFAULT '',
+			to_phase TEXT NOT NULL DEFAULT '',
 			remark TEXT,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE,
@@ -98,6 +102,8 @@ func createTables() error {
 			file_type TEXT,
 			file_size INTEGER DEFAULT 0,
 			uploaded_by INTEGER NOT NULL,
+			evidence_type TEXT DEFAULT 'document',
+			description TEXT,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE,
 			FOREIGN KEY (uploaded_by) REFERENCES users(id)
@@ -113,6 +119,7 @@ func createTables() error {
 			FOREIGN KEY (operator_id) REFERENCES users(id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_applications_status ON applications(status)`,
+		`CREATE INDEX IF NOT EXISTS idx_applications_phase ON applications(flow_phase)`,
 		`CREATE INDEX IF NOT EXISTS idx_applications_created_by ON applications(created_by)`,
 		`CREATE INDEX IF NOT EXISTS idx_records_application ON process_records(application_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_attachments_application ON attachments(application_id)`,
@@ -179,6 +186,8 @@ func SeedDemoData() error {
 		bookAuthor      string
 		isbn            string
 		status          models.ApplicationStatus
+		flowPhase       models.FlowPhase
+		isArchived      bool
 		createdBy       string
 		exceptionReason string
 		correctionNote  string
@@ -192,7 +201,7 @@ func SeedDemoData() error {
 			"北京大学图书馆", "清华大学图书馆",
 			"数据结构与算法分析", "Mark Allen Weiss",
 			"978-7-111-37775-9",
-			models.StatusPendingReceive,
+			models.StatusPendingReceive, models.PhaseSubmitted, false,
 			"registrar1",
 			"", "", "",
 			"2026-07-15", false, true,
@@ -202,7 +211,7 @@ func SeedDemoData() error {
 			"国家图书馆", "中科院文献情报中心",
 			"人工智能：一种现代方法", "Stuart Russell",
 			"978-7-115-46688-0",
-			models.StatusException,
+			models.StatusException, models.PhaseSubmitted, false,
 			"registrar1",
 			"对方馆反馈缺借阅单位介绍信，需补充材料",
 			"", "",
@@ -213,7 +222,7 @@ func SeedDemoData() error {
 			"复旦大学图书馆", "上海图书馆",
 			"四库全书总目提要", "纪昀",
 			"978-7-101-05277-7",
-			models.StatusReceived,
+			models.StatusReceived, models.PhaseSubmitted, false,
 			"registrar2",
 			"", "", "",
 			"2026-07-20", false, true,
@@ -223,7 +232,7 @@ func SeedDemoData() error {
 			"浙江大学图书馆", "南京大学图书馆",
 			"Nature 2026年5月刊", "Nature Publishing",
 			"0028-0836",
-			models.StatusCorrection,
+			models.StatusPendingReceive, models.PhaseCorrection, false,
 			"registrar2",
 			"",
 			"申请单缺少馆藏号，需补充具体卷期信息；借阅用途说明不完整",
@@ -235,7 +244,7 @@ func SeedDemoData() error {
 			"武汉大学图书馆", "华中科技大学图书馆",
 			"深度学习在图像识别中的应用研究", "陈博士",
 			"",
-			models.StatusReviewed,
+			models.StatusReceived, models.PhaseReviewed, false,
 			"registrar1",
 			"", "", "资料完整，流程规范，同意归档",
 			"2026-06-10", false, false,
@@ -245,18 +254,18 @@ func SeedDemoData() error {
 			"中山大学图书馆", "华南理工大学图书馆",
 			"计算机网络：自顶向下方法", "Kurose",
 			"978-7-111-45320-5",
-			models.StatusException,
+			models.StatusException, models.PhaseSubmitted, false,
 			"registrar1",
 			"借阅超期60天，对方馆多次催还未果，异常回传",
 			"", "",
 			"2026-04-15", true, true,
 		},
 		{
-			"IL-2026-0007", "四川大学图书馆-状态冲突样例",
+			"IL-2026-0007", "四川大学图书馆-草稿申请",
 			"四川大学图书馆", "重庆大学图书馆",
 			"操作系统概念", "Abraham Silberschatz",
 			"978-7-040-31468-7",
-			models.StatusPendingReceive,
+			models.StatusPendingReceive, models.PhaseDraft, false,
 			"registrar2",
 			"", "", "",
 			"2026-07-10", false, true,
@@ -266,7 +275,7 @@ func SeedDemoData() error {
 			"中国人民大学图书馆", "北京师范大学图书馆",
 			"社会学研究方法", "风笑天",
 			"978-7-300-10877-3",
-			models.StatusArchived,
+			models.StatusReceived, models.PhaseArchived, true,
 			"registrar1",
 			"", "", "已复核，流程完整，资料齐全",
 			"2026-05-30", false, false,
@@ -280,39 +289,36 @@ func SeedDemoData() error {
 		var submittedAt, approvedAt, receivedAt, reviewedAt, archivedAt interface{}
 		var supervisorID, reviewerID interface{}
 
-		if app.status != models.StatusDraft {
+		if app.flowPhase != models.PhaseDraft {
 			submittedAt = createdAt.Add(time.Hour)
 		}
-		if app.status == models.StatusReceived || app.status == models.StatusReviewed || app.status == models.StatusArchived {
+		if app.status == models.StatusReceived || app.status == models.StatusException {
 			supervisorID = userIDs["supervisor1"]
 			approvedAt = createdAt.Add(time.Hour * 2)
+		}
+		if app.status == models.StatusReceived {
 			receivedAt = createdAt.Add(time.Hour * 24)
 		}
-		if app.status == models.StatusReviewed || app.status == models.StatusArchived {
+		if app.flowPhase == models.PhaseReviewed || app.flowPhase == models.PhaseArchived {
 			reviewerID = userIDs["reviewer1"]
 			reviewedAt = createdAt.Add(time.Hour * 48)
 		}
-		if app.status == models.StatusArchived {
+		if app.isArchived {
 			archivedAt = createdAt.Add(time.Hour * 72)
-		}
-		if app.status == models.StatusException {
-			supervisorID = userIDs["supervisor1"]
-		}
-		if app.status == models.StatusCorrection {
-			supervisorID = userIDs["supervisor1"]
 		}
 
 		result, err := database.Exec(`
 			INSERT INTO applications (
 				application_no, title, borrower_library, lender_library,
-				book_title, book_author, isbn, status, exception_reason,
-				correction_note, review_note, created_by, supervisor_id, reviewer_id,
+				book_title, book_author, isbn, status, flow_phase, is_archived,
+				exception_reason, correction_note, review_note,
+				created_by, supervisor_id, reviewer_id,
 				expected_return_date, is_overdue, is_monthly_batch,
 				created_at, updated_at, submitted_at, approved_at, received_at, reviewed_at, archived_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 			app.no, app.title, app.borrowerLib, app.lenderLib,
-			app.bookTitle, app.bookAuthor, app.isbn, app.status,
+			app.bookTitle, app.bookAuthor, app.isbn, app.status, app.flowPhase, app.isArchived,
 			app.exceptionReason, app.correctionNote, app.reviewNote,
 			userIDs[app.createdBy], supervisorID, reviewerID,
 			app.expectedReturn, app.isOverdue, app.isMonthly,
@@ -334,103 +340,118 @@ func SeedDemoData() error {
 }
 
 func seedProcessRecords(appIDs map[string]int64, userIDs map[string]int64) {
-	records := []struct {
+	type Rec struct {
 		appNo    string
 		operator string
 		action   string
-		from     string
-		to       string
+		fromS    string
+		toS      string
+		fromP    string
+		toP      string
 		remark   string
 		offset   time.Duration
-	}{
-		{"IL-2026-0001", "registrar1", "create", "", "draft", "创建互借申请", 0},
-		{"IL-2026-0001", "registrar1", "submit", "draft", "pending_receive", "提交申请，等待对方馆发货", time.Hour},
-		{"IL-2026-0001", "supervisor1", "approve", "pending_receive", "pending_receive", "审核通过，资料齐全", time.Hour * 2},
+	}
+	records := []Rec{
+		{"IL-2026-0001", "registrar1", "create", "", "pending_receive", "", "draft", "创建互借申请", 0},
+		{"IL-2026-0001", "registrar1", "submit", "pending_receive", "pending_receive", "draft", "submitted", "提交申请，等待对方馆发货", time.Hour},
+		{"IL-2026-0001", "supervisor1", "approve", "pending_receive", "pending_receive", "submitted", "submitted", "审核通过，资料齐全", time.Hour * 2},
 
-		{"IL-2026-0002", "registrar1", "create", "", "draft", "创建人工智能资料申请", 0},
-		{"IL-2026-0002", "registrar1", "submit", "draft", "pending_receive", "提交申请", time.Hour},
-		{"IL-2026-0002", "supervisor1", "mark_exception", "pending_receive", "exception", "对方馆反馈缺借阅单位介绍信，需补充材料", time.Hour * 5},
+		{"IL-2026-0002", "registrar1", "create", "", "pending_receive", "", "draft", "创建人工智能资料申请", 0},
+		{"IL-2026-0002", "registrar1", "submit", "pending_receive", "pending_receive", "draft", "submitted", "提交申请", time.Hour},
+		{"IL-2026-0002", "supervisor1", "mark_exception", "pending_receive", "exception", "submitted", "submitted", "对方馆反馈缺借阅单位介绍信，需补充材料", time.Hour * 5},
 
-		{"IL-2026-0003", "registrar2", "create", "", "draft", "创建古籍申请", 0},
-		{"IL-2026-0003", "registrar2", "submit", "draft", "pending_receive", "提交古籍借阅申请", time.Hour},
-		{"IL-2026-0003", "supervisor1", "approve", "pending_receive", "pending_receive", "审核通过", time.Hour * 3},
-		{"IL-2026-0003", "supervisor1", "receive", "pending_receive", "received", "古籍资料已签收，品相完好", time.Hour * 24},
+		{"IL-2026-0003", "registrar2", "create", "", "pending_receive", "", "draft", "创建古籍申请", 0},
+		{"IL-2026-0003", "registrar2", "submit", "pending_receive", "pending_receive", "draft", "submitted", "提交古籍借阅申请", time.Hour},
+		{"IL-2026-0003", "supervisor1", "approve", "pending_receive", "pending_receive", "submitted", "submitted", "审核通过", time.Hour * 3},
+		{"IL-2026-0003", "supervisor1", "receive", "pending_receive", "received", "submitted", "submitted", "古籍资料已签收，品相完好", time.Hour * 24},
 
-		{"IL-2026-0004", "registrar2", "create", "", "draft", "创建外文期刊申请", 0},
-		{"IL-2026-0004", "registrar2", "submit", "draft", "pending_receive", "提交Nature期刊申请", time.Hour},
-		{"IL-2026-0004", "supervisor1", "return_for_correction", "pending_receive", "correction", "申请单缺少馆藏号，需补充具体卷期信息；借阅用途说明不完整", time.Hour * 4},
+		{"IL-2026-0004", "registrar2", "create", "", "pending_receive", "", "draft", "创建外文期刊申请", 0},
+		{"IL-2026-0004", "registrar2", "submit", "pending_receive", "pending_receive", "draft", "submitted", "提交Nature期刊申请", time.Hour},
+		{"IL-2026-0004", "supervisor1", "return_for_correction", "pending_receive", "pending_receive", "submitted", "correction", "申请单缺少馆藏号，需补充具体卷期信息；借阅用途说明不完整", time.Hour * 4},
 
-		{"IL-2026-0005", "registrar1", "create", "", "draft", "创建学位论文申请", 0},
-		{"IL-2026-0005", "registrar1", "submit", "draft", "pending_receive", "提交学位论文申请", time.Hour},
-		{"IL-2026-0005", "supervisor1", "approve", "pending_receive", "pending_receive", "审核通过", time.Hour * 2},
-		{"IL-2026-0005", "supervisor1", "receive", "pending_receive", "received", "论文影印本已签收", time.Hour * 20},
-		{"IL-2026-0005", "reviewer1", "review", "received", "reviewed", "资料完整，流程规范，同意归档", time.Hour * 48},
+		{"IL-2026-0005", "registrar1", "create", "", "pending_receive", "", "draft", "创建学位论文申请", 0},
+		{"IL-2026-0005", "registrar1", "submit", "pending_receive", "pending_receive", "draft", "submitted", "提交学位论文申请", time.Hour},
+		{"IL-2026-0005", "supervisor1", "approve", "pending_receive", "pending_receive", "submitted", "submitted", "审核通过", time.Hour * 2},
+		{"IL-2026-0005", "supervisor1", "receive", "pending_receive", "received", "submitted", "submitted", "论文影印本已签收", time.Hour * 20},
+		{"IL-2026-0005", "reviewer1", "review", "received", "received", "submitted", "reviewed", "资料完整，流程规范，同意归档", time.Hour * 48},
 
-		{"IL-2026-0006", "registrar1", "create", "", "draft", "创建计算机网络图书申请", 0},
-		{"IL-2026-0006", "registrar1", "submit", "draft", "pending_receive", "提交申请", time.Hour},
-		{"IL-2026-0006", "supervisor1", "approve", "pending_receive", "pending_receive", "审核通过", time.Hour * 2},
-		{"IL-2026-0006", "supervisor1", "receive", "pending_receive", "received", "图书已签收", time.Hour * 24},
-		{"IL-2026-0006", "supervisor1", "mark_exception", "received", "exception", "借阅超期60天，对方馆多次催还未果，异常回传", time.Hour * 240},
+		{"IL-2026-0006", "registrar1", "create", "", "pending_receive", "", "draft", "创建计算机网络图书申请", 0},
+		{"IL-2026-0006", "registrar1", "submit", "pending_receive", "pending_receive", "draft", "submitted", "提交申请", time.Hour},
+		{"IL-2026-0006", "supervisor1", "approve", "pending_receive", "pending_receive", "submitted", "submitted", "审核通过", time.Hour * 2},
+		{"IL-2026-0006", "supervisor1", "receive", "pending_receive", "received", "submitted", "submitted", "图书已签收", time.Hour * 24},
+		{"IL-2026-0006", "supervisor1", "mark_exception", "received", "exception", "submitted", "submitted", "借阅超期60天，对方馆多次催还未果，异常回传", time.Hour * 240},
 
-		{"IL-2026-0007", "registrar2", "create", "", "draft", "创建操作系统概念申请", 0},
-		{"IL-2026-0007", "registrar2", "submit", "draft", "pending_receive", "提交申请", time.Hour},
+		{"IL-2026-0007", "registrar2", "create", "", "pending_receive", "", "draft", "创建操作系统概念申请", 0},
 
-		{"IL-2026-0008", "registrar1", "create", "", "draft", "创建社会学研究方法申请", 0},
-		{"IL-2026-0008", "registrar1", "submit", "draft", "pending_receive", "提交社科资料申请", time.Hour},
-		{"IL-2026-0008", "supervisor1", "approve", "pending_receive", "pending_receive", "审核通过", time.Hour * 2},
-		{"IL-2026-0008", "supervisor1", "receive", "pending_receive", "received", "资料已签收", time.Hour * 18},
-		{"IL-2026-0008", "reviewer1", "review", "received", "reviewed", "已复核，流程完整，资料齐全", time.Hour * 42},
-		{"IL-2026-0008", "reviewer1", "archive", "reviewed", "archived", "正式归档", time.Hour * 72},
+		{"IL-2026-0008", "registrar1", "create", "", "pending_receive", "", "draft", "创建社会学研究方法申请", 0},
+		{"IL-2026-0008", "registrar1", "submit", "pending_receive", "pending_receive", "draft", "submitted", "提交社科资料申请", time.Hour},
+		{"IL-2026-0008", "supervisor1", "approve", "pending_receive", "pending_receive", "submitted", "submitted", "审核通过", time.Hour * 2},
+		{"IL-2026-0008", "supervisor1", "receive", "pending_receive", "received", "submitted", "submitted", "资料已签收", time.Hour * 18},
+		{"IL-2026-0008", "reviewer1", "review", "received", "received", "submitted", "reviewed", "已复核，流程完整，资料齐全", time.Hour * 42},
+		{"IL-2026-0008", "reviewer1", "archive", "received", "received", "reviewed", "archived", "正式归档", time.Hour * 72},
 	}
 
 	for _, r := range records {
 		appID := appIDs[r.appNo]
 		createdAt := time.Now().AddDate(0, 0, -14).Add(r.offset)
 		database.Exec(`
-			INSERT INTO process_records (application_id, operator_id, action, from_status, to_status, remark, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-		`, appID, userIDs[r.operator], r.action, r.from, r.to, r.remark, createdAt)
+			INSERT INTO process_records (
+				application_id, operator_id, action,
+				from_status, to_status, from_phase, to_phase,
+				remark, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, appID, userIDs[r.operator], r.action,
+			r.fromS, r.toS, r.fromP, r.toP,
+			r.remark, createdAt)
 	}
 }
 
 func seedAttachments(appIDs map[string]int64, userIDs map[string]int64) {
-	attachments := []struct {
+	type Att struct {
 		appNo    string
 		fileName string
 		fileType string
 		uploader string
-	}{
-		{"IL-2026-0001", "借阅申请表.pdf", "application/pdf", "registrar1"},
-		{"IL-2026-0001", "单位介绍信.pdf", "application/pdf", "registrar1"},
-		{"IL-2026-0002", "借阅申请表.pdf", "application/pdf", "registrar1"},
-		{"IL-2026-0003", "古籍借阅申请单.pdf", "application/pdf", "registrar2"},
-		{"IL-2026-0003", "文献传递确认单.jpg", "image/jpeg", "supervisor1"},
-		{"IL-2026-0004", "期刊申请单.pdf", "application/pdf", "registrar2"},
-		{"IL-2026-0005", "学位论文申请.pdf", "application/pdf", "registrar1"},
-		{"IL-2026-0005", "导师推荐信.pdf", "application/pdf", "registrar1"},
-		{"IL-2026-0006", "借阅申请表.pdf", "application/pdf", "registrar1"},
-		{"IL-2026-0006", "催还记录.pdf", "application/pdf", "supervisor1"},
-		{"IL-2026-0007", "借阅申请表.pdf", "application/pdf", "registrar2"},
-		{"IL-2026-0008", "社科资料申请.pdf", "application/pdf", "registrar1"},
-		{"IL-2026-0008", "归档确认单.pdf", "application/pdf", "reviewer1"},
+		evidence string
+		desc     string
+	}
+	attachments := []Att{
+		{"IL-2026-0001", "借阅申请表.pdf", "application/pdf", "registrar1", "document", "馆际互借申请表"},
+		{"IL-2026-0001", "单位介绍信.pdf", "application/pdf", "registrar1", "document", "借阅单位介绍信"},
+		{"IL-2026-0002", "借阅申请表.pdf", "application/pdf", "registrar1", "document", "馆际互借申请表"},
+		{"IL-2026-0003", "古籍借阅申请单.pdf", "application/pdf", "registrar2", "document", "古籍特藏借阅申请"},
+		{"IL-2026-0003", "文献传递确认单.jpg", "image/jpeg", "supervisor1", "evidence", "对方馆文献传递确认"},
+		{"IL-2026-0004", "期刊申请单.pdf", "application/pdf", "registrar2", "document", "外文期刊申请单"},
+		{"IL-2026-0005", "学位论文申请.pdf", "application/pdf", "registrar1", "document", "学位论文申请"},
+		{"IL-2026-0005", "导师推荐信.pdf", "application/pdf", "registrar1", "evidence", "导师推荐证明"},
+		{"IL-2026-0006", "借阅申请表.pdf", "application/pdf", "registrar1", "document", "图书借阅申请表"},
+		{"IL-2026-0006", "催还记录.pdf", "application/pdf", "supervisor1", "exception", "三次催还记录证明"},
+		{"IL-2026-0007", "借阅申请表.pdf", "application/pdf", "registrar2", "document", "图书借阅申请表"},
+		{"IL-2026-0008", "社科资料申请.pdf", "application/pdf", "registrar1", "document", "社科资料申请"},
+		{"IL-2026-0008", "归档确认单.pdf", "application/pdf", "reviewer1", "archive", "归档确认单"},
 	}
 
 	for _, a := range attachments {
 		appID := appIDs[a.appNo]
 		database.Exec(`
-			INSERT INTO attachments (application_id, file_name, file_type, file_size, uploaded_by, created_at)
-			VALUES (?, ?, ?, ?, ?, ?)
-		`, appID, a.fileName, a.fileType, 102400, userIDs[a.uploader], time.Now().AddDate(0, 0, -10))
+			INSERT INTO attachments (
+				application_id, file_name, file_type, file_size,
+				uploaded_by, evidence_type, description, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, appID, a.fileName, a.fileType, 102400,
+			userIDs[a.uploader], a.evidence, a.desc,
+			time.Now().AddDate(0, 0, -10))
 	}
 }
 
 func seedAuditNotes(appIDs map[string]int64, userIDs map[string]int64) {
-	notes := []struct {
+	type Note struct {
 		appNo    string
 		operator string
 		noteType string
 		content  string
-	}{
+	}
+	notes := []Note{
 		{"IL-2026-0002", "supervisor1", "exception", "对方馆2026-06-10反馈缺材料，已通知申请人补充"},
 		{"IL-2026-0002", "registrar1", "note", "正在协调老师开具介绍信，预计本周五前补交"},
 		{"IL-2026-0004", "supervisor1", "return_for_correction", "退回补正：缺馆藏号和用途说明"},
