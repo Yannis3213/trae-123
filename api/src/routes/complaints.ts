@@ -68,7 +68,31 @@ export default async function complaintRoutes(app: FastifyInstance) {
        LIMIT ? OFFSET ?`
     ).all(...params, pageSizeNum, offset) as any[];
 
-    return { data: rows, total, page: pageNum, pageSize: pageSizeNum };
+    const complaintIds = rows.map((r: any) => r.id);
+    let exceptionReasonsMap: Record<number, string[]> = {};
+
+    if (complaintIds.length > 0) {
+      const placeholders = complaintIds.map(() => '?').join(',');
+      const exceptionReasons = db.prepare(
+        `SELECT complaint_id, reason_type FROM exception_reasons WHERE complaint_id IN (${placeholders})`
+      ).all(...complaintIds) as any[];
+
+      for (const er of exceptionReasons) {
+        if (!exceptionReasonsMap[er.complaint_id]) {
+          exceptionReasonsMap[er.complaint_id] = [];
+        }
+        if (!exceptionReasonsMap[er.complaint_id].includes(er.reason_type)) {
+          exceptionReasonsMap[er.complaint_id].push(er.reason_type);
+        }
+      }
+    }
+
+    const data = rows.map((row: any) => ({
+      ...row,
+      exception_reasons: exceptionReasonsMap[row.id] || [],
+    }));
+
+    return { data, total, page: pageNum, pageSize: pageSizeNum };
   });
 
   app.get('/:id', async (request, reply) => {
@@ -87,26 +111,45 @@ export default async function complaintRoutes(app: FastifyInstance) {
 
     const processingRecords = db.prepare(
       'SELECT pr.*, u.display_name as operator_name FROM processing_records pr LEFT JOIN users u ON pr.operator_id = u.id WHERE pr.complaint_id = ? ORDER BY pr.created_at'
-    ).all(id);
+    ).all(id) as any[];
 
     const attachments = db.prepare(
       'SELECT a.*, u.display_name as uploader_name FROM attachments a LEFT JOIN users u ON a.uploaded_by = u.id WHERE a.complaint_id = ? ORDER BY a.created_at'
-    ).all(id);
+    ).all(id) as any[];
 
     const auditNotes = db.prepare(
       'SELECT an.*, u.display_name as author_name FROM audit_notes an LEFT JOIN users u ON an.author_id = u.id WHERE an.complaint_id = ? ORDER BY an.created_at'
-    ).all(id);
+    ).all(id) as any[];
 
     const exceptionReasons = db.prepare(
       'SELECT * FROM exception_reasons WHERE complaint_id = ? ORDER BY created_at'
-    ).all(id);
+    ).all(id) as any[];
+
+    const uniqueExceptionReasons = [...new Set(exceptionReasons.map((e: any) => e.reason_type))];
 
     return {
       ...complaint,
-      processingRecords,
-      attachments,
-      auditNotes,
-      exceptionReasons,
+      processing_records: processingRecords.map((pr: any) => ({
+        id: pr.id,
+        action_type: pr.action_type,
+        operator_name: pr.operator_name,
+        remark: pr.remark,
+        created_at: pr.created_at,
+      })),
+      attachments: attachments.map((a: any) => ({
+        id: a.id,
+        filename: a.original_name || a.filename,
+        size: a.file_size,
+        uploader_name: a.uploader_name,
+        url: `/api/attachments/${a.id}/download`,
+      })),
+      audit_notes: auditNotes.map((an: any) => ({
+        id: an.id,
+        author_name: an.author_name,
+        content: an.content,
+        created_at: an.created_at,
+      })),
+      exception_reasons: uniqueExceptionReasons,
     };
   });
 

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Bell, CheckCheck, Info, AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Bell, CheckCheck, Info, AlertTriangle, CheckCircle, XCircle, ExternalLink } from 'lucide-react';
 import { api } from '@/utils/api';
 
 interface Notification {
@@ -9,6 +10,7 @@ interface Notification {
   type: 'info' | 'warning' | 'success' | 'error';
   is_read: boolean;
   created_at: string;
+  complaint_no?: string;
 }
 
 type FilterTab = 'all' | 'unread' | 'read';
@@ -27,6 +29,7 @@ const TABS: { key: FilterTab; label: string }[] = [
 ];
 
 export default function Notifications() {
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
@@ -35,14 +38,18 @@ export default function Notifications() {
   const fetchNotifications = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get<Notification[]>('/notifications');
+      const params = new URLSearchParams();
+      if (activeTab === 'unread') params.set('is_read', 'false');
+      else if (activeTab === 'read') params.set('is_read', 'true');
+      const url = params.toString() ? `/notifications?${params.toString()}` : '/notifications';
+      const res = await api.get<Notification[]>(url);
       setNotifications(res);
     } catch {
       setNotifications([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeTab]);
 
   useEffect(() => {
     fetchNotifications();
@@ -71,13 +78,11 @@ export default function Notifications() {
     }
   };
 
-  const filtered = notifications.filter((n) => {
-    if (activeTab === 'unread') return !n.is_read;
-    if (activeTab === 'read') return n.is_read;
-    return true;
-  });
+  const filtered = notifications;
 
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const unreadCount = activeTab === 'all'
+    ? notifications.filter((n) => !n.is_read).length
+    : activeTab === 'unread' ? notifications.length : 0;
 
   return (
     <div className="min-h-screen bg-zinc-50 p-6">
@@ -144,6 +149,10 @@ export default function Notifications() {
                   }`}
                   onClick={() => {
                     if (!n.is_read) markAsRead(n.id);
+                    if (n.complaint_no) {
+                      const id = n.complaint_no.match(/\d+/)?.[0] || n.complaint_no;
+                      navigate(`/complaints/${id}`);
+                    }
                   }}
                 >
                   <div className="flex items-start gap-3">
@@ -151,8 +160,22 @@ export default function Notifications() {
                       <Icon className={`h-4 w-4 ${cfg.color}`} />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
+                      <div className="flex items-center gap-2 mb-1 flex-wrap">
                         <h3 className="text-sm font-semibold text-zinc-900">{n.title}</h3>
+                        {n.complaint_no && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!n.is_read) markAsRead(n.id);
+                              const id = n.complaint_no.match(/\d+/)?.[0] || n.complaint_no;
+                              navigate(`/complaints/${id}`);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-scenic-50 text-scenic-700 hover:bg-scenic-100 transition-colors"
+                          >
+                            {n.complaint_no}
+                            <ExternalLink className="h-3 w-3" />
+                          </button>
+                        )}
                         <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium ${cfg.bg} ${cfg.color}`}>
                           {n.type === 'info' ? '通知' : n.type === 'warning' ? '警告' : n.type === 'success' ? '成功' : '错误'}
                         </span>

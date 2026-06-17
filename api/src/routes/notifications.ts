@@ -6,10 +6,7 @@ export default async function notificationRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authMiddleware);
 
   app.get('/', async (request) => {
-    const { page = '1', pageSize = '20', is_read } = request.query as any;
-    const pageNum = Math.max(1, parseInt(page));
-    const pageSizeNum = Math.min(100, Math.max(1, parseInt(pageSize)));
-    const offset = (pageNum - 1) * pageSizeNum;
+    const { is_read } = request.query as any;
 
     let whereClause = 'n.user_id = ?';
     const params: any[] = [request.user.id];
@@ -19,13 +16,11 @@ export default async function notificationRoutes(app: FastifyInstance) {
       params.push(is_read === 'true' || is_read === '1' ? 1 : 0);
     }
 
-    const total = (db.prepare(`SELECT COUNT(*) as total FROM notifications n WHERE ${whereClause}`).get(...params) as any).total;
-
     const rows = db.prepare(
-      `SELECT n.*, c.complaint_no FROM notifications n LEFT JOIN complaints c ON n.related_complaint_id = c.id WHERE ${whereClause} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`
-    ).all(...params, pageSizeNum, offset);
+      `SELECT n.id, n.title, n.content, n.type, n.is_read, n.created_at FROM notifications n WHERE ${whereClause} ORDER BY n.created_at DESC`
+    ).all(...params);
 
-    return { data: rows, total, page: pageNum, pageSize: pageSizeNum };
+    return rows;
   });
 
   app.put('/:id/read', async (request, reply) => {
@@ -40,7 +35,7 @@ export default async function notificationRoutes(app: FastifyInstance) {
     return { message: '已标记为已读' };
   });
 
-  app.put('/read-all/all', async (request) => {
+  app.put('/read-all', async (request) => {
     db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(request.user.id);
     return { message: '全部已标为已读' };
   });

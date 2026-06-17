@@ -72,9 +72,10 @@ export default async function importRoutes(app: FastifyInstance) {
 
     const newRows: any[] = [];
     const overwriteRows: any[] = [];
-    const conflictRows: any[] = [];
-    const errors: any[] = [];
+    const conflictData: { id: number; row_index: number; field: string; existing_value: string; new_value: string }[] = [];
+    const failedData: { id: number; row_index: number; reason: string; data: string }[] = [];
     let successCount = 0;
+    let failCount = 0;
 
     const insertStmt = db.prepare(
       `INSERT INTO complaints (complaint_no, tourist_name, tourist_phone, scenic_spot, complaint_type, complaint_content, status, priority, created_by)
@@ -85,31 +86,43 @@ export default async function importRoutes(app: FastifyInstance) {
       `INSERT INTO processing_records (complaint_id, action_type, operator_id, remark) VALUES (?, 'create', ?, '批量导入创建')`
     );
 
+    const insertErrorStmt = db.prepare(
+      `INSERT INTO import_errors (import_id, row_number, row_data, error_message) VALUES (?, ?, ?, ?)`
+    );
+
     const transaction = db.transaction(() => {
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
+        const rowIndex = i + 2;
         const validationError = validateRow(row);
 
         if (validationError) {
-          errors.push({
-            rowNumber: i + 2,
-            rowData: JSON.stringify(row),
-            errorMessage: validationError,
+          const errorResult = insertErrorStmt.run(importId, rowIndex, JSON.stringify(row), validationError);
+          failedData.push({
+            id: errorResult.lastInsertRowid as number,
+            row_index: rowIndex,
+            reason: validationError,
+            data: JSON.stringify(row),
           });
-          db.prepare(
-            `INSERT INTO import_errors (import_id, row_number, row_data, error_message) VALUES (?, ?, ?, ?)`
-          ).run(importId, i + 2, JSON.stringify(row), validationError);
+          failCount++;
           continue;
         }
 
         const normalized = normalizeRow(row);
 
         const existing = db.prepare(
-          `SELECT id, version FROM complaints WHERE tourist_name = ? AND scenic_spot = ? AND complaint_content = ? ORDER BY created_at DESC LIMIT 1`
+          `SELECT id, version, complaint_content FROM complaints WHERE tourist_name = ? AND scenic_spot = ? AND complaint_content = ? ORDER BY created_at DESC LIMIT 1`
         ).get(normalized.tourist_name, normalized.scenic_spot, normalized.complaint_content) as any;
 
         if (existing) {
-          overwriteRows.push({ ...normalized, existingId: existing.id, rowNumber: i + 2 });
+          overwriteRows.push({ ...normalized, existingId: existing.id, rowIndex });
+          conflictData.push({
+            id: existing.id,
+            row_index: rowIndex,
+            field: '投诉内容',
+            existing_value: existing.complaint_content || '',
+            new_value: normalized.complaint_content || '',
+          });
         } else {
           try {
             const complaint_no = generateComplaintNo();
@@ -119,17 +132,17 @@ export default async function importRoutes(app: FastifyInstance) {
               normalized.priority, request.user.id
             );
             insertRecordStmt.run(result.lastInsertRowid, request.user.id);
-            newRows.push({ ...normalized, id: result.lastInsertRowid, complaint_no, rowNumber: i + 2 });
+            newRows.push({ ...normalized, id: result.lastInsertRowid, complaint_no, rowIndex });
             successCount++;
           } catch (err: any) {
-            errors.push({
-              rowNumber: i + 2,
-              rowData: JSON.stringify(row),
-              errorMessage: err.message,
+            const errorResult = insertErrorStmt.run(importId, rowIndex, JSON.stringify(row), err.message);
+            failedData.push({
+              id: errorResult.lastInsertRowid as number,
+              row_index: rowIndex,
+              reason: err.message,
+              data: JSON.stringify(row),
             });
-            db.prepare(
-              `INSERT INTO import_errors (import_id, row_number, row_data, error_message) VALUES (?, ?, ?, ?)`
-            ).run(importId, i + 2, JSON.stringify(row), err.message);
+            failCount++;
           }
         }
       }
@@ -137,7 +150,6 @@ export default async function importRoutes(app: FastifyInstance) {
 
     try {
       transaction();
-      const failCount = errors.length;
       db.prepare(
         `UPDATE import_records SET success_count = ?, fail_count = ?, status = 'completed' WHERE id = ?`
       ).run(successCount, failCount, importId);
@@ -148,18 +160,16 @@ export default async function importRoutes(app: FastifyInstance) {
 
     return {
       importId,
-      totalRows: rows.length,
-      successCount,
-      failCount: errors.length,
-      newRows,
-      overwriteRows,
-      conflictRows,
-      errors,
+      total: rows.length,
+      inserted: newRows.length,
+      updated: overwriteRows.length,
+      conflicts: conflictData,
+      failed: failedData,
     };
   });
 
   app.post('/confirm', async (request, reply) => {
-    const { importId, overwriteIds } = request.body as { importId: number; overwriteIds: number[] };
+    const { importId, conflicts } = request.body as { importId: number; conflicts: { rowIndex: number; resolved: boolean }[] };
 
     if (!importId) {
       return reply.code(400).send({ error: '缺少导入记录ID' });
@@ -170,15 +180,65 @@ export default async function importRoutes(app: FastifyInstance) {
       return reply.code(404).send({ error: '导入记录不存在' });
     }
 
-    if (overwriteIds && overwriteIds.length > 0) {
-      for (const id of overwriteIds) {
-        db.prepare(
-          `UPDATE complaints SET status = 'pending_verify', version = version + 1, updated_at = datetime('now', 'localtime') WHERE id = ?`
-        ).run(id);
+    const importErrors = db.prepare('SELECT * FROM import_errors WHERE import_id = ?').all(importId) as any[];
+
+    let updatedCount = 0;
+
+    if (conflicts && conflicts.length > 0) {
+      const insertRecordStmt = db.prepare(
+        `INSERT INTO processing_records (complaint_id, action_type, operator_id, remark) VALUES (?, 'update', ?, '批量导入覆盖更新')`
+      );
+
+      const transaction = db.transaction(() => {
+        for (const conflict of conflicts) {
+          if (!conflict.resolved) continue;
+
+          const rowIndex = conflict.rowIndex;
+          const errorRow = importErrors.find((e: any) => e.row_number === rowIndex);
+          let rowData: Record<string, string>;
+
+          if (errorRow) {
+            rowData = JSON.parse(errorRow.row_data);
+          } else {
+            continue;
+          }
+
+          const normalized = normalizeRow(rowData);
+
+          const existing = db.prepare(
+            `SELECT id FROM complaints WHERE tourist_name = ? AND scenic_spot = ? AND complaint_content = ? ORDER BY created_at DESC LIMIT 1`
+          ).get(normalized.tourist_name, normalized.scenic_spot, normalized.complaint_content) as any;
+
+          if (existing) {
+            db.prepare(
+              `UPDATE complaints SET 
+                tourist_phone = ?, 
+                complaint_type = ?, 
+                priority = ?, 
+                status = 'pending_verify', 
+                version = version + 1, 
+                updated_at = datetime('now', 'localtime') 
+               WHERE id = ?`
+            ).run(
+              normalized.tourist_phone,
+              normalized.complaint_type,
+              normalized.priority,
+              existing.id
+            );
+            insertRecordStmt.run(existing.id, request.user.id);
+            updatedCount++;
+          }
+        }
+      });
+
+      try {
+        transaction();
+      } catch (err: any) {
+        return reply.code(500).send({ error: '确认覆盖时发生错误', detail: err.message });
       }
     }
 
-    return { message: '导入已确认' };
+    return { message: '导入已确认', updated: updatedCount };
   });
 
   app.post('/retry/:id', async (request, reply) => {
@@ -191,6 +251,10 @@ export default async function importRoutes(app: FastifyInstance) {
 
     const importErrors = db.prepare('SELECT * FROM import_errors WHERE import_id = ?').all(id) as any[];
     let retrySuccess = 0;
+
+    const insertRecordStmt = db.prepare(
+      `INSERT INTO processing_records (complaint_id, action_type, operator_id, remark) VALUES (?, 'create', ?, '重试导入创建')`
+    );
 
     for (const err of importErrors) {
       try {
@@ -205,9 +269,7 @@ export default async function importRoutes(app: FastifyInstance) {
           normalized.scenic_spot, normalized.complaint_type, normalized.complaint_content,
           normalized.priority, request.user.id
         );
-        db.prepare(
-          `INSERT INTO processing_records (complaint_id, action_type, operator_id, remark) VALUES (?, 'create', ?, '重试导入创建')`
-        ).run(result.lastInsertRowid, request.user.id);
+        insertRecordStmt.run(result.lastInsertRowid, request.user.id);
         db.prepare('DELETE FROM import_errors WHERE id = ?').run(err.id);
         retrySuccess++;
       } catch {
@@ -222,17 +284,13 @@ export default async function importRoutes(app: FastifyInstance) {
     return { message: '重试完成', retrySuccess };
   });
 
-  app.get('/history', async (request) => {
-    const { page = '1', pageSize = '20' } = request.query as any;
-    const pageNum = Math.max(1, parseInt(page));
-    const pageSizeNum = Math.min(100, Math.max(1, parseInt(pageSize)));
-    const offset = (pageNum - 1) * pageSizeNum;
-
-    const total = (db.prepare('SELECT COUNT(*) as total FROM import_records').get() as any).total;
+  app.get('/history', async () => {
     const records = db.prepare(
-      `SELECT ir.*, u.display_name as operator_name FROM import_records ir LEFT JOIN users u ON ir.operated_by = u.id ORDER BY ir.created_at DESC LIMIT ? OFFSET ?`
-    ).all(pageSizeNum, offset);
+      `SELECT ir.id, ir.filename, ir.total_rows as total, ir.success_count as success, ir.fail_count as failed, ir.created_at
+       FROM import_records ir 
+       ORDER BY ir.created_at DESC`
+    ).all() as any[];
 
-    return { data: records, total, page: pageNum, pageSize: pageSizeNum };
+    return records;
   });
 }

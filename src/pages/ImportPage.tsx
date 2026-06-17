@@ -18,6 +18,7 @@ interface FailedItem {
 }
 
 interface UploadResult {
+  import_id: number;
   total: number;
   inserted: number;
   updated: number;
@@ -50,6 +51,7 @@ export default function ImportPage() {
   const [dragOver, setDragOver] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [conflictResolutions, setConflictResolutions] = useState<Record<number, boolean>>({});
   const inputRef = useRef<HTMLInputElement>(null);
 
   const fetchHistory = useCallback(async () => {
@@ -90,6 +92,11 @@ export default function ImportPage() {
       formData.append('mode', mode);
       const res = await api.upload<UploadResult>('/import/upload', formData);
       setResult(res);
+      const resolutions: Record<number, boolean> = {};
+      res.conflicts.forEach((c) => {
+        resolutions[c.id] = false;
+      });
+      setConflictResolutions(resolutions);
       fetchHistory();
     } catch (e) {
       alert(e instanceof Error ? e.message : '上传失败');
@@ -99,11 +106,17 @@ export default function ImportPage() {
   };
 
   const handleConfirm = async () => {
+    if (!result) return;
     setConfirming(true);
     try {
-      await api.post('/import/confirm');
+      const conflicts = result.conflicts.map((c) => ({
+        rowIndex: c.row_index,
+        resolved: conflictResolutions[c.id] ?? false,
+      }));
+      await api.post('/import/confirm', { importId: result.import_id, conflicts });
       setResult(null);
       setFile(null);
+      setConflictResolutions({});
       fetchHistory();
     } catch (e) {
       alert(e instanceof Error ? e.message : '确认失败');
@@ -228,32 +241,57 @@ export default function ImportPage() {
                 <div className="px-4 py-3 border-b border-zinc-100 bg-amber-50/60">
                   <h3 className="text-sm font-semibold text-amber-800 flex items-center gap-1.5">
                     <AlertTriangle className="h-4 w-4" />
-                    冲突列表
+                    冲突列表（勾选表示接受新值覆盖，否则保留已有值）
                   </h3>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-zinc-100 bg-zinc-50/80">
+                        <th className="px-4 py-2.5 text-left font-medium text-zinc-600 w-16">
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              className="accent-scenic-700"
+                              checked={result.conflicts.every((c) => conflictResolutions[c.id])}
+                              onChange={(e) => {
+                                const allChecked = e.target.checked;
+                                const newResolutions: Record<number, boolean> = {};
+                                result.conflicts.forEach((c) => {
+                                  newResolutions[c.id] = allChecked;
+                                });
+                                setConflictResolutions(newResolutions);
+                              }}
+                            />
+                            全选
+                          </label>
+                        </th>
                         <th className="px-4 py-2.5 text-left font-medium text-zinc-600">行号</th>
                         <th className="px-4 py-2.5 text-left font-medium text-zinc-600">字段</th>
                         <th className="px-4 py-2.5 text-left font-medium text-zinc-600">已有值</th>
                         <th className="px-4 py-2.5 text-left font-medium text-zinc-600">新值</th>
-                        <th className="px-4 py-2.5 text-left font-medium text-zinc-600">操作</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
                       {result.conflicts.map((c) => (
                         <tr key={c.id} className="hover:bg-zinc-50/60">
+                          <td className="px-4 py-2.5">
+                            <input
+                              type="checkbox"
+                              className="accent-scenic-700 h-4 w-4"
+                              checked={conflictResolutions[c.id] ?? false}
+                              onChange={(e) => {
+                                setConflictResolutions((prev) => ({
+                                  ...prev,
+                                  [c.id]: e.target.checked,
+                                }));
+                              }}
+                            />
+                          </td>
                           <td className="px-4 py-2.5 text-zinc-800">{c.row_index}</td>
                           <td className="px-4 py-2.5 text-zinc-800">{c.field}</td>
                           <td className="px-4 py-2.5 text-zinc-600">{c.existing_value}</td>
                           <td className="px-4 py-2.5 text-amber-700 font-medium">{c.new_value}</td>
-                          <td className="px-4 py-2.5">
-                            <button className="text-xs text-scenic-700 hover:text-scenic-900 font-medium" onClick={handleConfirm}>
-                              确认
-                            </button>
-                          </td>
                         </tr>
                       ))}
                     </tbody>

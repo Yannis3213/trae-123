@@ -39,7 +39,7 @@ await app.register(staticPlugin, {
 app.register(authRoutes, { prefix: '/api/auth' });
 app.register(complaintRoutes, { prefix: '/api/complaints' });
 app.register(importRoutes, { prefix: '/api/import' });
-app.register(attachmentRoutes, { prefix: '/api/attachments' });
+app.register(attachmentRoutes, { prefix: '/api' });
 app.register(notificationRoutes, { prefix: '/api/notifications' });
 app.register(statisticsRoutes, { prefix: '/api/statistics' });
 app.register(exportRoutes, { prefix: '/api/export' });

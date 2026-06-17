@@ -5,7 +5,7 @@ import { authMiddleware } from '../middleware/auth.js';
 export default async function statisticsRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authMiddleware);
 
-  app.get('/', async (request) => {
+  app.get('/', async () => {
     const statusCounts = db.prepare(
       `SELECT status, COUNT(*) as count FROM complaints GROUP BY status`
     ).all() as { status: string; count: number }[];
@@ -14,34 +14,33 @@ export default async function statisticsRoutes(app: FastifyInstance) {
       `SELECT complaint_type, COUNT(*) as count FROM complaints GROUP BY complaint_type`
     ).all() as { complaint_type: string; count: number }[];
 
+    const priorityCounts = db.prepare(
+      `SELECT priority, COUNT(*) as count FROM complaints GROUP BY priority`
+    ).all() as { priority: string; count: number }[];
+
     const total = (db.prepare('SELECT COUNT(*) as count FROM complaints').get() as any).count;
 
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const thirtyDaysAgoStr = thirtyDaysAgo.toISOString().replace('T', ' ').slice(0, 19);
+    const sevenDaysAgo = new Date();
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+    const sevenDaysAgoStr = sevenDaysAgo.toISOString().replace('T', ' ').slice(0, 19);
 
     const trend = db.prepare(
       `SELECT DATE(created_at) as date, COUNT(*) as count FROM complaints WHERE created_at >= ? GROUP BY DATE(created_at) ORDER BY date`
-    ).all(thirtyDaysAgoStr) as { date: string; count: number }[];
+    ).all(sevenDaysAgoStr) as { date: string; count: number }[];
 
     const pendingVerifyCount = statusCounts.find(s => s.status === 'pending_verify')?.count || 0;
     const verifyFailedCount = statusCounts.find(s => s.status === 'verify_failed')?.count || 0;
     const verifyPassedCount = statusCounts.find(s => s.status === 'verify_passed')?.count || 0;
 
-    const unreadNotifications = (db.prepare(
-      `SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND is_read = 0`
-    ).get(request.user.id) as any).count;
-
     return {
       total,
-      statusCounts: {
-        pending_verify: pendingVerifyCount,
-        verify_failed: verifyFailedCount,
-        verify_passed: verifyPassedCount,
-      },
-      typeCounts,
-      trend,
-      unreadNotifications,
+      pending_verify: pendingVerifyCount,
+      verify_failed: verifyFailedCount,
+      verify_passed: verifyPassedCount,
+      status_distribution: statusCounts.map(s => ({ status: s.status, count: s.count })),
+      type_distribution: typeCounts.map(t => ({ complaint_type: t.complaint_type, count: t.count })),
+      priority_distribution: priorityCounts.map(p => ({ priority: p.priority, count: p.count })),
+      recent_trend: trend.map(t => ({ date: t.date, count: t.count })),
     };
   });
 }

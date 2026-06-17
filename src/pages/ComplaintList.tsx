@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Plus, FileText, ClipboardCheck, CheckCircle, Phone } from 'lucide-react';
+import { Search, Plus, FileText, ClipboardCheck, CheckCircle, Phone, AlertTriangle } from 'lucide-react';
 import { api } from '@/utils/api';
 import { useAuthStore } from '@/store/auth';
 import { useComplaintStore } from '@/store/complaint';
@@ -10,6 +10,7 @@ import {
   COMPLAINT_TYPE_MAP,
   PRIORITY_MAP,
   PRIORITY_CLASS_MAP,
+  EXCEPTION_TYPE_MAP,
 } from '@/utils/constants';
 
 interface Complaint {
@@ -29,6 +30,7 @@ interface Complaint {
   version: number;
   created_at: string;
   updated_at: string;
+  exception_reasons: string[];
 }
 
 interface ListResponse {
@@ -267,6 +269,7 @@ export default function ComplaintList() {
                   <th className="px-4 py-3 text-left font-medium text-zinc-600">投诉类型</th>
                   <th className="px-4 py-3 text-left font-medium text-zinc-600">优先级</th>
                   <th className="px-4 py-3 text-left font-medium text-zinc-600">状态</th>
+                  <th className="px-4 py-3 text-left font-medium text-zinc-600">异常</th>
                   <th className="px-4 py-3 text-left font-medium text-zinc-600">处理人</th>
                   <th className="px-4 py-3 text-left font-medium text-zinc-600">创建人</th>
                   <th className="px-4 py-3 text-left font-medium text-zinc-600">创建时间</th>
@@ -275,9 +278,9 @@ export default function ComplaintList() {
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {loading ? (
-                  <tr><td colSpan={10} className="px-4 py-12 text-center text-zinc-400">加载中...</td></tr>
+                  <tr><td colSpan={11} className="px-4 py-12 text-center text-zinc-400">加载中...</td></tr>
                 ) : complaints.length === 0 ? (
-                  <tr><td colSpan={10} className="px-4 py-12 text-center text-zinc-400">暂无数据</td></tr>
+                  <tr><td colSpan={11} className="px-4 py-12 text-center text-zinc-400">暂无数据</td></tr>
                 ) : (
                   complaints.map((c) => {
                     const actions = getActionButtons(c);
@@ -301,6 +304,33 @@ export default function ComplaintList() {
                         </td>
                         <td className="px-4 py-3">
                           <span className={STATUS_CLASS_MAP[c.status] || ''}>{STATUS_MAP[c.status] || c.status}</span>
+                        </td>
+                        <td className="px-4 py-3">
+                          {!c.exception_reasons || c.exception_reasons.length === 0 ? (
+                            <span className="text-zinc-300 text-xs">—</span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1">
+                              {c.exception_reasons.map((reason, i) => {
+                                const isOverdue = reason === 'overdue';
+                                const isMissing = reason === 'missing_evidence';
+                                const cls = isOverdue
+                                  ? 'bg-red-50 text-red-700 border-red-200'
+                                  : isMissing
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-orange-50 text-orange-700 border-orange-200';
+                                return (
+                                  <span
+                                    key={i}
+                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium border ${cls}`}
+                                    title={EXCEPTION_TYPE_MAP[reason] || reason}
+                                  >
+                                    <AlertTriangle className="h-2.5 w-2.5" />
+                                    {EXCEPTION_TYPE_MAP[reason] || reason}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-zinc-800">{c.assigned_name || '-'}</td>
                         <td className="px-4 py-3 text-zinc-800">{c.creator_name}</td>

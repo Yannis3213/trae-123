@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Mountain,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '@/store/auth';
 import { ROLE_MAP } from '@/utils/constants';
+import { api } from '@/utils/api';
 
 const NAV_ITEMS = [
   { to: '/', label: '游客投诉', icon: MessageSquare },
@@ -44,6 +45,24 @@ export default function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const fetchUnreadCount = useCallback(async () => {
+    try {
+      const res = await api.get<{ id: number; is_read: boolean }[]>('/notifications?is_read=false');
+      setUnreadCount(Array.isArray(res) ? res.length : 0);
+    } catch {
+      setUnreadCount(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      fetchUnreadCount();
+      const interval = setInterval(fetchUnreadCount, 30000);
+      return () => clearInterval(interval);
+    }
+  }, [user, fetchUnreadCount]);
 
   const handleLogout = () => {
     logout();
@@ -156,8 +175,17 @@ export default function Layout() {
             <h2 className="text-base font-semibold text-zinc-800">{getPageTitle()}</h2>
           </div>
           <div className="flex items-center gap-4">
-            <NavLink to="/notifications" className="relative p-2 text-zinc-400 hover:text-zinc-600 rounded-lg hover:bg-zinc-100 transition-colors">
+            <NavLink
+              to="/notifications"
+              onClick={fetchUnreadCount}
+              className="relative p-2 text-zinc-400 hover:text-zinc-600 rounded-lg hover:bg-zinc-100 transition-colors"
+            >
               <Bell className="w-5 h-5" />
+              {unreadCount > 0 && (
+                <span className="absolute top-1 right-1 inline-flex items-center justify-center h-4 min-w-[16px] px-1 rounded-full bg-red-500 text-white text-[10px] font-medium shadow-sm" style={{ fontSize: '10px', lineHeight: 1 }}>
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
             </NavLink>
             <div className="w-8 h-8 bg-scenic-100 text-scenic-700 rounded-full flex items-center justify-center text-sm font-medium">
               {user?.displayName?.charAt(0) || 'U'}

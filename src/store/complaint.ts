@@ -17,10 +17,10 @@ interface Complaint {
   version: number;
   created_at: string;
   updated_at: string;
-  processingRecords?: any[];
+  processing_records?: any[];
   attachments?: any[];
-  auditNotes?: any[];
-  exceptionReasons?: any[];
+  audit_notes?: any[];
+  exception_reasons: string[];
 }
 
 interface ComplaintState {

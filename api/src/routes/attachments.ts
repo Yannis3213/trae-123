@@ -1,61 +1,89 @@
 import { FastifyInstance } from 'fastify';
-import { createWriteStream, existsSync, createReadStream } from 'fs';
+import { createWriteStream, existsSync, createReadStream, mkdirSync, statSync, readFileSync } from 'fs';
 import { join, extname } from 'path';
-import { pipeline } from 'stream/promises';
 import { randomUUID } from 'crypto';
 import db from '../db.js';
 import { authMiddleware } from '../middleware/auth.js';
 
 const UPLOADS_DIR = join(import.meta.dirname, '..', 'uploads');
+mkdirSync(UPLOADS_DIR, { recursive: true });
 
 export default async function attachmentRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authMiddleware);
 
-  app.post('/', async (request, reply) => {
-    const data = await request.file();
-    if (!data) {
-      return reply.code(400).send({ error: '请上传文件' });
-    }
+  app.post('/complaints/:complaintId/attachments', async (request, reply) => {
+    const { complaintId } = request.params as { complaintId: string };
 
-    const { complaint_id } = data.fields as any;
-    if (!complaint_id) {
-      return reply.code(400).send({ error: '缺少投诉工单ID' });
-    }
-
-    const complaint = db.prepare('SELECT id FROM complaints WHERE id = ?').get(complaint_id);
+    const complaint = db.prepare('SELECT id FROM complaints WHERE id = ?').get(complaintId);
     if (!complaint) {
       return reply.code(404).send({ error: '投诉工单不存在' });
     }
 
-    const ext = extname(data.filename);
-    const storedName = `${randomUUID()}${ext}`;
-    const filePath = join(UPLOADS_DIR, storedName);
+    const multipartFiles = await request.saveRequestFiles();
+    if (!multipartFiles || multipartFiles.length === 0) {
+      return reply.code(400).send({ error: '请上传文件' });
+    }
 
-    await pipeline(data.file, createWriteStream(filePath));
+    const results: any[] = [];
 
-    const buffer = await data.toBuffer();
-    const result = db.prepare(
-      `INSERT INTO attachments (complaint_id, filename, original_name, file_path, file_size, mime_type, uploaded_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      Number(complaint_id.value || complaint_id),
-      storedName,
-      data.filename,
-      filePath,
-      buffer.length,
-      data.mimetype,
-      request.user.id
-    );
+    for (const file of multipartFiles) {
+      const ext = extname(file.filename);
+      const storedName = `${randomUUID()}${ext}`;
+      const filePath = join(UPLOADS_DIR, storedName);
 
-    return reply.code(201).send({
-      id: result.lastInsertRowid,
-      filename: storedName,
-      originalName: data.filename,
-      fileSize: buffer.length,
-    });
+      const sourceBuffer = readFileSync(file.filepath);
+      createWriteStream(filePath).write(sourceBuffer);
+
+      const size = sourceBuffer.length;
+      const result = db.prepare(
+        `INSERT INTO attachments (complaint_id, filename, original_name, file_path, file_size, mime_type, uploaded_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        Number(complaintId),
+        storedName,
+        file.filename,
+        filePath,
+        size,
+        file.mimetype,
+        request.user.id
+      );
+
+      results.push({
+        id: result.lastInsertRowid,
+        filename: file.filename,
+        size,
+      });
+    }
+
+    return reply.code(201).send(results);
   });
 
-  app.get('/:id', async (request, reply) => {
+  app.get('/complaints/:complaintId/attachments', async (request, reply) => {
+    const { complaintId } = request.params as { complaintId: string };
+
+    const complaint = db.prepare('SELECT id FROM complaints WHERE id = ?').get(complaintId);
+    if (!complaint) {
+      return reply.code(404).send({ error: '投诉工单不存在' });
+    }
+
+    const attachments = db.prepare(
+      `SELECT a.id, a.original_name, a.file_size, u.display_name as uploader_name
+       FROM attachments a 
+       LEFT JOIN users u ON a.uploaded_by = u.id 
+       WHERE a.complaint_id = ? 
+       ORDER BY a.created_at`
+    ).all(complaintId) as any[];
+
+    return attachments.map((a: any) => ({
+      id: a.id,
+      filename: a.original_name,
+      size: a.file_size,
+      uploader_name: a.uploader_name,
+      url: `/api/attachments/${a.id}/download`,
+    }));
+  });
+
+  app.get('/attachments/:id/download', async (request, reply) => {
     const { id } = request.params as { id: string };
     const attachment = db.prepare('SELECT * FROM attachments WHERE id = ?').get(id) as any;
 
