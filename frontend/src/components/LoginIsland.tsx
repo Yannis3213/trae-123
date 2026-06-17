@@ -13,13 +13,11 @@ export default function LoginIsland() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
 
-  const submit = async (e?: React.FormEvent) => {
-    e?.preventDefault();
+  const doLogin = async (u: string, p: string) => {
     setError('');
-    if (!username || !password) { setError('请输入账号和密码'); return; }
     setLoading(true);
     try {
-      const res = await api('/api/auth/login', { body: { username, password }, noAuth: true });
+      const res = await api('/api/auth/login', { body: { username: u, password: p }, noAuth: true });
       saveAuth(res.access_token, res.user);
       location.href = '/orders/';
     } catch (err: any) {
@@ -29,7 +27,13 @@ export default function LoginIsland() {
     }
   };
 
-  const pick = (u: string) => { setUsername(u); setPassword('123456'); setTimeout(() => submit(), 30); };
+  const submit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!username || !password) { setError('请输入账号和密码'); return; }
+    await doLogin(username, password);
+  };
+
+  const pick = (u: string) => doLogin(u, '123456');
 
   return (
     <form onSubmit={submit}>
@@ -53,7 +57,7 @@ export default function LoginIsland() {
         {loading ? '登录中...' : '登 录'}
       </button>
 
-      <div className="divider-row">演示账号（点击快速登录）</div>
+      <div className="divider-row">演示账号（点击一键登录）</div>
       {DEMO_ACCOUNTS.map((a, i) => (
         <div key={a.username} className="chip-account" onClick={() => pick(a.username)}>
           <span style={{ color: '#111827' }}>

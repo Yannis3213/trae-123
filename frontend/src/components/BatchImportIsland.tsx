@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { api, ROLE, getAuth, BATCH_STATUS_CLASS, fmtDT, fmtD } from '../lib/api';
+import { api, ROLE, getAuth, BATCH_STATUS_CLASS, fmtDT, fmtD, STATUS_COLOR_CLASS } from '../lib/api';
 
 const DEMO_CSV = `order_no,style_no,style_name,fabric_type,total_qty,tail_qty,unit_price,tail_reason,process_deadline
 WH-NEW-9001,FZ-9001,批量演示-男士T恤,纯棉,400,25,¥58.00,尾料裁制成品,2025-01-31
@@ -16,6 +16,7 @@ export default function BatchImportIsland() {
   const [selectedItems, setSelectedItems] = useState<Set<number>>(new Set());
   const [retryMode, setRetryMode] = useState('overwrite');
   const [retryLoading, setRetryLoading] = useState(false);
+  const [orderMap, setOrderMap] = useState<Record<number, any>>({});
 
   const [file, setFile] = useState<File | null>(null);
   const [mode, setMode] = useState('smart');
@@ -40,6 +41,20 @@ export default function BatchImportIsland() {
   const activeBatch = batches.find(b => b.id === activeBatchId) || null;
   const activeItems = activeBatch?.items || [];
   const failOrConflictItems = activeItems.filter((i: any) => ['失败', '冲突'].includes(i.status));
+
+  useEffect(() => {
+    if (!activeBatch) return;
+    const ids = activeItems
+      .map((i: any) => i.order_id)
+      .filter((id: any) => id && !orderMap[id]);
+    if (ids.length === 0) return;
+    Promise.all(ids.map((id: number) => api(`/api/orders/${id}`).catch(() => null)))
+      .then(results => {
+        const m: Record<number, any> = { ...orderMap };
+        results.forEach(r => { if (r && r.id) m[r.id] = r; });
+        setOrderMap(m);
+      });
+  }, [activeBatchId, activeItems.length]);
 
   const handleImport = async () => {
     if (!file) { setImportError('请先选择文件'); return; }
@@ -91,9 +106,30 @@ export default function BatchImportIsland() {
 
   const isRegistrar = role === ROLE.REGISTRAR;
 
+  const getItemDetail = (item: any) => {
+    if (item.status === '新增' && item.order_id) {
+      const o = orderMap[item.order_id];
+      return o ? `已创建单据 → ${o.status}` : '新增成功';
+    }
+    if (item.status === '覆盖' && item.order_id) {
+      const o = orderMap[item.order_id];
+      return o ? `已更新单据 → ${o.status}` : '覆盖成功';
+    }
+    if (item.status === '已重试' && item.order_id) {
+      const o = orderMap[item.order_id];
+      return o ? `重试成功 → ${o.status}` : '重试成功';
+    }
+    if (item.status === '冲突') {
+      return item.detail || '状态锁定，无法覆盖';
+    }
+    if (item.status === '失败') {
+      return item.last_error || item.detail || '导入失败';
+    }
+    return item.detail || '-';
+  };
+
   return (
     <div>
-      {/* 批量导入 */}
       <div className="card mb-4">
         <div className="card-header">
           <div className="card-title">📥 批量导入尾货处理单（登记员可用）</div>
@@ -142,7 +178,6 @@ export default function BatchImportIsland() {
         </div>
       </div>
 
-      {/* 批次列表 */}
       <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 16 }}>
         <div className="card">
           <div className="card-header">
@@ -165,13 +200,13 @@ export default function BatchImportIsland() {
                 </div>
                 <div className="text-sm text-muted mt-1" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.file_name}</div>
                 <div className="text-sm mt-1">
-                  <span style={{ color: '#059669' }}>✓{b.success_count}</span>
+                  <span style={{ color: '#059669' }}>新增{b.new_count}</span>
                   &nbsp;·&nbsp;
-                  <span style={{ color: '#dc2626' }}>✗{b.fail_count}</span>
+                  <span style={{ color: '#2563eb' }}>覆盖{b.overwrite_count}</span>
                   &nbsp;·&nbsp;
-                  <span style={{ color: '#d97706' }}>⚠{b.conflict_count}</span>
+                  <span style={{ color: '#d97706' }}>冲突{b.conflict_count}</span>
                   &nbsp;·&nbsp;
-                  <span className="text-muted">共{b.total_count}</span>
+                  <span style={{ color: '#dc2626' }}>失败{b.fail_count}</span>
                 </div>
                 <div className="text-sm text-muted mt-1">{fmtDT(b.imported_at)}</div>
                 {b.retry_parent_id && (
@@ -220,9 +255,9 @@ export default function BatchImportIsland() {
                   <th style={{ width: 160 }}>尾货处理单号</th>
                   <th style={{ width: 80 }}>结果</th>
                   <th>详情说明</th>
+                  <th style={{ width: 80 }}>关联单据状态</th>
                   <th style={{ width: 70 }}>重试次数</th>
-                  <th style={{ width: 100 }}>最后错误</th>
-                  <th style={{ width: 120 }}>关联单据</th>
+                  <th style={{ width: 140 }}>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -234,8 +269,10 @@ export default function BatchImportIsland() {
                 )}
                 {activeItems.map((item: any) => {
                   const needCheck = ['失败', '冲突'].includes(item.status);
+                  const linkedOrder = item.order_id ? orderMap[item.order_id] : null;
+                  const detailText = getItemDetail(item);
                   return (
-                    <tr key={item.id}>
+                    <tr key={item.id} style={needCheck ? { background: '#fefce8' } : undefined}>
                       {failOrConflictItems.length > 0 && <td>
                         {needCheck && isRegistrar ? (
                           <input type="checkbox" checked={selectedItems.has(item.id)}
@@ -246,20 +283,37 @@ export default function BatchImportIsland() {
                       <td>
                         {item.order_id ? (
                           <a href={`/orders/detail?id=${item.order_id}`} style={{ color: '#2563eb', fontWeight: 600 }}>{item.order_no}</a>
-                        ) : <span className="text-muted">{item.order_no}</span>}
+                        ) : (
+                          <span style={{ color: needCheck ? '#dc2626' : '#6b7280' }}>{item.order_no}</span>
+                        )}
                       </td>
                       <td>
                         <span className={'badge ' + (BATCH_STATUS_CLASS[item.status] || 'bg-gray-100')}>{item.status}</span>
                       </td>
-                      <td className="text-sm">{item.detail || '-'}</td>
+                      <td className="text-sm">
+                        {detailText}
+                        {needCheck && item.last_error && (
+                          <div style={{ color: '#dc2626', marginTop: 2, fontSize: 12 }}>{item.last_error}</div>
+                        )}
+                      </td>
+                      <td>
+                        {linkedOrder ? (
+                          <span className={'badge ' + (STATUS_COLOR_CLASS[linkedOrder.status] || '')} style={{ fontSize: 11 }}>{linkedOrder.status}</span>
+                        ) : (
+                          <span className="text-muted" style={{ fontSize: 12 }}>{needCheck ? '未关联' : '-'}</span>
+                        )}
+                      </td>
                       <td>{item.retry_count || 0}</td>
-                      <td className="text-sm" style={{ color: '#dc2626', maxWidth: 240 }}>{item.last_error || '-'}</td>
                       <td>
                         {item.order_id ? (
-                          <a href={`/orders/detail?id=${item.order_id}`} className="text-sm" style={{ color: '#2563eb' }}>
+                          <a href={`/orders/detail?id=${item.order_id}`} className="btn btn-sm" style={{ fontSize: 12 }}>
                             查看单据 →
                           </a>
-                        ) : <span className="text-muted">-</span>}
+                        ) : needCheck ? (
+                          <span className="text-sm" style={{ color: '#d97706' }}>待重试</span>
+                        ) : (
+                          <span className="text-muted" style={{ fontSize: 12 }}>-</span>
+                        )}
                       </td>
                     </tr>
                   );

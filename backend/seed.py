@@ -67,9 +67,6 @@ def seed():
             for u in users:
                 db.add(u)
             db.flush()
-            user_reg = users[0]
-            user_aud = users[1]
-            user_rev = users[2]
             print("  账号已创建: dengji / 123456  (尾货处理登记员)")
             print("  账号已创建: shenhe / 123456  (尾货处理审核主管)")
             print("  账号已创建: fuhe   / 123456  (服装加工厂复核负责人)")
@@ -86,7 +83,6 @@ def seed():
             print("创建演示数据 - 尾货处理单（含四类异常）...")
             today = datetime.utcnow()
 
-            # 1. 已归档 - 完整流程
             o1 = TailGoodsOrder(
                 order_no="WH-2024-0001", style_no="FZ-A001",
                 style_name="夏季女士连衣裙", fabric_type="纯棉",
@@ -125,7 +121,6 @@ def seed():
                        remark="归档完成",
                        created_at_val=today - timedelta(days=5))
 
-            # 2. 待复核 - 已过审核
             o2 = TailGoodsOrder(
                 order_no="WH-2024-0015", style_no="FZ-B042",
                 style_name="男士商务衬衫", fabric_type="涤棉混纺",
@@ -162,7 +157,6 @@ def seed():
                        remark="材料完整，核验通过",
                        created_at_val=today - timedelta(days=1))
 
-            # 3. 缺材料 - 异常1
             o3 = TailGoodsOrder(
                 order_no="WH-2024-0022", style_no="FZ-C108",
                 style_name="儿童棉服外套", fabric_type="涤棉夹棉",
@@ -191,7 +185,6 @@ def seed():
                        remark="缺少质检报告和吊牌回收证明，请补正",
                        created_at_val=today - timedelta(hours=36))
 
-            # 4. 逾期 - 异常2
             o4 = TailGoodsOrder(
                 order_no="WH-2024-0027", style_no="FZ-D215",
                 style_name="女士风衣外套", fabric_type="防风涤纶",
@@ -228,7 +221,6 @@ def seed():
                        remark="超过处理期限仍未闭环处理",
                        created_at_val=today - timedelta(hours=10))
 
-            # 5. 退回 - 异常3
             o5 = TailGoodsOrder(
                 order_no="WH-2024-0031", style_no="FZ-E303",
                 style_name="男士休闲西裤", fabric_type="毛涤混纺",
@@ -258,7 +250,6 @@ def seed():
                        evidence_url="https://img.example.com/review-remark-031.jpg",
                        created_at_val=today - timedelta(hours=6))
 
-            # 6. 并发冲突 - 异常4
             o6 = TailGoodsOrder(
                 order_no="WH-2024-0036", style_no="FZ-F412",
                 style_name="针织羊毛衫", fabric_type="羊毛混纺",
@@ -290,7 +281,6 @@ def seed():
                        remark="检测到登记员仍在修改，版本冲突，请登记员刷新后重新操作",
                        created_at_val=today - timedelta(hours=2))
 
-            # 7. 草稿状态
             o7 = TailGoodsOrder(
                 order_no="WH-2024-0041", style_no="FZ-G520",
                 style_name="秋冬运动套装", fabric_type="速干弹力",
@@ -307,7 +297,6 @@ def seed():
                        remark="创建运动套装尾货（草稿）",
                        created_at_val=today - timedelta(hours=5))
 
-            # 8. 复核通过 - 待归档
             o8 = TailGoodsOrder(
                 order_no="WH-2024-0018", style_no="FZ-H630",
                 style_name="中老年加绒外套", fabric_type="摇粒绒",
@@ -342,7 +331,6 @@ def seed():
                        remark="复核通过，待归档",
                        created_at_val=today - timedelta(days=2))
 
-            # 9. 待核验
             o9 = TailGoodsOrder(
                 order_no="WH-2024-0045", style_no="FZ-J710",
                 style_name="女士加绒牛仔裤", fabric_type="牛仔棉弹力",
@@ -366,7 +354,6 @@ def seed():
                        remark="提交核验",
                        created_at_val=today - timedelta(hours=16))
 
-            # 10. 核验通过（在过程核验线展示）
             o10 = TailGoodsOrder(
                 order_no="WH-2024-0048", style_no="FZ-K820",
                 style_name="女士打底衫", fabric_type="莫代尔棉",
@@ -395,18 +382,96 @@ def seed():
                        remark="核验通过，准备送复核",
                        created_at_val=today - timedelta(hours=8))
 
+            ob1 = TailGoodsOrder(
+                order_no="WH-BATCH-001", style_no="BZ-001",
+                style_name="批量-羊绒围巾", fabric_type="羊毛",
+                total_qty=1000, tail_qty=50, unit_price="¥88.00",
+                tail_reason="批量导入：整单50条尾货围巾",
+                evidence_url="https://img.example.com/batch001.jpg",
+                status=OrderStatus.DRAFT,
+                process_deadline=(today + timedelta(days=10)).date(),
+                created_at=today - timedelta(days=2),
+                updated_at=today - timedelta(days=2),
+                created_by_id=user_reg.id, version=1
+            )
+            db.add(ob1); db.flush()
+            make_trail(db, ob1, user_reg, "批量导入创建", None, OrderStatus.DRAFT,
+                       remark="批次导入创建（新增）",
+                       created_at_val=today - timedelta(days=2))
+
+            ob2 = TailGoodsOrder(
+                order_no="WH-BATCH-002", style_no="BZ-002",
+                style_name="批量-棒球帽", fabric_type="棉",
+                total_qty=500, tail_qty=25, unit_price="¥38.00",
+                tail_reason="批量导入：订单取消剩余25顶帽子",
+                evidence_url="https://img.example.com/batch002.jpg",
+                status=OrderStatus.DRAFT,
+                process_deadline=(today + timedelta(days=10)).date(),
+                created_at=today - timedelta(days=2),
+                updated_at=today - timedelta(days=2),
+                created_by_id=user_reg.id, version=1
+            )
+            db.add(ob2); db.flush()
+            make_trail(db, ob2, user_reg, "批量导入创建", None, OrderStatus.DRAFT,
+                       remark="批次导入创建（新增）",
+                       created_at_val=today - timedelta(days=2))
+
+            ob3 = TailGoodsOrder(
+                order_no="WH-BATCH-003", style_no="BZ-003",
+                style_name="批量-皮手套", fabric_type="皮",
+                total_qty=300, tail_qty=18, unit_price="¥128.00",
+                tail_reason="批量导入：尺码不全18副手套",
+                evidence_url="https://img.example.com/batch003.jpg",
+                status=OrderStatus.DRAFT,
+                process_deadline=(today + timedelta(days=10)).date(),
+                created_at=today - timedelta(days=2),
+                updated_at=today - timedelta(days=2),
+                created_by_id=user_reg.id, version=1
+            )
+            db.add(ob3); db.flush()
+            make_trail(db, ob3, user_reg, "批量导入创建", None, OrderStatus.DRAFT,
+                       remark="批次导入创建（新增）",
+                       created_at_val=today - timedelta(days=2))
+
+            ob4 = TailGoodsOrder(
+                order_no="WH-BATCH-004", style_no="BZ-004",
+                style_name="批量-牛皮腰带", fabric_type="皮革",
+                total_qty=400, tail_qty=22, unit_price="¥68.00",
+                tail_reason="批量导入：金属扣色差22条腰带",
+                evidence_url="https://img.example.com/batch004.jpg",
+                status=OrderStatus.DRAFT,
+                process_deadline=(today + timedelta(days=10)).date(),
+                created_at=today - timedelta(days=3),
+                updated_at=today - timedelta(days=2),
+                created_by_id=user_reg.id, version=2
+            )
+            db.add(ob4); db.flush()
+            make_trail(db, ob4, user_reg, "创建尾货处理单", None, OrderStatus.DRAFT,
+                       remark="创建腰带尾货",
+                       created_at_val=today - timedelta(days=3))
+            make_trail(db, ob4, user_reg, "批量导入覆盖更新",
+                       OrderStatus.DRAFT, OrderStatus.DRAFT,
+                       remark="批次导入覆盖：更新尾货原因为金属扣色差",
+                       created_at_val=today - timedelta(days=2))
+
             db.commit()
-            print("  已创建 10 个尾货处理单，包含四类异常演示：")
-            print("    - 缺材料:     WH-2024-0022（儿童棉服）")
-            print("    - 逾期:       WH-2024-0027（女士风衣）")
-            print("    - 退回:       WH-2024-0031（男士西裤）")
-            print("    - 并发冲突:   WH-2024-0036（针织羊毛衫）")
+            print("  已创建 14 个尾货处理单（含 4 批量导入新增 + 1 批量导入覆盖 + 4 类异常）")
 
         existing_batches = db.query(BatchImport).count()
         if existing_batches > 0:
             print(f"检测到已有 {existing_batches} 个批次记录，跳过")
         else:
             print("创建批量导入演示批次...")
+            today = datetime.utcnow()
+
+            o1_ref = db.query(TailGoodsOrder).filter(TailGoodsOrder.order_no == "WH-2024-0001").first()
+            o7_ref = db.query(TailGoodsOrder).filter(TailGoodsOrder.order_no == "WH-2024-0041").first()
+            o8_ref = db.query(TailGoodsOrder).filter(TailGoodsOrder.order_no == "WH-2024-0018").first()
+            ob1_ref = db.query(TailGoodsOrder).filter(TailGoodsOrder.order_no == "WH-BATCH-001").first()
+            ob2_ref = db.query(TailGoodsOrder).filter(TailGoodsOrder.order_no == "WH-BATCH-002").first()
+            ob3_ref = db.query(TailGoodsOrder).filter(TailGoodsOrder.order_no == "WH-BATCH-003").first()
+            ob4_ref = db.query(TailGoodsOrder).filter(TailGoodsOrder.order_no == "WH-BATCH-004").first()
+
             demo_batch = BatchImport(
                 batch_no="B" + datetime.now().strftime("%Y%m%d") + "001001",
                 file_name="尾货处理单-12月第3周导入.xlsx.csv",
@@ -418,44 +483,65 @@ def seed():
             db.add(demo_batch); db.flush()
 
             batch_items_demo = [
-                BatchImportItem(batch_import_id=demo_batch.id, row_index=1,
+                BatchImportItem(
+                    batch_import_id=demo_batch.id, row_index=1,
                     order_no="WH-BATCH-001", status=BatchItemStatus.NEW,
-                    detail="新增成功",
-                    raw_data=json.dumps({"order_no":"WH-BATCH-001","style_no":"BZ-001","style_name":"批量-围巾","fabric_type":"羊毛","total_qty":1000,"tail_qty":50,"tail_reason":"批量导入演示1"})),
-                BatchImportItem(batch_import_id=demo_batch.id, row_index=2,
+                    order_id=ob1_ref.id if ob1_ref else None,
+                    detail="新增成功，已创建单据（待登记）",
+                    raw_data=json.dumps({"order_no":"WH-BATCH-001","style_no":"BZ-001","style_name":"批量-羊绒围巾","fabric_type":"羊毛","total_qty":1000,"tail_qty":50,"unit_price":"¥88.00","tail_reason":"批量导入：整单50条尾货围巾"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=demo_batch.id, row_index=2,
                     order_no="WH-BATCH-002", status=BatchItemStatus.NEW,
-                    detail="新增成功",
-                    raw_data=json.dumps({"order_no":"WH-BATCH-002","style_no":"BZ-002","style_name":"批量-帽子","fabric_type":"棉","total_qty":500,"tail_qty":25,"tail_reason":"批量导入演示2"})),
-                BatchImportItem(batch_import_id=demo_batch.id, row_index=3,
+                    order_id=ob2_ref.id if ob2_ref else None,
+                    detail="新增成功，已创建单据（待登记）",
+                    raw_data=json.dumps({"order_no":"WH-BATCH-002","style_no":"BZ-002","style_name":"批量-棒球帽","fabric_type":"棉","total_qty":500,"tail_qty":25,"unit_price":"¥38.00","tail_reason":"批量导入：订单取消剩余25顶帽子"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=demo_batch.id, row_index=3,
                     order_no="WH-2024-0001", status=BatchItemStatus.CONFLICT,
-                    detail="单号 WH-2024-0001 已存在且状态为「已归档」，无法覆盖",
-                    raw_data=json.dumps({"order_no":"WH-2024-0001","style_no":"OVER","style_name":"覆盖失败-已归档"})),
-                BatchImportItem(batch_import_id=demo_batch.id, row_index=4,
+                    order_id=o1_ref.id if o1_ref else None,
+                    detail="单号 WH-2024-0001 已归档，不可覆盖，需先解除归档",
+                    last_error="单号 WH-2024-0001 已归档，不可覆盖，需先解除归档",
+                    raw_data=json.dumps({"order_no":"WH-2024-0001","style_no":"OVER","style_name":"覆盖失败-已归档"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=demo_batch.id, row_index=4,
                     order_no="WH-BATCH-003", status=BatchItemStatus.NEW,
-                    detail="新增成功",
-                    raw_data=json.dumps({"order_no":"WH-BATCH-003","style_no":"BZ-003","style_name":"批量-手套","fabric_type":"皮","total_qty":300,"tail_qty":18,"tail_reason":"批量导入演示3"})),
-                BatchImportItem(batch_import_id=demo_batch.id, row_index=5,
+                    order_id=ob3_ref.id if ob3_ref else None,
+                    detail="新增成功，已创建单据（待登记）",
+                    raw_data=json.dumps({"order_no":"WH-BATCH-003","style_no":"BZ-003","style_name":"批量-皮手套","fabric_type":"皮","total_qty":300,"tail_qty":18,"unit_price":"¥128.00","tail_reason":"批量导入：尺码不全18副手套"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=demo_batch.id, row_index=5,
                     order_no="WH-2024-0041", status=BatchItemStatus.OVERWRITE,
-                    detail="覆盖成功",
-                    raw_data=json.dumps({"order_no":"WH-2024-0041","tail_reason":"批量覆盖更新原因"})),
-                BatchImportItem(batch_import_id=demo_batch.id, row_index=6,
+                    order_id=o7_ref.id if o7_ref else None,
+                    detail="覆盖成功，已更新单据（待登记）",
+                    raw_data=json.dumps({"order_no":"WH-2024-0041","tail_reason":"批量覆盖更新原因"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=demo_batch.id, row_index=6,
                     order_no="WH-2024-0018", status=BatchItemStatus.CONFLICT,
-                    detail="单号 WH-2024-0018 已存在且状态为「复核通过」，无法覆盖",
-                    raw_data=json.dumps({"order_no":"WH-2024-0018","style_no":"OVER2"})),
-                BatchImportItem(batch_import_id=demo_batch.id, row_index=7,
+                    order_id=o8_ref.id if o8_ref else None,
+                    detail="单号 WH-2024-0018 复核通过待归档，不可覆盖",
+                    last_error="单号 WH-2024-0018 复核通过待归档，不可覆盖",
+                    raw_data=json.dumps({"order_no":"WH-2024-0018","style_no":"OVER2"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=demo_batch.id, row_index=7,
                     order_no="WH-BATCH-004", status=BatchItemStatus.OVERWRITE,
-                    detail="覆盖成功",
-                    raw_data=json.dumps({"order_no":"WH-BATCH-004","style_no":"BZ-004","style_name":"批量-腰带","fabric_type":"皮革","total_qty":400,"tail_qty":22,"tail_reason":"批量导入演示4"})),
-                BatchImportItem(batch_import_id=demo_batch.id, row_index=8,
+                    order_id=ob4_ref.id if ob4_ref else None,
+                    detail="覆盖成功，已更新单据（待登记）",
+                    raw_data=json.dumps({"order_no":"WH-BATCH-004","style_no":"BZ-004","style_name":"批量-牛皮腰带","fabric_type":"皮革","total_qty":400,"tail_qty":22,"tail_reason":"批量导入：金属扣色差22条腰带"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=demo_batch.id, row_index=8,
                     order_no="ROW8", status=BatchItemStatus.FAILED,
-                    detail="缺少必填字段", last_error="缺少必填字段: order_no",
+                    detail="缺少必填字段: order_no", last_error="缺少必填字段: order_no",
                     retry_count=0,
-                    raw_data=json.dumps({"style_no":"BZ-005","style_name":"缺少单号的行"})),
+                    raw_data=json.dumps({"style_no":"BZ-005","style_name":"缺少单号的行"}, ensure_ascii=False)),
             ]
             for item in batch_items_demo:
                 db.add(item)
             db.commit()
             print("  已创建1个批量导入演示批次，含新增/覆盖/冲突/失败 各类情况")
+            print("  - 新增 3 条: WH-BATCH-001/002/003（均已创建真实单据，order_id 关联）")
+            print("  - 覆盖 2 条: WH-2024-0041、WH-BATCH-004（均已关联 order_id）")
+            print("  - 冲突 2 条: WH-2024-0001(已归档)、WH-2024-0018(复核通过)（均关联 order_id 可查看）")
+            print("  - 失败 1 条: 缺少 order_no 必填字段")
 
         print("\n" + "=" * 60)
         print("Seed 数据初始化完成！")
@@ -469,6 +555,11 @@ def seed():
         print("  - 逾期:     WH-2024-0027  (登记员入口补正)")
         print("  - 退回:     WH-2024-0031  (登记员入口补正)")
         print("  - 并发冲突: WH-2024-0036  (登记员入口补正)")
+        print("批量导入演示数据：")
+        print("  - 新增 3 条: WH-BATCH-001/002/003")
+        print("  - 覆盖 2 条: WH-2024-0041、WH-BATCH-004")
+        print("  - 冲突 2 条: WH-2024-0001(已归档)、WH-2024-0018(复核通过)")
+        print("  - 失败 1 条: 缺少单号")
 
     finally:
         db.close()

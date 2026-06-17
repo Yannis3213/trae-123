@@ -379,12 +379,19 @@ def batch_import_orders(
 
             if strategy == "conflict":
                 conflict += 1
+                detail_msg = f"单号 {order_no} 已存在且状态为「{existing.status if existing else ''}」，无法覆盖"
+                if existing and existing.status == OrderStatus.ARCHIVED:
+                    detail_msg = f"单号 {order_no} 已归档，不可覆盖，需先解除归档"
+                elif existing and existing.status == OrderStatus.REVIEW_APPROVED:
+                    detail_msg = f"单号 {order_no} 复核通过待归档，不可覆盖"
                 item = models.BatchImportItem(
                     batch_import_id=batch.id,
                     row_index=idx,
                     order_no=order_no,
+                    order_id=existing.id if existing else None,
                     status=BatchItemStatus.CONFLICT,
-                    detail=f"单号 {order_no} 已存在且状态为「{existing.status if existing else ''}」，无法覆盖",
+                    detail=detail_msg,
+                    last_error=detail_msg,
                     raw_data=json.dumps(row, ensure_ascii=False)
                 )
                 db.add(item)
@@ -570,13 +577,20 @@ def retry_batch_items(
 
             if strategy == "conflict":
                 conflict += 1
+                detail_msg = "重试冲突：状态已锁定"
+                if existing and existing.status == OrderStatus.ARCHIVED:
+                    detail_msg = "重试冲突：单据已归档，不可覆盖"
+                elif existing and existing.status == OrderStatus.REVIEW_APPROVED:
+                    detail_msg = "重试冲突：单据复核通过待归档，不可覆盖"
                 item = models.BatchImportItem(
                     batch_import_id=new_batch.id,
                     row_index=orig_item.row_index,
                     order_no=order_no,
+                    order_id=existing.id if existing else None,
                     status=BatchItemStatus.CONFLICT,
                     retry_count=orig_item.retry_count,
-                    detail=f"重试冲突：状态已锁定",
+                    detail=detail_msg,
+                    last_error=detail_msg,
                     raw_data=orig_item.raw_data
                 )
                 db.add(item)
@@ -588,9 +602,11 @@ def retry_batch_items(
                     batch_import_id=new_batch.id,
                     row_index=orig_item.row_index,
                     order_no=order_no,
+                    order_id=existing.id,
                     status=BatchItemStatus.CONFLICT,
                     retry_count=orig_item.retry_count,
-                    detail=f"重试新增失败: 已存在",
+                    detail=f"重试新增失败: 单号已存在（{existing.status}）",
+                    last_error=f"重试新增失败: 单号已存在（{existing.status}）",
                     raw_data=orig_item.raw_data
                 )
                 db.add(item)
