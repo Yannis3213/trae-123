@@ -179,7 +179,7 @@ router.get('/records/:id/errors', authMiddleware, async (ctx) => {
   ctx.body = result;
 });
 
-router.post('/retry/:errorId', authMiddleware, roleMiddleware('dispatch_supervisor', 'customer_service', 'admin'), async (ctx) => {
+router.post('/retry/:errorId', authMiddleware, roleMiddleware('dispatch_supervisor', 'customer_service', 'operations_manager', 'admin'), async (ctx) => {
   const originalError = db.prepare('SELECT * FROM import_errors WHERE id = ?').get(ctx.params.errorId);
   if (!originalError) {
     ctx.status = 404;
@@ -208,32 +208,59 @@ router.post('/retry/:errorId', authMiddleware, roleMiddleware('dispatch_supervis
 
   const user = ctx.state.user;
   const retryNote = body.note || '';
+  const isAlreadySuccess = originalError.is_retried === 1;
+
+  const canAudit = ['operations_manager', 'admin'].includes(user.role);
+  if ((row.action === 'audit' || row.audit === true) && !canAudit) {
+    db.prepare(`
+      INSERT INTO import_errors (
+        import_record_id, row_no, settlement_no, error_type, error_message, raw_data,
+        is_retried, retry_of, retry_operator_id, retry_operator_name, retry_result, retry_note, retried_at
+      ) VALUES (?, ?, ?, 'unauthorized', '越权操作：当前角色无审核权限', ?, 0, ?, ?, ?, 'fail', ?, CURRENT_TIMESTAMP)
+    `).run(
+      originalError.import_record_id, originalError.row_no, row.settlement_no || '',
+      JSON.stringify(row),
+      originalError.id,
+      user.id, user.name,
+      retryNote
+    );
+    ctx.status = 400;
+    ctx.body = {
+      success: false,
+      error_type: 'unauthorized',
+      error_message: '越权操作：当前角色无审核权限',
+      idempotent: true
+    };
+    return;
+  }
 
   try {
     const result = processImportRow(row, user, db, 'retry');
 
-    db.prepare('UPDATE import_errors SET is_retried = 1 WHERE id = ?').run(ctx.params.errorId);
+    if (!isAlreadySuccess) {
+      db.prepare('UPDATE import_errors SET is_retried = 1 WHERE id = ?').run(ctx.params.errorId);
+      db.prepare('UPDATE import_records SET success_count = success_count + 1, fail_count = fail_count - 1 WHERE id = ?').run(originalError.import_record_id);
+    }
 
     const newErrorId = db.prepare(`
       INSERT INTO import_errors (
         import_record_id, row_no, settlement_no, error_type, error_message, raw_data,
         is_retried, retry_of, retry_operator_id, retry_operator_name, retry_result, retry_note, retried_at
-      ) VALUES (?, ?, ?, 'retry_success', '重试成功', ?, 1, ?, ?, ?, 'success', ?, CURRENT_TIMESTAMP)
+      ) VALUES (?, ?, ?, 'retry_success', ${isAlreadySuccess ? "'重试成功（幂等，未改计数）'" : "'重试成功'"}, ?, 1, ?, ?, ?, 'success', ?, CURRENT_TIMESTAMP)
     `).run(
       originalError.import_record_id, originalError.row_no, row.settlement_no,
       JSON.stringify(row),
       originalError.id,
       user.id, user.name,
-      retryNote
+      retryNote + (isAlreadySuccess ? '（已重试过，计数不重复累加）' : '')
     ).lastInsertRowid;
-
-    db.prepare('UPDATE import_records SET success_count = success_count + 1, fail_count = fail_count - 1 WHERE id = ?').run(originalError.import_record_id);
 
     ctx.body = {
       success: true,
       newErrorId,
       action: result.action,
-      version: result.version
+      version: result.version,
+      idempotent: isAlreadySuccess
     };
   } catch (err) {
     const errorType = err.type || 'unknown';

@@ -13,6 +13,13 @@ const ERROR_TYPE_MAP = {
   unknown: { label: '未知', color: '#999' }
 };
 
+const ROLE_NAMES = {
+  dispatch_supervisor: '调度主管',
+  operations_manager: '运营经理',
+  customer_service: '客服专员',
+  admin: '管理员'
+};
+
 class ImportPage extends LitElement {
   static styles = css`
     .page { display: flex; gap: 24px; height: calc(100vh - 104px); }
@@ -345,6 +352,20 @@ class ImportPage extends LitElement {
     this.editingForm = {};
   }
 
+  canRetryAudit() {
+    if (!this.user) return false;
+    return ['operations_manager', 'admin'].includes(this.user.role);
+  }
+
+  getEditingDisableReason(err) {
+    if (!err) return null;
+    if (err.is_retried) return '该错误已成功重试过，再次提交不会变更计数（幂等）';
+    if (this.editingForm.action === 'audit' && !this.canRetryAudit()) {
+      return `越权：当前账号是${ROLE_NAMES[this.user?.role] || this.user?.role}，无审核权限，请切换 action 为覆盖`;
+    }
+    return null;
+  }
+
   updateEditingField(field, value) {
     this.editingForm = { ...this.editingForm, [field]: value };
   }
@@ -352,12 +373,16 @@ class ImportPage extends LitElement {
   async submitRetry() {
     try {
       const result = await api.retryImportError(this.editingErrorId, this.editingForm);
-      alert(`重试成功！Action: ${result.action}, 版本: v${result.version}`);
+      if (result.idempotent) {
+        alert(`重试成功（幂等，计数未重复累加）\nAction: ${result.action}, 版本: v${result.version}`);
+      } else {
+        alert(`重试成功！Action: ${result.action}, 版本: v${result.version}`);
+      }
       this.cancelRetry();
       this.loadErrors(this.selectedRecordId);
       this.loadRecords();
     } catch (e) {
-      alert(`重试失败：${e.message}`);
+      alert(`重试失败：${e.message}\n（已记录到重试历史）`);
       this.loadErrors(this.selectedRecordId);
     }
   }
@@ -557,6 +582,13 @@ class ImportPage extends LitElement {
                   ${this.editingErrorId === err.id ? html`
                     <div class="retry-edit-form">
                       <div class="form-row">
+                        <label>当前账号</label>
+                        <span style="font-size:12px; color:#666;">
+                          ${this.user?.name || ''} (${ROLE_NAMES[this.user?.role] || this.user?.role})
+                          ${!this.canRetryAudit() ? html`<span style="color:#ff4d4f;margin-left:6px;">（无审核权限）</span>` : ''}
+                        </span>
+                      </div>
+                      <div class="form-row">
                         <label>凭证(evidence)</label>
                         <input type="text" .value=${this.editingForm.evidence || ''} @input=${e => this.updateEditingField('evidence', e.target.value)} placeholder="上传凭证链接">
                       </div>
@@ -568,7 +600,7 @@ class ImportPage extends LitElement {
                         <label>操作类型(action)</label>
                         <select .value=${this.editingForm.action || 'override'} @change=${e => this.updateEditingField('action', e.target.value)}>
                           <option value="override">覆盖</option>
-                          <option value="audit">审核</option>
+                          <option value="audit" ?disabled=${!this.canRetryAudit()}>审核${!this.canRetryAudit() ? '（无权限）' : ''}</option>
                           <option value="new">新增</option>
                         </select>
                       </div>
@@ -576,9 +608,16 @@ class ImportPage extends LitElement {
                         <label>审计备注</label>
                         <input type="text" .value=${this.editingForm.note || ''} @input=${e => this.updateEditingField('note', e.target.value)} placeholder="可选，记录补正说明">
                       </div>
+                      ${this.getEditingDisableReason(err) ? html`
+                        <div class="disable-hint" style="padding:6px 10px;background:${err.is_retried ? '#fff7e6' : '#fff1f0'};color:${err.is_retried ? '#d46b08' : '#ff4d4f'};border-radius:4px;font-size:12px;margin-bottom:8px;">
+                          ${err.is_retried ? '⚠ ' : '✗ '}${this.getEditingDisableReason(err)}
+                        </div>
+                      ` : ''}
                       <div class="form-actions">
                         <button class="btn btn-sm" @click=${this.cancelRetry}>取消</button>
-                        <button class="btn btn-sm btn-primary" @click=${this.submitRetry}>提交重试</button>
+                        <button class="btn btn-sm btn-primary" @click=${this.submitRetry} ?disabled=${this.getEditingDisableReason(err) && !err.is_retried}>
+                          ${err.is_retried ? '再次提交（幂等）' : '提交重试'}
+                        </button>
                       </div>
                     </div>
                   ` : ''}
