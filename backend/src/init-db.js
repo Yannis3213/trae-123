@@ -117,6 +117,35 @@ db.run('CREATE INDEX IF NOT EXISTS idx_orders_handler ON inspection_orders(curre
 db.run('CREATE INDEX IF NOT EXISTS idx_audit_order ON audit_trails(order_id)');
 db.run('CREATE INDEX IF NOT EXISTS idx_batch_items_batch ON batch_import_items(batch_id)');
 
+function hasColumn(tableName, columnName) {
+  const stmt = db.prepare(`PRAGMA table_info(${tableName})`);
+  const rows = [];
+  while (stmt.step()) rows.push(stmt.getAsObject());
+  stmt.free();
+  return rows.some(r => r.name === columnName);
+}
+
+if (!hasColumn('batch_import_items', 'operator_role')) {
+  db.run(`ALTER TABLE batch_import_items ADD COLUMN operator_role TEXT`);
+  console.log('  🔧 兼容升级：batch_import_items.operator_role 字段已补齐');
+}
+if (!hasColumn('batch_import_items', 'fail_type')) {
+  db.run(`ALTER TABLE batch_import_items ADD COLUMN fail_type TEXT`);
+  console.log('  🔧 兼容升级：batch_import_items.fail_type 字段已补齐');
+}
+if (!hasColumn('audit_trails', 'operator_role')) {
+  db.run(`ALTER TABLE audit_trails ADD COLUMN operator_role TEXT`);
+  console.log('  🔧 兼容升级：audit_trails.operator_role 字段已补齐');
+}
+if (!hasColumn('batch_audits', 'operator_role')) {
+  db.run(`ALTER TABLE batch_audits ADD COLUMN operator_role TEXT`);
+  console.log('  🔧 兼容升级：batch_audits.operator_role 字段已补齐');
+}
+if (!hasColumn('inspection_orders', 'audit_remark')) {
+  db.run(`ALTER TABLE inspection_orders ADD COLUMN audit_remark TEXT`);
+  console.log('  🔧 兼容升级：inspection_orders.audit_remark 字段已补齐');
+}
+
 const insertUser = db.prepare(
   'INSERT OR IGNORE INTO users (username, password, role, name) VALUES (?, ?, ?, ?)'
 );

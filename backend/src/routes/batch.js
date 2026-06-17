@@ -52,11 +52,11 @@ function generateBatchNo() {
 
 function classifyFailType(errors) {
   const joined = errors.join('；');
-  if (joined.includes('越权')) return '越权';
-  if (joined.includes('缺证据') || joined.includes('不可缺证据')) return '缺证据';
-  if (joined.includes('旧版本') || joined.includes('重复单号') || joined.includes('冲突')) return '旧版本';
-  if (joined.includes('状态冲突') || joined.includes('批次内重复')) return '状态冲突';
-  if (joined.includes('状态必须') || joined.includes('非法')) return '状态冲突';
+  if (joined.includes('越权 -')) return '越权';
+  if (joined.includes('缺证据 -') || joined.includes('不可缺证据')) return '缺证据';
+  if (joined.includes('批次内重复单号')) return '状态冲突';
+  if (joined.includes('旧版本 -') || joined.includes('已存在，属旧版本')) return '旧版本';
+  if (joined.includes('非法状态 -') || joined.includes('状态冲突')) return '状态冲突';
   return '校验失败';
 }
 
@@ -65,33 +65,36 @@ function validateImportRow(row, index, existingOrderNos, operatorRole) {
   const lineNo = index + 1;
 
   if (!ALLOWED_IMPORT_ROLES.includes(operatorRole)) {
-    errors.push(`第${lineNo}行：越权 - ${ROLE_NAMES[operatorRole] || operatorRole} 无权批量导入巡检整改单`);
-    return { errors, fail_type: '越权' };
+    const roleName = ROLE_NAMES[operatorRole] || operatorRole;
+    return {
+      errors: [`第${lineNo}行：越权 - ${roleName} 无权批量导入巡检整改单`],
+      fail_type: '越权'
+    };
   }
 
   if (!row.title || !String(row.title).trim()) {
     errors.push(`第${lineNo}行：整改单标题（title）不能为空`);
   }
   if (row.status && !VALID_STATUSES.includes(row.status)) {
-    errors.push(`第${lineNo}行：状态必须为 [${VALID_STATUSES.join('/')}]，当前值：${row.status}`);
+    errors.push(`第${lineNo}行：非法状态 - 状态必须为 [${VALID_STATUSES.join('/')}]，当前值：${row.status}`);
   }
   if (row.category && !VALID_CATEGORIES.includes(row.category)) {
     errors.push(`第${lineNo}行：类别必须为 [${VALID_CATEGORIES.join('/')}]，当前值：${row.category}`);
   }
   if (row.category === '隐患整改' && !String(row.hidden_danger_summary || '').trim()) {
-    errors.push(`第${lineNo}行：类别为 [隐患整改] 时，隐患摘要（hidden_danger_summary）不可缺证据`);
+    errors.push(`第${lineNo}行：缺证据 - 类别为 [隐患整改] 时，隐患摘要（hidden_danger_summary）不可缺证据`);
   }
   if (row.category === '公共巡检' && !String(row.evidence_summary || '').trim()) {
-    errors.push(`第${lineNo}行：类别为 [公共巡检] 时，证据摘要（evidence_summary）不可缺证据`);
+    errors.push(`第${lineNo}行：缺证据 - 类别为 [公共巡检] 时，证据摘要（evidence_summary）不可缺证据`);
   }
   if (row.category === '复查关闭' && !String(row.recheck_summary || '').trim()) {
-    errors.push(`第${lineNo}行：类别为 [复查关闭] 时，复查摘要（recheck_summary）不可缺证据`);
+    errors.push(`第${lineNo}行：缺证据 - 类别为 [复查关闭] 时，复查摘要（recheck_summary）不可缺证据`);
   }
   if (row.order_no && existingOrderNos.has(row.order_no)) {
-    errors.push(`第${lineNo}行：整改单号 [${row.order_no}] 已存在（旧版本/重复单号冲突）`);
+    errors.push(`第${lineNo}行：旧版本 - 整改单号 [${row.order_no}] 已存在，属旧版本/重复单号冲突`);
   }
   if (row.status === '签收完成' && (!String(row.evidence_summary || '').trim() || !String(row.recheck_summary || '').trim())) {
-    errors.push(`第${lineNo}行：状态为 [签收完成] 时，证据摘要和复查摘要均不可缺证据`);
+    errors.push(`第${lineNo}行：缺证据 - 状态为 [签收完成] 时，证据摘要和复查摘要均不可缺证据`);
   }
 
   const fail_type = errors.length > 0 ? classifyFailType(errors) : null;
@@ -149,7 +152,7 @@ batchRoutes.post('/import', async (c) => {
 
       if (rowOrderNo) {
         if (batchOrderNos.has(rowOrderNo)) {
-          errors.push(`第${index + 1}行：批次内重复单号 [${rowOrderNo}]（状态冲突）`);
+          errors.push(`第${index + 1}行：状态冲突 - 批次内重复单号 [${rowOrderNo}]`);
         }
         batchOrderNos.add(rowOrderNo);
       }
@@ -234,7 +237,7 @@ batchRoutes.post('/import', async (c) => {
 
 batchRoutes.get('/', async (c) => {
   const { db } = await ensureDb();
-  const { page = '1', size = '20', keyword } = c.req.query();
+  const { page = '1', size = '20', keyword, operator_role, fail_type } = c.req.query();
   const pageNum = parseInt(page) || 1;
   const pageSize = parseInt(size) || 20;
   const offset = (pageNum - 1) * pageSize;
@@ -245,6 +248,14 @@ batchRoutes.get('/', async (c) => {
     where.push('(batch_no LIKE ? OR imported_by LIKE ?)');
     const kw = `%${keyword}%`;
     params.push(kw, kw);
+  }
+  if (operator_role) {
+    where.push(`id IN (SELECT DISTINCT batch_id FROM batch_import_items WHERE operator_role = ?)`);
+    params.push(operator_role);
+  }
+  if (fail_type) {
+    where.push(`id IN (SELECT DISTINCT batch_id FROM batch_import_items WHERE fail_type = ?)`);
+    params.push(fail_type);
   }
   const whereClause = where.length ? 'WHERE ' + where.join(' AND ') : '';
 

@@ -3,6 +3,12 @@ import { useState, useEffect } from 'preact/hooks';
 import { route } from 'preact-router';
 import { api, ROLE_NAME } from '../api.js';
 
+const ROLE_OPTIONS = [
+  { k: 'customer_service', v: '客服管家' },
+  { k: 'maintenance_supervisor', v: '维修主管' },
+  { k: 'project_manager', v: '项目经理' }
+];
+
 export default function AuditLog({ showToast }) {
   const [type, setType] = useState('order');
   const [list, setList] = useState([]);
@@ -10,17 +16,19 @@ export default function AuditLog({ showToast }) {
   const [total, setTotal] = useState(0);
   const [size] = useState(30);
   const [loading, setL] = useState(false);
+  const [opRole, setOpRole] = useState('');
+  const [kw, setKw] = useState('');
 
-  useEffect(() => {
-  }, []);
-
-  useEffect(() => { setPage(1); load(); }, [type]);
-  useEffect(() => { load(); }, [page]);
+  useEffect(() => { setPage(1); }, [type, opRole, kw]);
+  useEffect(() => { load(); }, [type, page, opRole, kw]);
 
   const load = async () => {
     setL(true);
     try {
-      const r = await api.getAllAudit({ type, page, size });
+      const params = { type, page, size };
+      if (opRole) params.operator_role = opRole;
+      if (kw) params.keyword = kw;
+      const r = await api.getAllAudit(params);
       setList(r.data.list);
       setTotal(r.data.total);
     } catch (e) { showToast(e.message, 'error'); }
@@ -28,6 +36,7 @@ export default function AuditLog({ showToast }) {
   };
 
   const totalPages = Math.ceil(total / size);
+  const reset = () => { setKw(''); setOpRole(''); setPage(1); };
 
   return (
     <div class="content">
@@ -41,6 +50,15 @@ export default function AuditLog({ showToast }) {
           <div style={{fontSize:13,color:'#606266'}}>审计类型：</div>
           <button class={type==='order'?'primary':''} onClick={() => setType('order')}>巡检整改单审计</button>
           <button class={type==='batch'?'primary':''} onClick={() => setType('batch')}>批量审计</button>
+          <input placeholder={type === 'order' ? '搜索单号/标题/操作人/备注' : '搜索批次号/操作人/备注'}
+                 value={kw} onInput={e => setKw(e.target.value)}
+                 onKeyDown={e => e.key === 'Enter' && (setPage(1), load())} />
+          <select value={opRole} onChange={e => { setOpRole(e.target.value); setPage(1); }}>
+            <option value="">全部岗位</option>
+            {ROLE_OPTIONS.map(o => <option key={o.k} value={o.k}>{o.v}</option>)}
+          </select>
+          <button onClick={() => { setPage(1); load(); }}>搜索</button>
+          <button onClick={reset}>重置</button>
           <div class="spacer" />
           <button onClick={load}>刷新</button>
         </div>
@@ -55,7 +73,7 @@ export default function AuditLog({ showToast }) {
                   <th>操作</th>
                   <th>状态变化</th>
                   <th>版本</th>
-                  <th>操作人</th>
+                  <th>操作人（岗位）</th>
                   <th>审计备注</th>
                   <th>时间</th>
                   <th>操作</th>
@@ -110,7 +128,7 @@ export default function AuditLog({ showToast }) {
                   <th style={{width:50}}>ID</th>
                   <th>关联批次号</th>
                   <th>操作</th>
-                  <th>操作人</th>
+                  <th>操作人（岗位）</th>
                   <th>审计备注</th>
                   <th>时间</th>
                   <th>操作</th>

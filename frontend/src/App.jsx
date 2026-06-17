@@ -117,14 +117,15 @@ export default function App() {
   const [user, setUser] = useState(currentUser());
   const [toast, setToast] = useState(null);
   const [currentPath, setCurrentPath] = useState(getCurrentUrl());
+  const [routeKey, setRouteKey] = useState(0);
 
   const showToast = (msg, type = '') => setToast({ msg, type });
 
-  useEffect(() => {
-    const track = () => setCurrentPath(getCurrentUrl());
-    window.addEventListener('popstate', track);
-    return () => window.removeEventListener('popstate', track);
-  }, []);
+  const onRouteChange = (e) => {
+    const newPath = e.url || getCurrentUrl();
+    setCurrentPath(newPath);
+    setRouteKey(k => k + 1);
+  };
 
   const headerTitle = getHeaderTitle(currentPath);
 
@@ -148,14 +149,14 @@ export default function App() {
           </div>
         </header>
         <div class="content">
-          <Router>
-            <Home path="/" showToast={showToast} user={user} />
-            <OrderList path="/orders" showToast={showToast} user={user} />
+          <Router onChange={onRouteChange}>
+            <Home path="/" key={`home-${routeKey}`} showToast={showToast} user={user} />
+            <OrderList path="/orders" key={`orders-${routeKey}`} showToast={showToast} user={user} />
             <OrderDetail path="/orders/:id" showToast={showToast} user={user} />
-            <BatchImport path="/batch/import" showToast={showToast} user={user} />
-            <BatchList path="/batch" showToast={showToast} user={user} />
+            <BatchImport path="/batch/import" key={`batch-import-${routeKey}`} showToast={showToast} user={user} />
+            <BatchList path="/batch" key={`batch-${routeKey}`} showToast={showToast} user={user} />
             <BatchDetail path="/batch/:id" showToast={showToast} user={user} />
-            <AuditLog path="/audit" showToast={showToast} user={user} />
+            <AuditLog path="/audit" key={`audit-${routeKey}`} showToast={showToast} user={user} />
           </Router>
         </div>
       </div>

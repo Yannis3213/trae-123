@@ -17,6 +17,8 @@ export default function BatchDetail({ showToast, matches }) {
   const [batchAudits, setBatchAudits] = useState([]);
   const [tab, setTab] = useState('all');
   const [loading, setL] = useState(true);
+  const [ftFilter, setFtFilter] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
 
   useEffect(() => {
     load();
@@ -36,9 +38,13 @@ export default function BatchDetail({ showToast, matches }) {
   if (!batch) return <div class="content"><div class="empty">批次不存在</div></div>;
 
   const items = batch.items || [];
-  const filtered = tab === 'fail' ? items.filter(i => !i.success)
-                  : tab === 'success' ? items.filter(i => i.success)
-                  : items;
+  const ftOptions = Array.from(new Set(items.filter(i => i.fail_type).map(i => i.fail_type)));
+  const roleOptions = Array.from(new Set(items.filter(i => i.operator_role).map(i => i.operator_role)));
+  let filtered = tab === 'fail' ? items.filter(i => !i.success)
+                : tab === 'success' ? items.filter(i => i.success)
+                : items;
+  if (ftFilter) filtered = filtered.filter(i => i.fail_type === ftFilter);
+  if (roleFilter) filtered = filtered.filter(i => i.operator_role === roleFilter);
   const rate = batch.total_count > 0 ? Math.round(batch.success_count / batch.total_count * 100) : 0;
 
   const failTypeStats = {};
@@ -80,12 +86,14 @@ export default function BatchDetail({ showToast, matches }) {
 
         {Object.keys(failTypeStats).length > 0 && (
           <>
-            <div class="section-title">失败类型分布</div>
+            <div class="section-title">失败类型分布（点击跳转到批次列表按该类型筛选）</div>
             <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
               {Object.entries(failTypeStats).map(([ft, cnt]) => (
-                <div key={ft} style={Object.assign({padding:'6px 14px',borderRadius:4,fontSize:13}, FAIL_TYPE_STYLE[ft] || FAIL_TYPE_STYLE['校验失败'])}>
+                <a key={ft} href="javascript:;" onClick={() => route('/batch')}
+                   title="点击到批次列表按该失败类型筛选"
+                   style={Object.assign({padding:'6px 14px',borderRadius:4,fontSize:13,cursor:'pointer',textDecoration:'none'}, FAIL_TYPE_STYLE[ft] || FAIL_TYPE_STYLE['校验失败'])}>
                   {ft}：<strong>{cnt}</strong> 条
-                </div>
+                </a>
               ))}
             </div>
           </>
@@ -99,6 +107,23 @@ export default function BatchDetail({ showToast, matches }) {
             <button class={tab==='all'?'primary':''} onClick={() => setTab('all')}>全部 ({items.length})</button>
             <button class={tab==='success'?'primary':''} style={{marginLeft:4}} onClick={() => setTab('success')}>成功 ({batch.success_count})</button>
             <button class={tab==='fail'?'primary':''} style={{marginLeft:4}} onClick={() => setTab('fail')}>失败 ({batch.fail_count})</button>
+          </span>
+          <span style={{marginLeft:16}}>
+            {ftOptions.length > 0 && (
+              <select value={ftFilter} onChange={e => setFtFilter(e.target.value)}>
+                <option value="">全部失败类型</option>
+                {ftOptions.map(f => <option key={f} value={f}>{f}</option>)}
+              </select>
+            )}
+            {roleOptions.length > 0 && (
+              <select value={roleFilter} style={{marginLeft:6}} onChange={e => setRoleFilter(e.target.value)}>
+                <option value="">全部操作者岗位</option>
+                {roleOptions.map(r => <option key={r} value={r}>{ROLE_NAME[r] || r}</option>)}
+              </select>
+            )}
+            {(ftFilter || roleFilter) && (
+              <button style={{marginLeft:6}} onClick={() => { setFtFilter(''); setRoleFilter(''); }}>清除筛选</button>
+            )}
           </span>
         </div>
         <table>
@@ -126,9 +151,14 @@ export default function BatchDetail({ showToast, matches }) {
                   : <span class="badge-mini no">失败</span>}</td>
                 <td style={{fontFamily:'monospace',fontSize:12}}>{i.order_no || '-'}</td>
                 <td>{i.fail_type
-                  ? <span style={Object.assign({padding:'1px 8px',borderRadius:3,fontSize:11}, FAIL_TYPE_STYLE[i.fail_type] || {})}>{i.fail_type}</span>
+                  ? <a href="javascript:;" onClick={() => route('/batch')} title="跳转到批次列表按此失败类型筛选"
+                       style={Object.assign({padding:'1px 8px',borderRadius:3,fontSize:11,textDecoration:'none'}, FAIL_TYPE_STYLE[i.fail_type] || {})}>{i.fail_type}</a>
                   : '-'}</td>
-                <td style={{fontSize:12}}>{i.operator_role ? ROLE_NAME[i.operator_role] || i.operator_role : '-'}</td>
+                <td style={{fontSize:12}}>
+                  {i.operator_role
+                    ? <a href="javascript:;" onClick={() => route('/audit')} title="跳转到审计轨迹按此岗位筛选"
+                         style={{color:'#409eff',textDecoration:'none'}}>{ROLE_NAME[i.operator_role] || i.operator_role}</a>
+                    : '-'}</td>
                 <td>{i.order_status ? <span class={`status-tag ${i.order_status}`}>{i.order_status}</span> : '-'}</td>
                 <td style={{fontSize:12}}>{i.current_handler || '-'}</td>
                 <td>{i.version ? 'v' + i.version : '-'}</td>

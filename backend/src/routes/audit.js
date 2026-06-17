@@ -31,36 +31,64 @@ auditRoutes.get('/batch/:batchId', async (c) => {
 
 auditRoutes.get('/all', async (c) => {
   const { db } = await ensureDb();
-  const { page = '1', size = '50', type = 'order' } = c.req.query();
+  const { page = '1', size = '50', type = 'order', operator_role, fail_type, keyword } = c.req.query();
   const pageNum = parseInt(page) || 1;
   const pageSize = parseInt(size) || 50;
   const offset = (pageNum - 1) * pageSize;
 
   if (type === 'batch') {
-    const sT = dbPrepare(db, 'SELECT COUNT(*) as c FROM batch_audits');
-    const total = sT.get()?.c || 0;
+    let where = [];
+    let params = [];
+    if (operator_role) {
+      where.push('ba.operator_role = ?');
+      params.push(operator_role);
+    }
+    if (keyword) {
+      where.push('(b.batch_no LIKE ? OR ba.operator LIKE ? OR ba.remark LIKE ?)');
+      const kw = `%${keyword}%`;
+      params.push(kw, kw, kw);
+    }
+    const whereClause = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    const sT = dbPrepare(db, `SELECT COUNT(*) as c FROM batch_audits ba LEFT JOIN batch_imports b ON ba.batch_id = b.id ${whereClause}`);
+    const total = sT.get(...params)?.c || 0;
     sT.free();
     const sL = dbPrepare(db, `
       SELECT ba.*, b.batch_no
       FROM batch_audits ba
       LEFT JOIN batch_imports b ON ba.batch_id = b.id
+      ${whereClause}
       ORDER BY ba.id DESC LIMIT ? OFFSET ?
     `);
-    const list = sL.all(pageSize, offset);
+    const list = sL.all(...params, pageSize, offset);
     sL.free();
     return c.json({ code: 0, data: { list, total, page: pageNum, size: pageSize } });
   }
 
-  const sT = dbPrepare(db, 'SELECT COUNT(*) as c FROM audit_trails');
-  const total = sT.get()?.c || 0;
+  let where = [];
+  let params = [];
+  if (operator_role) {
+    where.push('at.operator_role = ?');
+    params.push(operator_role);
+  }
+  if (fail_type) {
+  }
+  if (keyword) {
+    where.push('(io.order_no LIKE ? OR io.title LIKE ? OR at.operator LIKE ? OR at.remark LIKE ? OR at.action LIKE ? OR at.from_status LIKE ? OR at.to_status LIKE ?)');
+    const kw = `%${keyword}%`;
+    params.push(kw, kw, kw, kw, kw, kw, kw);
+  }
+  const whereClause = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const sT = dbPrepare(db, `SELECT COUNT(*) as c FROM audit_trails at LEFT JOIN inspection_orders io ON at.order_id = io.id ${whereClause}`);
+  const total = sT.get(...params)?.c || 0;
   sT.free();
   const sL = dbPrepare(db, `
     SELECT at.*, io.order_no, io.title
     FROM audit_trails at
     LEFT JOIN inspection_orders io ON at.order_id = io.id
+    ${whereClause}
     ORDER BY at.id DESC LIMIT ? OFFSET ?
   `);
-  const list = sL.all(pageSize, offset);
+  const list = sL.all(...params, pageSize, offset);
   sL.free();
   return c.json({ code: 0, data: { list, total, page: pageNum, size: pageSize } });
 });

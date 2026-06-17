@@ -57,7 +57,7 @@ function req(method, path, body, headers = {}) {
   });
 
   console.log(hr);
-  console.log('3. 批量明细校验 - operator_role / fail_type 字段');
+  console.log('3. 批量明细校验 - operator_role / fail_type 字段 + 精准分类');
   const batchDetail = await req('GET', `/api/batch/${bd.batch_id}`);
   const bItems = batchDetail.data?.data?.items || [];
   const failItems = bItems.filter(i => !i.success);
@@ -65,6 +65,12 @@ function req(method, path, body, headers = {}) {
   assert(failItems.every(i => i.operator_role === 'customer_service'), '失败明细 operator_role = customer_service');
   assert(successItems.every(i => i.operator_role === 'customer_service'), '成功明细 operator_role = customer_service');
   assert(failItems.every(i => i.fail_type && i.fail_type.length > 0), '失败明细 fail_type 不为空');
+  const byRowIdx = {};
+  failItems.forEach(i => { byRowIdx[i.row_index] = i; });
+  assert(byRowIdx[3]?.fail_type === '缺证据', '行04（空标题+公共巡检缺证据） fail_type = 缺证据');
+  assert(byRowIdx[4]?.fail_type === '缺证据', '行05（隐患整改缺证据） fail_type = 缺证据');
+  assert(byRowIdx[6]?.fail_type === '旧版本', '行07（DUP-001 已存在旧版本+批次内重复，优先归类旧版本） fail_type = 旧版本');
+  assert(byRowIdx[7]?.fail_type === '状态冲突', '行08（非法状态） fail_type = 状态冲突');
   console.log('  失败明细 fail_type 分布:');
   const ftMap = {};
   failItems.forEach(i => { ftMap[i.fail_type] = (ftMap[i.fail_type] || 0) + 1; });
@@ -138,6 +144,22 @@ function req(method, path, body, headers = {}) {
   });
   const trails = audit.data?.data?.trails || [];
   assert(trails.every(t => t.operator_role), '审计轨迹全部含 operator_role');
+
+  console.log(hr);
+  console.log('9b. 批次列表/审计列表按 operator_role / fail_type / keyword 筛选');
+  const listPm = await req('GET', '/api/batch?operator_role=project_manager');
+  assert(listPm.data?.data?.total >= 1, '按 operator_role=project_manager 筛选批次列表结果 >= 1');
+  const listFt = await req('GET', '/api/batch?fail_type=%E8%B6%8A%E6%9D%83');
+  assert(listFt.data?.data?.total >= 1, '按 fail_type=越权 筛选批次列表结果 >= 1');
+  const listCs = await req('GET', '/api/batch?operator_role=customer_service&fail_type=%E7%BC%BA%E8%AF%81%E6%8D%AE');
+  assert(listCs.data?.data?.total >= 1, '按 operator_role=customer_service + fail_type=缺证据 联合筛选 >= 1');
+  const auditOrderRole = await req('GET', '/api/audit/all?type=order&operator_role=project_manager');
+  assert(auditOrderRole.data?.data?.total >= 1, '审计轨迹按 operator_role=project_manager 筛选 order 结果 >= 1');
+  const auditKw = await req('GET', '/api/audit/all?type=order&keyword=%E5%BE%85%E7%AD%BE%E6%94%B6');
+  assert(auditKw.data?.data?.total >= 1, '审计轨迹按 keyword=待签收 筛选结果 >= 1');
+  const auditBatchKw = await req('GET', '/api/audit/all?type=batch&operator_role=project_manager');
+  assert(auditBatchKw.data?.data?.total >= 0, '批量审计按 operator_role=project_manager 筛选不报错');
+  console.log('  所有筛选接口返回正常');
 
   console.log(hr);
   console.log('10. 队列统计');

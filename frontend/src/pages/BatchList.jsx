@@ -1,7 +1,14 @@
 import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { route } from 'preact-router';
-import { api } from '../api.js';
+import { api, ROLE_NAME } from '../api.js';
+
+const FAIL_TYPES = ['越权', '缺证据', '旧版本', '状态冲突', '校验失败'];
+const ROLE_OPTIONS = [
+  { k: 'customer_service', v: '客服管家' },
+  { k: 'maintenance_supervisor', v: '维修主管' },
+  { k: 'project_manager', v: '项目经理' }
+];
 
 export default function BatchList({ showToast }) {
   const [list, setList] = useState([]);
@@ -10,15 +17,21 @@ export default function BatchList({ showToast }) {
   const [size] = useState(15);
   const [kw, setKw] = useState('');
   const [loading, setL] = useState(false);
+  const [failType, setFailType] = useState('');
+  const [opRole, setOpRole] = useState('');
 
   useEffect(() => {
     load();
-  }, [page, kw]);
+  }, [page, kw, failType, opRole]);
 
   const load = async () => {
     setL(true);
     try {
-      const r = await api.listBatches({ page, size, keyword: kw });
+      const params = { page, size };
+      if (kw) params.keyword = kw;
+      if (failType) params.fail_type = failType;
+      if (opRole) params.operator_role = opRole;
+      const r = await api.listBatches(params);
       setList(r.data.list);
       setTotal(r.data.total);
     } catch (e) { showToast(e.message, 'error'); }
@@ -27,6 +40,7 @@ export default function BatchList({ showToast }) {
 
   const totalPages = Math.ceil(total / size);
   const rate = (s, t) => t > 0 ? Math.round(s / t * 100) + '%' : '-';
+  const reset = () => { setKw(''); setFailType(''); setOpRole(''); setPage(1); };
 
   return (
     <div class="content">
@@ -39,7 +53,16 @@ export default function BatchList({ showToast }) {
         <div class="toolbar">
           <input placeholder="搜索批次号/操作人" value={kw} onInput={e => setKw(e.target.value)}
                  onKeyDown={e => e.key === 'Enter' && (setPage(1), load())} />
+          <select value={opRole} onChange={e => { setOpRole(e.target.value); setPage(1); }}>
+            <option value="">全部岗位</option>
+            {ROLE_OPTIONS.map(o => <option key={o.k} value={o.k}>{o.v}</option>)}
+          </select>
+          <select value={failType} onChange={e => { setFailType(e.target.value); setPage(1); }}>
+            <option value="">全部失败类型</option>
+            {FAIL_TYPES.map(f => <option key={f} value={f}>{f}</option>)}
+          </select>
           <button onClick={() => { setPage(1); load(); }}>搜索</button>
+          <button onClick={reset}>重置</button>
           <div class="spacer" />
           <button class="primary" onClick={() => route('/batch/import')}>+ 新建批量导入</button>
           <button onClick={() => route('/audit')}>批量审计轨迹 →</button>
