@@ -422,6 +422,37 @@ function initDatabase() {
       )
     `)
     insertBatch.run()
+
+    const insertRecord = db.prepare(`
+      INSERT OR IGNORE INTO import_records (
+        batch_no, row_index, application_no, import_data,
+        is_success, is_exception, exception_type, exception_fields,
+        error_message, online_data, diff_fields
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+
+    insertRecord.run(
+      'IMP202606001', 2, 'YC202606004',
+      JSON.stringify({ application_no: 'YC202606004', applicant_dept: '财务部', applicant_name: '周财务', use_date: '2026-06-05', start_time: '09:00', end_time: '12:00', start_location: '公司总部', end_location: '税务局', vehicle_plate: '京C99999', driver_name: '李师傅', start_mileage: 18000, end_mileage: 18080, total_mileage: 80 }),
+      1, 1, '数据不一致', JSON.stringify(['vehicle_plate', 'total_mileage']),
+      null,
+      JSON.stringify({ application_no: 'YC202606004', applicant_dept: '财务部', applicant_name: '周财务', use_date: '2026-06-05', start_time: '09:00', end_time: '12:00', start_location: '公司总部', end_location: '税务局', vehicle_plate: '京C11111', driver_name: '李师傅', start_mileage: 18000, end_mileage: 18050, total_mileage: 50 }),
+      JSON.stringify([
+        { field: 'vehicle_plate', label: '车牌号', importValue: '京C99999', onlineValue: '京C11111' },
+        { field: 'total_mileage', label: '总里程', importValue: 80, onlineValue: 50 }
+      ])
+    )
+
+    insertRecord.run(
+      'IMP202606001', 3, 'YC202606005',
+      JSON.stringify({ application_no: 'YC202606005', applicant_dept: '技术部', applicant_name: '吴技术', use_date: '2026-06-01', start_time: '08:00', end_time: '20:00', start_location: '公司总部', end_location: '外地项目现场', passenger_count: 5, use_reason: '项目实施', vehicle_plate: '京D56789' }),
+      1, 1, '逾期', JSON.stringify(['use_date']),
+      null,
+      null,
+      JSON.stringify([
+        { field: 'vehicle_plate', label: '车牌号', importValue: '京D56789', onlineValue: null }
+      ])
+    )
   })
 
   createTables()

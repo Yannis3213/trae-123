@@ -170,7 +170,7 @@ function createApplication(data, operator) {
   }
 
   const exception = validation.exceptions.length > 0 ? validation.exceptions[0] : null
-  const currentHandler = config.roles.ADMIN_STAFF
+  const currentHandler = operator.username
 
   const stmt = db.prepare(`
     INSERT INTO vehicle_applications (
@@ -402,10 +402,22 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
   let operationType = ''
   let module = config.modules.VEHICLE_APPLICATION
 
+  const handlerMap = {
+    [config.roles.ADMIN_STAFF]: 'admin_staff_01',
+    [config.roles.LOGISTICS_SUPERVISOR]: 'logistics_sup_01',
+    [config.roles.ADMIN_MANAGER]: 'admin_mgr_01'
+  }
+
+  const handlerNameMap = {
+    [config.roles.ADMIN_STAFF]: '张专员',
+    [config.roles.LOGISTICS_SUPERVISOR]: '李主管',
+    [config.roles.ADMIN_MANAGER]: '王经理'
+  }
+
   switch (targetStatus) {
     case config.status.PENDING_REVIEW:
-      currentHandler = config.roles.LOGISTICS_SUPERVISOR
-      currentHandlerName = '李主管'
+      currentHandler = handlerMap[config.roles.LOGISTICS_SUPERVISOR]
+      currentHandlerName = handlerNameMap[config.roles.LOGISTICS_SUPERVISOR]
       operationType = '提交复核'
       break
     case config.status.ARCHIVED:
@@ -413,14 +425,14 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
       module = config.modules.MILEAGE_WRITEBACK
       break
     case config.status.RETURNED:
-      currentHandler = config.roles.ADMIN_STAFF
-      currentHandlerName = '张专员'
+      currentHandler = handlerMap[config.roles.ADMIN_STAFF]
+      currentHandlerName = handlerNameMap[config.roles.ADMIN_STAFF]
       operationType = '复核退回'
       module = config.modules.VEHICLE_DISPATCH
       break
     case config.status.DRAFT:
-      currentHandler = config.roles.ADMIN_STAFF
-      currentHandlerName = '张专员'
+      currentHandler = handlerMap[config.roles.ADMIN_STAFF]
+      currentHandlerName = handlerNameMap[config.roles.ADMIN_STAFF]
       operationType = '重新编辑'
       break
   }
@@ -465,6 +477,15 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
 
   const updated = getApplicationById(id)
 
+  let versionRemark = operationType
+  if (targetStatus === config.status.RETURNED && remark) {
+    versionRemark = `复核退回：${remark}`
+  } else if (targetStatus === config.status.ARCHIVED && remark) {
+    versionRemark = `归档确认：${remark}`
+  } else if (remark) {
+    versionRemark = `${operationType}：${remark}`
+  }
+
   createVersion({
     applicationId: id,
     applicationNo: existing.application_no,
@@ -474,7 +495,7 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
     statusAfter: targetStatus,
     operator: operator.username,
     operatorName: operator.name,
-    operationRemark: remark || operationType
+    operationRemark: versionRemark
   })
 
   createAuditLog({
@@ -487,7 +508,7 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
     operator: operator.username,
     operatorName: operator.name,
     operatorRole: operator.role,
-    remark
+    remark: remark || null
   })
 
   return updated
@@ -503,11 +524,15 @@ function batchSubmitForReview(ids, operator) {
         const app = updateStatus(id, config.status.PENDING_REVIEW, operator)
         results.push({ id, success: true, applicationNo: app.application_no })
       } catch (err) {
-        results.push({ id, success: false, error: err.message })
+        const existing = getApplicationById(id)
+        results.push({ id, success: false, error: err.message, applicationNo: existing?.application_no })
         createAuditLog({
           applicationId: id,
+          applicationNo: existing?.application_no || null,
           operationType: '批量提交复核失败',
           module: config.modules.VEHICLE_APPLICATION,
+          statusBefore: existing?.status || null,
+          statusAfter: existing?.status || null,
           operator: operator.username,
           operatorName: operator.name,
           operatorRole: operator.role,
@@ -531,11 +556,15 @@ function batchArchive(ids, operator) {
         const app = updateStatus(id, config.status.ARCHIVED, operator)
         results.push({ id, success: true, applicationNo: app.application_no })
       } catch (err) {
-        results.push({ id, success: false, error: err.message })
+        const existing = getApplicationById(id)
+        results.push({ id, success: false, error: err.message, applicationNo: existing?.application_no })
         createAuditLog({
           applicationId: id,
+          applicationNo: existing?.application_no || null,
           operationType: '批量归档失败',
           module: config.modules.MILEAGE_WRITEBACK,
+          statusBefore: existing?.status || null,
+          statusAfter: existing?.status || null,
           operator: operator.username,
           operatorName: operator.name,
           operatorRole: operator.role,
@@ -556,10 +585,28 @@ function getApplicationDetail(id) {
   const versions = getVersionsByApplicationId(id)
   const auditLogs = getAuditLogsByApplicationId(id)
 
+  let importDiff = null
+  if (application.import_batch_no && application.application_no) {
+    const db = getDb()
+    const importRecord = db.prepare(`
+      SELECT diff_fields, import_data, online_data FROM import_records
+      WHERE batch_no = ? AND application_no = ?
+    `).get(application.import_batch_no, application.application_no)
+
+    if (importRecord) {
+      importDiff = {
+        diffFields: importRecord.diff_fields ? JSON.parse(importRecord.diff_fields) : null,
+        importData: importRecord.import_data ? JSON.parse(importRecord.import_data) : null,
+        onlineData: importRecord.online_data ? JSON.parse(importRecord.online_data) : null
+      }
+    }
+  }
+
   return {
     application,
     versions,
-    auditLogs
+    auditLogs,
+    importDiff
   }
 }
 

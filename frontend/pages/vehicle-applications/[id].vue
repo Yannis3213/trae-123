@@ -10,6 +10,11 @@ const activeTab = ref('basic')
 const showReviewModal = ref(false)
 const reviewAction = ref<'archive' | 'return'>('archive')
 const reviewRemark = ref('')
+const showForwardModal = ref(false)
+const forwardRemark = ref('')
+const showEditForm = ref(false)
+const editForm = ref<any>({})
+const editSaving = ref(false)
 
 const statusClass = (status: string) => {
   switch (status) {
@@ -35,28 +40,69 @@ const loadDetail = async () => {
 }
 
 const canSubmit = computed(() => {
-  return currentUser.value?.role === 'admin_staff' && detail.value?.application?.status === '草稿'
+  return currentUser.value?.role === 'admin_staff'
+    && detail.value?.application?.status === '草稿'
+    && detail.value?.application?.current_handler === currentUser.value?.username
+})
+
+const canForward = computed(() => {
+  return currentUser.value?.role === 'logistics_supervisor'
+    && detail.value?.application?.status === '待复核'
+    && detail.value?.application?.current_handler === currentUser.value?.username
 })
 
 const canReview = computed(() => {
-  return currentUser.value?.role === 'logistics_supervisor' && detail.value?.application?.status === '待复核'
+  return (currentUser.value?.role === 'logistics_supervisor' || currentUser.value?.role === 'admin_manager')
+    && detail.value?.application?.status === '待复核'
+    && detail.value?.application?.current_handler === currentUser.value?.username
 })
 
 const canArchive = computed(() => {
-  return currentUser.value?.role === 'admin_manager' && detail.value?.application?.status === '待复核'
+  return currentUser.value?.role === 'admin_manager'
+    && detail.value?.application?.status === '待复核'
+    && detail.value?.application?.current_handler === currentUser.value?.username
+})
+
+const canReturn = computed(() => {
+  return (currentUser.value?.role === 'logistics_supervisor' || currentUser.value?.role === 'admin_manager')
+    && detail.value?.application?.status === '待复核'
+    && detail.value?.application?.current_handler === currentUser.value?.username
 })
 
 const canRedraft = computed(() => {
-  return currentUser.value?.role === 'admin_staff' && detail.value?.application?.status === '已退回'
+  return currentUser.value?.role === 'admin_staff'
+    && detail.value?.application?.status === '已退回'
+    && detail.value?.application?.current_handler === currentUser.value?.username
+})
+
+const canEdit = computed(() => {
+  return currentUser.value?.role === 'admin_staff'
+    && (detail.value?.application?.status === '草稿' || detail.value?.application?.status === '已退回')
+    && detail.value?.application?.current_handler === currentUser.value?.username
 })
 
 const handleSubmit = async () => {
   if (!confirm('确定要提交此用车申请单进入复核流程吗？')) return
   try {
-    const res = await post(`/vehicle-applications/${id.value}/submit`, {
+    await post(`/vehicle-applications/${id.value}/submit`, {
       expectedVersion: detail.value.application.version
     })
-    alert('提交成功')
+    alert('提交成功，已流转至后勤主管')
+    loadDetail()
+  } catch (err: any) {
+    alert(err.message)
+  }
+}
+
+const handleForward = async () => {
+  try {
+    await post(`/vehicle-applications/${id.value}/forward`, {
+      remark: forwardRemark.value,
+      expectedVersion: detail.value.application.version
+    })
+    alert('送审成功，已流转至行政经理')
+    showForwardModal.value = false
+    forwardRemark.value = ''
     loadDetail()
   } catch (err: any) {
     alert(err.message)
@@ -75,7 +121,7 @@ const handleReview = async () => {
     return
   }
   try {
-    const res = await post(`/vehicle-applications/${id.value}/review`, {
+    await post(`/vehicle-applications/${id.value}/review`, {
       action: reviewAction.value,
       remark: reviewRemark.value,
       expectedVersion: detail.value.application.version
@@ -91,13 +137,65 @@ const handleReview = async () => {
 const handleRedraft = async () => {
   if (!confirm('确定要将此申请单重新编辑吗？')) return
   try {
-    const res = await post(`/vehicle-applications/${id.value}/redraft`, {
+    await post(`/vehicle-applications/${id.value}/redraft`, {
       expectedVersion: detail.value.application.version
     })
     alert('已转为草稿状态，可以重新编辑')
     loadDetail()
   } catch (err: any) {
     alert(err.message)
+  }
+}
+
+const openEditForm = () => {
+  const app = detail.value.application
+  editForm.value = {
+    applicant_dept: app.applicant_dept || '',
+    applicant_name: app.applicant_name || '',
+    applicant_phone: app.applicant_phone || '',
+    use_date: app.use_date || '',
+    start_time: app.start_time || '',
+    end_time: app.end_time || '',
+    start_location: app.start_location || '',
+    end_location: app.end_location || '',
+    passenger_count: app.passenger_count || '',
+    use_reason: app.use_reason || '',
+    vehicle_plate: app.vehicle_plate || '',
+    driver_name: app.driver_name || '',
+    dispatch_remark: app.dispatch_remark || '',
+    dispatch_time: app.dispatch_time || '',
+    start_mileage: app.start_mileage ?? '',
+    end_mileage: app.end_mileage ?? '',
+    total_mileage: app.total_mileage ?? '',
+    mileage_evidence: app.mileage_evidence || '',
+    toll_fee: app.toll_fee ?? '',
+    parking_fee: app.parking_fee ?? '',
+    other_fee: app.other_fee ?? '',
+    mileage_remark: app.mileage_remark || '',
+    audit_remark: ''
+  }
+  showEditForm.value = true
+}
+
+const handleSaveEdit = async () => {
+  editSaving.value = true
+  try {
+    const cleaned: any = {}
+    for (const [key, val] of Object.entries(editForm.value)) {
+      if (val !== '' && val !== null && val !== undefined) {
+        cleaned[key] = val
+      }
+    }
+    await put(`/vehicle-applications/${id.value}`, cleaned, {
+      headers: { 'X-Expected-Version': String(detail.value.application.version) }
+    })
+    alert('保存成功')
+    showEditForm.value = false
+    loadDetail()
+  } catch (err: any) {
+    alert(err.message)
+  } finally {
+    editSaving.value = false
   }
 }
 
@@ -136,21 +234,27 @@ watch(() => currentUser.value, () => {
                 <span style="font-size: 13px; color: #6b7280;">
                   版本号：v{{ detail.application.version }}
                 </span>
+                <span v-if="detail.application.current_handler_name" style="font-size: 13px; color: #6b7280;">
+                  当前处理人：{{ detail.application.current_handler_name }}
+                </span>
                 <span v-if="detail.application.import_source" style="font-size: 13px; color: #6b7280;">
                   来源：{{ detail.application.import_source }}
                   <span v-if="detail.application.import_batch_no">({{ detail.application.import_batch_no }})</span>
                 </span>
               </div>
             </div>
-            <div style="display: flex; gap: 8px;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button v-if="canEdit" class="btn btn-default" @click="openEditForm">
+                ✏️ 维护数据
+              </button>
               <button v-if="canSubmit" class="btn btn-primary" @click="handleSubmit">
                 提交复核
               </button>
-              <button v-if="canReview" class="btn btn-warning" @click="openReviewModal('return')">
-                退回
+              <button v-if="canForward" class="btn btn-info" @click="showForwardModal = true; forwardRemark = ''">
+                核对通过，送审行政经理
               </button>
-              <button v-if="canReview" class="btn btn-success" @click="openReviewModal('archive')">
-                通过并送审
+              <button v-if="canReturn" class="btn btn-warning" @click="openReviewModal('return')">
+                退回
               </button>
               <button v-if="canArchive" class="btn btn-success" @click="openReviewModal('archive')">
                 归档确认
@@ -349,14 +453,43 @@ watch(() => currentUser.value, () => {
           <div v-show="activeTab === 'diff'">
             <div class="detail-section">
               <h3 class="section-title">🔄 数据差异对比（导入来源 vs 线上记录）</h3>
-              <div v-if="detail.versions.length < 2" class="empty-state" style="padding: 40px;">
-                <div class="empty-state-icon">✅</div>
-                <div class="empty-state-text">暂无数据差异</div>
-                <div class="empty-state-hint">该申请单暂无修改记录或导入与线上数据一致</div>
+
+              <div v-if="detail.importDiff && detail.importDiff.diffFields && detail.importDiff.diffFields.length > 0">
+                <div class="alert alert-info" style="margin-bottom: 16px;">
+                  ℹ️ 该申请单来源于批量导入「{{ detail.application.import_batch_no }}」，以下展示导入值与线上值的差异字段
+                </div>
+                <div class="data-table-container">
+                  <table class="table">
+                    <thead>
+                      <tr>
+                        <th>字段名</th>
+                        <th>导入值</th>
+                        <th>线上值</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="diff in detail.importDiff.diffFields" :key="diff.field">
+                        <td><strong>{{ diff.label || diff.field }}</strong></td>
+                        <td style="color: #2563eb;">{{ diff.importValue !== null && diff.importValue !== undefined ? diff.importValue : '(空)' }}</td>
+                        <td style="color: #dc2626;">{{ diff.onlineValue !== null && diff.onlineValue !== undefined ? diff.onlineValue : '(空)' }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div v-if="detail.importDiff.importData" style="margin-top: 20px;">
+                  <h4 style="margin-bottom: 8px; color: #374151;">📦 导入数据完整快照</h4>
+                  <div class="detail-grid" style="font-size: 13px;">
+                    <div v-for="(val, key) in detail.importDiff.importData" :key="key" class="detail-item">
+                      <span class="detail-label">{{ key }}</span>
+                      <span class="detail-value">{{ val !== null && val !== undefined ? val : '(空)' }}</span>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div v-else>
+
+              <div v-else-if="detail.versions.length >= 2">
                 <div v-if="detail.application.import_source === '批量导入'" class="alert alert-info" style="margin-bottom: 16px;">
-                  ℹ️ 该申请单来源于批量导入，以下展示历次版本的数据变更
+                  ℹ️ 该申请单来源于批量导入，导入数据与线上数据一致，以下展示历次版本的数据变更
                 </div>
                 <div v-for="(version, index) in detail.versions.slice().reverse().slice(0, 3)" :key="version.id" class="diff-view">
                   <h4 style="margin-bottom: 12px; color: #374151;">
@@ -376,6 +509,12 @@ watch(() => currentUser.value, () => {
                     💬 {{ version.operation_remark }}
                   </div>
                 </div>
+              </div>
+
+              <div v-else class="empty-state" style="padding: 40px;">
+                <div class="empty-state-icon">✅</div>
+                <div class="empty-state-text">暂无数据差异</div>
+                <div class="empty-state-hint">该申请单暂无修改记录或导入与线上数据一致</div>
               </div>
             </div>
           </div>
@@ -407,6 +546,9 @@ watch(() => currentUser.value, () => {
                       <td>
                         <span v-if="version.status_before && version.status_after">
                           {{ version.status_before }} → {{ version.status_after }}
+                        </span>
+                        <span v-else-if="version.status_before === version.status_after && version.status_before">
+                          {{ version.status_before }}（处理人变更）
                         </span>
                         <span v-else class="status-badge status-draft">创建</span>
                       </td>
@@ -463,6 +605,28 @@ watch(() => currentUser.value, () => {
       </div>
     </div>
 
+    <div v-if="showForwardModal" class="modal-overlay" @click.self="showForwardModal = false">
+      <div class="modal">
+        <div class="modal-header">
+          <h3>核对通过，送审行政经理</h3>
+          <button class="modal-close" @click="showForwardModal = false">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-info">
+            ℹ️ 确认核对完成，将此用车申请单送审给行政经理进行归档确认
+          </div>
+          <div class="form-group" style="margin-top: 16px;">
+            <label>核对备注（选填）</label>
+            <textarea v-model="forwardRemark" placeholder="请输入核对备注，如：车辆调度信息已核对、里程数据无误等"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-default" @click="showForwardModal = false">取消</button>
+          <button class="btn btn-info" @click="handleForward">确认送审</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="showReviewModal" class="modal-overlay" @click.self="showReviewModal = false">
       <div class="modal">
         <div class="modal-header">
@@ -485,6 +649,128 @@ watch(() => currentUser.value, () => {
           <button class="btn btn-default" @click="showReviewModal = false">取消</button>
           <button :class="['btn', reviewAction === 'archive' ? 'btn-success' : 'btn-danger']" @click="handleReview">
             {{ reviewAction === 'archive' ? '确认归档' : '确认退回' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showEditForm" class="modal-overlay" @click.self="showEditForm = false">
+      <div class="modal" style="max-width: 900px;">
+        <div class="modal-header">
+          <h3>✏️ 维护用车申请单数据</h3>
+          <button class="modal-close" @click="showEditForm = false">&times;</button>
+        </div>
+        <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+          <h4 style="margin-bottom: 12px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 8px;">🚗 用车申请信息</h4>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>申请部门 <span class="required">*</span></label>
+              <input v-model="editForm.applicant_dept" placeholder="如：市场部" />
+            </div>
+            <div class="form-group">
+              <label>申请人 <span class="required">*</span></label>
+              <input v-model="editForm.applicant_name" placeholder="如：刘市场" />
+            </div>
+            <div class="form-group">
+              <label>联系电话</label>
+              <input v-model="editForm.applicant_phone" placeholder="如：13800138001" />
+            </div>
+            <div class="form-group">
+              <label>用车日期 <span class="required">*</span></label>
+              <input type="date" v-model="editForm.use_date" />
+            </div>
+            <div class="form-group">
+              <label>开始时间 <span class="required">*</span></label>
+              <input type="time" v-model="editForm.start_time" />
+            </div>
+            <div class="form-group">
+              <label>结束时间 <span class="required">*</span></label>
+              <input type="time" v-model="editForm.end_time" />
+            </div>
+            <div class="form-group">
+              <label>出发地 <span class="required">*</span></label>
+              <input v-model="editForm.start_location" placeholder="如：公司总部" />
+            </div>
+            <div class="form-group">
+              <label>目的地 <span class="required">*</span></label>
+              <input v-model="editForm.end_location" placeholder="如：会展中心" />
+            </div>
+            <div class="form-group">
+              <label>乘车人数</label>
+              <input type="number" v-model="editForm.passenger_count" placeholder="如：4" />
+            </div>
+            <div class="form-group">
+              <label>用车事由</label>
+              <input v-model="editForm.use_reason" placeholder="如：参加展会" />
+            </div>
+          </div>
+
+          <h4 style="margin: 20px 0 12px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 8px;">🚙 车辆调度信息</h4>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>车牌号</label>
+              <input v-model="editForm.vehicle_plate" placeholder="如：京A12345" />
+            </div>
+            <div class="form-group">
+              <label>驾驶员</label>
+              <input v-model="editForm.driver_name" placeholder="如：赵师傅" />
+            </div>
+            <div class="form-group">
+              <label>调度备注</label>
+              <input v-model="editForm.dispatch_remark" placeholder="调度说明" />
+            </div>
+            <div class="form-group">
+              <label>调度时间</label>
+              <input type="datetime-local" v-model="editForm.dispatch_time" />
+            </div>
+          </div>
+
+          <h4 style="margin: 20px 0 12px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 8px;">📊 里程回写信息</h4>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>起始里程(km)</label>
+              <input type="number" v-model="editForm.start_mileage" placeholder="如：12500" />
+            </div>
+            <div class="form-group">
+              <label>结束里程(km)</label>
+              <input type="number" v-model="editForm.end_mileage" placeholder="如：12680" />
+            </div>
+            <div class="form-group">
+              <label>总里程(km)</label>
+              <input type="number" v-model="editForm.total_mileage" placeholder="如：180" />
+            </div>
+            <div class="form-group">
+              <label>里程回写证据</label>
+              <input v-model="editForm.mileage_evidence" placeholder="如：inv_20260610_001" />
+            </div>
+            <div class="form-group">
+              <label>过路费(元)</label>
+              <input type="number" v-model="editForm.toll_fee" placeholder="如：45" />
+            </div>
+            <div class="form-group">
+              <label>停车费(元)</label>
+              <input type="number" v-model="editForm.parking_fee" placeholder="如：30" />
+            </div>
+            <div class="form-group">
+              <label>其他费用(元)</label>
+              <input type="number" v-model="editForm.other_fee" placeholder="如：0" />
+            </div>
+            <div class="form-group">
+              <label>里程备注</label>
+              <input v-model="editForm.mileage_remark" placeholder="里程相关说明" />
+            </div>
+          </div>
+
+          <h4 style="margin: 20px 0 12px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 8px;">📋 审计备注</h4>
+          <div class="form-group">
+            <label>修改说明</label>
+            <textarea v-model="editForm.audit_remark" placeholder="请说明本次修改的内容或原因" style="height: 80px;"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-default" @click="showEditForm = false">取消</button>
+          <button class="btn btn-primary" :disabled="editSaving" @click="handleSaveEdit">
+            {{ editSaving ? '保存中...' : '保存修改' }}
           </button>
         </div>
       </div>

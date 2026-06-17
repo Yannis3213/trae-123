@@ -109,6 +109,15 @@ body {
   background: #dc2626;
 }
 
+.btn-info {
+  background: #3b82f6;
+  color: white;
+}
+
+.btn-info:hover {
+  background: #2563eb;
+}
+
 .btn-default {
   background: #f3f4f6;
   color: #374151;
