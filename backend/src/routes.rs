@@ -104,6 +104,15 @@ pub async fn create_ticket(
         return Err(Status::BadRequest);
     }
 
+    if data.ticket_no.trim().is_empty()
+        || data.customer_name.trim().is_empty()
+        || data.customer_contact.trim().is_empty()
+        || data.description.trim().is_empty()
+        || data.due_at.trim().is_empty()
+    {
+        return Err(Status::BadRequest);
+    }
+
     let ticket = ServiceTicket {
         id: Uuid::new_v4().to_string(),
         ticket_no: data.ticket_no.clone(),
@@ -141,6 +150,7 @@ pub async fn create_ticket(
         }
         insert_ticket(conn, &ticket_clone)?;
         let operator_name = get_user_name_or_unknown(conn, operator_id.as_deref());
+        let remark = format!("创建工单 {}", ticket_clone.ticket_no);
         let audit = AuditTrail::new(
             &ticket_id,
             "register",
@@ -148,7 +158,7 @@ pub async fn create_ticket(
             Some("registered"),
             operator_id.as_deref(),
             &operator_name,
-            Some("创建工单"),
+            Some(&remark),
             None,
         );
         insert_audit(conn, &audit)?;
@@ -609,19 +619,43 @@ pub async fn batch_import(
 
         let operator_name = get_user_name_or_unknown(conn, imported_by.as_deref());
 
+        let mut batch = BatchImport {
+            id: batch_id.clone(),
+            batch_no: batch_no.clone(),
+            file_name: file_name.clone(),
+            total_count: total,
+            success_count: 0,
+            new_count: 0,
+            overwrite_count: 0,
+            conflict_count: 0,
+            fail_count: 0,
+            status: "processing".to_string(),
+            imported_by: imported_by.clone(),
+            imported_at: ts.clone(),
+            error_log: None,
+        };
+        insert_batch_import(conn, &batch)?;
+
         for (idx, row) in rows.iter().enumerate() {
             let row_index = (idx + 1) as i64;
-            let raw_data = serde_json::to_string(row).unwrap_or_default();
+
+            let row_overwrite = row.overwrite.or(data.overwrite).unwrap_or(false);
+            let effective_row = BatchImportRow {
+                overwrite: Some(row_overwrite),
+                ..row.clone()
+            };
+
+            let raw_data = serde_json::to_string(&effective_row).unwrap_or_default();
 
             let item_id = Uuid::new_v4().to_string();
 
-            let validation = validate_batch_row(row);
+            let validation = validate_batch_row(&effective_row);
             if validation.is_err() {
                 fail_count += 1;
                 let item = BatchImportItem {
                     id: item_id.clone(),
                     batch_id: batch_id.clone(),
-                    ticket_no: row.ticket_no.clone(),
+                    ticket_no: effective_row.ticket_no.clone(),
                     row_index,
                     action: "fail".to_string(),
                     status: "failed".to_string(),
@@ -637,18 +671,18 @@ pub async fn batch_import(
                 continue;
             }
 
-            let existing = get_ticket_by_no(conn, &row.ticket_no)?;
+            let existing = get_ticket_by_no(conn, &effective_row.ticket_no)?;
 
             match existing {
                 None => {
                     let ticket = ServiceTicket {
                         id: Uuid::new_v4().to_string(),
-                        ticket_no: row.ticket_no.clone(),
-                        customer_name: row.customer_name.clone(),
-                        customer_contact: row.customer_contact.clone(),
-                        service_type: row.service_type.clone(),
-                        priority: row.priority.clone(),
-                        description: row.description.clone(),
+                        ticket_no: effective_row.ticket_no.clone(),
+                        customer_name: effective_row.customer_name.clone(),
+                        customer_contact: effective_row.customer_contact.clone(),
+                        service_type: effective_row.service_type.clone(),
+                        priority: effective_row.priority.clone(),
+                        description: effective_row.description.clone(),
                         status: "registered".to_string(),
                         evidence: None,
                         exception_reason: None,
@@ -659,7 +693,7 @@ pub async fn batch_import(
                         processed_at: None,
                         verified_at: None,
                         archived_at: None,
-                        due_at: row.due_at.clone(),
+                        due_at: effective_row.due_at.clone(),
                         retry_count: 0,
                         last_retry_at: None,
                     };
@@ -682,7 +716,7 @@ pub async fn batch_import(
                     let item = BatchImportItem {
                         id: item_id.clone(),
                         batch_id: batch_id.clone(),
-                        ticket_no: row.ticket_no.clone(),
+                        ticket_no: effective_row.ticket_no.clone(),
                         row_index,
                         action: "new".to_string(),
                         status: "success".to_string(),
@@ -697,14 +731,14 @@ pub async fn batch_import(
                     items.push(item);
                 }
                 Some(existing_ticket) => {
-                    if row.overwrite.unwrap_or(false) {
+                    if effective_row.overwrite.unwrap_or(false) {
                         let mut ticket = existing_ticket.clone();
-                        ticket.customer_name = row.customer_name.clone();
-                        ticket.customer_contact = row.customer_contact.clone();
-                        ticket.service_type = row.service_type.clone();
-                        ticket.priority = row.priority.clone();
-                        ticket.description = row.description.clone();
-                        ticket.due_at = row.due_at.clone();
+                        ticket.customer_name = effective_row.customer_name.clone();
+                        ticket.customer_contact = effective_row.customer_contact.clone();
+                        ticket.service_type = effective_row.service_type.clone();
+                        ticket.priority = effective_row.priority.clone();
+                        ticket.description = effective_row.description.clone();
+                        ticket.due_at = effective_row.due_at.clone();
 
                         conn.execute(
                             "UPDATE service_tickets SET customer_name = ?1, customer_contact = ?2,
@@ -731,7 +765,7 @@ pub async fn batch_import(
                         let item = BatchImportItem {
                             id: item_id.clone(),
                             batch_id: batch_id.clone(),
-                            ticket_no: row.ticket_no.clone(),
+                            ticket_no: effective_row.ticket_no.clone(),
                             row_index,
                             action: "overwrite".to_string(),
                             status: "success".to_string(),
@@ -763,7 +797,7 @@ pub async fn batch_import(
                         let item = BatchImportItem {
                             id: item_id.clone(),
                             batch_id: batch_id.clone(),
-                            ticket_no: row.ticket_no.clone(),
+                            ticket_no: effective_row.ticket_no.clone(),
                             row_index,
                             action: "conflict".to_string(),
                             status: "failed".to_string(),
@@ -790,22 +824,21 @@ pub async fn batch_import(
             "partial"
         };
 
-        let batch = BatchImport {
-            id: batch_id.clone(),
-            batch_no,
-            file_name,
-            total_count: total,
-            success_count: success,
-            new_count,
-            overwrite_count,
-            conflict_count,
-            fail_count,
-            status: batch_status.to_string(),
-            imported_by,
-            imported_at: ts.clone(),
-            error_log: None,
-        };
-        insert_batch_import(conn, &batch)?;
+        batch.success_count = success;
+        batch.new_count = new_count;
+        batch.overwrite_count = overwrite_count;
+        batch.conflict_count = conflict_count;
+        batch.fail_count = fail_count;
+        batch.status = batch_status.to_string();
+
+        conn.execute(
+            "UPDATE batch_imports SET success_count = ?1, new_count = ?2, overwrite_count = ?3,
+             conflict_count = ?4, fail_count = ?5, status = ?6 WHERE id = ?7",
+            rusqlite::params![
+                batch.success_count, batch.new_count, batch.overwrite_count,
+                batch.conflict_count, batch.fail_count, batch.status, batch.id
+            ],
+        )?;
 
         Ok(BatchImportDetail { batch, items })
     })
@@ -921,6 +954,7 @@ fn process_single_row(
             let ticket_id = ticket.id.clone();
             insert_ticket(conn, &ticket)?;
 
+            let remark = format!("重试批量导入创建工单（行号：{}）", item.row_index);
             let audit = AuditTrail::new(
                 &ticket_id,
                 "import",
@@ -928,7 +962,7 @@ fn process_single_row(
                 Some("registered"),
                 operator_id,
                 &operator_name,
-                Some("重试批量导入创建工单"),
+                Some(&remark),
                 None,
             );
             insert_audit(conn, &audit)?;
@@ -971,6 +1005,7 @@ fn process_single_row(
                     ],
                 )?;
 
+                let remark = format!("重试批量导入覆盖工单（行号：{}）", item.row_index);
                 let audit = AuditTrail::new(
                     &ticket.id,
                     "retry",
@@ -978,7 +1013,7 @@ fn process_single_row(
                     Some(&ticket.status),
                     operator_id,
                     &operator_name,
-                    Some("重试批量导入覆盖工单"),
+                    Some(&remark),
                     None,
                 );
                 insert_audit(conn, &audit)?;
@@ -999,6 +1034,20 @@ fn process_single_row(
                 )?;
                 Ok(updated)
             } else {
+                let old_status = existing_ticket.status.clone();
+                let remark = format!("重试批量导入冲突：工单号已存在（行号：{}）", item.row_index);
+                let audit = AuditTrail::new(
+                    &existing_ticket.id,
+                    "conflict",
+                    Some(&old_status),
+                    Some(&old_status),
+                    operator_id,
+                    &operator_name,
+                    Some(&remark),
+                    None,
+                );
+                insert_audit(conn, &audit)?;
+
                 let mut updated = item.clone();
                 updated.action = "conflict".to_string();
                 updated.status = "failed".to_string();

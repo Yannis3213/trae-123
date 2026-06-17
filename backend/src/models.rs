@@ -123,7 +123,6 @@ pub struct BatchImportItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchImportDetail {
-    #[serde(flatten)]
     pub batch: BatchImport,
     pub items: Vec<BatchImportItem>,
 }
@@ -202,6 +201,7 @@ pub struct BatchImportRequest {
     pub file_name: String,
     pub rows: Vec<BatchImportRow>,
     pub imported_by: Option<String>,
+    pub overwrite: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

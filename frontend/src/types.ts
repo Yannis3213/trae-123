@@ -71,14 +71,15 @@ export interface AuditTrail {
 }
 
 export interface CreateTicketRequest {
-  ticket_no?: string;
+  ticket_no: string;
   customer_name: string;
-  customer_contact?: string;
+  customer_contact: string;
   service_type: string;
   priority: Priority;
   description: string;
-  due_at?: string;
+  due_at: string;
   assigned_to?: string;
+  created_by?: string;
 }
 
 export interface UpdateTicketRequest {

@@ -1,7 +1,8 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state, property } from 'lit/decorators.js';
+import type { PropertyValueMap } from 'lit';
 import { apiClient } from '../api-client';
-import type { ServiceTicket, User, BatchImport, Status, AuditTrail } from '../types';
+import type { ServiceTicket, User, BatchImport, Status, AuditTrail, CreateTicketRequest, Priority } from '../types';
 
 @customElement('my-app')
 export class MyApp extends LitElement {
@@ -397,6 +398,16 @@ export class MyApp extends LitElement {
     this.refreshAll();
   }
 
+  async handleCreated(e: CustomEvent<ServiceTicket>) {
+    const newTicket = e.detail;
+    this.showCreateTicket = false;
+    await this.loadTickets();
+    if (newTicket && newTicket.id) {
+      this.currentTicket = this.tickets.find(t => t.id === newTicket.id) || newTicket;
+      this.dispatchEvent(new CustomEvent('select-ticket', { detail: newTicket.id }));
+    }
+  }
+
   handleViewBatch(e: CustomEvent<BatchImport>) {
     this.showBatchDetail = e.detail;
   }
@@ -566,7 +577,7 @@ export class MyApp extends LitElement {
               .currentUser=${this.currentUser}
               .allUsers=${this.allUsers}
               @close=${() => this.showCreateTicket = false}
-              @created=${() => { this.showCreateTicket = false; this.refreshAll(); }}
+              @created=${this.handleCreated}
             ></create-ticket-modal>
           `
         : nothing}
@@ -587,6 +598,7 @@ export class CreateTicketModal extends LitElement {
 
   @state()
   form = {
+    ticket_no: '',
     customer_name: '',
     customer_contact: '',
     service_type: '咨询服务',
@@ -632,31 +644,71 @@ export class CreateTicketModal extends LitElement {
     .error-text { color: #ef4444; font-size: 13px; margin-top: 8px; }
   `;
 
+  willUpdate(changedProperties: PropertyValueMap<this>) {
+    if (changedProperties.has('open') && this.open) {
+      this.form = {
+        ticket_no: '',
+        customer_name: '',
+        customer_contact: '',
+        service_type: '咨询服务',
+        priority: 'medium',
+        description: '',
+        due_at: '',
+        assigned_to: undefined,
+      };
+      this.error = null;
+      this.generateTicketNo();
+    }
+  }
+
+  async generateTicketNo() {
+    try {
+      const tickets = await apiClient.getTickets({});
+      const maxNo = tickets.reduce((max: number, t: ServiceTicket) => {
+        const m = t.ticket_no.match(/^SC(\d{3,})$/);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          return n > max ? n : max;
+        }
+        return max;
+      }, 0);
+      const nextNo = `SC${String(maxNo + 1).padStart(3, '0')}`;
+      this.form = { ...this.form, ticket_no: nextNo };
+    } catch {
+      const ts = Date.now().toString().slice(-6);
+      this.form = { ...this.form, ticket_no: `SC${ts}` };
+    }
+  }
+
   updateForm(field: string, value: unknown) {
     this.form = { ...this.form, [field]: value };
   }
 
   async handleSubmit() {
-    if (!this.form.customer_name || !this.form.description) {
-      this.error = '请填写客户名称和问题描述';
+    if (!this.form.ticket_no || !this.form.customer_name || !this.form.customer_contact || !this.form.description || !this.form.due_at) {
+      this.error = '请填写工单号、客户名称、联系方式、截止时间和问题描述';
       return;
     }
     this.submitting = true;
     this.error = null;
     try {
       const consultantUsers = this.allUsers.filter(u => u.role === 'consultant');
-      const payload: Record<string, unknown> = {
-        customer_name: this.form.customer_name,
+      const payload: CreateTicketRequest = {
+        ticket_no: this.form.ticket_no.trim(),
+        customer_name: this.form.customer_name.trim(),
+        customer_contact: this.form.customer_contact.trim(),
         service_type: this.form.service_type,
-        priority: this.form.priority,
-        description: this.form.description,
+        priority: this.form.priority as Priority,
+        description: this.form.description.trim(),
+        due_at: new Date(this.form.due_at).toISOString(),
+        assigned_to: this.form.assigned_to,
+        created_by: this.currentUser?.id,
       };
-      if (this.form.customer_contact) payload.customer_contact = this.form.customer_contact;
-      if (this.form.due_at) payload.due_at = this.form.due_at;
-      if (this.form.assigned_to) payload.assigned_to = this.form.assigned_to;
-      else if (consultantUsers.length > 0) payload.assigned_to = consultantUsers[0].id;
-      await apiClient.createTicket(payload as any);
-      this.dispatchEvent(new CustomEvent('created'));
+      if (!payload.assigned_to && consultantUsers.length > 0) {
+        payload.assigned_to = consultantUsers[0].id;
+      }
+      const newTicket = await apiClient.createTicket(payload);
+      this.dispatchEvent(new CustomEvent('created', { detail: newTicket }));
     } catch (e) {
       this.error = e instanceof Error ? e.message : '创建失败';
     } finally {
@@ -679,11 +731,23 @@ export class CreateTicketModal extends LitElement {
           <div class="modal-body">
             <div class="form-row">
               <div class="form-group">
+                <label class="form-label">工单编号 *</label>
+                <div style="display:flex; gap:8px;">
+                  <input class="form-input" style="flex:1;" .value=${this.form.ticket_no} @input=${(e: Event) => this.updateForm('ticket_no', (e.target as HTMLInputElement).value)} placeholder="如 SC008" />
+                  <button type="button" class="btn btn-secondary" style="padding:0 12px;" @click=${this.generateTicketNo} title="自动生成">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
                 <label class="form-label">客户名称 *</label>
                 <input class="form-input" .value=${this.form.customer_name} @input=${(e: Event) => this.updateForm('customer_name', (e.target as HTMLInputElement).value)} placeholder="请输入客户名称" />
               </div>
               <div class="form-group">
-                <label class="form-label">联系方式</label>
+                <label class="form-label">联系方式 *</label>
                 <input class="form-input" .value=${this.form.customer_contact} @input=${(e: Event) => this.updateForm('customer_contact', (e.target as HTMLInputElement).value)} placeholder="请输入联系方式" />
               </div>
             </div>
@@ -710,7 +774,7 @@ export class CreateTicketModal extends LitElement {
             </div>
             <div class="form-row">
               <div class="form-group">
-                <label class="form-label">截止时间</label>
+                <label class="form-label">截止时间 *</label>
                 <input type="datetime-local" class="form-input" .value=${this.form.due_at} @input=${(e: Event) => this.updateForm('due_at', (e.target as HTMLInputElement).value)} />
               </div>
               <div class="form-group">
