@@ -52,6 +52,8 @@ fn create_tables(conn: &Connection) -> Result<(), rusqlite::Error> {
             current_handler_id TEXT,
             current_handler_name TEXT,
             version INTEGER NOT NULL DEFAULT 1,
+            ophthalmologist_processed INTEGER NOT NULL DEFAULT 0,
+            ophthalmologist_processed_at TEXT,
             deadline_at TEXT NOT NULL,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
@@ -251,7 +253,8 @@ fn seed_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
             "pending_verification", "normal",
             evidence_complete.clone(),
             Some(optometrist_id), Some("刘验光师".to_string()),
-            1, now + Duration::days(3),
+            1, false, None,
+            now + Duration::days(3),
         ),
         (
             Uuid::new_v4(), "SF202606002", "李四", "110101199002022345", "13800138002",
@@ -259,7 +262,8 @@ fn seed_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
             "pending_verification", "missing_materials",
             evidence_missing,
             Some(optometrist_id), Some("刘验光师".to_string()),
-            1, now + Duration::days(2),
+            1, false, None,
+            now + Duration::days(2),
         ),
         (
             Uuid::new_v4(), "SF202606003", "王五", "110101199003033456", "13800138003",
@@ -267,7 +271,8 @@ fn seed_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
             "pending_verification", "normal",
             evidence_complete.clone(),
             Some(ophthalmologist_id), Some("陈医生".to_string()),
-            2, now + Duration::days(5),
+            2, true, Some(now - Duration::hours(1)),
+            now + Duration::days(5),
         ),
         (
             Uuid::new_v4(), "SF202606004", "赵六", "110101199004044567", "13800138004",
@@ -275,7 +280,8 @@ fn seed_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
             "pending_verification", "returned_for_correction",
             evidence_returned,
             Some(optometrist_id), Some("刘验光师".to_string()),
-            1, now + Duration::days(4),
+            1, false, None,
+            now + Duration::days(4),
         ),
         (
             Uuid::new_v4(), "SF202606005", "孙七", "110101199005055678", "13800138005",
@@ -283,7 +289,8 @@ fn seed_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
             "pending_verification", "normal",
             evidence_complete.clone(),
             Some(ophthalmologist_id), Some("陈医生".to_string()),
-            1, now + Duration::days(1),
+            1, false, None,
+            now + Duration::days(1),
         ),
         (
             Uuid::new_v4(), "SF202606006", "周八", "110101199006066789", "13800138006",
@@ -291,7 +298,8 @@ fn seed_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
             "pending_verification", "overdue",
             evidence_complete.clone(),
             Some(ophthalmologist_id), Some("陈医生".to_string()),
-            1, now - Duration::days(1),
+            1, false, None,
+            now - Duration::days(1),
         ),
         (
             Uuid::new_v4(), "SF202606007", "吴九", "110101199007077890", "13800138007",
@@ -299,20 +307,22 @@ fn seed_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
             "pending_verification", "status_conflict",
             evidence_complete.clone(),
             Some(ophthalmologist_id), Some("陈医生".to_string()),
-            3, now + Duration::days(6),
+            3, false, None,
+            now + Duration::days(6),
         ),
     ];
 
     let mut task_ids = Vec::new();
-    for (id, task_no, patient_name, patient_id_card, phone, surgery_type, surgery_date, status, sub_status, evidence_json, handler_id, handler_name, version, deadline) in &tasks {
+    for (id, task_no, patient_name, patient_id_card, phone, surgery_type, surgery_date, status, sub_status, evidence_json, handler_id, handler_name, version, ophthalmologist_processed, ophthalmologist_processed_at, deadline) in &tasks {
         task_ids.push(*id);
         conn.execute(
             "INSERT INTO followup_tasks (
                 id, task_no, patient_name, patient_id_card, phone, surgery_type,
                 surgery_date, status, sub_status, evidence_json,
                 current_handler_id, current_handler_name,
-                version, deadline_at, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                version, ophthalmologist_processed, ophthalmologist_processed_at,
+                deadline_at, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 id.to_string(),
                 task_no,
@@ -327,6 +337,8 @@ fn seed_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
                 handler_id.map(|u| u.to_string()),
                 handler_name.clone(),
                 version,
+                if *ophthalmologist_processed { 1 } else { 0 },
+                ophthalmologist_processed_at.map(|d| d.to_rfc3339()),
                 deadline.to_rfc3339(),
                 now.to_rfc3339(),
                 now.to_rfc3339(),

@@ -17,6 +17,11 @@ interface Store {
   attachments: any[];
   logs: any[];
   anomalies: any[];
+  missing_evidence: string[];
+  attachment_count: number;
+  is_overdue: boolean;
+  is_approaching: boolean;
+  warning_level: string;
   loading: boolean;
   activeTab: string;
   showEvidenceModal: boolean;
@@ -39,6 +44,11 @@ export default component$(() => {
     attachments: [],
     logs: [],
     anomalies: [],
+    missing_evidence: [],
+    attachment_count: 0,
+    is_overdue: false,
+    is_approaching: false,
+    warning_level: 'normal',
     loading: true,
     activeTab: 'basic',
     showEvidenceModal: false,
@@ -62,6 +72,11 @@ export default component$(() => {
         store.attachments = taskRes.data.attachments;
         store.logs = taskRes.data.logs;
         store.anomalies = taskRes.data.anomaly_causes;
+        store.missing_evidence = taskRes.data.missing_evidence;
+        store.attachment_count = taskRes.data.attachment_count;
+        store.is_overdue = taskRes.data.is_overdue;
+        store.is_approaching = taskRes.data.is_approaching;
+        store.warning_level = taskRes.data.warning_level;
       }
     } catch (e) {
       console.error('Failed to load task:', e);
@@ -217,8 +232,8 @@ export default component$(() => {
               <span class={`badge ${subStatusColors[task.sub_status]}`} style="font-size:14px">
                 {subStatusLabels[task.sub_status]}
               </span>
-              <span class={`badge ${warningLevelColors[task.warning_level]}`} style="font-size:14px">
-                {task.is_overdue ? '🔴 逾期' : task.is_approaching ? '🟡 临期' : '🟢 正常'}
+              <span class={`badge ${warningLevelColors[store.warning_level]}`} style="font-size:14px">
+                {store.is_overdue ? '🔴 逾期' : store.is_approaching ? '🟡 临期' : '🟢 正常'}
               </span>
             </div>
             <div class="text-gray-500">
@@ -236,7 +251,7 @@ export default component$(() => {
                 办理
               </button>
             )}
-            {canVerify && task.status === 'pending_verification' && task.sub_status === 'normal' && task.current_handler_name && (
+            {canVerify && task.status === 'pending_verification' && task.sub_status === 'normal' && task.ophthalmologist_processed && (
               <button class="btn btn-primary" onClick$={() => (store.showVerifyModal = true)}>
                 复核通过
               </button>
@@ -267,10 +282,28 @@ export default component$(() => {
             </div>
             <div class="flex items-center gap-2">
               <span class="text-gray-500">截止时间：</span>
-              <span class={task.is_overdue ? 'text-red-600 font-medium' : ''}>
+              <span class={store.is_overdue ? 'text-red-600 font-medium' : ''}>
                 {formatDate(task.deadline_at)}
               </span>
             </div>
+            <div class="flex items-center gap-2">
+              <span class="text-gray-500">缺失材料：</span>
+              {store.missing_evidence.length > 0 ? (
+                <span class="text-red-600">{store.missing_evidence.map((m) => evidenceLabels[m] || m).join('、')}</span>
+              ) : (
+                <span class="text-green-600">齐全</span>
+              )}
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-gray-500">附件数：</span>
+              <span>{store.attachment_count}</span>
+            </div>
+            {task.ophthalmologist_processed && task.ophthalmologist_processed_at && (
+              <div class="flex items-center gap-2">
+                <span class="text-gray-500">医生已处理：</span>
+                <span class="text-green-600">✓ {formatDate(task.ophthalmologist_processed_at)}</span>
+              </div>
+            )}
           </div>
         </div>
 

@@ -12,14 +12,16 @@ import { Layout } from '~/components/Layout';
 
 interface Store {
   tasks: any[];
-  selectedIds: string[];
+  selectedTasks: Array<{ id: string; version: number }>;
   selectAll: boolean;
   loading: boolean;
   processing: boolean;
   result: {
     success_count: number;
     failure_count: number;
+    successes: any[];
     failures: any[];
+    failures_by_type: Record<string, any[]>;
   } | null;
   remark: string;
 }
@@ -29,7 +31,7 @@ export default component$(() => {
   const user = api.auth.getCurrentUser();
   const store = useStore<Store>({
     tasks: [],
-    selectedIds: [],
+    selectedTasks: [],
     selectAll: false,
     loading: true,
     processing: false,
@@ -42,7 +44,7 @@ export default component$(() => {
   const loadTasks = async () => {
     store.loading = true;
     store.result = null;
-    store.selectedIds = [];
+    store.selectedTasks = [];
     store.selectAll = false;
     try {
       const res = await api.tasks.list('pending_verification');
@@ -80,30 +82,34 @@ export default component$(() => {
     return '';
   };
 
+  const getSelectedIds = () => store.selectedTasks.map((t) => t.id);
+
   const handleSelectAll = () => {
     if (store.selectAll) {
-      store.selectedIds = [];
+      store.selectedTasks = [];
       store.selectAll = false;
     } else {
-      store.selectedIds = store.tasks
-        .filter((t) => t.sub_status !== 'overdue')
-        .map((t) => t.id);
-      store.selectAll = store.selectedIds.length > 0;
+      store.selectedTasks = store.tasks
+        .filter((t) => canProcessTask(t))
+        .map((t) => ({ id: t.id, version: t.version }));
+      store.selectAll = store.selectedTasks.length > 0;
     }
   };
 
-  const handleSelect = (taskId: string) => {
-    const index = store.selectedIds.indexOf(taskId);
+  const handleSelect = (task: any) => {
+    const index = getSelectedIds().indexOf(task.id);
     if (index > -1) {
-      store.selectedIds.splice(index, 1);
+      store.selectedTasks.splice(index, 1);
     } else {
-      store.selectedIds.push(taskId);
+      store.selectedTasks.push({ id: task.id, version: task.version });
     }
-    store.selectAll = store.selectedIds.length === store.tasks.filter((t) => t.sub_status !== 'overdue').length;
+    store.selectAll = getSelectedIds().length === store.tasks.filter((t) => t.sub_status !== 'overdue').length;
   };
+
+  const isSelected = (taskId: string) => getSelectedIds().includes(taskId);
 
   const handleBatchProcess = async () => {
-    if (store.selectedIds.length === 0) {
+    if (store.selectedTasks.length === 0) {
       alert('请先选择要处理的任务');
       return;
     }
@@ -113,7 +119,7 @@ export default component$(() => {
 
     try {
       const res = await api.tasks.batchProcess({
-        task_ids: store.selectedIds,
+        items: store.selectedTasks.map((t) => ({ id: t.id, version: t.version })),
         remark: store.remark || undefined,
       });
 
@@ -135,9 +141,9 @@ export default component$(() => {
     }
   };
 
-  const isSelected = (taskId: string) => store.selectedIds.includes(taskId);
-
   const isDisabled = (task: any) => task.sub_status === 'overdue';
+
+  const canProcessTask = (task: any) => task.ophthalmologist_processed && task.sub_status === 'normal';
 
   const failureGroups = store.result
     ? store.result.failures.reduce((groups: Record<string, any[]>, failure) => {
@@ -199,10 +205,10 @@ export default component$(() => {
                   checked={store.selectAll}
                   onChange$={handleSelectAll}
                 />
-                <span class="font-medium">全选（排除逾期）</span>
+                <span class="font-medium">全选（仅医生已处理且状态正常）</span>
               </label>
               <span class="text-gray-500">
-                已选择 {store.selectedIds.length} / {store.tasks.filter((t) => t.sub_status !== 'overdue').length} 条
+                已选择 {store.selectedTasks.length} / {store.tasks.filter((t) => canProcessTask(t)).length} 条可处理
               </span>
             </div>
             <div class="flex items-center gap-4">
@@ -216,7 +222,7 @@ export default component$(() => {
               <button
                 class="btn btn-primary"
                 onClick$={handleBatchProcess}
-                disabled={!canBatchProcess || store.selectedIds.length === 0 || store.processing}
+                disabled={!canBatchProcess || store.selectedTasks.length === 0 || store.processing}
               >
                 {store.processing ? '处理中...' : '批量复核通过'}
               </button>
@@ -243,6 +249,7 @@ export default component$(() => {
                     <th>手术类型</th>
                     <th>子状态</th>
                     <th>当前处理人</th>
+                    <th>医生已处理</th>
                     <th>截止时间</th>
                     <th>预警</th>
                     <th>异常</th>
@@ -256,8 +263,8 @@ export default component$(() => {
                         <input
                           type="checkbox"
                           checked={isSelected(task.id)}
-                          disabled={isDisabled(task)}
-                          onChange$={() => handleSelect(task.id)}
+                          disabled={isDisabled(task) || !canProcessTask(task)}
+                          onChange$={() => handleSelect(task)}
                         />
                       </td>
                       <td class="font-medium">{task.task_no}</td>
@@ -269,6 +276,13 @@ export default component$(() => {
                         </span>
                       </td>
                       <td>{task.current_handler_name || '-'}</td>
+                      <td>
+                        {task.ophthalmologist_processed ? (
+                          <span class="text-green-600 font-medium">✓ 已处理</span>
+                        ) : (
+                          <span class="text-gray-400">待处理</span>
+                        )}
+                      </td>
                       <td>{formatDate(task.deadline_at)}</td>
                       <td>
                         <span class={`badge ${warningLevelColors[task.warning_level]}`}>

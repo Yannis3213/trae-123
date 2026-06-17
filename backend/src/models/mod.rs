@@ -44,6 +44,8 @@ pub struct FollowupTask {
     pub evidence_json: serde_json::Value,
     pub current_handler_id: Option<Uuid>,
     pub current_handler_name: Option<String>,
+    pub ophthalmologist_processed: bool,
+    pub ophthalmologist_processed_at: Option<DateTime<Utc>>,
     pub version: i32,
     pub deadline_at: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
@@ -355,6 +357,9 @@ pub struct TaskDetail {
     pub anomaly_causes: Vec<AnomalyCause>,
     pub missing_evidence: Vec<String>,
     pub attachment_count: i32,
+    pub is_overdue: bool,
+    pub is_approaching: bool,
+    pub warning_level: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

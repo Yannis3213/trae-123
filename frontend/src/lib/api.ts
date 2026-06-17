@@ -42,6 +42,8 @@ export interface FollowupTask {
   evidence_json: Record<string, boolean>;
   current_handler_id?: string;
   current_handler_name?: string;
+  ophthalmologist_processed: boolean;
+  ophthalmologist_processed_at?: string;
   version: number;
   deadline_at: string;
   created_at: string;
@@ -113,6 +115,9 @@ export interface TaskDetail {
   anomaly_causes: AnomalyCause[];
   missing_evidence: string[];
   attachment_count: number;
+  is_overdue: boolean;
+  is_approaching: boolean;
+  warning_level: string;
 }
 
 export interface StatsSummary {
@@ -358,7 +363,9 @@ export const api = {
     },
 
     async batchProcess(data: {
-      task_ids: string[];
+      items?: Array<{ id: string; version: number }>;
+      task_ids?: string[];
+      action?: string;
       remark?: string;
     }): Promise<ApiResponse<BatchProcessResponse>> {
       return request<BatchProcessResponse>('/tasks/batch', {

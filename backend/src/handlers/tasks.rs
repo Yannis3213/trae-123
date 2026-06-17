@@ -169,7 +169,8 @@ fn get_task_by_id(
         "SELECT id, task_no, patient_name, patient_id_card, phone, surgery_type,
                 surgery_date, status, sub_status, evidence_json,
                 current_handler_id, current_handler_name,
-                version, deadline_at, created_at, updated_at
+                version, ophthalmologist_processed, ophthalmologist_processed_at,
+                deadline_at, created_at, updated_at
          FROM followup_tasks WHERE id = ?1",
     )?;
 
@@ -195,13 +196,17 @@ fn get_task_by_id(
             current_handler_id: row.get::<_, Option<String>>(10)?.map(|s| Uuid::parse_str(&s).unwrap()),
             current_handler_name: row.get(11)?,
             version: row.get(12)?,
-            deadline_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(13)?)
+            ophthalmologist_processed: row.get::<_, i32>(13)? != 0,
+            ophthalmologist_processed_at: row.get::<_, Option<String>>(14)?.map(|s| {
+                chrono::DateTime::parse_from_rfc3339(&s).unwrap().with_timezone(&Utc)
+            }),
+            deadline_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(15)?)
                 .unwrap()
                 .with_timezone(&Utc),
-            created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(14)?)
+            created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(16)?)
                 .unwrap()
                 .with_timezone(&Utc),
-            updated_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(15)?)
+            updated_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(17)?)
                 .unwrap()
                 .with_timezone(&Utc),
         })
@@ -219,7 +224,8 @@ pub fn get_tasks(
     let conn = get_connection().map_err(|e| bad_request_response(&e.to_string()))?;
 
     let mut sql = "SELECT id, task_no, patient_name, surgery_type, status, sub_status,
-                          current_handler_name, version, deadline_at, evidence_json
+                          current_handler_name, version, ophthalmologist_processed, ophthalmologist_processed_at,
+                          deadline_at, evidence_json
                    FROM followup_tasks WHERE 1=1".to_string();
     let mut params_vec: Vec<String> = Vec::new();
 
@@ -246,11 +252,11 @@ pub fn get_tasks(
         .query_map(rusqlite::params_from_iter(params_vec.iter()), |row| {
             let status_str: String = row.get(4)?;
             let sub_status_str: String = row.get(5)?;
-            let deadline_str: String = row.get(8)?;
+            let deadline_str: String = row.get(10)?;
             let deadline = chrono::DateTime::parse_from_rfc3339(&deadline_str)
                 .unwrap()
                 .with_timezone(&Utc);
-            let evidence_str: String = row.get(9)?;
+            let evidence_str: String = row.get(11)?;
             let evidence_json: serde_json::Value =
                 serde_json::from_str(&evidence_str).unwrap_or(serde_json::json!({}));
 
@@ -297,7 +303,8 @@ pub fn get_task_queue(
     let mut stmt = conn
         .prepare(
             "SELECT id, task_no, patient_name, surgery_type, status, sub_status,
-                          current_handler_name, version, deadline_at, evidence_json
+                          current_handler_name, version, ophthalmologist_processed, ophthalmologist_processed_at,
+                          deadline_at, evidence_json
                    FROM followup_tasks
                    WHERE status IN ('pending_verification', 'verification_failed')
                    ORDER BY deadline_at ASC",
@@ -308,11 +315,11 @@ pub fn get_task_queue(
         .query_map([], |row| {
             let status_str: String = row.get(4)?;
             let sub_status_str: String = row.get(5)?;
-            let deadline_str: String = row.get(8)?;
+            let deadline_str: String = row.get(10)?;
             let deadline = chrono::DateTime::parse_from_rfc3339(&deadline_str)
                 .unwrap()
                 .with_timezone(&Utc);
-            let evidence_str: String = row.get(9)?;
+            let evidence_str: String = row.get(11)?;
             let evidence_json: serde_json::Value =
                 serde_json::from_str(&evidence_str).unwrap_or(serde_json::json!({}));
 
@@ -475,6 +482,23 @@ pub fn get_task_detail(
     let missing_evidence = check_missing_evidence(&task.evidence_json);
     let attachment_count = attachments.len() as i32;
 
+    let now = Utc::now();
+    let deadline = task.deadline_at;
+    let duration = deadline.signed_duration_since(now);
+
+    let is_overdue = duration.num_hours() < 0;
+    let is_approaching = duration.num_hours() >= 0 && duration.num_hours() <= 48;
+
+    let warning_level = if is_overdue {
+        "overdue".to_string()
+    } else if duration.num_hours() <= 24 {
+        "urgent".to_string()
+    } else if is_approaching {
+        "approaching".to_string()
+    } else {
+        "normal".to_string()
+    };
+
     let detail = TaskDetail {
         task,
         attachments,
@@ -482,6 +506,9 @@ pub fn get_task_detail(
         anomaly_causes,
         missing_evidence,
         attachment_count,
+        is_overdue,
+        is_approaching,
+        warning_level,
     };
 
     Ok((Status::Ok, Json(ApiResponse::success(detail))))
@@ -524,8 +551,9 @@ pub fn create_task(
             id, task_no, patient_name, patient_id_card, phone, surgery_type,
             surgery_date, status, sub_status, evidence_json,
             current_handler_id, current_handler_name,
-            version, deadline_at, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            version, ophthalmologist_processed, ophthalmologist_processed_at,
+            deadline_at, created_at, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             task_id.to_string(),
             task_no,
@@ -540,6 +568,8 @@ pub fn create_task(
             auth.user.id.to_string(),
             auth.user.real_name.clone(),
             1,
+            0,
+            None::<String>,
             req.deadline_at.to_rfc3339(),
             now.to_rfc3339(),
             now.to_rfc3339(),
@@ -619,6 +649,7 @@ pub fn update_evidence(
     conn.execute(
         "UPDATE followup_tasks SET evidence_json = ?1, sub_status = ?2,
          current_handler_id = ?3, current_handler_name = ?4,
+         ophthalmologist_processed = 0, ophthalmologist_processed_at = NULL,
          version = version + 1, updated_at = ?5 WHERE id = ?6 AND version = ?7",
         params![
             serde_json::to_string(&req.evidence_json).unwrap(),
@@ -745,12 +776,14 @@ pub fn process_task(
 
     conn.execute(
         "UPDATE followup_tasks SET status = ?1, current_handler_id = ?2,
-         current_handler_name = ?3, version = version + 1, updated_at = ?4
-         WHERE id = ?5 AND version = ?6",
+         current_handler_name = ?3, ophthalmologist_processed = 1,
+         ophthalmologist_processed_at = ?4, version = version + 1, updated_at = ?5
+         WHERE id = ?6 AND version = ?7",
         params![
             new_status.to_string(),
             auth.user.id.to_string(),
             auth.user.real_name.clone(),
+            Some(Utc::now().to_rfc3339()),
             Utc::now().to_rfc3339(),
             task_id.to_string(),
             req.version,
@@ -822,11 +855,8 @@ pub fn verify_task(
         )));
     }
 
-    if task.current_handler_id.is_none()
-        || task.current_handler_name.is_none()
-        || task.sub_status != TaskSubStatus::Normal
-    {
-        return Err(bad_request_response("眼科医生尚未处理完成，无法复核收口"));
+    if !task.ophthalmologist_processed {
+        return Err(bad_request_response("眼科医生尚未办理，无法复核收口"));
     }
 
     if task.sub_status == TaskSubStatus::Overdue {
@@ -921,7 +951,8 @@ pub fn reject_task(
     let new_sub_status = TaskSubStatus::ReturnedForCorrection;
 
     conn.execute(
-        "UPDATE followup_tasks SET sub_status = ?1, version = version + 1, updated_at = ?2
+        "UPDATE followup_tasks SET sub_status = ?1, ophthalmologist_processed = 0,
+         ophthalmologist_processed_at = NULL, version = version + 1, updated_at = ?2
          WHERE id = ?3 AND version = ?4",
         params![
             new_sub_status.to_string(),
@@ -1196,13 +1227,14 @@ pub fn batch_process(
         if task.current_handler_id.is_none()
             || task.current_handler_name.is_none()
             || task.sub_status != TaskSubStatus::Normal
+            || !task.ophthalmologist_processed
         {
             failures.push(BatchFailureItem {
                 id: task.id,
                 task_no: task.task_no.clone(),
                 patient_name: task.patient_name.clone(),
                 cause_type: "status_mismatch".to_string(),
-                cause_detail: "眼科医生尚未处理完成，无法复核收口".to_string(),
+                cause_detail: "眼科医生尚未办理，无法复核收口".to_string(),
             });
             continue;
         }
