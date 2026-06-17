@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react';
 import {
   BookOpen, ChevronDown, ChevronUp, CheckCircle,
-  XCircle, AlertTriangle, Copy, ArrowLeftRight, Loader2, Ban
+  XCircle, AlertTriangle, Copy, ArrowLeftRight, Loader2, Ban, CheckCheck
 } from 'lucide-react';
 
 interface ImportRow {
   id: string;
   batchId: string;
   complaintNo: string;
-  customerName: string;
+  customerName: string | null;
   rawBatch: string | null;
   rawData: string;
-  status: 'success' | 'failed' | 'duplicate' | 'diff';
+  status: 'success' | 'failed' | 'duplicate' | 'diff' | 'imported';
   errorMessage: string | null;
   reason: string | null;
   interceptTime: string | null;
@@ -32,15 +32,9 @@ interface Batch {
   details?: ImportRow[];
 }
 
-interface DuplicateEntry {
-  id: string;
-  complaintNo: string;
-  customerName: string;
-  rawBatch: string | null;
+interface DuplicateEntry extends ImportRow {
   originalBatchNo?: string;
-  interceptTime: string | null;
   interceptedAt?: string;
-  reason: string;
 }
 
 export default function LedgerManager() {
@@ -124,6 +118,8 @@ export default function LedgerManager() {
     switch (status) {
       case 'success':
         return <CheckCircle className="w-4 h-4 text-green-500" />;
+      case 'imported':
+        return <CheckCheck className="w-4 h-4 text-emerald-600" />;
       case 'failed':
         return <XCircle className="w-4 h-4 text-red-500" />;
       case 'diff':
@@ -137,7 +133,8 @@ export default function LedgerManager() {
 
   const statusLabel = (status: string) => {
     const map: Record<string, string> = {
-      success: '成功',
+      success: '待入库',
+      imported: '已入库',
       failed: '失败',
       diff: '差异',
       duplicate: '重复',
@@ -148,6 +145,7 @@ export default function LedgerManager() {
   const statusClass = (status: string) => {
     const map: Record<string, string> = {
       success: 'text-green-600',
+      imported: 'text-emerald-700',
       failed: 'text-red-600',
       diff: 'text-yellow-600',
       duplicate: 'text-orange-600',
@@ -290,9 +288,21 @@ export default function LedgerManager() {
                                           </span>
                                         </td>
                                         <td className="px-3 py-2 text-gray-500 text-xs">
-                                          {['duplicate', 'diff', 'success'].includes(d.status) ? (d.interceptTime || '-') : '-'}
+                                          {d.status === 'imported' || d.status === 'duplicate' || d.status === 'diff'
+                                            ? (d.interceptTime || '-')
+                                            : '-'}
                                         </td>
-                                        <td className="px-3 py-2 text-red-500 text-xs">{d.errorMessage || d.reason || '-'}</td>
+                                        <td className="px-3 py-2 text-xs">
+                                          {d.status === 'failed' ? (
+                                            <span className="text-red-600">{d.errorMessage || d.reason || '-'}</span>
+                                          ) : d.status === 'duplicate' || d.status === 'diff' ? (
+                                            <span className="text-orange-600">{d.reason || d.errorMessage || '-'}</span>
+                                          ) : d.status === 'imported' ? (
+                                            <span className="text-emerald-600">已成功入库</span>
+                                          ) : (
+                                            <span className="text-gray-400">-</span>
+                                          )}
+                                        </td>
                                         <td className="px-3 py-2">
                                           {d.diffDetail ? (
                                             d.status === 'diff' ? (
@@ -382,22 +392,21 @@ export default function LedgerManager() {
                 ) : (
                   duplicates.map((entry) => (
                     <tr key={entry.id} className="border-b border-gray-100 hover:bg-gray-50">
-                      <td className="px-4 py-3 font-mono text-gray-700">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Ban className="w-4 h-4 text-orange-500" />
-                          {entry.complaintNo}
-                        </span>
-                      </td>
+                      <td className="px-4 py-3 font-mono text-gray-700">{entry.complaintNo}</td>
                       <td className="px-4 py-3 text-gray-800">{entry.customerName || '-'}</td>
-                      <td className="px-4 py-3 font-mono text-primary-700 text-xs">{entry.rawBatch || entry.originalBatchNo || '-'}</td>
+                      <td className="px-4 py-3 font-mono text-primary-700 text-xs">
+                        {entry.rawBatch || entry.originalBatchNo || '-'}
+                      </td>
                       <td className="px-4 py-3">
-                        <span className="inline-flex items-center gap-1 text-orange-600 font-medium">
-                          <Copy className="w-4 h-4" />
-                          重复
+                        <span className={`inline-flex items-center gap-1.5 font-medium ${statusClass(entry.status)}`}>
+                          {statusIcon(entry.status)}
+                          {statusLabel(entry.status)}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-gray-500 text-xs">{entry.interceptTime || entry.interceptedAt || '-'}</td>
-                      <td className="px-4 py-3 text-orange-600 text-xs">{entry.reason}</td>
+                      <td className="px-4 py-3 text-gray-500 text-xs">
+                        {entry.interceptTime || entry.interceptedAt || '-'}
+                      </td>
+                      <td className="px-4 py-3 text-orange-600 text-xs">{entry.reason || '-'}</td>
                     </tr>
                   ))
                 )}

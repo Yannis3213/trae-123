@@ -247,6 +247,11 @@ export function confirmImport(batchId: string, userId: string) {
             row.id,
             `导入时并发冲突：投诉单号 ${data.complaintNo} 已存在于库中`,
           )
+          complaintRepo.createAuditNote({
+            complaintId: dupCheck.id,
+            authorId: userId,
+            content: `批量导入拦截：批次 ${batch.batchNo} 尝试导入该投诉单，因单号重复被拦截。`,
+          })
           duplicates.push(data.complaintNo)
           concurrentDuplicateCount++
           skipped++
@@ -273,13 +278,27 @@ export function confirmImport(batchId: string, userId: string) {
           toStage: 'complaint_acceptance',
           fromStatus: null,
           toStatus: 'pending_submit',
-          comment: `从批次 ${batch.batchNo} 导入`,
+          comment: `从批次 ${batch.batchNo} 批量导入入库`,
+        })
+
+        complaintRepo.createAuditNote({
+          complaintId: complaint.id,
+          authorId: userId,
+          content: `批量导入创建，来源批次：${batch.batchNo}`,
         })
 
         batchRepo.markRowImported(row.id, complaint.id)
         imported++
       } catch (err: any) {
         skipped++
+        const reason = err?.message || '导入异常失败'
+        db.prepare(`
+          UPDATE import_rows
+          SET status = 'failed',
+              error_message = ?,
+              reason = ?
+          WHERE id = ?
+        `).run(reason, reason, row.id)
       }
     }
 
@@ -290,5 +309,17 @@ export function confirmImport(batchId: string, userId: string) {
     return { imported, skipped, duplicates }
   })
 
-  return result
+  const finalRows = batchRepo.findImportRows(batchId)
+  const finalBatch = batchRepo.findBatchById(batchId)!
+
+  return {
+    imported: result.imported,
+    skipped: result.skipped,
+    duplicates: result.duplicates.length,
+    importedCount: result.imported,
+    duplicatesCount: result.duplicates.length,
+    duplicateNos: result.duplicates,
+    rows: finalRows,
+    batch: finalBatch,
+  }
 }

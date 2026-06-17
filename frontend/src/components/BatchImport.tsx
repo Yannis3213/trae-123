@@ -1,17 +1,18 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import {
   Upload, FileSpreadsheet, CheckCircle, XCircle,
-  AlertTriangle, Copy, FileUp, Loader2, ArrowRight
+  AlertTriangle, Copy, FileUp, Loader2, ArrowRight,
+  Database, CheckCheck
 } from 'lucide-react';
 
 interface ImportRow {
   id: string;
   batchId: string;
   complaintNo: string;
-  customerName: string;
+  customerName: string | null;
   rawBatch: string | null;
   rawData: string;
-  status: 'success' | 'failed' | 'duplicate' | 'diff';
+  status: 'success' | 'failed' | 'duplicate' | 'diff' | 'imported';
   errorMessage: string | null;
   reason: string | null;
   interceptTime: string | null;
@@ -25,13 +26,18 @@ interface ValidationSummary {
   failCount: number;
   diffCount: number;
   duplicateCount: number;
+  importedCount?: number;
 }
 
 interface ConfirmResult {
   imported: number;
   skipped: number;
   duplicates: number;
-  duplicateNos?: string[];
+  importedCount: number;
+  duplicatesCount: number;
+  duplicateNos: string[];
+  rows: ImportRow[];
+  batch: ValidationSummary & { id: string; batchNo: string };
 }
 
 export default function BatchImport() {
@@ -153,7 +159,29 @@ export default function BatchImport() {
       if (!res.ok) throw new Error('确认导入失败');
       const result: ConfirmResult = await res.json();
       setConfirmResult(result);
-      let msg = `导入成功！成功：${result.imported}，跳过：${result.skipped}，重复：${result.duplicates}`;
+
+      if (result.rows && result.rows.length > 0) {
+        setImportRows(result.rows);
+      }
+      if (result.batch) {
+        setValidationSummary((prev) => ({
+          ...(prev || { totalRows: 0, successCount: 0, failCount: 0, diffCount: 0, duplicateCount: 0 }),
+          totalRows: result.batch.totalRows ?? prev?.totalRows ?? 0,
+          successCount: result.batch.successCount ?? prev?.successCount ?? 0,
+          failCount: result.batch.failCount ?? prev?.failCount ?? 0,
+          diffCount: result.batch.diffCount ?? prev?.diffCount ?? 0,
+          duplicateCount: result.batch.duplicateCount ?? prev?.duplicateCount ?? 0,
+          importedCount: result.importedCount ?? result.imported,
+        }));
+      }
+
+      let msg = `导入完成：成功入库 ${result.importedCount ?? result.imported} 条`;
+      if (result.duplicatesCount > 0 || result.duplicateNos?.length > 0) {
+        msg += `，重复拦截 ${result.duplicatesCount ?? result.duplicates} 条`;
+      }
+      if (result.skipped > 0) {
+        msg += `，跳过 ${result.skipped} 条`;
+      }
       if (result.duplicateNos && result.duplicateNos.length > 0) {
         msg += `\n重复单号：${result.duplicateNos.join('、')}\n可在台账管理中查看详情。`;
       }
@@ -177,6 +205,8 @@ export default function BatchImport() {
     switch (status) {
       case 'success':
         return <CheckCircle className="w-4 h-4 text-green-500" />;
+      case 'imported':
+        return <CheckCheck className="w-4 h-4 text-emerald-600" />;
       case 'failed':
         return <XCircle className="w-4 h-4 text-red-500" />;
       case 'diff':
@@ -190,7 +220,8 @@ export default function BatchImport() {
 
   const statusLabel = (status: string) => {
     const map: Record<string, string> = {
-      success: '成功',
+      success: '待入库',
+      imported: '已入库',
       failed: '失败',
       diff: '差异',
       duplicate: '重复',
@@ -201,6 +232,7 @@ export default function BatchImport() {
   const statusClass = (status: string) => {
     const map: Record<string, string> = {
       success: 'text-green-600',
+      imported: 'text-emerald-700',
       failed: 'text-red-600',
       diff: 'text-yellow-600',
       duplicate: 'text-orange-600',
@@ -289,37 +321,65 @@ export default function BatchImport() {
 
       {validationSummary && (
         <div>
-          <div className="grid grid-cols-4 gap-4">
-            <div className="card p-4 text-center border-l-4 border-green-500">
-              <CheckCircle className="w-6 h-6 text-green-500 mx-auto mb-1" />
-              <p className="text-2xl font-bold text-gray-900">{validationSummary.successCount}</p>
-              <p className="text-xs text-gray-500">成功</p>
+          <div className="grid grid-cols-5 gap-3">
+            <div className="card p-3 text-center border-l-4 border-emerald-500">
+              <CheckCheck className="w-5 h-5 text-emerald-500 mx-auto mb-1" />
+              <p className="text-xl font-bold text-gray-900">{validationSummary.importedCount ?? 0}</p>
+              <p className="text-xs text-gray-500">已入库</p>
             </div>
-            <div className="card p-4 text-center border-l-4 border-red-500">
-              <XCircle className="w-6 h-6 text-red-500 mx-auto mb-1" />
-              <p className="text-2xl font-bold text-gray-900">{validationSummary.failCount}</p>
+            <div className="card p-3 text-center border-l-4 border-green-500">
+              <CheckCircle className="w-5 h-5 text-green-500 mx-auto mb-1" />
+              <p className="text-xl font-bold text-gray-900">{validationSummary.successCount}</p>
+              <p className="text-xs text-gray-500">待入库</p>
+            </div>
+            <div className="card p-3 text-center border-l-4 border-red-500">
+              <XCircle className="w-5 h-5 text-red-500 mx-auto mb-1" />
+              <p className="text-xl font-bold text-gray-900">{validationSummary.failCount}</p>
               <p className="text-xs text-gray-500">失败</p>
             </div>
-            <div className="card p-4 text-center border-l-4 border-orange-500">
-              <AlertTriangle className="w-6 h-6 text-orange-500 mx-auto mb-1" />
-              <p className="text-2xl font-bold text-gray-900">{validationSummary.diffCount}</p>
+            <div className="card p-3 text-center border-l-4 border-yellow-500">
+              <AlertTriangle className="w-5 h-5 text-yellow-500 mx-auto mb-1" />
+              <p className="text-xl font-bold text-gray-900">{validationSummary.diffCount}</p>
               <p className="text-xs text-gray-500">差异</p>
             </div>
-            <div className="card p-4 text-center border-l-4 border-gray-500">
-              <Copy className="w-6 h-6 text-gray-500 mx-auto mb-1" />
-              <p className="text-2xl font-bold text-gray-900">{validationSummary.duplicateCount}</p>
+            <div className="card p-3 text-center border-l-4 border-orange-500">
+              <Copy className="w-5 h-5 text-orange-500 mx-auto mb-1" />
+              <p className="text-xl font-bold text-gray-900">{validationSummary.duplicateCount}</p>
               <p className="text-xs text-gray-500">重复</p>
             </div>
           </div>
 
           {confirmResult && (
-            <div className="mt-4 card p-4 bg-green-50 border border-green-200">
+            <div className={`mt-4 card p-4 border ${
+              confirmResult.duplicatesCount > 0 || confirmResult.duplicates > 0
+                ? 'bg-yellow-50 border-yellow-200'
+                : 'bg-green-50 border-green-200'
+            }`}>
               <div className="flex items-center gap-2">
-                <CheckCircle className="w-5 h-5 text-green-600" />
-                <span className="text-sm font-medium text-green-800">
-                  导入完成：成功 {confirmResult.imported} 条，跳过 {confirmResult.skipped} 条，重复 {confirmResult.duplicates} 条
+                {confirmResult.duplicatesCount > 0 || confirmResult.duplicates > 0 ? (
+                  <AlertTriangle className="w-5 h-5 text-yellow-600" />
+                ) : (
+                  <CheckCircle className="w-5 h-5 text-green-600" />
+                )}
+                <span className={`text-sm font-medium ${
+                  confirmResult.duplicatesCount > 0 || confirmResult.duplicates > 0
+                    ? 'text-yellow-800'
+                    : 'text-green-800'
+                }`}>
+                  导入完成：成功入库 {confirmResult.importedCount ?? confirmResult.imported} 条
+                  {(confirmResult.duplicatesCount > 0 || confirmResult.duplicates > 0) && (
+                    <>，重复拦截 {confirmResult.duplicatesCount ?? confirmResult.duplicates} 条</>
+                  )}
+                  {confirmResult.skipped > 0 && <>，跳过 {confirmResult.skipped} 条</>}
                 </span>
               </div>
+              {confirmResult.duplicateNos && confirmResult.duplicateNos.length > 0 && (
+                <div className="mt-2 text-xs text-yellow-700">
+                  重复单号：{confirmResult.duplicateNos.join('、')}
+                  <br />
+                  可在<span className="font-medium">台账管理</span>中查看详情。
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -353,9 +413,21 @@ export default function BatchImport() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-gray-500 text-xs">
-                      {['duplicate', 'diff', 'success'].includes(row.status) ? (row.interceptTime || '-') : '-'}
+                      {row.status === 'imported' || row.status === 'duplicate' || row.status === 'diff'
+                        ? (row.interceptTime || '-')
+                        : '-'}
                     </td>
-                    <td className="px-4 py-3 text-red-500 text-xs">{row.errorMessage || row.reason || '-'}</td>
+                    <td className="px-4 py-3 text-xs">
+                      {row.status === 'failed' ? (
+                        <span className="text-red-600">{row.errorMessage || row.reason || '-'}</span>
+                      ) : row.status === 'duplicate' || row.status === 'diff' ? (
+                        <span className="text-orange-600">{row.reason || row.errorMessage || '-'}</span>
+                      ) : row.status === 'imported' ? (
+                        <span className="text-emerald-600">已成功入库</span>
+                      ) : (
+                        <span className="text-gray-400">-</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       {row.diffDetail ? (
                         <span className="text-xs text-yellow-700 bg-yellow-50 px-2 py-1 rounded">{row.diffDetail}</span>

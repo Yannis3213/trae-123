@@ -137,11 +137,138 @@ async function seed() {
   insertAttachment.run(uuid(), c4Id, '年费扣收截图.png', 40960, 'image/png', '/uploads/ts-2024-004-fee.png', zhangsan.id, fmt(new Date(now.getTime() - 11 * 86400000)))
   insertAuditNote.run(uuid(), c4Id, lisi.id, '客户签字不清晰，需重新提供', fmt(new Date(now.getTime() - 8 * 86400000)))
 
+  const insertBatch = db.prepare(`
+    INSERT INTO import_batches (id, batch_no, source, total_rows, success_count, fail_count, duplicate_count, diff_count, imported_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  const insertImportRow = db.prepare(`
+    INSERT INTO import_rows (id, batch_id, complaint_no, raw_data, status, error_message, diff_detail, is_duplicate, customer_name, raw_batch, intercept_time, reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+
+  const batch1Id = uuid()
+  const batch1No = 'BATCH-20240601-8888'
+  insertBatch.run(
+    batch1Id, batch1No, '线下台账-20240601.xlsx', 5, 1, 1, 2, 1,
+    fmt(new Date(now.getTime() - 5 * 86400000))
+  )
+
+  const batchRows = [
+    {
+      id: uuid(),
+      complaintNo: 'IMP-SEED-001',
+      rawData: JSON.stringify({
+        complaintNo: 'IMP-SEED-001',
+        customerName: '孙丽华',
+        customerPhone: '13500135001',
+        complaintContent: 'ATM机取款未吐钞，要求核实并返还资金',
+      }),
+      status: 'imported',
+      errorMessage: null,
+      diffDetail: null,
+      isDuplicate: 0,
+      customerName: '孙丽华',
+      rawBatch: batch1No,
+      interceptTime: fmt(new Date(now.getTime() - 5 * 86400000)),
+      reason: null,
+    },
+    {
+      id: uuid(),
+      complaintNo: '(空)',
+      rawData: JSON.stringify({
+        complaintNo: '',
+        customerName: '',
+        customerPhone: '',
+        complaintContent: '',
+      }),
+      status: 'failed',
+      errorMessage: '缺少必填字段: 投诉单号、客户姓名、客户电话、投诉内容',
+      diffDetail: null,
+      isDuplicate: 0,
+      customerName: '(空)',
+      rawBatch: batch1No,
+      interceptTime: null,
+      reason: '缺少必填字段',
+    },
+    {
+      id: uuid(),
+      complaintNo: 'TS-2024-001',
+      rawData: JSON.stringify({
+        complaintNo: 'TS-2024-001',
+        customerName: '王建国',
+        customerPhone: '13800138001',
+        complaintContent: '账户被莫名扣费，要求银行核实扣款原因并退还被扣金额',
+      }),
+      status: 'duplicate',
+      errorMessage: null,
+      diffDetail: null,
+      isDuplicate: 1,
+      customerName: '王建国',
+      rawBatch: batch1No,
+      interceptTime: fmt(new Date(now.getTime() - 5 * 86400000)),
+      reason: '与已有投诉单重复',
+    },
+    {
+      id: uuid(),
+      complaintNo: 'TS-2024-002',
+      rawData: JSON.stringify({
+        complaintNo: 'TS-2024-002',
+        customerName: '刘美华',
+        customerPhone: '13900139999',
+        complaintContent: '理财产品收益与宣传不符，要求按宣传收益率补足差额（新）',
+      }),
+      status: 'diff',
+      errorMessage: null,
+      diffDetail: JSON.stringify({
+        customerPhone: { old: '13900139002', new: '13900139999' },
+        complaintContent: { old: '理财产品收益与宣传不符，要求按宣传收益率补足差额', new: '理财产品收益与宣传不符，要求按宣传收益率补足差额（新）' },
+      }),
+      isDuplicate: 1,
+      customerName: '刘美华',
+      rawBatch: batch1No,
+      interceptTime: fmt(new Date(now.getTime() - 5 * 86400000)),
+      reason: '字段与已有数据存在差异',
+    },
+    {
+      id: uuid(),
+      complaintNo: 'IMP-SEED-002',
+      rawData: JSON.stringify({
+        complaintNo: 'IMP-SEED-002',
+        customerName: '周文杰',
+        customerPhone: '13600136002',
+        complaintContent: '网银转账失败但款项已扣除，要求尽快处理',
+      }),
+      status: 'success',
+      errorMessage: null,
+      diffDetail: null,
+      isDuplicate: 0,
+      customerName: '周文杰',
+      rawBatch: batch1No,
+      interceptTime: null,
+      reason: null,
+    },
+  ]
+
+  for (const r of batchRows) {
+    insertImportRow.run(
+      r.id, batch1Id, r.complaintNo, r.rawData, r.status,
+      r.errorMessage, r.diffDetail, r.isDuplicate,
+      r.customerName, r.rawBatch, r.interceptTime, r.reason
+    )
+  }
+
+  insertAuditNote.run(
+    uuid(), c1Id, zhangsan.id,
+    `批量导入拦截：批次 ${batch1No} 尝试导入该投诉单，因单号重复被拦截。`,
+    fmt(new Date(now.getTime() - 5 * 86400000))
+  )
+
   db.save()
 
   console.log('Seed data inserted successfully!')
   console.log(`Users: ${users.length}`)
   console.log('Complaints: 4 (completed, pending_submit+overdue, submitted+overdue, returned)')
+  console.log('Import batches: 1 (含 imported/failed/duplicate/diff/success 5条样例)')
 }
 
 seed()
