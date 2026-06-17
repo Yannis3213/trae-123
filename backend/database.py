@@ -177,6 +177,7 @@ async def _seed_demo_data(db: aiosqlite.Connection) -> None:
         user_ids[u["username"]] = cur.lastrowid
 
     await _seed_demo_manuscripts(db, user_ids)
+    await _seed_demo_operations(db, user_ids)
 
 
 async def _seed_demo_manuscripts(db: aiosqlite.Connection, user_ids: dict) -> None:
@@ -250,6 +251,48 @@ async def _seed_demo_manuscripts(db: aiosqlite.Connection, user_ids: dict) -> No
             "version": 1,
             "created_by": "registrar01",
         },
+        {
+            "no": "MS202606006",
+            "title": "【逾期待复核】环保督查回头看专项报道",
+            "author": "郑浩",
+            "category": "深度调查",
+            "words": 7200,
+            "days_ago": 25,
+            "deadline_days": 10,
+            "status": "review_passed",
+            "handler": "reviewer",
+            "version": 4,
+            "created_by": "registrar01",
+            "has_full_ops": True,
+        },
+        {
+            "no": "MS202606007",
+            "title": "【逾期待审核】教育改革试点三年成效评估",
+            "author": "孙娜",
+            "category": "教育新闻",
+            "words": 4800,
+            "days_ago": 30,
+            "deadline_days": 7,
+            "status": "pending_review",
+            "handler": "supervisor",
+            "version": 3,
+            "created_by": "registrar01",
+            "has_full_ops": True,
+        },
+        {
+            "no": "MS202606008",
+            "title": "【已逾期归档】医疗保障体系建设调研",
+            "author": "黄伟",
+            "category": "民生新闻",
+            "words": 5300,
+            "days_ago": 35,
+            "deadline_days": 5,
+            "status": "synced",
+            "handler": None,
+            "version": 5,
+            "created_by": "registrar01",
+            "has_full_ops": True,
+        },
     ]
 
     for m in demo_manuscripts:
@@ -259,9 +302,11 @@ async def _seed_demo_manuscripts(db: aiosqlite.Connection, user_ids: dict) -> No
         if await cursor.fetchone():
             continue
 
-        sub_date = (now - timedelta(days=m["days_ago"])).strftime("%Y-%m-%d %H:%M:%S")
-        deadline = (now + timedelta(days=m["deadline_days"])).strftime("%Y-%m-%d %H:%M:%S")
-        is_overdue = 1 if (now - timedelta(days=m["days_ago"])) > (now + timedelta(days=m["deadline_days"])) else 0
+        sub_dt = now - timedelta(days=m["days_ago"])
+        sub_date = sub_dt.strftime("%Y-%m-%d %H:%M:%S")
+        deadline_dt = sub_dt + timedelta(days=m["deadline_days"])
+        deadline = deadline_dt.strftime("%Y-%m-%d %H:%M:%S")
+        is_overdue = 1 if now > deadline_dt else 0
 
         await db.execute(
             """
@@ -280,10 +325,189 @@ async def _seed_demo_manuscripts(db: aiosqlite.Connection, user_ids: dict) -> No
                 sub_date,
                 deadline,
                 m["status"],
-                m["handler"],
+                m.get("handler"),
                 m["version"],
                 is_overdue,
                 0,
                 user_ids[m["created_by"]],
             ),
+        )
+
+
+async def _seed_demo_operations(db: aiosqlite.Connection, user_ids: dict) -> None:
+    """
+    为演示稿件生成完整的操作痕迹链，展示补正、办理、复核全流程留痕。
+    包含正常流程和逾期特批两种典型场景。
+    """
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+
+    cursor = await db.execute(
+        "SELECT id, manuscript_no, status, version, is_overdue, submission_date, deadline "
+        "FROM manuscripts ORDER BY id"
+    )
+    rows = await cursor.fetchall()
+
+    for ms in rows:
+        ms_id = ms["id"]
+        ms_no = ms["manuscript_no"]
+        is_overdue = ms["is_overdue"] == 1
+        submission = datetime.strptime(ms["submission_date"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+
+        op_cursor = await db.execute(
+            "SELECT COUNT(*) as cnt FROM operations WHERE manuscript_id = ?",
+            (ms_id,),
+        )
+        if (await op_cursor.fetchone())["cnt"] > 0:
+            continue
+
+        ops = []
+        order = 0
+
+        order += 1
+        ops.append({
+            "manuscript_id": ms_id,
+            "operator_id": user_ids["registrar01"],
+            "operator_role": "registrar",
+            "action_type": "create",
+            "action_name": "创建登记",
+            "prev_status": None,
+            "new_status": "pending_review",
+            "evidence": f"稿件《{ms_no}》基础信息录入，采编助理完成初始登记",
+            "exception_reason": None,
+            "remark": "月底集中处理批次",
+            "operation_order": order,
+            "created_at": submission.strftime("%Y-%m-%d %H:%M:%S"),
+        })
+
+        if ms["version"] >= 2:
+            order += 1
+            created_at = (submission + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+            ops.append({
+                "manuscript_id": ms_id,
+                "operator_id": user_ids["registrar01"],
+                "operator_role": "registrar",
+                "action_type": "correct",
+                "action_name": "补正材料",
+                "prev_status": "pending_review",
+                "new_status": "pending_review",
+                "evidence": "补充了作者身份证明、采访录音文字稿、3张现场照片",
+                "exception_reason": None,
+                "remark": "首次补正，补齐证明材料",
+                "operation_order": order,
+                "created_at": created_at,
+            })
+
+        if ms["status"] in ["pending_review", "review_passed", "synced", "returned_for_correction"] and ms["version"] >= 2:
+            order += 1
+            process_time = submission + timedelta(days=1, hours=4)
+            passed = ms["status"] != "returned_for_correction" or ms["version"] >= 3
+            if passed:
+                prev = "pending_review"
+                new = "review_passed"
+                action = "process"
+                name = "审核办理通过"
+                if is_overdue:
+                    name = "审核办理通过（逾期特批）"
+                exc = "因采访对象临时无法配合导致延期，经部门主任确认同意逾期通过" if is_overdue else None
+            else:
+                prev = "pending_review"
+                new = "returned_for_correction"
+                action = "return"
+                name = "退回补正"
+                exc = "事实数据来源未标注，需补充3处引用出处"
+
+            ops.append({
+                "manuscript_id": ms_id,
+                "operator_id": user_ids["supervisor01"],
+                "operator_role": "supervisor",
+                "action_type": action,
+                "action_name": name,
+                "prev_status": prev,
+                "new_status": new,
+                "evidence": "责任编辑已完成全文审读，事实核查无误，符合栏目定位",
+                "exception_reason": exc,
+                "remark": "月底审核批次" if passed else "需补充来源标注",
+                "operation_order": order,
+                "created_at": process_time.strftime("%Y-%m-%d %H:%M:%S"),
+            })
+
+        if ms["status"] == "returned_for_correction" and ms["version"] >= 2:
+            order += 1
+            correct_time = submission + timedelta(days=2, hours=6)
+            ops.append({
+                "manuscript_id": ms_id,
+                "operator_id": user_ids["registrar01"],
+                "operator_role": "registrar",
+                "action_type": "correct",
+                "action_name": "二次补正",
+                "prev_status": "returned_for_correction",
+                "new_status": "returned_for_correction",
+                "evidence": "已补充全部3处事实数据的原始来源链接和文件",
+                "exception_reason": None,
+                "remark": "响应审核退回意见",
+                "operation_order": order,
+                "created_at": correct_time.strftime("%Y-%m-%d %H:%M:%S"),
+            })
+
+        if ms["status"] in ["review_passed", "synced"] and ms["version"] >= 3:
+            order += 1
+            review_time = submission + timedelta(days=3, hours=8)
+            if ms["status"] == "synced":
+                action = "archive"
+                name = "复核归档完成"
+                if is_overdue:
+                    name = "复核归档完成（逾期特批）"
+                exc = "因排版调整及重大主题补充采访，经总编办公会集体讨论同意逾期归档" if is_overdue else None
+                new_status = "synced"
+            else:
+                action = "review"
+                name = "复核中"
+                exc = None
+                new_status = "review_passed"
+
+            ops.append({
+                "manuscript_id": ms_id,
+                "operator_id": user_ids["reviewer01"],
+                "operator_role": "reviewer",
+                "action_type": action,
+                "action_name": name,
+                "prev_status": "review_passed",
+                "new_status": new_status,
+                "evidence": "总编室复核通过，定稿，可安排刊发",
+                "exception_reason": exc,
+                "remark": "月底集中复核归档批次" if ms["status"] == "synced" else "待最终签发",
+                "operation_order": order,
+                "created_at": review_time.strftime("%Y-%m-%d %H:%M:%S"),
+            })
+
+        for op in ops:
+            await db.execute(
+                """
+                INSERT INTO operations (
+                    manuscript_id, operator_id, operator_role, action_type,
+                    action_name, prev_status, new_status, evidence,
+                    exception_reason, remark, operation_order, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    op["manuscript_id"],
+                    op["operator_id"],
+                    op["operator_role"],
+                    op["action_type"],
+                    op["action_name"],
+                    op["prev_status"],
+                    op["new_status"],
+                    op["evidence"],
+                    op["exception_reason"],
+                    op["remark"],
+                    op["operation_order"],
+                    op["created_at"],
+                ),
+            )
+
+        await db.execute(
+            "UPDATE manuscripts SET evidence_count = ? WHERE id = ?",
+            (order, ms_id),
         )

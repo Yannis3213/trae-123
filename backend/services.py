@@ -30,16 +30,38 @@ ACTION_NAMES = {
 }
 
 
+def parse_datetime(dt_str: Optional[str]) -> Optional[datetime]:
+    """
+    统一解析日期时间，支持多种格式。
+    支持: "YYYY-MM-DD HH:MM:SS", "YYYY-MM-DD", "YYYY/MM/DD", ISO 格式等。
+    """
+    if not dt_str:
+        return None
+    formats = [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M:%SZ",
+        "%Y-%m-%d",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d",
+    ]
+    for fmt in formats:
+        try:
+            dt = datetime.strptime(dt_str.strip(), fmt)
+            return dt.replace(tzinfo=timezone.utc)
+        except (ValueError, TypeError):
+            continue
+    return None
+
+
 def check_overdue(deadline_str: Optional[str]) -> bool:
     if not deadline_str:
         return False
-    try:
-        deadline = datetime.strptime(deadline_str, "%Y-%m-%d %H:%M:%S").replace(
-            tzinfo=timezone.utc
-        )
-        return datetime.now(timezone.utc) > deadline
-    except Exception:
+    deadline = parse_datetime(deadline_str)
+    if not deadline:
         return False
+    return datetime.now(timezone.utc) > deadline
 
 
 async def get_next_operation_order(db: aiosqlite.Connection, manuscript_id: int) -> int:
@@ -59,7 +81,13 @@ async def create_manuscript(
     """
     async with get_db() as db:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        submission_date = data.get("submission_date") or now
+        submission_raw = data.get("submission_date") or now
+        submission_parsed = parse_datetime(submission_raw)
+        submission_date = (
+            submission_parsed.strftime("%Y-%m-%d %H:%M:%S")
+            if submission_parsed
+            else now
+        )
 
         seq_cursor = await db.execute(
             "SELECT COALESCE(MAX(id), 0) + 1 as next_id FROM manuscripts"
@@ -67,7 +95,12 @@ async def create_manuscript(
         next_id = (await seq_cursor.fetchone())["next_id"]
         manuscript_no = f"MS{datetime.now().year}{datetime.now().month:02d}{next_id:04d}"
 
-        deadline = data.get("deadline")
+        deadline_raw = data.get("deadline")
+        deadline = None
+        if deadline_raw:
+            parsed = parse_datetime(deadline_raw)
+            if parsed:
+                deadline = parsed.strftime("%Y-%m-%d %H:%M:%S")
         is_overdue = 1 if check_overdue(deadline) else 0
 
         cursor = await db.execute(
@@ -93,19 +126,24 @@ async def create_manuscript(
         manuscript_id = cursor.lastrowid
 
         order = await get_next_operation_order(db, manuscript_id)
+        exc_reason = data.get("exception_reason") or None
+        action_name = ACTION_NAMES["create"]
+        if is_overdue and exc_reason:
+            action_name += "（逾期登记）"
         await db.execute(
             """
             INSERT INTO operations (
                 manuscript_id, operator_id, operator_role, action_type,
                 action_name, prev_status, new_status, evidence,
                 exception_reason, remark, operation_order, created_at
-            ) VALUES (?, ?, ?, 'create', ?, NULL, 'pending_review', NULL, NULL, ?, ?, ?)
+            ) VALUES (?, ?, ?, 'create', ?, NULL, 'pending_review', NULL, ?, ?, ?, ?)
             """,
             (
                 manuscript_id,
                 user["id"],
                 user["role"],
-                ACTION_NAMES["create"],
+                action_name,
+                exc_reason,
                 "稿件审核单初始登记，采编助理录入基础信息",
                 order,
                 now,
@@ -244,6 +282,8 @@ async def process_manuscript(
                 f"状态冲突：当前环节应由{ROLE_NAMES[ms['current_handler_role']]}处理，不处于审核办理环节",
             )
 
+        is_overdue_flag = ms["is_overdue"] == 1 or check_overdue(ms["deadline"])
+
         if not data.get("evidence") or len(data["evidence"].strip()) < 1:
             return (
                 False,
@@ -258,10 +298,20 @@ async def process_manuscript(
         prev_status = ms["status"]
 
         if pass_decision:
+            if is_overdue_flag and not data.get("exception_reason"):
+                return (
+                    False,
+                    {
+                        "is_overdue": True,
+                        "required_fields": ["exception_reason"],
+                    },
+                    "MISSING_EVIDENCE",
+                    "逾期稿件审核通过必须填写逾期异常原因说明",
+                )
             new_status = "review_passed"
             new_handler = "reviewer"
             action_type = "process"
-            action_name = ACTION_NAMES["process"] + "通过"
+            action_name = ACTION_NAMES["process"] + ("通过（逾期特批）" if is_overdue_flag else "通过")
         else:
             new_status = "returned_for_correction"
             new_handler = "registrar"
@@ -355,6 +405,8 @@ async def review_manuscript(
                 f"状态冲突：当前环节应由{ROLE_NAMES[ms['current_handler_role']]}处理，不处于复核归档环节",
             )
 
+        is_overdue_flag = ms["is_overdue"] == 1 or check_overdue(ms["deadline"])
+
         if not data.get("evidence") or len(data["evidence"].strip()) < 1:
             return (
                 False,
@@ -369,10 +421,20 @@ async def review_manuscript(
         prev_status = ms["status"]
 
         if pass_decision:
+            if is_overdue_flag and not data.get("exception_reason"):
+                return (
+                    False,
+                    {
+                        "is_overdue": True,
+                        "required_fields": ["exception_reason"],
+                    },
+                    "MISSING_EVIDENCE",
+                    "逾期稿件复核通过必须填写异常原因说明，请补充逾期处理原因",
+                )
             new_status = "synced"
             new_handler = None
             action_type = "archive"
-            action_name = ACTION_NAMES["archive"] + "完成"
+            action_name = ACTION_NAMES["archive"] + ("（逾期特批）" if is_overdue_flag else "完成")
         else:
             new_status = "returned_for_correction"
             new_handler = "registrar"

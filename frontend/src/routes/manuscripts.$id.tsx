@@ -111,10 +111,16 @@ function ManuscriptDetailPage() {
           expected_version: v,
         });
       } else if (activeAction === "process_pass") {
+        if (data.is_overdue_flag && !actionForm.exception_reason.trim()) {
+          setActionError("该单据已逾期，审核通过必须说明逾期处理原因");
+          setSubmitting(false);
+          return;
+        }
         res = await api.processManuscript(data.id, {
           evidence: actionForm.evidence,
           remark: actionForm.remark,
           pass_decision: true,
+          exception_reason: actionForm.exception_reason || undefined,
           expected_version: v,
         });
       } else if (activeAction === "process_return") {
@@ -274,7 +280,26 @@ function ManuscriptDetailPage() {
             ["📊", "字数", `${data.word_count} 字`],
             ["📦", "证据数", `${data.evidence_count} 份`],
             ["📅", "投稿日期", dayjs(data.submission_date).format("YYYY-MM-DD HH:mm")],
-            ["⏰", "截止日期", data.deadline ? dayjs(data.deadline).format("YYYY-MM-DD HH:mm") : "-"],
+            [
+              "⏰",
+              "截止日期",
+              data.deadline ? (
+                <span
+                  className={
+                    data.is_overdue_flag ? "text-rose-600 font-bold" : ""
+                  }
+                >
+                  {dayjs(data.deadline).format("YYYY-MM-DD HH:mm")}
+                  {data.is_overdue_flag && (
+                    <span className="ml-1 text-xs bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded">
+                      已逾期 {dayjs().diff(dayjs(data.deadline), "day")} 天
+                    </span>
+                  )}
+                </span>
+              ) : (
+                "-"
+              ),
+            ],
             ["👤", "登记人", data.creator_name || "-"],
             ["🏢", "登记部门", data.creator_dept || "-"],
           ].map(([icon, k, v]) => (
@@ -403,7 +428,8 @@ function ManuscriptDetailPage() {
               </div>
 
               {(activeAction.includes("_return") ||
-                (activeAction === "review_pass" && data.is_overdue_flag)) && (
+                (activeAction === "review_pass" && data.is_overdue_flag) ||
+                (activeAction === "process_pass" && data.is_overdue_flag)) && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1.5">
                     ⚠️ 异常原因说明{" "}
@@ -421,6 +447,8 @@ function ManuscriptDetailPage() {
                     placeholder={
                       activeAction === "review_pass" && data.is_overdue_flag
                         ? "请说明该逾期单据的复核通过原因及逾期处理方案（必填）"
+                        : activeAction === "process_pass" && data.is_overdue_flag
+                        ? "请说明该逾期稿件的审核通过原因及逾期处理方案（必填）"
                         : "请详细说明退回补正的异常原因，方便登记员补齐材料（必填）"
                     }
                     className="w-full px-4 py-2.5 rounded-lg border border-rose-300 focus:outline-none focus:ring-2 focus:ring-rose-500 bg-rose-50/30"

@@ -13,6 +13,7 @@ export const Route = createFileRoute("/manuscripts")({
   validateSearch: (s) => ({
     status: (s.status as string) || "",
     only_my: (s.only_my as string) || "",
+    only_overdue: (s.only_overdue as string) || "",
   }),
 });
 
@@ -34,6 +35,7 @@ function ManuscriptsPage() {
   const [keyword, setKeyword] = useState("");
   const [status, setStatus] = useState(search.status || "");
   const [onlyMy, setOnlyMy] = useState(search.only_my === "true");
+  const [onlyOverdue, setOnlyOverdue] = useState(search.only_overdue === "true");
   const [loading, setLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
@@ -65,7 +67,7 @@ function ManuscriptsPage() {
   useEffect(() => {
     setPage(1);
     loadList();
-  }, [status, keyword, onlyMy]);
+  }, [status, keyword, onlyMy, onlyOverdue]);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -78,6 +80,11 @@ function ManuscriptsPage() {
       (m) => m.current_handler_role === user?.role && m.status !== "synced"
     );
   }, [selectedIds, list, user]);
+
+  const displayList = useMemo(() => {
+    if (!onlyOverdue) return list;
+    return list.filter((m) => m.is_overdue === 1 || m.is_overdue_flag);
+  }, [list, onlyOverdue]);
 
   const allOverdue = useMemo(() => {
     return list
@@ -93,8 +100,8 @@ function ManuscriptsPage() {
   };
 
   const toggleSelectAll = () => {
-    if (selectedIds.size === list.length) setSelectedIds(new Set());
-    else setSelectedIds(new Set(list.map((m) => m.id)));
+    if (selectedIds.size === displayList.length) setSelectedIds(new Set());
+    else setSelectedIds(new Set(displayList.map((m) => m.id)));
   };
 
   const handleBatch = async () => {
@@ -159,6 +166,15 @@ function ManuscriptsPage() {
             />
             <span className="text-sm text-gray-700">只看待我处理</span>
           </label>
+          <label className="flex items-center gap-2 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 cursor-pointer hover:bg-rose-100">
+            <input
+              type="checkbox"
+              checked={onlyOverdue}
+              onChange={(e) => setOnlyOverdue(e.target.checked)}
+              className="rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+            />
+            <span className="text-sm text-rose-700">只看逾期</span>
+          </label>
           {user?.role === "registrar" && (
             <button
               onClick={() => navigate({ to: "/manuscripts/new" })}
@@ -196,7 +212,7 @@ function ManuscriptsPage() {
                 <th className="px-4 py-3 w-12">
                   <input
                     type="checkbox"
-                    checked={selectedIds.size === list.length && list.length > 0}
+                    checked={selectedIds.size === displayList.length && displayList.length > 0}
                     onChange={toggleSelectAll}
                     className="rounded border-gray-300 text-primary-600"
                   />
@@ -218,37 +234,47 @@ function ManuscriptsPage() {
                     加载中...
                   </td>
                 </tr>
-              ) : list.length === 0 ? (
+              ) : displayList.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-16 text-center">
                     <div className="text-4xl mb-3">📭</div>
-                    <div className="text-gray-500">暂无稿件审核单</div>
+                    <div className="text-gray-500">
+                      {onlyOverdue ? "暂无逾期稿件审核单" : "暂无稿件审核单"}
+                    </div>
                   </td>
                 </tr>
               ) : (
-                list.map((m) => (
-                  <tr
-                    key={m.id}
-                    className="hover:bg-gray-50 transition-colors"
-                  >
-                    <td className="px-4 py-3">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.has(m.id)}
-                        onChange={() => toggleSelect(m.id)}
-                        disabled={m.status === "synced"}
-                        className="rounded border-gray-300 text-primary-600"
-                      />
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-gray-500">
-                      {m.manuscript_no}
-                      {m.is_overdue === 1 && (
-                        <span className="ml-1 text-rose-500">⚠️</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-gray-900 max-w-xs truncate">
-                      {m.title}
-                    </td>
+                displayList.map((m) => {
+                  const isOverdue = m.is_overdue === 1 || m.is_overdue_flag;
+                  return (
+                    <tr
+                      key={m.id}
+                      className={`hover:bg-gray-50 transition-colors ${
+                        isOverdue ? "bg-rose-50/40" : ""
+                      }`}
+                    >
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(m.id)}
+                          onChange={() => toggleSelect(m.id)}
+                          disabled={m.status === "synced"}
+                          className="rounded border-gray-300 text-primary-600"
+                        />
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-gray-500">
+                        {m.manuscript_no}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-gray-900 max-w-xs truncate">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate">{m.title}</span>
+                          {isOverdue && (
+                            <span className="shrink-0 inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 font-medium">
+                              ⚠️ 已逾期
+                            </span>
+                          )}
+                        </div>
+                      </td>
                     <td className="px-4 py-3 text-gray-600">{m.author}</td>
                     <td className="px-4 py-3 text-gray-600">{m.category}</td>
                     <td className="px-4 py-3">
@@ -284,7 +310,8 @@ function ManuscriptsPage() {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -387,23 +414,76 @@ function ManuscriptsPage() {
                     </div>
                   </div>
                   {batchResult.failed_items?.length > 0 && (
-                    <div className="mt-4 max-h-60 overflow-y-auto space-y-2">
-                      <div className="text-xs font-medium text-gray-700 mb-2">
-                        失败详情：
+                    <div className="mt-4 space-y-3">
+                      <div className="text-xs font-medium text-gray-700">
+                        失败详情（共 {batchResult.failed_items.length} 条）：
                       </div>
-                      {batchResult.failed_items.map((f: any) => (
-                        <div
-                          key={f.id}
-                          className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs"
-                        >
-                          <div className="font-medium text-rose-800">
-                            稿件ID #{f.id}
+                      {["OVERDUE_BLOCKED", "MISSING_EVIDENCE", "PERMISSION_DENIED", "VERSION_CONFLICT", "STATUS_CONFLICT"].map((code) => {
+                        const items = batchResult.failed_items.filter(
+                          (f: any) => f.error_code === code
+                        );
+                        if (items.length === 0) return null;
+                        const codeLabels: Record<string, string> = {
+                          OVERDUE_BLOCKED: "⏰ 逾期拦截（不可批量放行）",
+                          MISSING_EVIDENCE: "📎 缺证据材料",
+                          PERMISSION_DENIED: "🚫 越权操作",
+                          VERSION_CONFLICT: "🔄 版本冲突",
+                          STATUS_CONFLICT: "⚠️ 状态冲突",
+                        };
+                        const isOverdue = code === "OVERDUE_BLOCKED";
+                        return (
+                          <div
+                            key={code}
+                            className={`rounded-lg border ${
+                              isOverdue
+                                ? "bg-orange-50 border-orange-300"
+                                : "bg-rose-50 border-rose-200"
+                            }`}
+                          >
+                            <div
+                              className={`px-3 py-2 text-xs font-bold border-b ${
+                                isOverdue
+                                  ? "text-orange-800 border-orange-200"
+                                  : "text-rose-800 border-rose-200"
+                              }`}
+                            >
+                              {codeLabels[code] || code}（{items.length} 条）
+                            </div>
+                            <div className="p-2 space-y-1 max-h-40 overflow-y-auto">
+                              {items.map((f: any) => (
+                                <div
+                                  key={f.id}
+                                  className={`text-xs px-2 py-1.5 rounded ${
+                                    isOverdue
+                                      ? "bg-white/60 text-orange-700"
+                                      : "bg-white/60 text-rose-700"
+                                  }`}
+                                >
+                                  <span className="font-medium">稿件ID #{f.id}</span>
+                                  <span className="mx-1.5 text-gray-400">·</span>
+                                  <span>{f.error_message}</span>
+                                </div>
+                              ))}
+                            </div>
                           </div>
-                          <div className="mt-1 text-rose-600">
-                            [{f.error_code}] {f.error_message}
-                          </div>
+                        );
+                      })}
+                      {batchResult.failed_items.filter((f: any) =>
+                        !["OVERDUE_BLOCKED", "MISSING_EVIDENCE", "PERMISSION_DENIED", "VERSION_CONFLICT", "STATUS_CONFLICT"].includes(f.error_code)
+                      ).length > 0 && (
+                        <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg text-xs">
+                          其他错误：
+                          {batchResult.failed_items
+                            .filter((f: any) =>
+                              !["OVERDUE_BLOCKED", "MISSING_EVIDENCE", "PERMISSION_DENIED", "VERSION_CONFLICT", "STATUS_CONFLICT"].includes(f.error_code)
+                            )
+                            .map((f: any) => (
+                              <div key={f.id} className="mt-1 text-gray-600">
+                                #{f.id} [{f.error_code}] {f.error_message}
+                              </div>
+                            ))}
                         </div>
-                      ))}
+                      )}
                     </div>
                   )}
                   <div className="mt-6 flex justify-end">

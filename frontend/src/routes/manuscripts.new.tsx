@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { api, getUser } from "../lib/api";
+import dayjs from "dayjs";
 
 export const Route = createFileRoute("/manuscripts/new")({
   component: NewManuscriptPage,
@@ -15,9 +16,15 @@ function NewManuscriptPage() {
     category: "社会新闻",
     word_count: 3000,
     deadline: "",
+    exception_reason: "",
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  const isOverdue = useMemo(() => {
+    if (!form.deadline) return false;
+    return dayjs(form.deadline).isBefore(dayjs().startOf("day"));
+  }, [form.deadline]);
 
   useEffect(() => {
     if (user?.role !== "registrar") {
@@ -154,10 +161,47 @@ function NewManuscriptPage() {
                 type="date"
                 value={form.deadline}
                 onChange={(e) => setForm({ ...form, deadline: e.target.value })}
-                className="w-full px-4 py-2.5 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                className={`w-full px-4 py-2.5 rounded-lg border focus:outline-none focus:ring-2 focus:ring-primary-500 ${
+                  isOverdue
+                    ? "border-orange-400 bg-orange-50"
+                    : "border-gray-300"
+                }`}
               />
             </div>
           </div>
+
+          {isOverdue && (
+            <div className="bg-orange-50 border border-orange-200 text-orange-800 text-sm px-4 py-3 rounded-lg space-y-2">
+              <div className="flex items-center gap-2 font-medium">
+                <span>⚠️</span>
+                <span>截止日期已过，登记即视为逾期稿件</span>
+              </div>
+              <p className="text-orange-700 text-xs">
+                建议填写逾期原因说明，便于后续审核和复核环节了解背景。
+                月底集中处理时，逾期稿件不能整批放行，需单独审批。
+              </p>
+            </div>
+          )}
+
+          {isOverdue && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                逾期原因说明
+                <span className="text-gray-400 text-xs ml-1">
+                  （建议填写，便于后续审核）
+                </span>
+              </label>
+              <textarea
+                value={form.exception_reason}
+                onChange={(e) =>
+                  setForm({ ...form, exception_reason: e.target.value })
+                }
+                rows={3}
+                className="w-full px-4 py-2.5 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                placeholder="请简要说明稿件逾期的原因，如采访延期、数据等待等"
+              />
+            </div>
+          )}
 
           {error && (
             <div className="bg-rose-50 border border-rose-200 text-rose-700 text-sm px-4 py-2.5 rounded-lg">

@@ -29,6 +29,7 @@ class ManuscriptCreate(BaseModel):
     word_count: int = Field(..., ge=0)
     deadline: Optional[str] = None
     submission_date: Optional[str] = None
+    exception_reason: Optional[str] = Field(None, max_length=2000)
 
 
 class ManuscriptCorrect(BaseModel):
