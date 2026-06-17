@@ -1,0 +1,17 @@
+{
+  "name": "freight-settlement-frontend",
+  "version": "1.0.0",
+  "description": "货运物流公司-批量导入后校验运费结算单系统 - 前端",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "lit": "^3.2.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0"
+  }
+}
