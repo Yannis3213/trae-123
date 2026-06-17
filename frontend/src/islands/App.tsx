@@ -1015,12 +1015,12 @@ function CreateFormModal({ onClose, onSuccess }) {
   );
 }
 
-function ProcessFormModal({ form, user, onClose, onSuccess }) {
+function ProcessFormModal({ form, user, onClose, onSuccess, sourcePage = 'list' }) {
   const action = form._action || '';
   const [payload, setPayload] = useState({
     form_id: form.id, action: action, disposal_result: form.disposal_result || '',
     evidence_links: form.evidence_links || '', remark: '', abnormal_reason: '',
-    reason_type: '', reason_detail: ''
+    reason_type: '', reason_detail: '', source_page: sourcePage
   });
   const [loading, setLoading] = useState(false);
 
@@ -1182,7 +1182,16 @@ function MonthEndQueue({ user, showToast }) {
                 <span className={i.is_overdue ? 'overdue' : ''}>
                   {i.is_overdue ? `已超期 ${-i.days_remaining} 天` : (i.days_remaining === 0 ? '今日截止' : `剩余 ${i.days_remaining} 天`)}
                 </span>
-                <span className="link-btn" onClick={() => api.getForm(i.form_id).then(setDetail)}>查看详情 →</span>
+                <span className="link-btn" onClick={() => api.getForm(i.form_id).then(setDetail)}>查看详情</span>
+                <span style={{ margin: '0 4px', color: '#d1d5db' }}>|</span>
+                <span className="link-btn" onClick={() => setProcessModal({
+                  id: i.form_id,
+                  form_no: i.form_no,
+                  title: i.title,
+                  risk_level: i.risk_level,
+                  disposal_status: i.disposal_status,
+                  responsible_person: i.responsible_person,
+                })}>办理</span>
               </div>
             </div>
           ))}
@@ -1203,9 +1212,26 @@ function MonthEndQueue({ user, showToast }) {
           form={detail}
           user={user}
           onClose={() => setDetail(null)}
-          onAction={(a) => { }}
-          onUpdate={() => api.getForm(detail.form.id).then(setDetail)}
+          onAction={(action, payload) => {
+            setProcessModal({ ...detail.form, _action: action, _payload: payload });
+            setDetail(null);
+          }}
+          onUpdate={() => { load(); api.getForm(detail.form.id).then(setDetail); }}
           showToast={showToast}
+        />
+      )}
+
+      {processModal && (
+        <ProcessFormModal
+          form={processModal}
+          user={user}
+          sourcePage="month_end_queue"
+          onClose={() => setProcessModal(null)}
+          onSuccess={() => {
+            setProcessModal(null);
+            load();
+            showToast('操作成功');
+          }}
         />
       )}
     </>

@@ -437,6 +437,20 @@ func seedDisposalHistory(formID int64, finalStatus, respPerson, result, abnormal
 		)
 	}
 
+	if finalStatus == "submitted" {
+		DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by, remarked_at)
+			VALUES (?, ?, 1, datetime('now','-2 hours'))`,
+			formID, "已提交审核，包含完整的风险评估和处置方案，请审核主管尽快处理",
+		)
+	}
+
+	if finalStatus == "processing" {
+		DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by, remarked_at)
+			VALUES (?, ?, 2, datetime('now','-3 hours'))`,
+			formID, "审核主管已受理，正在按流程开展处置工作，预计2个工作日内完成",
+		)
+	}
+
 	if finalStatus == "completed" || finalStatus == "archived" {
 		DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by, remarked_at)
 			VALUES (?, ?, 2, datetime('now','-4 hours'))`,

@@ -466,14 +466,19 @@ func BatchProcessForms(c *gin.Context) {
 	}
 
 	successCount := 0
-	failList := []map[string]interface{}{}
 	results := make([]map[string]interface{}, 0)
 
 	for _, fid := range req.FormIDs {
 		var oldStatus string
 		database.DB.QueryRow("SELECT disposal_status FROM disposal_forms WHERE id = ?", fid).Scan(&oldStatus)
 		if oldStatus == "" {
-			failList = append(failList, map[string]interface{}{"id": fid, "error": "不存在"})
+			results = append(results, map[string]interface{}{
+				"form_id":     fid,
+				"status":      "failed",
+				"new_status":  "",
+				"old_status":  "",
+				"fail_reason": "处置单不存在",
+			})
 			continue
 		}
 
@@ -548,12 +553,19 @@ func BatchProcessForms(c *gin.Context) {
 		})
 	}
 
+	failedCount := 0
+	for _, r := range results {
+		if r["status"] == "failed" {
+			failedCount++
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"status":        "ok",
 		"action":        req.Action,
 		"source_page":   req.SourcePage,
 		"success_count": successCount,
-		"failed_count":  len(failList),
+		"failed_count":  failedCount,
 		"results":       results,
 		"operator_name": user.RealName,
 		"operator_role": user.Role,
