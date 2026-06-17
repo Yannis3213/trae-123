@@ -22,6 +22,7 @@
   let consumeForm = { service_item: '', therapist: '', service_date: '', remark: '' };
   let uploadForm = { file_name: '', file_url: '' };
   let toast = null;
+  const evidencePlaceholder = '{"signature":"客户已签字确认","photos":3}';
 
   function showToast(msg, type = 'success') {
     toast = { msg, type };
@@ -161,6 +162,11 @@
         {/if}
         {#if card.archived}
           <span class="tag sub-archived" style="font-size:14px;padding:4px 12px;">已归档</span>
+          {#if card.interception_summary?.has_interception}
+            <span class="tag sub-conflict" style="font-size:13px;padding:4px 10px;" title="{card.interception_summary.latest_cause}">
+              🚫 {card.interception_summary.count} 次越权拦截 · 最近：{card.interception_summary.latest_operator}
+            </span>
+          {/if}
         {/if}
         {#if can($auth, 'attachment_create') && !card.archived}
           <button class="btn secondary" on:click={() => showUpload = true}>+ 上传附件</button>
@@ -176,6 +182,20 @@
 
     {#if card.overdue}
       <div class="alert danger">⚠️ 此单据已逾期（截止日 {card.deadline_at}），月底批量处理时不会整批放行，请单独处理并登记异常原因。</div>
+    {/if}
+    {#if card.archived && card.interception_summary?.has_interception}
+      <div class="alert danger">
+        🚫 <b>越权拦截追溯</b>：此归档记录共有 <b>{card.interception_summary.count}</b> 次越权操作被系统拦截，
+        最近一次：<b>{card.interception_summary.latest_operator}</b> 尝试
+        <span style="background:#fef2f2;padding:2px 6px;border-radius:4px;color:var(--danger);">{card.interception_summary.latest_cause_short}</span>
+        <a href="/archive/{card.id}" style="margin-left:12px;color:var(--brand);font-weight:600;">查看完整归档包 →</a>
+      </div>
+    {/if}
+    {#if card.archived && !card.interception_summary?.has_interception}
+      <div class="alert info">
+        ✅ 此记录已复核归档，流程完整合规，无越权拦截记录。
+        <a href="/archive/{card.id}" style="margin-left:12px;color:var(--brand);font-weight:600;">查看归档包 →</a>
+      </div>
     {/if}
     {#if !card.has_evidence && card.status !== '核验完成'}
       <div class="alert warn">🔔 剩余提醒：证据材料缺失，核验时会被拦截（提示"剩余提醒缺记录时不能悄悄放行"），需登记员补正。</div>
@@ -401,7 +421,7 @@
     <div class="modal">
       <div class="modal-header"><h3>补正证据材料</h3><button class="close" on:click={() => showEvidence = false}>×</button></div>
       <div class="modal-body">
-        <div class="form-row"><label>证据 JSON</label><textarea rows="6" bind:value={evidenceJson} placeholder='{"signature":"客户已签字确认","photos":3}'></textarea></div>
+        <div class="form-row"><label>证据 JSON</label><textarea rows="6" bind:value={evidenceJson} placeholder={evidencePlaceholder}></textarea></div>
         <div class="alert info">补正后子状态将从「{card?.sub_status}」自动转为「顺利」，同时自动写入审核备注留痕。</div>
       </div>
       <div class="modal-footer">

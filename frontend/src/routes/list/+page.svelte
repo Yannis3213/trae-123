@@ -17,6 +17,7 @@
   let form = { customer_name: '', card_type: '', total_times: 10, consultant: '', therapist: '', store_name: '', deadline_at: '', evidence_json: '' };
   let consumeForm = { service_item: '', therapist: '', service_date: '', remark: '' };
   let rejectReason = '';
+  const evidencePlaceholder = '{"signature":"客户已签","photos":3}（JSON 格式，留空则子状态为缺证据）';
 
   function showToast(msg, type = 'success') {
     toast = { msg, type };
@@ -150,7 +151,14 @@
                     <td>{c.store_name || '-'}</td>
                     <td style={c.overdue ? 'color:var(--danger);font-weight:600;' : c.approaching ? 'color:var(--warn);' : ''}>{c.deadline_at?.slice(0, 10) || '-'}</td>
                     <td><span class="tag {statusTag(c.status)}">{c.status}</span></td>
-                    <td><span class="tag {subTag(c.sub_status)}">{c.sub_status}</span></td>
+                    <td>
+                      <span class="tag {subTag(c.sub_status)}">{c.sub_status}</span>
+                      {#if c.archived && c.interception_summary?.has_interception}
+                        <span class="tag sub-conflict" style="margin-left:4px;" title="{c.interception_summary.latest_cause}">
+                          🚫 {c.interception_summary.count} 次拦截 · 最近：{c.interception_summary.latest_operator}
+                        </span>
+                      {/if}
+                    </td>
                     <td>
                       <div class="actions">
                         <button class="btn sm ghost" on:click={() => goto('/detail/' + c.id)}>详情</button>
@@ -169,6 +177,11 @@
                         {/if}
                         {#if c.archived}
                           <span class="tag sub-archived">已归档</span>
+                          {#if c.interception_summary?.has_interception}
+                            <span class="tag sub-conflict" title="{c.interception_summary.latest_cause}" style="margin-left:4px;">
+                              🚫 {c.interception_summary.count} 次拦截
+                            </span>
+                          {/if}
                           {#if can($auth, 'archive')}
                             <button class="btn sm secondary" on:click={() => goto('/archive/' + c.id)}>📦 归档包</button>
                           {/if}
@@ -245,7 +258,7 @@
         <div class="form-row"><label>护理师</label><input bind:value={form.therapist} placeholder="请输入护理师姓名" /></div>
         <div class="form-row"><label>门店</label><input bind:value={form.store_name} placeholder="请输入门店名称" /></div>
         <div class="form-row"><label>截止日期</label><input type="date" bind:value={form.deadline_at} /></div>
-        <div class="form-row"><label>证据材料</label><textarea rows="3" bind:value={form.evidence_json} placeholder='{"signature":"客户已签","photos":3}（JSON 格式，留空则子状态为缺证据）'></textarea></div>
+        <div class="form-row"><label>证据材料</label><textarea rows="3" bind:value={form.evidence_json} placeholder={evidencePlaceholder}></textarea></div>
       </div>
       <div class="modal-footer">
         <button class="btn ghost" on:click={() => showCreate = false}>取消</button>

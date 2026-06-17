@@ -90,14 +90,26 @@ def enrich_card(card_dict):
     card_dict['has_evidence'] = bool(card_dict.get('evidence_json')) or card_dict.get('attachment_count', 0) > 0
     card_dict['remaining_alert'] = 0 < card_dict.get('remaining_times', 0) <= 3
     card_dict['archived'] = card_dict.get('sub_status') == '已归档'
+    ic = card_dict.get('interception_count') or 0
+    lc = card_dict.get('latest_interception_cause')
+    lo = card_dict.get('latest_interception_operator')
+    card_dict['interception_summary'] = {
+        'count': ic,
+        'has_interception': ic > 0,
+        'latest_cause': lc,
+        'latest_operator': lo,
+        'latest_cause_short': lc[:20] + '…' if lc and len(lc) > 20 else lc,
+    } if card_dict['archived'] else {
+        'count': 0, 'has_interception': False, 'latest_cause': None, 'latest_operator': None, 'latest_cause_short': None,
+    }
     return card_dict
 
 
 ROLE_PERMISSIONS = {
-    '疗程卡登记员': {'create', 'update', 'evidence', 'consume', 'view', 'attachment_create', 'attachment_delete'},
-    '疗程卡审核主管': {'approve', 'reject', 'view', 'note', 'anomaly', 'attachment_create', 'attachment_delete'},
-    '美容连锁门店复核负责人': {'review', 'view', 'note'},
-    '门店店长': {'review', 'view', 'note'},
+    '疗程卡登记员': {'create', 'update', 'evidence', 'consume', 'view', 'attachment_create', 'attachment_delete', 'archive'},
+    '疗程卡审核主管': {'approve', 'reject', 'view', 'note', 'anomaly', 'attachment_create', 'attachment_delete', 'archive'},
+    '美容连锁门店复核负责人': {'review', 'view', 'note', 'archive'},
+    '门店店长': {'review', 'view', 'note', 'archive'},
 }
 
 
@@ -162,7 +174,10 @@ def list_cards():
     keyword = request.args.get('keyword', '').strip()
     conn = get_conn()
     sql = """SELECT tc.*,
-             (SELECT COUNT(*) FROM attachments WHERE business_type='treatment_card' AND business_id=tc.id) as attachment_count
+             (SELECT COUNT(*) FROM attachments WHERE business_type='treatment_card' AND business_id=tc.id) as attachment_count,
+             (SELECT COUNT(*) FROM anomaly_causes WHERE card_id=tc.id AND cause_type='越权操作') as interception_count,
+             (SELECT description FROM anomaly_causes WHERE card_id=tc.id AND cause_type='越权操作' ORDER BY id DESC LIMIT 1) as latest_interception_cause,
+             (SELECT operator_name FROM anomaly_causes WHERE card_id=tc.id AND cause_type='越权操作' ORDER BY id DESC LIMIT 1) as latest_interception_operator
              FROM treatment_cards tc WHERE 1=1"""
     params = []
     if status:
@@ -184,7 +199,10 @@ def list_cards():
 def get_card(card_id):
     conn = get_conn()
     row = conn.execute("""SELECT tc.*,
-        (SELECT COUNT(*) FROM attachments WHERE business_type='treatment_card' AND business_id=tc.id) as attachment_count
+        (SELECT COUNT(*) FROM attachments WHERE business_type='treatment_card' AND business_id=tc.id) as attachment_count,
+        (SELECT COUNT(*) FROM anomaly_causes WHERE card_id=tc.id AND cause_type='越权操作') as interception_count,
+        (SELECT description FROM anomaly_causes WHERE card_id=tc.id AND cause_type='越权操作' ORDER BY id DESC LIMIT 1) as latest_interception_cause,
+        (SELECT operator_name FROM anomaly_causes WHERE card_id=tc.id AND cause_type='越权操作' ORDER BY id DESC LIMIT 1) as latest_interception_operator
         FROM treatment_cards tc WHERE tc.id = ?""", (card_id,)).fetchone()
     if not row:
         conn.close()
@@ -661,7 +679,10 @@ def get_archive(card_id):
         return fail('无权限查看归档包', code=403, http_status=403)
     conn = get_conn()
     row = conn.execute("""SELECT tc.*,
-        (SELECT COUNT(*) FROM attachments WHERE business_type='treatment_card' AND business_id=tc.id) as attachment_count
+        (SELECT COUNT(*) FROM attachments WHERE business_type='treatment_card' AND business_id=tc.id) as attachment_count,
+        (SELECT COUNT(*) FROM anomaly_causes WHERE card_id=tc.id AND cause_type='越权操作') as interception_count,
+        (SELECT description FROM anomaly_causes WHERE card_id=tc.id AND cause_type='越权操作' ORDER BY id DESC LIMIT 1) as latest_interception_cause,
+        (SELECT operator_name FROM anomaly_causes WHERE card_id=tc.id AND cause_type='越权操作' ORDER BY id DESC LIMIT 1) as latest_interception_operator
         FROM treatment_cards tc WHERE tc.id = ?""", (card_id,)).fetchone()
     if not row:
         conn.close()
