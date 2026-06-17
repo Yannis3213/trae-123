@@ -326,6 +326,7 @@ export default function CertificateList({ user, showToast }) {
                   <thead>
                     <tr style={{ background: '#f5f7fa' }}>
                       <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>申请单号</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>当前状态</th>
                       <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>流转后状态</th>
                       <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>操作</th>
                     </tr>
@@ -337,6 +338,9 @@ export default function CertificateList({ user, showToast }) {
                           <button class="link-btn" onClick={() => { setBatchResult(null); route(`/cert/${s.id}`); }}>
                             {s.applicationNo}
                           </button>
+                        </td>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          <span class={`tag tag-status-${s.currentStatus}`}>{s.currentStatus}</span>
                         </td>
                         <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
                           <span class={`tag tag-status-${s.toStatus}`}>{s.toStatus}</span>
@@ -362,8 +366,10 @@ export default function CertificateList({ user, showToast }) {
                   <thead>
                     <tr style={{ background: '#fef0f0' }}>
                       <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>申请单号</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>当前状态</th>
                       <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>目标状态</th>
                       <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>操作者</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>失败类型</th>
                       <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>失败原因</th>
                       <th style={{ padding: '8px 10px', textAlign: 'left', border: '1px solid #ebeef5' }}>操作</th>
                     </tr>
@@ -377,10 +383,18 @@ export default function CertificateList({ user, showToast }) {
                           </button>
                         </td>
                         <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          <span class={`tag tag-status-${f.currentStatus}`}>{f.currentStatus}</span>
+                        </td>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
                           <span class={`tag tag-status-${f.targetStatus}`}>{f.targetStatus}</span>
                         </td>
                         <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
                           {f.operator}（{f.operatorRole}）
+                        </td>
+                        <td style={{ padding: '8px 10px', border: '1px solid #ebeef5' }}>
+                          <span class={`tag tag-priority-${f.failureType === '已最终办结' ? '高' : '中'}`}>
+                            {f.failureType}
+                          </span>
                         </td>
                         <td style={{ padding: '8px 10px', border: '1px solid #ebeef5', color: '#f56c6c', maxWidth: 280 }}>
                           {f.error}

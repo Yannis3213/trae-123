@@ -212,7 +212,9 @@ export class CertificateService {
     const app = await this.findOne(id);
 
     if (app.isFinalized) {
-      throw new BadRequestException(`证书申请单「${app.applicationNo}」已最终办结，不可再流转`);
+      throw new BadRequestException(
+        `[已最终办结] 证书申请单「${app.applicationNo}」已最终办结，不可再流转`,
+      );
     }
 
     const allowed = this.getAvailableTransitions(app.status, dto.operatorRole, app.isFinalized);
@@ -221,7 +223,7 @@ export class CertificateService {
     if (!matched) {
       const allowedLabels = allowed.map((t) => `「${t.target}」(${t.label})`).join('、');
       throw new BadRequestException(
-        `当前状态「${app.status}」下，${dto.operatorRole}无权流转到「${dto.targetStatus}」；` +
+        `[状态机不允许] 当前状态「${app.status}」下，${dto.operatorRole}无权流转到「${dto.targetStatus}」；` +
         (allowed.length > 0 ? `可执行操作：${allowedLabels}` : '当前岗位无可执行操作'),
       );
     }
@@ -295,6 +297,8 @@ export class CertificateService {
       remark: remarkPieces.join('；') || actionName,
       batchResult: isBatch ? '成功' : '',
       batchError: '',
+      failureType: '',
+      currentStatus: fromStatus,
       version: app.version,
     });
 
@@ -327,22 +331,49 @@ export class CertificateService {
   }
 
   async batchProcess(ids: string[], dto: ProcessCertificateDto): Promise<{
-    success: { id: string; applicationNo: string; toStatus: string }[];
-    failed: { id: string; applicationNo: string; targetStatus: string; operator: string; operatorRole: Role; error: string }[];
+    success: { id: string; applicationNo: string; currentStatus: string; toStatus: string }[];
+    failed: {
+      id: string;
+      applicationNo: string;
+      currentStatus: string;
+      targetStatus: string;
+      operator: string;
+      operatorRole: Role;
+      failureType: string;
+      error: string;
+    }[];
   }> {
-    const success: { id: string; applicationNo: string; toStatus: string }[] = [];
-    const failed: { id: string; applicationNo: string; targetStatus: string; operator: string; operatorRole: Role; error: string }[] = [];
+    const success: { id: string; applicationNo: string; currentStatus: string; toStatus: string }[] = [];
+    const failed: {
+      id: string;
+      applicationNo: string;
+      currentStatus: string;
+      targetStatus: string;
+      operator: string;
+      operatorRole: Role;
+      failureType: string;
+      error: string;
+    }[] = [];
 
     for (const id of ids) {
       try {
         let applicationNo = id;
+        let fromStatus = '';
         try {
           const app = await this.appRepo.findOne({ where: { id } });
-          if (app) applicationNo = app.applicationNo;
+          if (app) {
+            applicationNo = app.applicationNo;
+            fromStatus = app.status;
+          }
         } catch (_) {}
 
         const result = await this.process(id, dto, true);
-        success.push({ id, applicationNo: result.applicationNo, toStatus: result.status });
+        success.push({
+          id,
+          applicationNo: result.applicationNo,
+          currentStatus: fromStatus,
+          toStatus: result.status,
+        });
       } catch (e: any) {
         let applicationNo = id;
         let currentStatus = '';
@@ -354,37 +385,57 @@ export class CertificateService {
           }
         } catch (_) {}
 
-        const errorMsg = e.message || '处理失败';
+        const rawMsg: string = e.message || '处理失败';
+        let failureType = '未知错误';
+        let cleanError = rawMsg;
+        if (rawMsg.startsWith('[已最终办结]')) {
+          failureType = '已最终办结';
+          cleanError = rawMsg.replace('[已最终办结] ', '');
+        } else if (rawMsg.startsWith('[状态机不允许]')) {
+          failureType = '状态机不允许';
+          cleanError = rawMsg.replace('[状态机不允许] ', '');
+        }
+
         failed.push({
           id,
           applicationNo,
+          currentStatus,
           targetStatus: dto.targetStatus,
           operator: dto.operator,
           operatorRole: dto.operatorRole,
-          error: errorMsg,
+          failureType,
+          error: cleanError,
         });
 
-        try {
-          const failRemarkPieces: string[] = ['【批量处理失败】'];
-          if (dto.auditRemark) failRemarkPieces.push(dto.auditRemark);
-          failRemarkPieces.push(`目标状态：${dto.targetStatus}`);
-          failRemarkPieces.push(`失败原因：${errorMsg}`);
+        if (failureType === '已最终办结' || failureType === '状态机不允许') {
+          try {
+            const failRemarkPieces: string[] = ['【批量处理失败】'];
+            if (dto.auditRemark) failRemarkPieces.push(dto.auditRemark);
+            failRemarkPieces.push(`申请单号：${applicationNo}`);
+            failRemarkPieces.push(`当前状态：${currentStatus}`);
+            failRemarkPieces.push(`目标状态：${dto.targetStatus}`);
+            failRemarkPieces.push(`失败类型：${failureType}`);
+            failRemarkPieces.push(`操作者：${dto.operator}（${dto.operatorRole}）`);
+            failRemarkPieces.push(`失败原因：${cleanError}`);
 
-          await this.auditRepo.save({
-            applicationId: id,
-            action: '批量处理失败',
-            operatorRole: dto.operatorRole,
-            operator: dto.operator,
-            fromStatus: currentStatus,
-            toStatus: dto.targetStatus,
-            processingResult: '',
-            returnReason: dto.returnReason || '',
-            remark: failRemarkPieces.join('；'),
-            batchResult: '失败',
-            batchError: errorMsg,
-            version: 0,
-          } as any);
-        } catch (_auditErr) {}
+            await this.auditRepo.save({
+              applicationId: id,
+              action: '批量处理失败',
+              operatorRole: dto.operatorRole,
+              operator: dto.operator,
+              fromStatus: currentStatus,
+              toStatus: dto.targetStatus,
+              processingResult: '',
+              returnReason: dto.returnReason || '',
+              remark: failRemarkPieces.join('；'),
+              batchResult: '失败',
+              batchError: cleanError,
+              failureType,
+              currentStatus,
+              version: 0,
+            } as any);
+          } catch (_auditErr) {}
+        }
       }
     }
     return { success, failed };

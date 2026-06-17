@@ -395,23 +395,27 @@ async function seed() {
           remark: audit.remark,
           batchResult: audit.batchResult || '',
           batchError: audit.batchError || '',
+          failureType: audit.failureType || '',
+          currentStatus: audit.currentStatus || (audit.fromStatus || ''),
           version: audit.version,
         } as any);
       }
 
-      if (a.chain === 'return') {
+      if (a.chain === 'full') {
         await auditRepo.save({
           applicationId: saved.id,
           action: '批量处理失败',
           operatorRole: '招生顾问',
           operator: '张招生',
-          fromStatus: '退回补正',
+          fromStatus: '顺利办结',
           toStatus: '签收完成',
           processingResult: '',
           returnReason: '',
-          remark: '【批量处理失败】模拟批量场景；目标状态：签收完成；失败原因：当前状态「退回补正」下，招生顾问无权流转到「签收完成」；可执行操作：「待签收」(补正完成，重新签收)、「签收完成」(补正完成，签收转交教务主管)',
+          remark: '【批量处理失败】与待签收单同批处理；申请单号：ZSZS2026061001；当前状态：顺利办结；目标状态：签收完成；失败类型：已最终办结；操作者：张招生（招生顾问）；失败原因：证书申请单「ZSZS2026061001」已最终办结，不可再流转',
           batchResult: '失败',
-          batchError: '当前状态「退回补正」下，招生顾问无权流转到「签收完成」；可执行操作：「待签收」(补正完成，重新签收)、「签收完成」(补正完成，签收转交教务主管)',
+          batchError: '证书申请单「ZSZS2026061001」已最终办结，不可再流转',
+          failureType: '已最终办结',
+          currentStatus: '顺利办结',
           version: 0,
         } as any);
       }
@@ -426,10 +430,29 @@ async function seed() {
           toStatus: '签收完成',
           processingResult: '',
           returnReason: '',
-          remark: '【批量处理】与 ZSZS2026061002 同批处理，批量签收完成',
+          remark: '【批量处理】与 ZSZS2026061003 同批处理，批量签收完成',
           batchResult: '成功',
           batchError: '',
+          failureType: '',
+          currentStatus: '待签收',
           version: 2,
+        } as any);
+
+        await auditRepo.save({
+          applicationId: saved.id,
+          action: '批量处理失败',
+          operatorRole: '招生顾问',
+          operator: '张招生',
+          fromStatus: '签收完成',
+          toStatus: '签收完成',
+          processingResult: '',
+          returnReason: '',
+          remark: '【批量处理失败】误选后再次批量尝试；申请单号：ZSZS2026061004；当前状态：签收完成；目标状态：签收完成；失败类型：状态机不允许；操作者：张招生（招生顾问）；失败原因：当前状态「签收完成」下，招生顾问无权流转到「签收完成」；当前岗位无可执行操作',
+          batchResult: '失败',
+          batchError: '当前状态「签收完成」下，招生顾问无权流转到「签收完成」；当前岗位无可执行操作',
+          failureType: '状态机不允许',
+          currentStatus: '签收完成',
+          version: 0,
         } as any);
       }
     }

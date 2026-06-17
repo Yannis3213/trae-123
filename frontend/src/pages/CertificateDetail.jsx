@@ -273,6 +273,7 @@ export default function CertificateDetail({ user, showToast, id }) {
                           {a.action}
                           {a.batchResult === '成功' && <span class="tag tag-priority-中" style={{ marginLeft: 8, background: '#f0f9eb', color: '#67c23a' }}>批量成功</span>}
                           {a.batchResult === '失败' && <span class="tag tag-priority-高" style={{ marginLeft: 8, background: '#fef0f0', color: '#f56c6c' }}>批量失败</span>}
+                          {a.failureType && <span class="tag tag-priority-高" style={{ marginLeft: 8 }}>{a.failureType}</span>}
                           <span style={{ marginLeft: 8 }}>
                             {a.fromStatus && (
                               <span class={`tag tag-status-${a.fromStatus}`} style={{ marginRight: 4 }}>{a.fromStatus}</span>

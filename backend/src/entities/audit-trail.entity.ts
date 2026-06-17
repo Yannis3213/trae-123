@@ -45,6 +45,12 @@ export class AuditTrail {
   @Column({ default: '' })
   batchError: string;
 
+  @Column({ default: '' })
+  failureType: string;
+
+  @Column({ default: '' })
+  currentStatus: string;
+
   @Column({ default: 1 })
   version: number;
 
