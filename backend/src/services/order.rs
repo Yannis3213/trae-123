@@ -120,12 +120,20 @@ impl OrderService {
         .fetch_all(pool)
         .await?;
 
+        let offline_ledger = sqlx::query_as::<_, OfflineLedger>(
+            "SELECT * FROM offline_ledgers WHERE replenishment_order_id = ? ORDER BY version DESC LIMIT 1"
+        )
+        .bind(order_id)
+        .fetch_optional(pool)
+        .await?;
+
         Ok(OrderDetailResponse {
             order,
             items,
             overseas_info,
             customs_info,
             audit_trails,
+            offline_ledger,
         })
     }
 
@@ -335,6 +343,10 @@ impl OrderService {
         claims: &Claims,
         audit_req: AuditTrailRequest,
     ) -> AppResult<ReplenishmentOrder> {
+        if !matches!(claims.role, UserRole::Clerk) {
+            return Err(AppError::AuthorizationError("只有补货计划登记员可以提交补货计划单".to_string()));
+        }
+
         let order = Self::get_order_by_id(pool, order_id).await?;
 
         if order.created_by != claims.user_id {
@@ -343,7 +355,7 @@ impl OrderService {
 
         if !matches!(order.status_enum(), OrderStatus::Draft) {
             return Err(AppError::StatusConflictError(
-                format!("当前状态 [{}] 不允许提交", order.status)
+                format!("当前状态 [{}] 不允许提交，需要 draft 状态", order.status)
             ));
         }
 
@@ -390,7 +402,7 @@ impl OrderService {
 
         if !matches!(order.status_enum(), OrderStatus::Submitted | OrderStatus::Corrected) {
             return Err(AppError::StatusConflictError(
-                format!("当前状态 [{}] 不允许退回", order.status)
+                format!("当前状态 [{}] 不允许退回，需要 submitted/corrected 状态", order.status)
             ));
         }
 
@@ -441,7 +453,7 @@ impl OrderService {
 
         if !matches!(order.status_enum(), OrderStatus::Submitted | OrderStatus::Corrected) {
             return Err(AppError::StatusConflictError(
-                format!("当前状态 [{}] 不允许审核通过", order.status)
+                format!("当前状态 [{}] 不允许审核通过，需要 submitted/corrected 状态", order.status)
             ));
         }
 
@@ -488,7 +500,7 @@ impl OrderService {
 
         if !matches!(order.status_enum(), OrderStatus::Approved) {
             return Err(AppError::StatusConflictError(
-                format!("当前状态 [{}] 不允许复核", order.status)
+                format!("当前状态 [{}] 不允许复核，需要 approved 状态", order.status)
             ));
         }
 
@@ -535,7 +547,7 @@ impl OrderService {
 
         if !matches!(order.status_enum(), OrderStatus::Reviewed) {
             return Err(AppError::StatusConflictError(
-                format!("当前状态 [{}] 不允许归档", order.status)
+                format!("当前状态 [{}] 不允许归档，需要 reviewed 状态", order.status)
             ));
         }
 
@@ -575,6 +587,10 @@ impl OrderService {
         claims: &Claims,
         audit_req: AuditTrailRequest,
     ) -> AppResult<ReplenishmentOrder> {
+        if !matches!(claims.role, UserRole::Clerk) {
+            return Err(AppError::AuthorizationError("只有补货计划登记员可以补正补货计划单".to_string()));
+        }
+
         let order = Self::get_order_by_id(pool, order_id).await?;
 
         if order.created_by != claims.user_id {
@@ -583,7 +599,7 @@ impl OrderService {
 
         if !matches!(order.status_enum(), OrderStatus::Returned) {
             return Err(AppError::StatusConflictError(
-                format!("当前状态 [{}] 不允许补正", order.status)
+                format!("当前状态 [{}] 不允许补正，需要 returned 状态", order.status)
             ));
         }
 
@@ -696,6 +712,7 @@ impl OrderService {
         .fetch_optional(&mut *tx)
         .await?;
 
+        let current_data = serde_json::to_string(&req)?;
         let diff_data = serde_json::to_string(&req)?;
         let (diff_amount, diff_quantity) = if let Some(orig) = original_data {
             match serde_json::from_str::<CreateOrderRequest>(&orig) {
@@ -712,9 +729,10 @@ impl OrderService {
 
         sqlx::query(
             r#"UPDATE offline_ledgers 
-               SET diff_data = ?, diff_amount = ?, diff_quantity = ?
+               SET current_data = ?, diff_data = ?, diff_amount = ?, diff_quantity = ?, version = version + 1
                WHERE replenishment_order_id = ?"#
         )
+        .bind(&current_data)
         .bind(&diff_data)
         .bind(diff_amount)
         .bind(diff_quantity)

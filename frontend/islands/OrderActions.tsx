@@ -1,14 +1,33 @@
 import { useState } from "preact/hooks";
 import { apiRequest } from "../utils/api.ts";
-import { ReplenishmentOrder, AuditTrailRequest, OrderStatus, CreateOrderRequest } from "../utils/types.ts";
+import { ReplenishmentOrder, AuditTrailRequest, OrderStatus, ROLE_LABELS } from "../utils/types.ts";
 
 interface OrderActionsProps {
   order: ReplenishmentOrder;
   userRole: string;
+  userId: number;
   onSuccess: () => void;
 }
 
-export default function OrderActions({ order, userRole, onSuccess }: OrderActionsProps) {
+interface ActionDef {
+  key: string;
+  label: string;
+  color: string;
+  allowedRoles: string[];
+  allowedStatuses: string[];
+  requireOwner: boolean;
+}
+
+const ACTION_DEFS: ActionDef[] = [
+  { key: "submit", label: "提交审核", color: "bg-blue-600 hover:bg-blue-700", allowedRoles: ["clerk"], allowedStatuses: ["draft"], requireOwner: true },
+  { key: "correct", label: "补正", color: "bg-yellow-600 hover:bg-yellow-700", allowedRoles: ["clerk"], allowedStatuses: ["returned"], requireOwner: true },
+  { key: "return", label: "退回补正", color: "bg-orange-600 hover:bg-orange-700", allowedRoles: ["supervisor"], allowedStatuses: ["submitted", "corrected"], requireOwner: false },
+  { key: "approve", label: "审核通过", color: "bg-green-600 hover:bg-green-700", allowedRoles: ["supervisor"], allowedStatuses: ["submitted", "corrected"], requireOwner: false },
+  { key: "review", label: "复核通过", color: "bg-purple-600 hover:bg-purple-700", allowedRoles: ["reviewer"], allowedStatuses: ["approved"], requireOwner: false },
+  { key: "archive", label: "归档", color: "bg-gray-600 hover:bg-gray-700", allowedRoles: ["reviewer"], allowedStatuses: ["reviewed"], requireOwner: false },
+];
+
+export default function OrderActions({ order, userRole, userId, onSuccess }: OrderActionsProps) {
   const [showModal, setShowModal] = useState(false);
   const [actionType, setActionType] = useState<string>("");
   const [evidence, setEvidence] = useState("");
@@ -17,35 +36,40 @@ export default function OrderActions({ order, userRole, onSuccess }: OrderAction
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const canSubmit = () => {
-    if (userRole !== "clerk") return false;
-    return order.status === "draft";
+  const isOwner = order.created_by === userId;
+
+  const getActionState = (def: ActionDef) => {
+    const roleOk = def.allowedRoles.includes(userRole);
+    const statusOk = def.allowedStatuses.includes(order.status);
+    const ownerOk = !def.requireOwner || isOwner;
+    if (roleOk && statusOk && ownerOk) return "enabled" as const;
+    if (!roleOk) return "role_denied" as const;
+    if (!statusOk) return "status_denied" as const;
+    return "owner_denied" as const;
   };
 
-  const canReturn = () => {
-    if (userRole !== "supervisor") return false;
-    return ["submitted", "corrected"].includes(order.status);
-  };
+  const enabledActions = ACTION_DEFS.filter((d) => getActionState(d) === "enabled");
+  const deniedHints: { label: string; reason: string }[] = [];
 
-  const canApprove = () => {
-    if (userRole !== "supervisor") return false;
-    return ["submitted", "corrected"].includes(order.status);
-  };
-
-  const canReview = () => {
-    if (userRole !== "reviewer") return false;
-    return order.status === "approved";
-  };
-
-  const canArchive = () => {
-    if (userRole !== "reviewer") return false;
-    return order.status === "reviewed";
-  };
-
-  const canCorrect = () => {
-    if (userRole !== "clerk") return false;
-    return order.status === "returned";
-  };
+  for (const def of ACTION_DEFS) {
+    const state = getActionState(def);
+    if (state === "role_denied") {
+      deniedHints.push({
+        label: def.label,
+        reason: `需要${def.allowedRoles.map((r) => ROLE_LABELS[r]).join("/")}角色`,
+      });
+    } else if (state === "owner_denied") {
+      deniedHints.push({
+        label: def.label,
+        reason: "只能操作自己创建的补货计划单",
+      });
+    } else if (state === "status_denied") {
+      deniedHints.push({
+        label: def.label,
+        reason: `当前状态不支持，需要 ${def.allowedStatuses.join("/")} 状态`,
+      });
+    }
+  }
 
   const openModal = (type: string) => {
     setActionType(type);
@@ -74,8 +98,6 @@ export default function OrderActions({ order, userRole, onSuccess }: OrderAction
       };
 
       let endpoint = "";
-      let method = "PUT";
-      let body: unknown = auditReq;
 
       switch (actionType) {
         case "submit":
@@ -96,8 +118,8 @@ export default function OrderActions({ order, userRole, onSuccess }: OrderAction
       }
 
       const response = await apiRequest<ReplenishmentOrder>(endpoint, {
-        method,
-        body: JSON.stringify(body),
+        method: "PUT",
+        body: JSON.stringify(auditReq),
       });
 
       if (response.code === 0) {
@@ -117,81 +139,60 @@ export default function OrderActions({ order, userRole, onSuccess }: OrderAction
     window.location.href = `/orders/${order.id}/correct`;
   };
 
-  const getActionLabel = (type: string) => {
-    const labels: Record<string, string> = {
-      submit: "提交审核",
-      return: "退回补正",
-      approve: "审核通过",
-      review: "复核通过",
-      archive: "归档",
-    };
-    return labels[type] || type;
-  };
-
   return (
     <div class="bg-white rounded-lg shadow-sm p-6 mb-6">
-      <h3 class="text-lg font-semibold text-gray-900 mb-4">⚙️ 操作区域</h3>
-      
-      <div class="flex flex-wrap gap-3">
-        {canSubmit() && (
-          <button
-            onClick={() => openModal("submit")}
-            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg transition"
-          >
-            提交审核
-          </button>
-        )}
-        {canReturn() && (
-          <button
-            onClick={() => openModal("return")}
-            class="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white font-medium rounded-lg transition"
-          >
-            退回补正
-          </button>
-        )}
-        {canApprove() && (
-          <button
-            onClick={() => openModal("approve")}
-            class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white font-medium rounded-lg transition"
-          >
-            审核通过
-          </button>
-        )}
-        {canReview() && (
-          <button
-            onClick={() => openModal("review")}
-            class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-medium rounded-lg transition"
-          >
-            复核通过
-          </button>
-        )}
-        {canArchive() && (
-          <button
-            onClick={() => openModal("archive")}
-            class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white font-medium rounded-lg transition"
-          >
-            归档
-          </button>
-        )}
-        {canCorrect() && (
-          <button
-            onClick={handleCorrect}
-            class="px-4 py-2 bg-yellow-600 hover:bg-yellow-700 text-white font-medium rounded-lg transition"
-          >
-            补正
-          </button>
-        )}
+      <h3 class="text-lg font-semibold text-gray-900 mb-4">
+        ⚙️ 操作区域
+        <span class="ml-3 text-sm font-normal text-gray-500">
+          当前角色：{ROLE_LABELS[userRole] || userRole}
+          {!isOwner && <span class="ml-2 text-orange-600">(非创建人)</span>}
+        </span>
+      </h3>
 
-        {!canSubmit() && !canReturn() && !canApprove() && !canReview() && !canArchive() && !canCorrect() && (
-          <p class="text-gray-500 text-sm">当前状态下无可执行的操作</p>
-        )}
-      </div>
+      {enabledActions.length > 0 ? (
+        <div class="flex flex-wrap gap-3">
+          {enabledActions.map((def) =>
+            def.key === "correct" ? (
+              <button
+                key={def.key}
+                onClick={handleCorrect}
+                class={`px-4 py-2 ${def.color} text-white font-medium rounded-lg transition`}
+              >
+                {def.label}
+              </button>
+            ) : (
+              <button
+                key={def.key}
+                onClick={() => openModal(def.key)}
+                class={`px-4 py-2 ${def.color} text-white font-medium rounded-lg transition`}
+              >
+                {def.label}
+              </button>
+            )
+          )}
+        </div>
+      ) : (
+        <p class="text-gray-500 text-sm">当前状态下无可执行的操作</p>
+      )}
+
+      {deniedHints.length > 0 && (
+        <div class="mt-4 border-t border-gray-100 pt-4">
+          <p class="text-xs font-medium text-gray-400 mb-2">权限说明</p>
+          <div class="space-y-1">
+            {deniedHints.map((h) => (
+              <p class="text-xs text-gray-400">
+                <span class="text-gray-500">{h.label}</span>：{h.reason}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
 
       {showModal && (
         <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div class="bg-white rounded-xl p-6 w-full max-w-lg mx-4">
             <h3 class="text-xl font-bold text-gray-900 mb-4">
-              {getActionLabel(actionType)}
+              {ACTION_DEFS.find((d) => d.key === actionType)?.label || actionType}
             </h3>
 
             {error && (
@@ -256,7 +257,7 @@ export default function OrderActions({ order, userRole, onSuccess }: OrderAction
                 disabled={loading}
                 class="flex-1 py-2 px-4 bg-primary-600 hover:bg-primary-700 text-white rounded-lg transition disabled:opacity-50"
               >
-                {loading ? "处理中..." : `确认${getActionLabel(actionType)}`}
+                {loading ? "处理中..." : "确认"}
               </button>
             </div>
           </div>

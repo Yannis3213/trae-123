@@ -133,6 +133,7 @@ export default function OrderDetailPage({ orderId }: OrderDetailPageProps) {
           <OrderActions
             order={detail.order}
             userRole={user.role}
+            userId={user.id}
             onSuccess={handleActionSuccess}
           />
 

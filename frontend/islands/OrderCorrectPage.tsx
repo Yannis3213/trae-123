@@ -77,6 +77,25 @@ export default function OrderCorrectPage({ orderId }: OrderCorrectPageProps) {
 
       if (response.code === 0 && response.data) {
         const d = response.data;
+
+        if (user.role !== "clerk") {
+          setError(`越权操作：当前角色为${user.real_name}（${user.role}），只有补货计划登记员可以补正`);
+          setLoading(false);
+          return;
+        }
+
+        if (d.order.status !== "returned") {
+          setError(`状态不符：当前补货计划单状态为「${d.order.status}」，只有「已退回」状态才能补正`);
+          setLoading(false);
+          return;
+        }
+
+        if (d.order.created_by !== user.id) {
+          setError("越权操作：只能补正自己创建的补货计划单");
+          setLoading(false);
+          return;
+        }
+
         setDetail(d);
         setOrderNo(d.order.order_no);
         setBatchNo(d.order.batch_no || "");

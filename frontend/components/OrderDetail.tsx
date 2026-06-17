@@ -1,4 +1,4 @@
-import { OrderDetailResponse, STATUS_LABELS, STATUS_COLORS } from "../utils/types.ts";
+import { OrderDetailResponse, STATUS_LABELS, STATUS_COLORS, OfflineLedger } from "../utils/types.ts";
 import { formatDate, formatCurrency } from "../utils/api.ts";
 
 interface OrderDetailProps {
@@ -6,7 +6,7 @@ interface OrderDetailProps {
 }
 
 export default function OrderDetail({ detail }: OrderDetailProps) {
-  const { order, items, overseas_info, customs_info } = detail;
+  const { order, items, overseas_info, customs_info, offline_ledger } = detail;
 
   return (
     <div class="space-y-6">
@@ -191,6 +191,77 @@ export default function OrderDetail({ detail }: OrderDetailProps) {
               <div class="md:col-span-3">
                 <label class="block text-sm font-medium text-red-500">退回原因</label>
                 <p class="mt-1 text-sm text-red-600 bg-red-50 p-3 rounded">{customs_info.rejection_reason}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {offline_ledger && (
+        <div class={`bg-white rounded-lg shadow-sm p-6 ${offline_ledger.is_duplicate ? "border-2 border-orange-300" : ""}`}>
+          <h3 class="text-lg font-semibold text-gray-900 mb-4">
+            📒 线下台账
+            {offline_ledger.is_duplicate ? (
+              <span class="ml-3 px-2 py-1 text-xs font-medium rounded-full bg-orange-100 text-orange-800">
+                重复拦截
+              </span>
+            ) : null}
+          </h3>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div>
+              <label class="block text-sm font-medium text-gray-500">台账批次号</label>
+              <p class="mt-1 text-sm text-gray-900 font-mono">{offline_ledger.batch_no}</p>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-500">来源</label>
+              <p class="mt-1 text-sm text-gray-900">{offline_ledger.source}</p>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-500">版本</label>
+              <p class="mt-1 text-sm text-gray-900">v{offline_ledger.version}</p>
+            </div>
+            {offline_ledger.is_duplicate && offline_ledger.duplicate_order_no && (
+              <div class="md:col-span-3">
+                <label class="block text-sm font-medium text-orange-600">重复单号</label>
+                <p class="mt-1 text-sm text-orange-700 bg-orange-50 p-3 rounded">
+                  与补货计划单 <span class="font-mono font-bold">{offline_ledger.duplicate_order_no}</span> 重复，已自动拦截
+                </p>
+              </div>
+            )}
+            {offline_ledger.diff_data && (
+              <div class="md:col-span-3">
+                <label class="block text-sm font-medium text-gray-500">补正差异</label>
+                <div class="mt-1 bg-yellow-50 border border-yellow-200 rounded p-3">
+                  <pre class="text-xs text-gray-700 whitespace-pre-wrap">{offline_ledger.diff_data}</pre>
+                </div>
+              </div>
+            )}
+            {(offline_ledger.diff_amount > 0 || offline_ledger.diff_quantity > 0) && (
+              <>
+                <div>
+                  <label class="block text-sm font-medium text-gray-500">差异金额</label>
+                  <p class="mt-1 text-sm font-medium text-yellow-700">{formatCurrency(offline_ledger.diff_amount)}</p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-500">差异数量</label>
+                  <p class="mt-1 text-sm font-medium text-yellow-700">{offline_ledger.diff_quantity}</p>
+                </div>
+              </>
+            )}
+            <div class="md:col-span-3">
+              <label class="block text-sm font-medium text-gray-500">原始数据</label>
+              <details class="mt-1">
+                <summary class="text-sm text-primary-600 cursor-pointer hover:underline">展开查看</summary>
+                <pre class="mt-2 bg-gray-50 border border-gray-200 rounded p-3 text-xs text-gray-600 whitespace-pre-wrap overflow-x-auto">{offline_ledger.original_data}</pre>
+              </details>
+            </div>
+            {offline_ledger.current_data && (
+              <div class="md:col-span-3">
+                <label class="block text-sm font-medium text-gray-500">补正后数据</label>
+                <details class="mt-1">
+                  <summary class="text-sm text-primary-600 cursor-pointer hover:underline">展开查看</summary>
+                  <pre class="mt-2 bg-green-50 border border-green-200 rounded p-3 text-xs text-gray-600 whitespace-pre-wrap overflow-x-auto">{offline_ledger.current_data}</pre>
+                </details>
               </div>
             )}
           </div>

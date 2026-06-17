@@ -340,6 +340,23 @@ pub struct DashboardStatistics {
     pub today_import_count: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct OfflineLedger {
+    pub id: i64,
+    pub replenishment_order_id: i64,
+    pub batch_no: String,
+    pub source: String,
+    pub original_data: String,
+    pub current_data: Option<String>,
+    pub diff_data: Option<String>,
+    pub is_duplicate: i64,
+    pub duplicate_order_no: Option<String>,
+    pub diff_amount: f64,
+    pub diff_quantity: i64,
+    pub version: i64,
+    pub created_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrderDetailResponse {
     pub order: ReplenishmentOrder,
@@ -347,6 +364,7 @@ pub struct OrderDetailResponse {
     pub overseas_info: Option<OverseasWarehouseInfo>,
     pub customs_info: Option<CustomsDocument>,
     pub audit_trails: Vec<AuditTrail>,
+    pub offline_ledger: Option<OfflineLedger>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

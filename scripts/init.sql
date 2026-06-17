@@ -392,8 +392,28 @@ VALUES
 -- 演示数据 - 线下台账
 -- ============================================
 INSERT OR IGNORE INTO offline_ledgers 
-(id, replenishment_order_id, batch_no, source, original_data, is_duplicate, version)
+(id, replenishment_order_id, batch_no, source, original_data, current_data, diff_data, is_duplicate, duplicate_order_no, diff_amount, diff_quantity, version)
 VALUES
-(1, 1, 'BATCH20260601001', 'ERP系统导入', '{"order_no":"RP202606010001","items":[{"sku":"SKU-A001","quantity":30}]}', 0, 1),
-(2, 5, 'BATCH20260605001', 'ERP系统导入', '{"order_no":"RP202606050005","items":[{"sku":"SKU-E001","quantity":80}]}', 0, 1),
-(3, 7, 'BATCH20260607001', 'ERP系统导入', '{"order_no":"RP202606070007","items":[{"sku":"SKU-G001","quantity":30}]}', 0, 1);
+(1, 1, 'BATCH20260601001', 'ERP系统导入', 
+ '{"order_no":"RP202606010001","source":"ERP系统导入","overseas_warehouse":"美国洛杉矶仓","items":[{"sku":"SKU-A001","quantity":30,"unit_price":29.99},{"sku":"SKU-A002","quantity":20,"unit_price":34.99}]}',
+ NULL, NULL, 0, NULL, 0, 0, 1),
+(2, 4, 'BATCH20260604001', '线下台账', 
+ '{"order_no":"RP202606040004","source":"线下台账","overseas_warehouse":"英国伦敦仓","items":[{"sku":"SKU-D001","quantity":20,"unit_price":19.99},{"sku":"SKU-D002","quantity":15,"unit_price":39.96}]}',
+ '{"order_no":"RP202606040004","source":"线下台账","overseas_warehouse":"英国伦敦仓","items":[{"sku":"SKU-D001","quantity":25,"unit_price":19.99},{"sku":"SKU-D002","quantity":20,"unit_price":39.96}]}',
+ '{"items":[{"sku":"SKU-D001","old_qty":20,"new_qty":25,"diff_qty":5},{"sku":"SKU-D002","old_qty":15,"new_qty":20,"diff_qty":5}]}',
+ 0, NULL, 299.80, 10, 2),
+(3, 5, 'BATCH20260605001', 'ERP系统导入', 
+ '{"order_no":"RP202606050005","source":"ERP系统导入","overseas_warehouse":"美国洛杉矶仓","items":[{"sku":"SKU-E001","quantity":80,"unit_price":24.99},{"sku":"SKU-E002","quantity":60,"unit_price":39.99}]}',
+ NULL, NULL, 0, NULL, 0, 0, 1),
+(4, 7, 'BATCH20260607001', 'ERP系统导入', 
+ '{"order_no":"RP202606070007","source":"ERP系统导入","overseas_warehouse":"美国洛杉矶仓","items":[{"sku":"SKU-G001","quantity":30,"unit_price":39.99},{"sku":"SKU-G002","quantity":50,"unit_price":19.99}]}',
+ NULL, NULL, 0, NULL, 0, 0, 1),
+(5, 3, 'BATCH20260603001', 'ERP系统导入', 
+ '{"order_no":"RP202606030003","source":"ERP系统导入","overseas_warehouse":"美国洛杉矶仓","items":[{"sku":"SKU-C001","quantity":30,"unit_price":9.99},{"sku":"SKU-C002","quantity":30,"unit_price":23.31}]}',
+ NULL, NULL, 0, NULL, 0, 0, 1),
+(6, 6, 'BATCH20260606001', '线下台账', 
+ '{"order_no":"RP202606060006","source":"线下台账","overseas_warehouse":"德国法兰克福仓","items":[{"sku":"SKU-F001","quantity":50,"unit_price":49.99},{"sku":"SKU-F002","quantity":100,"unit_price":7.99}]}',
+ NULL, NULL, 0, NULL, 0, 0, 1),
+(7, 5, 'BATCH20260605001', 'ERP系统导入', 
+ '{"order_no":"RP20260605002","source":"ERP系统导入","overseas_warehouse":"美国洛杉矶仓","items":[{"sku":"SKU-E003","quantity":60,"unit_price":3.33}]}',
+ NULL, NULL, 1, 'RP202606050005', 0, 0, 1);
