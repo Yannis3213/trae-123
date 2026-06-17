@@ -47,28 +47,38 @@ export class AfterSaleService {
     return this.http.put<AfterSaleOrder>(`${this.baseUrl}/${id}`, data);
   }
 
-  submitOrder(id: number, remark?: string): Observable<AfterSaleOrder> {
-    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/submit`, { remark });
+  submitOrder(id: number, version: number, remark?: string): Observable<AfterSaleOrder> {
+    const body: ActionRequest = { version };
+    if (remark) body.remark = remark;
+    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/submit`, body);
   }
 
-  verifyFulfillment(id: number, remark?: string): Observable<AfterSaleOrder> {
-    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/verify-fulfillment`, { remark });
+  verifyFulfillment(id: number, version: number, remark?: string): Observable<AfterSaleOrder> {
+    const body: ActionRequest = { version };
+    if (remark) body.remark = remark;
+    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/verify-fulfillment`, body);
   }
 
-  cityManagerConfirm(id: number, remark?: string): Observable<AfterSaleOrder> {
-    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/city-confirm`, { remark });
+  cityManagerConfirm(id: number, version: number, remark?: string): Observable<AfterSaleOrder> {
+    const body: ActionRequest = { version };
+    if (remark) body.remark = remark;
+    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/city-confirm`, body);
   }
 
-  processOrder(id: number, remark?: string): Observable<AfterSaleOrder> {
-    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/process`, { remark });
+  processOrder(id: number, version: number, remark?: string): Observable<AfterSaleOrder> {
+    const body: ActionRequest = { version };
+    if (remark) body.remark = remark;
+    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/process`, body);
   }
 
   returnOrder(id: number, data: ActionRequest): Observable<AfterSaleOrder> {
     return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/return`, data);
   }
 
-  archiveOrder(id: number, remark?: string): Observable<AfterSaleOrder> {
-    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/archive`, { remark });
+  archiveOrder(id: number, version: number, remark?: string): Observable<AfterSaleOrder> {
+    const body: ActionRequest = { version };
+    if (remark) body.remark = remark;
+    return this.http.post<AfterSaleOrder>(`${this.baseUrl}/${id}/archive`, body);
   }
 
   batchProcess(data: BatchActionRequest): Observable<BatchResult> {

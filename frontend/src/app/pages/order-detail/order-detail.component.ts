@@ -39,8 +39,8 @@ import { AfterSaleOrder, AuditTrail, UserRole } from '../../models/order';
         <div *ngIf="order?.is_near_deadline && !order?.is_overdue" class="alert alert-warning">
           <strong>临期提醒：</strong>该工单即将到达截止时间，请尽快处理。
         </div>
-        <div *ngIf="order && !order.has_customer_service_evidence && order.status !== '草稿' && order.status !== '已归档'" class="alert alert-warning">
-          <strong>缺材料：</strong>{{ order.missing_materials_reason || '缺少客服回访证据，请补充后再办理。'
+        <div *ngIf="showMissingMaterialAlert" class="alert alert-warning">
+          <strong>缺材料：</strong>{{ order?.missing_materials_reason || '缺少客服回访证据，请补充后再办理。' }}
         </div>
       </div>
 
@@ -152,12 +152,12 @@ import { AfterSaleOrder, AuditTrail, UserRole } from '../../models/order';
             <div class="card-body">
               <div class="progress-bar">
                 <div class="step" [class.active]="order">
-                  <div class="circle" [class.done]="true">1</div>
+                  <div class="circle done">1</div>
                   <div class="label">提交申请</div>
                 </div>
                 <div class="line" [class.done]="order && order.status !== '草稿'"></div>
                 <div class="step" [class.active]="order && ['待补正','待办理'].includes(order.status)">
-                  <div class="circle" [class.done]="order && order.status !== '草稿' && order.status !== '待补正'">2</div>
+                  <div class="circle" [class.done]="order && order.status !== '草稿' && order.status !== '待补正' && order.fulfillment_verified">2</div>
                   <div class="label">履约+城市确认</div>
                 </div>
                 <div class="line" [class.done]="order && order.city_manager_confirmed"></div>
@@ -192,7 +192,7 @@ import { AfterSaleOrder, AuditTrail, UserRole } from '../../models/order';
                   </div>
                   <div class="audit-remark" *ngIf="trail.remark">{{ trail.remark }}</div>
                   <div class="audit-status" *ngIf="trail.from_status && trail.to_status">
-                    {{ trail.from_status }} → {{ trail.to_status }}
+                    {{ trail.from_status }} &rarr; {{ trail.to_status }}
                   </div>
                 </div>
               </div>
@@ -222,7 +222,7 @@ import { AfterSaleOrder, AuditTrail, UserRole } from '../../models/order';
         <div class="dialog" (click)="$event.stopPropagation()">
           <h3>办理确认</h3>
           <div class="dialog-body">
-            <div class="warn" *ngIf="order && !order.has_customer_service_evidence" class="alert alert-warning" style="margin-bottom: 16px;">
+            <div *ngIf="order && !order.has_customer_service_evidence" class="alert alert-warning" style="margin-bottom: 16px;">
               <strong>注意：</strong>该工单缺少客服回访证据，办理前请确认已补充材料。
             </div>
             <label>办理备注</label>
@@ -278,7 +278,7 @@ import { AfterSaleOrder, AuditTrail, UserRole } from '../../models/order';
     .status-已归档 { background: #f4f4f5; color: #909399; }
     .status-已退回 { background: #fef0f0; color: #f56c6c; }
 
-    .header-actions { display: flex; gap: 10px; }
+    .header-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 
     .alerts { margin-bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
     .alert {
@@ -524,6 +524,12 @@ export class OrderDetailComponent implements OnInit {
     });
   }
 
+  get showMissingMaterialAlert(): boolean {
+    if (!this.order) return false;
+    if (this.order.status === '草稿' || this.order.status === '已归档') return false;
+    return !this.order.has_customer_service_evidence;
+  }
+
   get canEdit(): boolean {
     if (!this.order) return false;
     if (this.userRole === '团长运营') {
@@ -622,7 +628,7 @@ export class OrderDetailComponent implements OnInit {
         },
         error: (err) => {
           if (err.status === 409) {
-            alert('版本冲突：该工单已被其他人修改，请刷新后重试。');
+            alert('并发冲突：该工单已被其他人修改，请刷新后重试。');
           } else {
             alert('保存失败：' + (err.error?.detail || err.message));
           }
@@ -632,49 +638,65 @@ export class OrderDetailComponent implements OnInit {
 
   submitOrder(): void {
     if (!confirm('确定提交该工单吗？')) return;
-    this.afterSaleService.submitOrder(this.orderId).subscribe({
+    this.afterSaleService.submitOrder(this.orderId, this.order?.version || 1).subscribe({
       next: () => {
         this.loadDetail();
       },
       error: (err) => {
-        alert('提交失败：' + (err.error?.detail || err.message));
+        if (err.status === 409) {
+          alert('并发冲突：该工单已被其他人修改，请刷新后重试。');
+        } else {
+          alert('提交失败：' + (err.error?.detail || err.message));
+        }
       },
     });
   }
 
   verifyFulfillment(): void {
     if (!confirm('确认核验通过吗？')) return;
-    this.afterSaleService.verifyFulfillment(this.orderId).subscribe({
+    this.afterSaleService.verifyFulfillment(this.orderId, this.order?.version || 1).subscribe({
       next: () => {
         this.loadDetail();
       },
       error: (err) => {
-        alert('核验失败：' + (err.error?.detail || err.message));
+        if (err.status === 409) {
+          alert('并发冲突：该工单已被其他人修改，请刷新后重试。');
+        } else {
+          alert('核验失败：' + (err.error?.detail || err.message));
+        }
       },
     });
   }
 
   cityConfirm(): void {
     if (!confirm('确认城市经理确认通过吗？')) return;
-    this.afterSaleService.cityManagerConfirm(this.orderId).subscribe({
+    this.afterSaleService.cityManagerConfirm(this.orderId, this.order?.version || 1).subscribe({
       next: () => {
         this.loadDetail();
       },
       error: (err) => {
-        alert('确认失败：' + (err.error?.detail || err.message));
+        if (err.status === 409) {
+          alert('并发冲突：该工单已被其他人修改，请刷新后重试。');
+        } else {
+          alert('确认失败：' + (err.error?.detail || err.message));
+        }
       },
     });
   }
 
   confirmProcess(): void {
-    this.afterSaleService.processOrder(this.orderId, this.processRemark).subscribe({
+    this.afterSaleService.processOrder(this.orderId, this.order?.version || 1, this.processRemark).subscribe({
       next: () => {
         this.showProcessDialog = false;
         this.processRemark = '';
         this.loadDetail();
       },
       error: (err) => {
-        alert('办理失败：' + (err.error?.detail || err.message));
+        if (err.status === 409) {
+          alert('并发冲突：该工单已被其他人修改，请刷新后重试。');
+        } else {
+          alert('办理失败：' + (err.error?.detail || err.message));
+        }
       },
     });
   }
@@ -688,6 +710,7 @@ export class OrderDetailComponent implements OnInit {
       .returnOrder(this.orderId, {
         missing_reason: this.returnReason,
         remark: this.returnRemark,
+        version: this.order?.version || 1,
       })
       .subscribe({
         next: () => {
@@ -697,19 +720,27 @@ export class OrderDetailComponent implements OnInit {
           this.loadDetail();
         },
         error: (err) => {
-          alert('退回失败：' + (err.error?.detail || err.message));
+          if (err.status === 409) {
+            alert('并发冲突：该工单已被其他人修改，请刷新后重试。');
+          } else {
+            alert('退回失败：' + (err.error?.detail || err.message));
+          }
         },
       });
   }
 
   archiveOrder(): void {
     if (!confirm('确认归档该工单吗？')) return;
-    this.afterSaleService.archiveOrder(this.orderId).subscribe({
+    this.afterSaleService.archiveOrder(this.orderId, this.order?.version || 1).subscribe({
       next: () => {
         this.loadDetail();
       },
       error: (err) => {
-        alert('归档失败：' + (err.error?.detail || err.message));
+        if (err.status === 409) {
+          alert('并发冲突：该工单已被其他人修改，请刷新后重试。');
+        } else {
+          alert('归档失败：' + (err.error?.detail || err.message));
+        }
       },
     });
   }

@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Optional, List
-from enum import Enum
 
-from litestar import Router, get, post, put, patch, delete, Request
+from litestar import Router, get, post, put, Request
 from litestar.exceptions import HTTPException
 from litestar.params import Parameter
-from sqlalchemy import select, func, and_, or_
+from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session
@@ -68,17 +67,29 @@ def enrich_order(order: AfterSaleOrder) -> AfterSaleOrderSchema:
     return schema
 
 
-def can_view_order(user: User, order: AfterSaleOrder) -> bool:
-    return True
+def check_version(order: AfterSaleOrder, version: Optional[int]) -> None:
+    if version is not None and version != order.version:
+        raise HTTPException(
+            status_code=409,
+            detail="并发冲突：该工单已被其他人修改，当前版本号不匹配，请刷新后重试",
+        )
 
 
 def can_edit_order(user: User, order: AfterSaleOrder) -> bool:
     if user.role == UserRole.HEAD_OF_OPERATIONS:
-        return order.status in [OrderStatus.DRAFT, OrderStatus.RETURNED, OrderStatus.PENDING_CORRECTION]
+        return order.status in [
+            OrderStatus.DRAFT,
+            OrderStatus.RETURNED,
+            OrderStatus.PENDING_CORRECTION,
+        ]
     if user.role == UserRole.FULFILLMENT_SPECIALIST:
         return order.status == OrderStatus.PENDING_PROCESS and not order.fulfillment_verified
     if user.role == UserRole.CITY_MANAGER:
-        return order.status == OrderStatus.PENDING_PROCESS and order.fulfillment_verified and not order.city_manager_confirmed
+        return (
+            order.status == OrderStatus.PENDING_PROCESS
+            and order.fulfillment_verified
+            and not order.city_manager_confirmed
+        )
     if user.role == UserRole.AFTER_SALE_REGISTRAR:
         return order.status == OrderStatus.PENDING_CORRECTION
     if user.role == UserRole.AFTER_SALE_SUPERVISOR:
@@ -108,6 +119,39 @@ async def add_audit_trail(
         to_status=to_status,
     )
     session.add(trail)
+
+
+async def update_status_and_audit(
+    session: AsyncSession,
+    order: AfterSaleOrder,
+    new_status: OrderStatus,
+    new_handler: str,
+    action: str,
+    operator_name: str,
+    operator_role: UserRole,
+    remark: str = "",
+    extra_updates: Optional[dict] = None,
+) -> None:
+    old_status = order.status
+    order.status = new_status
+    order.current_handler = new_handler
+    order.version += 1
+    order.updated_at = datetime.utcnow()
+
+    if extra_updates:
+        for key, value in extra_updates.items():
+            setattr(order, key, value)
+
+    await add_audit_trail(
+        session=session,
+        order_id=order.id,
+        action=action,
+        operator=operator_name,
+        operator_role=operator_role,
+        remark=remark,
+        from_status=old_status,
+        to_status=new_status,
+    )
 
 
 @get("/")
@@ -148,13 +192,9 @@ async def list_orders(
                 )
             )
         elif user.role == UserRole.AFTER_SALE_REGISTRAR:
-            query = query.where(
-                AfterSaleOrder.status.in_([OrderStatus.PENDING_CORRECTION])
-            )
+            query = query.where(AfterSaleOrder.status.in_([OrderStatus.PENDING_CORRECTION]))
         elif user.role == UserRole.AFTER_SALE_SUPERVISOR:
-            query = query.where(
-                AfterSaleOrder.status.in_([OrderStatus.PENDING_PROCESS])
-            )
+            query = query.where(AfterSaleOrder.status.in_([OrderStatus.PENDING_PROCESS]))
         elif user.role == UserRole.PLATFORM_REVIEWER:
             query = query.where(
                 AfterSaleOrder.status.in_([OrderStatus.PENDING_REVIEW, OrderStatus.ARCHIVED])
@@ -217,7 +257,9 @@ async def get_order_detail(request: Request, order_id: int) -> OrderDetailRespon
 
 
 @post("/")
-async def create_order(request: Request, data: AfterSaleOrderCreate) -> AfterSaleOrderSchema:
+async def create_order(
+    request: Request, data: AfterSaleOrderCreate
+) -> AfterSaleOrderSchema:
     user = await require_user(request)
 
     async with async_session() as session:
@@ -278,8 +320,7 @@ async def update_order(
         if not order:
             raise HTTPException(status_code=404, detail="工单不存在")
 
-        if data.version is not None and data.version != order.version:
-            raise HTTPException(status_code=409, detail="版本冲突，该工单已被其他人修改，请刷新后重试")
+        check_version(order, data.version)
 
         if not can_edit_order(user, order):
             raise HTTPException(status_code=403, detail="您没有权限编辑此工单")
@@ -309,8 +350,12 @@ async def update_order(
 
 
 @post("/{order_id:int}/submit")
-async def submit_order(request: Request, order_id: int, data: ActionRequest) -> AfterSaleOrderSchema:
+async def submit_order(
+    request: Request, order_id: int, data: ActionRequest
+) -> AfterSaleOrderSchema:
     user = await require_user(request)
+    if user.role != UserRole.HEAD_OF_OPERATIONS:
+        raise HTTPException(status_code=403, detail="只有团长运营可以提交工单")
 
     async with async_session() as session:
         result = await session.execute(
@@ -320,33 +365,30 @@ async def submit_order(request: Request, order_id: int, data: ActionRequest) -> 
         if not order:
             raise HTTPException(status_code=404, detail="工单不存在")
 
-        if data.remark and data.version is not None and data.version != order.version:
-            raise HTTPException(status_code=409, detail="版本冲突")
+        check_version(order, data.version)
 
-        if user.role == UserRole.HEAD_OF_OPERATIONS and order.status in [
+        if order.status not in [
             OrderStatus.DRAFT,
             OrderStatus.RETURNED,
             OrderStatus.PENDING_CORRECTION,
         ]:
-            old_status = order.status
-            order.status = OrderStatus.PENDING_PROCESS
-            order.current_handler = "履约专员"
-            order.version += 1
-            if not order.deadline_at:
-                order.deadline_at = datetime.utcnow() + timedelta(days=3)
+            raise HTTPException(status_code=400, detail="当前状态不支持提交")
 
-            await add_audit_trail(
-                session=session,
-                order_id=order.id,
-                action="提交审核",
-                operator=user.name,
-                operator_role=user.role,
-                remark=data.remark or "团长运营提交售后工单",
-                from_status=old_status,
-                to_status=OrderStatus.PENDING_PROCESS,
-            )
-        else:
-            raise HTTPException(status_code=403, detail="您没有权限提交此工单")
+        extra = {}
+        if not order.deadline_at:
+            extra["deadline_at"] = datetime.utcnow() + timedelta(days=3)
+
+        await update_status_and_audit(
+            session=session,
+            order=order,
+            new_status=OrderStatus.PENDING_PROCESS,
+            new_handler="履约专员",
+            action="提交审核",
+            operator_name=user.name,
+            operator_role=user.role,
+            remark=data.remark or "团长运营提交售后工单",
+            extra_updates=extra,
+        )
 
         await session.commit()
         await session.refresh(order)
@@ -368,14 +410,18 @@ async def verify_fulfillment(
         order = result.scalar_one_or_none()
         if not order:
             raise HTTPException(status_code=404, detail="工单不存在")
+
+        check_version(order, data.version)
+
         if order.status != OrderStatus.PENDING_PROCESS:
             raise HTTPException(status_code=400, detail="当前状态不支持此操作")
         if order.fulfillment_verified:
-            raise HTTPException(status_code=400, detail="已核验过")
+            raise HTTPException(status_code=400, detail="已核验过，请勿重复操作")
 
         order.fulfillment_verified = True
         order.current_handler = "城市经理"
         order.version += 1
+        order.updated_at = datetime.utcnow()
 
         await add_audit_trail(
             session=session,
@@ -406,14 +452,18 @@ async def city_manager_confirm(
         order = result.scalar_one_or_none()
         if not order:
             raise HTTPException(status_code=404, detail="工单不存在")
+
+        check_version(order, data.version)
+
         if order.status != OrderStatus.PENDING_PROCESS or not order.fulfillment_verified:
             raise HTTPException(status_code=400, detail="当前状态不支持此操作")
         if order.city_manager_confirmed:
-            raise HTTPException(status_code=400, detail="已确认过")
+            raise HTTPException(status_code=400, detail="已确认过，请勿重复操作")
 
         order.city_manager_confirmed = True
         order.current_handler = "售后审核主管"
         order.version += 1
+        order.updated_at = datetime.utcnow()
 
         await add_audit_trail(
             session=session,
@@ -430,7 +480,9 @@ async def city_manager_confirm(
 
 
 @post("/{order_id:int}/process")
-async def process_order(request: Request, order_id: int, data: ActionRequest) -> AfterSaleOrderSchema:
+async def process_order(
+    request: Request, order_id: int, data: ActionRequest
+) -> AfterSaleOrderSchema:
     user = await require_user(request)
 
     async with async_session() as session:
@@ -441,43 +493,41 @@ async def process_order(request: Request, order_id: int, data: ActionRequest) ->
         if not order:
             raise HTTPException(status_code=404, detail="工单不存在")
 
-        if user.role == UserRole.AFTER_SALE_SUPERVISOR and order.status == OrderStatus.PENDING_PROCESS:
+        check_version(order, data.version)
+
+        if user.role == UserRole.AFTER_SALE_SUPERVISOR:
+            if order.status != OrderStatus.PENDING_PROCESS or not order.city_manager_confirmed:
+                raise HTTPException(status_code=400, detail="当前状态不支持办理操作")
+
             if not order.has_customer_service_evidence:
                 raise HTTPException(
                     status_code=400,
-                    detail="缺少客服回访证据，无法办理。请先退回补正或补充客服回访记录。",
+                    detail="缺少客服回访证据，无法办理。请先退回补正，补充客服回访记录后再办理。",
                 )
 
-            old_status = order.status
-            order.status = OrderStatus.PENDING_REVIEW
-            order.current_handler = "平台复核负责人"
-            order.version += 1
-
-            await add_audit_trail(
+            await update_status_and_audit(
                 session=session,
-                order_id=order.id,
+                order=order,
+                new_status=OrderStatus.PENDING_REVIEW,
+                new_handler="平台复核负责人",
                 action="办理完成",
-                operator=user.name,
+                operator_name=user.name,
                 operator_role=user.role,
                 remark=data.remark or "售后审核主管办理完成",
-                from_status=old_status,
-                to_status=OrderStatus.PENDING_REVIEW,
             )
-        elif user.role == UserRole.AFTER_SALE_REGISTRAR and order.status == OrderStatus.PENDING_CORRECTION:
-            old_status = order.status
-            order.status = OrderStatus.PENDING_PROCESS
-            order.current_handler = "售后审核主管"
-            order.version += 1
+        elif user.role == UserRole.AFTER_SALE_REGISTRAR:
+            if order.status != OrderStatus.PENDING_CORRECTION:
+                raise HTTPException(status_code=400, detail="当前状态不支持补正操作")
 
-            await add_audit_trail(
+            await update_status_and_audit(
                 session=session,
-                order_id=order.id,
+                order=order,
+                new_status=OrderStatus.PENDING_PROCESS,
+                new_handler="售后审核主管",
                 action="补正完成",
-                operator=user.name,
+                operator_name=user.name,
                 operator_role=user.role,
-                remark=data.remark or "补正材料已补充",
-                from_status=old_status,
-                to_status=OrderStatus.PENDING_PROCESS,
+                remark=data.remark or "补正材料已补充完成",
             )
         else:
             raise HTTPException(status_code=403, detail="您没有权限执行此操作")
@@ -488,7 +538,9 @@ async def process_order(request: Request, order_id: int, data: ActionRequest) ->
 
 
 @post("/{order_id:int}/return")
-async def return_order(request: Request, order_id: int, data: ActionRequest) -> AfterSaleOrderSchema:
+async def return_order(
+    request: Request, order_id: int, data: ActionRequest
+) -> AfterSaleOrderSchema:
     user = await require_user(request)
 
     async with async_session() as session:
@@ -499,38 +551,37 @@ async def return_order(request: Request, order_id: int, data: ActionRequest) -> 
         if not order:
             raise HTTPException(status_code=404, detail="工单不存在")
 
-        old_status = order.status
+        check_version(order, data.version)
 
-        if user.role == UserRole.AFTER_SALE_SUPERVISOR and order.status == OrderStatus.PENDING_PROCESS:
-            order.status = OrderStatus.PENDING_CORRECTION
-            order.current_handler = "售后登记员"
-            order.missing_materials_reason = data.missing_reason or "材料不完整，请补充"
-            order.version += 1
+        if user.role == UserRole.AFTER_SALE_SUPERVISOR:
+            if order.status != OrderStatus.PENDING_PROCESS or not order.city_manager_confirmed:
+                raise HTTPException(status_code=400, detail="当前状态不支持退回操作")
 
-            await add_audit_trail(
+            missing_reason = data.missing_reason or "材料不完整，请补充"
+            await update_status_and_audit(
                 session=session,
-                order_id=order.id,
+                order=order,
+                new_status=OrderStatus.PENDING_CORRECTION,
+                new_handler="售后登记员",
                 action="退回补正",
-                operator=user.name,
+                operator_name=user.name,
                 operator_role=user.role,
-                remark=data.remark or data.missing_reason or "材料不完整，退回补正",
-                from_status=old_status,
-                to_status=OrderStatus.PENDING_CORRECTION,
+                remark=data.remark or missing_reason,
+                extra_updates={"missing_materials_reason": missing_reason},
             )
-        elif user.role == UserRole.PLATFORM_REVIEWER and order.status == OrderStatus.PENDING_REVIEW:
-            order.status = OrderStatus.RETURNED
-            order.current_handler = "团长运营"
-            order.version += 1
+        elif user.role == UserRole.PLATFORM_REVIEWER:
+            if order.status != OrderStatus.PENDING_REVIEW:
+                raise HTTPException(status_code=400, detail="当前状态不支持退回操作")
 
-            await add_audit_trail(
+            await update_status_and_audit(
                 session=session,
-                order_id=order.id,
+                order=order,
+                new_status=OrderStatus.RETURNED,
+                new_handler="团长运营",
                 action="复核退回",
-                operator=user.name,
+                operator_name=user.name,
                 operator_role=user.role,
                 remark=data.remark or "复核不通过，退回",
-                from_status=old_status,
-                to_status=OrderStatus.RETURNED,
             )
         else:
             raise HTTPException(status_code=403, detail="您没有权限执行此操作")
@@ -541,7 +592,9 @@ async def return_order(request: Request, order_id: int, data: ActionRequest) -> 
 
 
 @post("/{order_id:int}/archive")
-async def archive_order(request: Request, order_id: int, data: ActionRequest) -> AfterSaleOrderSchema:
+async def archive_order(
+    request: Request, order_id: int, data: ActionRequest
+) -> AfterSaleOrderSchema:
     user = await require_user(request)
     if user.role != UserRole.PLATFORM_REVIEWER:
         raise HTTPException(status_code=403, detail="只有平台复核负责人可以归档")
@@ -553,23 +606,21 @@ async def archive_order(request: Request, order_id: int, data: ActionRequest) ->
         order = result.scalar_one_or_none()
         if not order:
             raise HTTPException(status_code=404, detail="工单不存在")
+
+        check_version(order, data.version)
+
         if order.status != OrderStatus.PENDING_REVIEW:
             raise HTTPException(status_code=400, detail="只有待复核的工单可以归档")
 
-        old_status = order.status
-        order.status = OrderStatus.ARCHIVED
-        order.current_handler = ""
-        order.version += 1
-
-        await add_audit_trail(
+        await update_status_and_audit(
             session=session,
-            order_id=order.id,
+            order=order,
+            new_status=OrderStatus.ARCHIVED,
+            new_handler="",
             action="归档",
-            operator=user.name,
+            operator_name=user.name,
             operator_role=user.role,
             remark=data.remark or "复核通过，已归档",
-            from_status=old_status,
-            to_status=OrderStatus.ARCHIVED,
         )
 
         await session.commit()
@@ -594,32 +645,50 @@ async def batch_process(request: Request, data: BatchActionRequest) -> BatchResu
                     result.errors.append({"id": order_id, "error": "工单不存在"})
                     continue
 
-                if user.role == UserRole.AFTER_SALE_SUPERVISOR and order.status == OrderStatus.PENDING_PROCESS:
+                if user.role == UserRole.AFTER_SALE_SUPERVISOR:
+                    if (
+                        order.status != OrderStatus.PENDING_PROCESS
+                        or not order.city_manager_confirmed
+                    ):
+                        result.failed_ids.append(order_id)
+                        result.errors.append({"id": order_id, "error": "状态不支持办理"})
+                        continue
                     if not order.has_customer_service_evidence:
                         result.failed_ids.append(order_id)
                         result.errors.append({"id": order_id, "error": "缺少客服回访证据"})
                         continue
 
-                    order.status = OrderStatus.PENDING_REVIEW
-                    order.current_handler = "平台复核负责人"
-                    order.version += 1
-                    await add_audit_trail(
-                        session, order.id, "批量办理", user.name, user.role,
-                        data.remark or "批量办理通过", OrderStatus.PENDING_PROCESS, OrderStatus.PENDING_REVIEW
+                    await update_status_and_audit(
+                        session,
+                        order,
+                        OrderStatus.PENDING_REVIEW,
+                        "平台复核负责人",
+                        "批量办理",
+                        user.name,
+                        user.role,
+                        data.remark or "批量办理通过",
                     )
                     result.success_ids.append(order_id)
-                elif user.role == UserRole.PLATFORM_REVIEWER and order.status == OrderStatus.PENDING_REVIEW:
-                    order.status = OrderStatus.ARCHIVED
-                    order.current_handler = ""
-                    order.version += 1
-                    await add_audit_trail(
-                        session, order.id, "批量归档", user.name, user.role,
-                        data.remark or "批量归档", OrderStatus.PENDING_REVIEW, OrderStatus.ARCHIVED
+                elif user.role == UserRole.PLATFORM_REVIEWER:
+                    if order.status != OrderStatus.PENDING_REVIEW:
+                        result.failed_ids.append(order_id)
+                        result.errors.append({"id": order_id, "error": "状态不支持归档"})
+                        continue
+
+                    await update_status_and_audit(
+                        session,
+                        order,
+                        OrderStatus.ARCHIVED,
+                        "",
+                        "批量归档",
+                        user.name,
+                        user.role,
+                        data.remark or "批量归档",
                     )
                     result.success_ids.append(order_id)
                 else:
                     result.failed_ids.append(order_id)
-                    result.errors.append({"id": order_id, "error": "状态不支持此操作"})
+                    result.errors.append({"id": order_id, "error": "无权限操作"})
             except Exception as e:
                 result.failed_ids.append(order_id)
                 result.errors.append({"id": order_id, "error": str(e)})
@@ -646,20 +715,31 @@ async def batch_return(request: Request, data: BatchActionRequest) -> BatchResul
                     result.errors.append({"id": order_id, "error": "工单不存在"})
                     continue
 
-                if user.role == UserRole.AFTER_SALE_SUPERVISOR and order.status == OrderStatus.PENDING_PROCESS:
-                    order.status = OrderStatus.PENDING_CORRECTION
-                    order.current_handler = "售后登记员"
-                    order.missing_materials_reason = data.missing_reason or "材料不完整"
-                    order.version += 1
-                    await add_audit_trail(
-                        session, order.id, "批量退回补正", user.name, user.role,
-                        data.remark or data.missing_reason or "批量退回",
-                        OrderStatus.PENDING_PROCESS, OrderStatus.PENDING_CORRECTION
+                if user.role == UserRole.AFTER_SALE_SUPERVISOR:
+                    if (
+                        order.status != OrderStatus.PENDING_PROCESS
+                        or not order.city_manager_confirmed
+                    ):
+                        result.failed_ids.append(order_id)
+                        result.errors.append({"id": order_id, "error": "状态不支持退回"})
+                        continue
+
+                    missing_reason = data.missing_reason or "材料不完整"
+                    await update_status_and_audit(
+                        session,
+                        order,
+                        OrderStatus.PENDING_CORRECTION,
+                        "售后登记员",
+                        "批量退回补正",
+                        user.name,
+                        user.role,
+                        data.remark or missing_reason,
+                        {"missing_materials_reason": missing_reason},
                     )
                     result.success_ids.append(order_id)
                 else:
                     result.failed_ids.append(order_id)
-                    result.errors.append({"id": order_id, "error": "状态不支持此操作"})
+                    result.errors.append({"id": order_id, "error": "无权限操作"})
             except Exception as e:
                 result.failed_ids.append(order_id)
                 result.errors.append({"id": order_id, "error": str(e)})
@@ -669,17 +749,20 @@ async def batch_return(request: Request, data: BatchActionRequest) -> BatchResul
     return result
 
 
-after_sale_router = Router(path="/api/after-sale", route_handlers=[
-    list_orders,
-    get_order_detail,
-    create_order,
-    update_order,
-    submit_order,
-    verify_fulfillment,
-    city_manager_confirm,
-    process_order,
-    return_order,
-    archive_order,
-    batch_process,
-    batch_return,
-])
+after_sale_router = Router(
+    path="/api/after-sale",
+    route_handlers=[
+        list_orders,
+        get_order_detail,
+        create_order,
+        update_order,
+        submit_order,
+        verify_fulfillment,
+        city_manager_confirm,
+        process_order,
+        return_order,
+        archive_order,
+        batch_process,
+        batch_return,
+    ],
+)

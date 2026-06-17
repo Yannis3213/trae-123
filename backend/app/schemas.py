@@ -113,6 +113,7 @@ class OrderListResponse(BaseModel):
 class ActionRequest(BaseModel):
     remark: str = ""
     missing_reason: str = ""
+    version: Optional[int] = None
 
 
 class BatchActionRequest(BaseModel):

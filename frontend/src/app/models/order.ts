@@ -84,6 +84,7 @@ export interface BatchResult {
 export interface ActionRequest {
   remark?: string;
   missing_reason?: string;
+  version?: number;
 }
 
 export interface BatchActionRequest {

@@ -224,7 +224,7 @@ export class OrderCreateComponent {
     }
     this.afterSaleService.createOrder(this.formData).subscribe({
       next: (order) => {
-        this.afterSaleService.submitOrder(order.id).subscribe({
+        this.afterSaleService.submitOrder(order.id, order.version).subscribe({
           next: () => {
             alert('提交成功');
             this.router.navigate(['/orders']);
