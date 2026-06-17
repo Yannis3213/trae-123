@@ -1,0 +1,19 @@
+{
+  "name": "xiaodai-mortgage-backend",
+  "version": "1.0.0",
+  "description": "小贷公司-批量导入后校验抵押资料单系统 后端",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "fastify": "^4.28.0",
+    "@fastify/cors": "^9.0.1",
+    "sqlite3": "^5.1.7",
+    "jsonwebtoken": "^9.0.2",
+    "bcryptjs": "^2.4.3",
+    "uuid": "^10.0.0"
+  }
+}

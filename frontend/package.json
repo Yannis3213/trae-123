@@ -1,0 +1,19 @@
+{
+  "name": "xiaodai-mortgage-frontend",
+  "version": "1.0.0",
+  "description": "小贷公司-批量导入后校验抵押资料单系统 前端",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "lit": "^3.2.0",
+    "@lit/context": "^1.1.2",
+    "@vaadin/router": "^2.0.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.10"
+  }
+}
