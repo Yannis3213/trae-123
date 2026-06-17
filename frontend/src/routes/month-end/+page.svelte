@@ -3,6 +3,7 @@
   import api from '$lib/api';
   import { goto } from '$app/navigation';
   import { auth, can } from '$stores/auth';
+  import { subTag, statusTag } from '$lib/tags';
 
   let cards = [];
   let selected = new Set();
@@ -124,25 +125,19 @@
     <tbody>
       {#each cards as c}
         <tr class={c.overdue ? 'overdue' : c.approaching ? 'approaching' : ''}>
-          <td><input type="checkbox" checked={selected.has(c.id)} on:change={() => toggle(c.id)} /></td>
+          <td><input type="checkbox" checked={selected.has(c.id)} on:change={() => toggle(c.id)} disabled={c.archived} /></td>
           <td>
             <a href="/detail/{c.id}" style="color:var(--brand);">{c.card_no}</a>
             {#if c.remaining_alert}<span class="tag sub-overdue" style="margin-left:4px;">剩{c.remaining_times}次</span>{/if}
+            {#if c.archived}<span class="tag sub-archived" style="margin-left:4px;">已归档</span>{/if}
           </td>
           <td>{c.customer_name}</td>
           <td>{c.card_type}</td>
           <td>{c.remaining_times}/{c.total_times}</td>
           <td>{c.store_name || '-'}</td>
           <td style={c.overdue ? 'color:var(--danger);font-weight:600;' : c.approaching ? 'color:var(--warn);' : ''}>{c.deadline_at?.slice(0, 10) || '-'}</td>
-          <td><span class="tag {c.status === '待核验' ? 'pending' : c.status === '核验失败' ? 'failed' : 'completed'}">{c.status}</span></td>
-          <td>
-            {#if c.sub_status === '顺利'}<span class="tag sub-normal">顺利</span>
-            {:else if c.sub_status === '缺证据'}<span class="tag sub-evidence">缺证据</span>
-            {:else if c.sub_status === '逾期'}<span class="tag sub-overdue">逾期</span>
-            {:else if c.sub_status === '退回补正'}<span class="tag sub-return">退回补正</span>
-            {:else if c.sub_status === '状态冲突'}<span class="tag sub-conflict">状态冲突</span>
-            {/if}
-          </td>
+          <td><span class="tag {statusTag(c.status)}">{c.status}</span></td>
+          <td><span class="tag {subTag(c.sub_status)}">{c.sub_status}</span></td>
           <td>
             {#if c.overdue}<span class="tag sub-overdue">逾期</span>{/if}
             {#if !c.has_evidence && c.status !== '核验完成'}<span class="tag sub-evidence">缺证据</span>{/if}

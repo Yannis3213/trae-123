@@ -3,6 +3,7 @@
   import api from '$lib/api';
   import { goto } from '$app/navigation';
   import { auth, can } from '$stores/auth';
+  import { subTag, statusTag } from '$lib/tags';
 
   let stats = null;
 
@@ -26,6 +27,7 @@
       <div class="stat-card danger"><div class="num">{stats.overdue}</div><div class="label">逾期单据 ⚠️</div></div>
       <div class="stat-card warn"><div class="num">{stats.remaining_alert}</div><div class="label">剩余提醒（≤3次）</div></div>
       <div class="stat-card info"><div class="num">{stats.lack_evidence}</div><div class="label">缺证据</div></div>
+      <div class="stat-card" style="border-color:var(--brand);"><div class="num" style="color:var(--brand);">{stats.archived}</div><div class="label">已归档</div></div>
     </div>
   {/if}
 </div>
@@ -90,14 +92,9 @@
             <td>{c.card_no}</td>
             <td>{c.customer_name}</td>
             <td>{c.card_type}</td>
-            <td><span class="tag {c.status === '待核验' ? 'pending' : c.status === '核验失败' ? 'failed' : 'completed'}">{c.status}</span></td>
+            <td><span class="tag {statusTag(c.status)}">{c.status}</span></td>
             <td>
-              {#if c.sub_status === '顺利'}<span class="tag sub-normal">顺利</span>
-              {:else if c.sub_status === '缺证据'}<span class="tag sub-evidence">缺证据</span>
-              {:else if c.sub_status === '逾期'}<span class="tag sub-overdue">逾期</span>
-              {:else if c.sub_status === '退回补正'}<span class="tag sub-return">退回补正</span>
-              {:else if c.sub_status === '状态冲突'}<span class="tag sub-conflict">状态冲突</span>
-              {/if}
+              <span class="tag {subTag(c.sub_status)}">{c.sub_status}</span>
             </td>
             <td>{c.remaining_times}/{c.total_times || '-'}</td>
             <td>{c.updated_at?.slice(0, 16)}</td>

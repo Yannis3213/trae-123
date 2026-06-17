@@ -65,6 +65,7 @@ button { cursor: pointer; font-family: inherit; }
 .tag.sub-overdue { background: #fee2e2; color: #991b1b; }
 .tag.sub-return { background: #fce7f3; color: #9d174d; }
 .tag.sub-conflict { background: #ede9fe; color: #5b21b6; }
+.tag.sub-archived { background: #e0f2fe; color: #075985; }
 
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .stat-card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 16px; border-left: 4px solid var(--brand); }

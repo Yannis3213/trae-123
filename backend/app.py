@@ -62,7 +62,10 @@ def is_overdue(deadline_at):
     try:
         return datetime.strptime(deadline_at, '%Y-%m-%d %H:%M:%S') < datetime.now()
     except Exception:
-        return False
+        try:
+            return datetime.strptime(deadline_at, '%Y-%m-%d') < datetime.now()
+        except Exception:
+            return False
 
 
 def is_approaching(deadline_at, days=7):
@@ -70,10 +73,13 @@ def is_approaching(deadline_at, days=7):
         return False
     try:
         d = datetime.strptime(deadline_at, '%Y-%m-%d %H:%M:%S')
-        delta = (d - datetime.now()).days
-        return 0 <= delta <= days
     except Exception:
-        return False
+        try:
+            d = datetime.strptime(deadline_at, '%Y-%m-%d')
+        except Exception:
+            return False
+    delta = (d - datetime.now()).days
+    return 0 <= delta <= days
 
 
 def enrich_card(card_dict):
@@ -82,18 +88,21 @@ def enrich_card(card_dict):
     card_dict['overdue'] = is_overdue(card_dict.get('deadline_at'))
     card_dict['approaching'] = is_approaching(card_dict.get('deadline_at'))
     card_dict['has_evidence'] = bool(card_dict.get('evidence_json')) or card_dict.get('attachment_count', 0) > 0
-    card_dict['remaining_alert'] = card_dict.get('remaining_times', 0) <= 3
+    card_dict['remaining_alert'] = 0 < card_dict.get('remaining_times', 0) <= 3
+    card_dict['archived'] = card_dict.get('sub_status') == '已归档'
     return card_dict
 
 
+ROLE_PERMISSIONS = {
+    '疗程卡登记员': {'create', 'update', 'evidence', 'consume', 'view', 'attachment_create', 'attachment_delete'},
+    '疗程卡审核主管': {'approve', 'reject', 'view', 'note', 'anomaly', 'attachment_create', 'attachment_delete'},
+    '美容连锁门店复核负责人': {'review', 'view', 'note'},
+    '门店店长': {'review', 'view', 'note'},
+}
+
+
 def role_can(action, user_role):
-    roles = {
-        '疗程卡登记员': {'create', 'update', 'evidence', 'consume', 'view'},
-        '疗程卡审核主管': {'approve', 'reject', 'view', 'note', 'anomaly'},
-        '美容连锁门店复核负责人': {'review', 'view', 'note'},
-        '门店店长': {'review', 'view', 'note'},
-    }
-    return action in roles.get(user_role, set())
+    return action in ROLE_PERMISSIONS.get(user_role, set())
 
 
 @app.route('/', methods=['GET'])
@@ -182,9 +191,13 @@ def get_card(card_id):
         return fail('疗程卡记录不存在', http_status=404)
     card = enrich_card(row_to_dict(row))
     consumptions = rows_to_list(conn.execute(
-        "SELECT * FROM card_consumptions WHERE card_id = ? ORDER BY id DESC", (card_id,)).fetchall())
+        """SELECT cc.*, u.real_name as operator_name
+           FROM card_consumptions cc LEFT JOIN users u ON cc.created_by = u.id
+           WHERE cc.card_id = ? ORDER BY cc.id DESC""", (card_id,)).fetchall())
     attachments = rows_to_list(conn.execute(
-        "SELECT * FROM attachments WHERE business_type='treatment_card' AND business_id = ? ORDER BY id DESC",
+        """SELECT a.*, u.real_name as operator_name
+           FROM attachments a LEFT JOIN users u ON a.created_by = u.id
+           WHERE a.business_type='treatment_card' AND a.business_id = ? ORDER BY a.id DESC""",
         (card_id,)).fetchall())
     logs = rows_to_list(conn.execute(
         "SELECT * FROM processing_logs WHERE business_type='treatment_card' AND business_id = ? ORDER BY id DESC",
@@ -218,19 +231,27 @@ def create_card():
     card_no = body.get('card_no') or f"TC{datetime.now().strftime('%Y%m')}{max_no + 1:04d}"
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     total = int(body.get('total_times', 0))
+    evidence_json = body.get('evidence_json', '')
+    sub_status = '顺利' if evidence_json else '缺证据'
     cur = conn.execute(
         """INSERT INTO treatment_cards
         (card_no, customer_name, card_type, total_times, used_times, remaining_times,
          consultant, therapist, store_name, status, sub_status, evidence_json, deadline_at,
          version, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, '待核验', '顺利', ?, ?, 1, ?, ?, ?)""",
+        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, '待核验', ?, ?, ?, 1, ?, ?, ?)""",
         (card_no, body['customer_name'], body['card_type'], total, total,
          body.get('consultant', ''), body.get('therapist', ''), body.get('store_name', ''),
-         body.get('evidence_json', ''), body.get('deadline_at'),
+         sub_status, evidence_json, body.get('deadline_at'),
          user['id'], now, now)
     )
     new_id = cur.lastrowid
-    write_log(conn, new_id, '创建疗程卡', '', '待核验', f'新建 {body["card_type"]}')
+    write_log(conn, new_id, '创建疗程卡', '', '待核验', f'新建 {body["card_type"]}；子状态 {sub_status}')
+    if sub_status == '缺证据':
+        conn.execute(
+            """INSERT INTO anomaly_causes (card_id, cause_type, description, operator_id, operator_name, created_at)
+            VALUES (?, '缺证据', '新建时未提供证据材料', ?, ?, ?)""",
+            (new_id, user['id'], user['real_name'], now)
+        )
     conn.commit()
     conn.close()
     return ok({'id': new_id, 'card_no': card_no})
@@ -291,12 +312,24 @@ def update_evidence(card_id):
         conn.close()
         return fail('疗程卡记录不存在', http_status=404)
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    new_sub = '顺利' if evidence_json else row['sub_status']
+    old_sub = row['sub_status']
+    if evidence_json and old_sub in ('缺证据', '退回补正'):
+        new_sub = '顺利'
+    else:
+        new_sub = old_sub
     conn.execute(
-        "UPDATE treatment_cards SET evidence_json=?, sub_status=?, updated_at=? WHERE id=?",
+        "UPDATE treatment_cards SET evidence_json=?, sub_status=?, version=version+1, updated_at=? WHERE id=?",
         (evidence_json, new_sub, now, card_id)
     )
-    write_log(conn, card_id, '补正证据', row['status'], row['status'], f'补正 evidence_json；子状态 {row["sub_status"]}→{new_sub}')
+    write_log(conn, card_id, '补正证据', row['status'], row['status'],
+              f'补正 evidence_json；子状态 {old_sub}→{new_sub}')
+    if old_sub in ('缺证据', '退回补正') and new_sub == '顺利':
+        conn.execute(
+            """INSERT INTO audit_notes (card_id, content, operator_id, operator_name, created_at)
+            VALUES (?, ?, ?, ?, ?)""",
+            (card_id, f'证据材料已补正，子状态从「{old_sub}」恢复为「顺利」',
+             user['id'], user['real_name'], now)
+        )
     conn.commit()
     conn.close()
     return ok()
@@ -329,15 +362,17 @@ def add_consumption(card_id):
     )
     new_used = row['used_times'] + 1
     new_remaining = row['remaining_times'] - 1
-    remark = ''
-    if new_remaining <= 3:
-        remark = f'剩余提醒：剩余{new_remaining}次，需跟进客户预约'
+    remark_suffix = ''
+    if new_remaining <= 3 and new_remaining > 0:
+        remark_suffix = f'；剩余提醒：剩余{new_remaining}次，需跟进客户预约'
+    elif new_remaining == 0:
+        remark_suffix = '；疗程次数已用完'
     conn.execute(
-        "UPDATE treatment_cards SET used_times=?, remaining_times=?, updated_at=? WHERE id=?",
+        "UPDATE treatment_cards SET used_times=?, remaining_times=?, version=version+1, updated_at=? WHERE id=?",
         (new_used, new_remaining, now, card_id)
     )
     write_log(conn, card_id, '消耗登记', row['status'], row['status'],
-              f'{body["service_item"]}；剩余 {new_remaining} 次' + (f'；{remark}' if remark else ''))
+              f'{body["service_item"]}；剩余 {new_remaining}/{row["total_times"]}{remark_suffix}')
     conn.commit()
     conn.close()
     return ok({'remaining_times': new_remaining})
@@ -367,6 +402,7 @@ def approve_card(card_id):
             (card_id, f'逾期单据不能办理核验，截止日{row["deadline_at"]}', user['id'], user['real_name'],
              datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
         )
+        write_log(conn, card_id, '核验拦截-逾期', row['status'], row['status'], '逾期单据不能办理核验')
         conn.commit()
         conn.close()
         return fail('逾期单据不能办理核验，请登记异常原因后单独处理')
@@ -391,6 +427,7 @@ def approve_card(card_id):
             VALUES (?, '状态冲突', '提交版本与当前版本不一致，请刷新后重试', ?, ?, ?)""",
             (card_id, user['id'], user['real_name'], datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
         )
+        write_log(conn, card_id, '核验拦截-状态冲突', row['status'], row['status'], '版本不一致')
         conn.commit()
         conn.close()
         return fail('状态冲突：数据版本不一致，请刷新后重试', code=409, http_status=409)
@@ -453,11 +490,16 @@ def review_card(card_id):
     if row['status'] != '核验完成':
         conn.close()
         return fail(f'当前状态「{row["status"]}」不可复核归档，请先办理核验')
+    if row['sub_status'] == '已归档':
+        conn.close()
+        return fail('该记录已复核归档，不可重复操作')
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     conn.execute(
-        "UPDATE treatment_cards SET updated_at=? WHERE id=?", (now, card_id)
+        "UPDATE treatment_cards SET sub_status='已归档', version=version+1, updated_at=? WHERE id=?",
+        (now, card_id)
     )
-    write_log(conn, card_id, '复核归档', '核验完成', '核验完成', f'{user["role"]}复核归档完成')
+    write_log(conn, card_id, '复核归档', '核验完成', '核验完成',
+              f'{user["role"]}（{user["real_name"]}）复核归档完成，子状态→已归档')
     conn.commit()
     conn.close()
     return ok()
@@ -528,8 +570,16 @@ def batch_process():
                 failures.append({'id': cid, 'card_no': row['card_no'], 'customer': row['customer_name'],
                                  'reason': f'状态「{row["status"]}」不可复核归档', 'cause_type': '状态不符'})
                 continue
-            conn.execute("UPDATE treatment_cards SET updated_at=? WHERE id=?", (now, cid))
-            write_log(conn, cid, '批量复核归档', '核验完成', '核验完成', '月底批量复核归档')
+            if row['sub_status'] == '已归档':
+                failures.append({'id': cid, 'card_no': row['card_no'], 'customer': row['customer_name'],
+                                 'reason': '已归档，不可重复操作', 'cause_type': '状态不符'})
+                continue
+            conn.execute(
+                "UPDATE treatment_cards SET sub_status='已归档', version=version+1, updated_at=? WHERE id=?",
+                (now, cid)
+            )
+            write_log(conn, cid, '批量复核归档', '核验完成', '核验完成',
+                      f'{user["role"]}（{user["real_name"]}）月底批量复核归档')
             successes.append({'id': cid, 'card_no': row['card_no'], 'customer': row['customer_name']})
     conn.commit()
     conn.close()
@@ -548,7 +598,7 @@ def add_audit_note(card_id):
     if not content:
         return fail('请填写备注内容')
     conn = get_conn()
-    row = conn.execute("SELECT id FROM treatment_cards WHERE id = ?", (card_id,)).fetchone()
+    row = conn.execute("SELECT id, status FROM treatment_cards WHERE id = ?", (card_id,)).fetchone()
     if not row:
         conn.close()
         return fail('疗程卡记录不存在', http_status=404)
@@ -557,6 +607,7 @@ def add_audit_note(card_id):
         "INSERT INTO audit_notes (card_id, content, operator_id, operator_name, created_at) VALUES (?, ?, ?, ?, ?)",
         (card_id, content, user['id'], user['real_name'], now)
     )
+    write_log(conn, card_id, '添加审核备注', row['status'], row['status'], content[:80])
     conn.commit()
     conn.close()
     return ok()
@@ -574,7 +625,7 @@ def add_anomaly_cause(card_id):
     if not cause_type or not description:
         return fail('请填写异常类型和描述')
     conn = get_conn()
-    row = conn.execute("SELECT id FROM treatment_cards WHERE id = ?", (card_id,)).fetchone()
+    row = conn.execute("SELECT id, status FROM treatment_cards WHERE id = ?", (card_id,)).fetchone()
     if not row:
         conn.close()
         return fail('疗程卡记录不存在', http_status=404)
@@ -584,6 +635,7 @@ def add_anomaly_cause(card_id):
         VALUES (?, ?, ?, ?, ?, ?)""",
         (card_id, cause_type, description, user['id'], user['real_name'], now)
     )
+    write_log(conn, card_id, f'登记异常原因-{cause_type}', row['status'], row['status'], description[:80])
     conn.commit()
     conn.close()
     return ok()
@@ -594,7 +646,9 @@ def add_anomaly_cause(card_id):
 def list_attachments(biz_type, biz_id):
     conn = get_conn()
     rows = conn.execute(
-        "SELECT * FROM attachments WHERE business_type=? AND business_id=? ORDER BY id DESC",
+        """SELECT a.*, u.real_name as operator_name
+           FROM attachments a LEFT JOIN users u ON a.created_by = u.id
+           WHERE a.business_type=? AND a.business_id=? ORDER BY a.id DESC""",
         (biz_type, biz_id)
     ).fetchall()
     conn.close()
@@ -605,6 +659,8 @@ def list_attachments(biz_type, biz_id):
 @token_required
 def create_attachment():
     user = g.current_user
+    if not role_can('attachment_create', user['role']):
+        return fail('无权限：仅登记员或审核主管可上传附件', code=403, http_status=403)
     body = request.get_json(force=True, silent=True) or {}
     biz_type = body.get('business_type', 'treatment_card')
     biz_id = body.get('business_id')
@@ -620,6 +676,8 @@ def create_attachment():
         VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (biz_type, biz_id, file_name, file_url, body.get('file_size', 0), user['id'], now)
     )
+    if biz_type == 'treatment_card':
+        write_log(conn, biz_id, '上传附件', '', '', f'上传文件 {file_name}')
     conn.commit()
     conn.close()
     return ok({'id': cur.lastrowid})
@@ -628,8 +686,17 @@ def create_attachment():
 @app.route('/api/attachments/<int:aid>', methods=['DELETE'])
 @token_required
 def delete_attachment(aid):
+    user = g.current_user
+    if not role_can('attachment_delete', user['role']):
+        return fail('无权限：仅登记员或审核主管可删除附件', code=403, http_status=403)
     conn = get_conn()
+    row = conn.execute("SELECT * FROM attachments WHERE id = ?", (aid,)).fetchone()
+    if not row:
+        conn.close()
+        return fail('附件不存在', http_status=404)
     conn.execute("DELETE FROM attachments WHERE id = ?", (aid,))
+    if row['business_type'] == 'treatment_card':
+        write_log(conn, row['business_id'], '删除附件', '', '', f'删除文件 {row["file_name"]}')
     conn.commit()
     conn.close()
     return ok()
@@ -655,14 +722,16 @@ def stats_summary():
     pending = conn.execute("SELECT COUNT(*) FROM treatment_cards WHERE status='待核验'").fetchone()[0]
     failed = conn.execute("SELECT COUNT(*) FROM treatment_cards WHERE status='核验失败'").fetchone()[0]
     completed = conn.execute("SELECT COUNT(*) FROM treatment_cards WHERE status='核验完成'").fetchone()[0]
+    now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     overdue = conn.execute(
         "SELECT COUNT(*) FROM treatment_cards WHERE deadline_at IS NOT NULL AND deadline_at < ?",
-        (datetime.now().strftime('%Y-%m-%d %H:%M:%S'),)
+        (now_str,)
     ).fetchone()[0]
     remaining_alert = conn.execute(
         "SELECT COUNT(*) FROM treatment_cards WHERE remaining_times <= 3 AND remaining_times > 0"
     ).fetchone()[0]
     lack_evidence = conn.execute("SELECT COUNT(*) FROM treatment_cards WHERE sub_status='缺证据'").fetchone()[0]
+    archived = conn.execute("SELECT COUNT(*) FROM treatment_cards WHERE sub_status='已归档'").fetchone()[0]
     latest = conn.execute(
         "SELECT id, card_no, customer_name, card_type, status, sub_status, remaining_times, updated_at "
         "FROM treatment_cards ORDER BY updated_at DESC LIMIT 5"
@@ -676,6 +745,7 @@ def stats_summary():
         'overdue': overdue,
         'remaining_alert': remaining_alert,
         'lack_evidence': lack_evidence,
+        'archived': archived,
         'latest': rows_to_list(latest)
     })
 
