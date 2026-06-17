@@ -149,24 +149,76 @@ export default function ComplaintDetail({ id }: Props) {
       {success && <div className="alert alert-success">{success}</div>}
 
       {complaint.has_exception && (
-        <div className="alert alert-warning">
-          <strong>异常提示：</strong>
-          [{EXCEPTION_MAP[complaint.exception_type] || complaint.exception_type}]{' '}
-          {complaint.exception_reason}
-          {canCorrect && (
-            <button
-              className="btn btn-warning btn-sm"
-              style={{ marginLeft: 12 }}
-              onClick={() => {
-                setCorrectContent(complaint.complaint_content || '');
-                setCorrectRemedy(complaint.remedy_content || '');
-                setShowCorrect(true);
-              }}
-              disabled={loadingAction !== ''}
-            >
-              立即补正
-            </button>
-          )}
+        <div
+          style={{
+            background: 'linear-gradient(135deg, #fff1f2 0%, #fee2e2 100%)',
+            border: '2px solid #f87171',
+            borderRadius: 8,
+            padding: '16px 20px',
+            marginBottom: 20,
+            boxShadow: '0 2px 8px rgba(239,68,68,0.12)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+            <div style={{ fontSize: 28, lineHeight: 1 }}>🚨</div>
+            <div style={{ flex: 1 }}>
+              <div
+                style={{
+                  fontSize: 16,
+                  fontWeight: 700,
+                  color: '#991b1b',
+                  marginBottom: 6,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span className="badge badge-exception" style={{ fontSize: 13 }}>
+                  异常回传
+                </span>
+                <span>[{EXCEPTION_MAP[complaint.exception_type] || complaint.exception_type}]</span>
+                {complaint.is_overdue && (
+                  <span className="badge badge-overdue" style={{ fontSize: 12 }}>
+                    ⏰ 已逾期
+                  </span>
+                )}
+              </div>
+              <div
+                style={{
+                  fontSize: 14,
+                  color: '#991b1b',
+                  lineHeight: 1.6,
+                  background: 'rgba(255,255,255,0.6)',
+                  padding: '8px 12px',
+                  borderRadius: 4,
+                  borderLeft: '3px solid #dc2626',
+                }}
+              >
+                <strong>🛑 拦截原因：</strong>
+                {complaint.exception_reason || '系统检测到异常，已停回异常回传队列'}
+              </div>
+              <div style={{ marginTop: 10, fontSize: 13, color: '#7f1d1d' }}>
+                ⓘ 当前已停回 <strong>异常回传队列</strong>，原办理流程已暂停。
+                {canCorrect
+                  ? '请由登记员补正材料后恢复办理。'
+                  : '请联系投诉处理登记员进行补正。'}
+              </div>
+            </div>
+            {canCorrect && (
+              <button
+                className="btn btn-warning"
+                onClick={() => {
+                  setCorrectContent(complaint.complaint_content || '');
+                  setCorrectRemedy(complaint.remedy_content || '');
+                  setShowCorrect(true);
+                }}
+                disabled={loadingAction !== ''}
+              >
+                ✏️ 立即补正
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -357,6 +409,15 @@ export default function ComplaintDetail({ id }: Props) {
             <div
               key={l.id}
               className={`timeline-item ${l.exception_type ? 'exception' : ''}`}
+              style={
+                l.exception_type
+                  ? {
+                      background:
+                        'linear-gradient(180deg, #fff1f2 0%, #ffffff 100%)',
+                      border: '1px solid #fecaca',
+                    }
+                  : undefined
+              }
             >
               <div className="timeline-time">{formatTime(l.created_at)}</div>
               <div className="timeline-content">
@@ -379,19 +440,82 @@ export default function ComplaintDetail({ id }: Props) {
                 {l.remark && <span className="text-muted" style={{ marginLeft: 8 }}>· {l.remark}</span>}
               </div>
               {l.exception_type && (
-                <div className="timeline-exception">
-                  <strong>[{EXCEPTION_MAP[l.exception_type] || l.exception_type}]</strong>{' '}
-                  {l.exception_reason}
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '8px 12px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    borderRadius: 4,
+                    fontSize: 13,
+                    color: '#991b1b',
+                    lineHeight: 1.5,
+                  }}
+                >
+                  <strong>🛑 异常拦截</strong>
+                  <span className="badge badge-exception" style={{ marginLeft: 8, fontSize: 12 }}>
+                    {EXCEPTION_MAP[l.exception_type] || l.exception_type}
+                  </span>
+                  <div style={{ marginTop: 4 }}>
+                    <strong>原因：</strong>
+                    {l.exception_reason}
+                  </div>
+                </div>
+              )}
+              {l.original_data && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '8px 12px',
+                    background: '#f3f4f6',
+                    borderRadius: 4,
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                    color: '#374151',
+                    wordBreak: 'break-all',
+                    borderLeft: '3px solid #9ca3af',
+                  }}
+                >
+                  <strong style={{ fontFamily: 'sans-serif', color: '#4b5563' }}>
+                    📄 原始数据（原文快照）：
+                  </strong>
+                  <br />
+                  {l.original_data}
                 </div>
               )}
               {l.diff_data && (
-                <div className="text-muted mt-8" style={{ fontSize: 12 }}>
-                  变更内容：{l.diff_data}
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '8px 12px',
+                    background: '#fffbeb',
+                    border: '1px solid #fde68a',
+                    borderRadius: 4,
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                    color: '#92400e',
+                    wordBreak: 'break-all',
+                  }}
+                >
+                  <strong style={{ fontFamily: 'sans-serif' }}>
+                    📋 变更差异 Diff：
+                  </strong>
+                  <br />
+                  {l.diff_data}
                 </div>
               )}
               {l.duplicate_of && (
-                <div className="text-muted mt-8" style={{ fontSize: 12 }}>
-                  重复单号：{l.duplicate_of}
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '6px 10px',
+                    background: '#fff1f2',
+                    borderRadius: 4,
+                    fontSize: 12,
+                    color: '#991b1b',
+                  }}
+                >
+                  ⚠️ 重复单号：<code style={{ fontFamily: 'monospace' }}>{l.duplicate_of}</code>
                 </div>
               )}
             </div>
@@ -441,8 +565,54 @@ export default function ComplaintDetail({ id }: Props) {
         <div className="modal-mask" onClick={() => setShowHandle(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">办理补救措施</div>
-            <div className="alert alert-info">
-              办理前系统将校验住客投诉阶段附件；逾期的补救措施将自动标记异常。
+            <div
+              style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                borderRadius: 4,
+                padding: '10px 14px',
+                marginBottom: 16,
+                fontSize: 13,
+                color: '#92400e',
+                lineHeight: 1.6,
+              }}
+            >
+              <strong>⚠️ 提交前请确认，以下情况会被拦截并停回异常回传：</strong>
+              <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                <li>补救措施已超过截止日期（逾期）</li>
+                <li>住客投诉阶段缺少必填附件</li>
+                <li>当前状态不是「签收完成」</li>
+                <li>当前阶段不匹配办理流程</li>
+              </ul>
+              {complaint.is_overdue && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '6px 10px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    borderRadius: 4,
+                    color: '#991b1b',
+                    fontWeight: 600,
+                  }}
+                >
+                  🛑 已检测到补救措施逾期，提交后将被强制拦截回异常回传队列！
+                </div>
+              )}
+              {complaint.has_exception && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '6px 10px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    borderRadius: 4,
+                    color: '#991b1b',
+                  }}
+                >
+                  ⚠️ 当前存在异常（{EXCEPTION_MAP[complaint.exception_type] || complaint.exception_type}），请先由登记员补正后再办理。
+                </div>
+              )}
             </div>
             <div className="form-group">
               <label>补救措施内容</label>
@@ -481,8 +651,39 @@ export default function ComplaintDetail({ id }: Props) {
         <div className="modal-mask" onClick={() => setShowReview(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">经理复盘</div>
-            <div className="alert alert-info">
-              复核前系统将校验补救措施阶段附件。
+            <div
+              style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                borderRadius: 4,
+                padding: '10px 14px',
+                marginBottom: 16,
+                fontSize: 13,
+                color: '#92400e',
+                lineHeight: 1.6,
+              }}
+            >
+              <strong>⚠️ 提交前请确认，以下情况会被拦截并停回异常回传：</strong>
+              <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                <li>补救措施阶段缺少必填附件</li>
+                <li>当前状态不是「签收完成」</li>
+                <li>当前阶段不是「补救措施」</li>
+                <li>当前角色不是复核负责人</li>
+              </ul>
+              {complaint.has_exception && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '6px 10px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    borderRadius: 4,
+                    color: '#991b1b',
+                  }}
+                >
+                  ⚠️ 当前存在异常（{EXCEPTION_MAP[complaint.exception_type] || complaint.exception_type}），请先处理异常后再复核。
+                </div>
+              )}
             </div>
             <div className="form-group">
               <label>经理复盘内容</label>

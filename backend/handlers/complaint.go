@@ -33,24 +33,21 @@ func (h *ComplaintHandler) enrichComplaint(c *gin.Context, complaint *models.Com
 }
 
 func (h *ComplaintHandler) createLedger(complaint *models.Complaint, actionType, fromStatus, toStatus, fromPhase, toPhase, remark, exType, exReason string, operatorID uint, operatorName, operatorRole string) error {
-	ledger := models.ComplaintLedger{
-		ComplaintID:     complaint.ID,
-		ComplaintNo:     complaint.ComplaintNo,
-		BatchNo:         complaint.BatchNo,
-		Source:          complaint.Source,
-		ActionType:      actionType,
-		FromStatus:      fromStatus,
-		ToStatus:        toStatus,
-		FromPhase:       fromPhase,
-		ToPhase:         toPhase,
-		OperatorID:      operatorID,
-		OperatorName:    operatorName,
-		OperatorRole:    operatorRole,
-		Remark:          remark,
-		ExceptionType:   exType,
-		ExceptionReason: exReason,
-	}
-	return h.db.Create(&ledger).Error
+	return h.createLedgerWithData(complaint, actionType, fromStatus, toStatus, fromPhase, toPhase, remark, exType, exReason, operatorID, operatorName, operatorRole, "", "")
+}
+
+func (h *ComplaintHandler) recordExceptionAndStop(complaint *models.Complaint, exType, exReason, actionType string, userID uint, userName, userRole string) {
+	fromStatus := complaint.Status
+	fromPhase := complaint.CurrentPhase
+	complaint.Status = models.StatusExceptionBack
+	complaint.HasException = true
+	complaint.ExceptionType = exType
+	complaint.ExceptionReason = exReason
+	complaint.UpdatedAt = time.Now()
+	h.db.Save(complaint)
+	h.createLedger(complaint, actionType, fromStatus, models.StatusExceptionBack, fromPhase, fromPhase,
+		"拦截异常，停回异常回传队列（原状态："+fromStatus+"，原阶段："+fromPhase+"）", exType, exReason,
+		userID, userName, userRole)
 }
 
 func (h *ComplaintHandler) List(c *gin.Context) {
@@ -128,10 +125,14 @@ func (h *ComplaintHandler) Sign(c *gin.Context) {
 	}
 
 	if complaint.Status != models.StatusPendingSign {
+		reason := "状态冲突：当前状态为「" + complaint.Status + "」，仅「待签收」状态可执行签收"
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeStatusConflict, reason, "sign",
+			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":         "状态冲突",
-			"exception_type": models.ExceptionTypeStatusConflict,
-			"current_status": complaint.Status,
+			"error":            reason,
+			"exception_type":   models.ExceptionTypeStatusConflict,
+			"complaint_status": complaint.Status,
+			"exception_reason": reason,
 		})
 		return
 	}
@@ -142,18 +143,31 @@ func (h *ComplaintHandler) Sign(c *gin.Context) {
 		return
 	}
 
+	originalData, _ := json.Marshal(map[string]interface{}{
+		"status":       complaint.Status,
+		"registrar_id": complaint.RegistrarID,
+	})
+
 	fromStatus := complaint.Status
+	now := time.Now()
 	complaint.Status = nextStatus
 	complaint.RegistrarID = &userID
-	complaint.UpdatedAt = time.Now()
+	complaint.UpdatedAt = now
 
 	if err := h.db.Save(&complaint).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "签收失败"})
 		return
 	}
 
-	h.createLedger(&complaint, "sign", fromStatus, nextStatus, complaint.CurrentPhase, complaint.CurrentPhase,
-		"登记员签收完成", "", "", userID, userName, userRole)
+	diffData, _ := json.Marshal(map[string]interface{}{
+		"from_status":  fromStatus,
+		"to_status":    nextStatus,
+		"registrar_id": userID,
+		"signed_at":    now.Format(time.RFC3339),
+	})
+
+	h.createLedgerWithData(&complaint, "sign", fromStatus, nextStatus, complaint.CurrentPhase, complaint.CurrentPhase,
+		"登记员签收完成", "", "", userID, userName, userRole, string(originalData), string(diffData))
 
 	h.enrichComplaint(c, &complaint)
 	c.JSON(http.StatusOK, gin.H{"message": "签收成功", "complaint": complaint})
@@ -185,11 +199,14 @@ func (h *ComplaintHandler) Return(c *gin.Context) {
 	}
 
 	if complaint.Status != models.StatusSigned || complaint.CurrentPhase != models.PhaseComplaint {
+		reason := "状态冲突：当前状态「" + complaint.Status + "」/阶段「" + complaint.CurrentPhase + "」，仅投诉阶段签收完成的单据可退回补正"
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeStatusConflict, reason, "return",
+			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":          "状态冲突，仅投诉阶段签收完成的单据可退回补正",
-			"exception_type": models.ExceptionTypeStatusConflict,
-			"current_status": complaint.Status,
-			"current_phase":  complaint.CurrentPhase,
+			"error":            reason,
+			"exception_type":   models.ExceptionTypeStatusConflict,
+			"complaint_status": complaint.Status,
+			"exception_reason": reason,
 		})
 		return
 	}
@@ -200,20 +217,36 @@ func (h *ComplaintHandler) Return(c *gin.Context) {
 		return
 	}
 
+	originalData, _ := json.Marshal(map[string]interface{}{
+		"status":           complaint.Status,
+		"has_exception":    complaint.HasException,
+		"exception_type":   complaint.ExceptionType,
+		"exception_reason": complaint.ExceptionReason,
+	})
+
 	fromStatus := complaint.Status
+	now := time.Now()
 	complaint.Status = nextStatus
 	complaint.HasException = true
 	complaint.ExceptionType = models.ExceptionTypeReturned
 	complaint.ExceptionReason = req.Reason
-	complaint.UpdatedAt = time.Now()
+	complaint.UpdatedAt = now
 
 	if err := h.db.Save(&complaint).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "退回补正失败"})
 		return
 	}
 
-	h.createLedger(&complaint, "return", fromStatus, nextStatus, complaint.CurrentPhase, complaint.CurrentPhase,
-		"审核主管退回补正", models.ExceptionTypeReturned, req.Reason, userID, userName, userRole)
+	diffData, _ := json.Marshal(map[string]interface{}{
+		"from_status":      fromStatus,
+		"to_status":        nextStatus,
+		"exception_type":   models.ExceptionTypeReturned,
+		"exception_reason": req.Reason,
+		"returned_at":      now.Format(time.RFC3339),
+	})
+
+	h.createLedgerWithData(&complaint, "return", fromStatus, nextStatus, complaint.CurrentPhase, complaint.CurrentPhase,
+		"审核主管退回补正", models.ExceptionTypeReturned, req.Reason, userID, userName, userRole, string(originalData), string(diffData))
 
 	h.enrichComplaint(c, &complaint)
 	c.JSON(http.StatusOK, gin.H{"message": "已退回补正", "complaint": complaint})
@@ -245,53 +278,65 @@ func (h *ComplaintHandler) Handle(c *gin.Context) {
 	}
 
 	if complaint.Status != models.StatusSigned {
+		reason := "状态冲突：当前状态为「" + complaint.Status + "」，仅「签收完成」状态可办理补救措施"
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeStatusConflict, reason, "handle",
+			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":          "状态冲突",
-			"exception_type": models.ExceptionTypeStatusConflict,
-			"current_status": complaint.Status,
+			"error":            reason,
+			"exception_type":   models.ExceptionTypeStatusConflict,
+			"complaint_status": complaint.Status,
+			"exception_reason": reason,
 		})
 		return
 	}
 
 	if complaint.CurrentPhase != models.PhaseComplaint && complaint.CurrentPhase != models.PhaseRemedy {
+		reason := "阶段冲突：当前阶段为「" + complaint.CurrentPhase + "」，仅住客投诉/补救措施阶段可办理补救"
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeStatusConflict, reason, "handle",
+			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":         "当前阶段不可办理补救措施",
-			"current_phase": complaint.CurrentPhase,
+			"error":            reason,
+			"exception_type":   models.ExceptionTypeStatusConflict,
+			"complaint_status": complaint.Status,
+			"exception_reason": reason,
 		})
 		return
 	}
 
 	if complaint.CurrentPhase == models.PhaseComplaint {
 		if ok, reason := middleware.CheckRequiredAttachments(h.db, complaint.ID, models.PhaseComplaint); !ok {
-			complaint.Status = models.StatusExceptionBack
-			complaint.HasException = true
-			complaint.ExceptionType = models.ExceptionTypeMissingMaterial
-			complaint.ExceptionReason = reason
-			h.db.Save(&complaint)
-			h.createLedger(&complaint, "exception", complaint.Status, models.StatusExceptionBack,
-				complaint.CurrentPhase, complaint.CurrentPhase,
-				"拦截异常：材料缺失", models.ExceptionTypeMissingMaterial, reason,
+			h.recordExceptionAndStop(&complaint, models.ExceptionTypeMissingMaterial, reason, "handle",
 				userID, userName, userRole)
 			c.JSON(http.StatusBadRequest, gin.H{
 				"error":            reason,
 				"exception_type":   models.ExceptionTypeMissingMaterial,
 				"complaint_status": complaint.Status,
+				"exception_reason": reason,
 			})
 			return
 		}
 	}
 
 	if !complaint.RemedyDeadline.IsZero() && time.Now().After(complaint.RemedyDeadline) {
-		complaint.IsOverdue = true
-		complaint.HasException = true
-		complaint.ExceptionType = models.ExceptionTypeTimeout
-		complaint.ExceptionReason = "补救措施办理超时，已超过补救截止日期"
-		h.db.Save(&complaint)
-		h.createLedger(&complaint, "timeout", complaint.Status, complaint.Status,
-			complaint.CurrentPhase, complaint.CurrentPhase,
-			"拦截异常：补救措施超时", models.ExceptionTypeTimeout, complaint.ExceptionReason,
+		reason := "补救措施办理超时，已超过补救截止日期（" + complaint.RemedyDeadline.Format("2006-01-02 15:04") + "），系统拦截并停回异常回传队列"
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeTimeout, reason, "handle",
 			userID, userName, userRole)
+		complaint.IsOverdue = true
+		h.db.Save(&complaint)
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":            reason,
+			"exception_type":   models.ExceptionTypeTimeout,
+			"complaint_status": complaint.Status,
+			"exception_reason": reason,
+			"is_overdue":       true,
+		})
+		return
 	}
+
+	originalData, _ := json.Marshal(map[string]interface{}{
+		"remedy_content": complaint.RemedyContent,
+		"current_phase":  complaint.CurrentPhase,
+	})
 
 	fromStatus := complaint.Status
 	fromPhase := complaint.CurrentPhase
@@ -307,8 +352,15 @@ func (h *ComplaintHandler) Handle(c *gin.Context) {
 		return
 	}
 
-	h.createLedger(&complaint, "handle", fromStatus, complaint.Status, fromPhase, complaint.CurrentPhase,
-		"审核主管办理补救措施完成", "", "", userID, userName, userRole)
+	diffData, _ := json.Marshal(map[string]interface{}{
+		"remedy_content":        req.RemedyContent,
+		"remedy_completed_at":   now.Format(time.RFC3339),
+		"from_phase":            fromPhase,
+		"to_phase":              models.PhaseRemedy,
+	})
+
+	h.createLedgerWithData(&complaint, "handle", fromStatus, complaint.Status, fromPhase, complaint.CurrentPhase,
+		"审核主管办理补救措施完成", "", "", userID, userName, userRole, string(originalData), string(diffData))
 
 	h.enrichComplaint(c, &complaint)
 	c.JSON(http.StatusOK, gin.H{"message": "办理成功", "complaint": complaint})
@@ -340,39 +392,47 @@ func (h *ComplaintHandler) Review(c *gin.Context) {
 	}
 
 	if complaint.Status != models.StatusSigned {
+		reason := "状态冲突：当前状态为「" + complaint.Status + "」，仅「签收完成」状态可进行经理复盘"
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeStatusConflict, reason, "review",
+			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":          "状态冲突",
-			"exception_type": models.ExceptionTypeStatusConflict,
-			"current_status": complaint.Status,
+			"error":            reason,
+			"exception_type":   models.ExceptionTypeStatusConflict,
+			"complaint_status": complaint.Status,
+			"exception_reason": reason,
 		})
 		return
 	}
 
 	if complaint.CurrentPhase != models.PhaseRemedy && complaint.CurrentPhase != models.PhaseReview {
+		reason := "阶段冲突：当前阶段为「" + complaint.CurrentPhase + "」，仅补救措施/经理复盘阶段可进行经理复盘"
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeStatusConflict, reason, "review",
+			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":         "当前阶段不可进行经理复盘",
-			"current_phase": complaint.CurrentPhase,
+			"error":            reason,
+			"exception_type":   models.ExceptionTypeStatusConflict,
+			"complaint_status": complaint.Status,
+			"exception_reason": reason,
 		})
 		return
 	}
 
 	if ok, reason := middleware.CheckRequiredAttachments(h.db, complaint.ID, models.PhaseRemedy); !ok {
-		complaint.Status = models.StatusExceptionBack
-		complaint.HasException = true
-		complaint.ExceptionType = models.ExceptionTypeMissingMaterial
-		complaint.ExceptionReason = reason
-		h.db.Save(&complaint)
-		h.createLedger(&complaint, "exception", complaint.Status, models.StatusExceptionBack,
-			complaint.CurrentPhase, complaint.CurrentPhase,
-			"拦截异常：补救材料缺失", models.ExceptionTypeMissingMaterial, reason,
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeMissingMaterial, reason, "review",
 			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":            reason,
 			"exception_type":   models.ExceptionTypeMissingMaterial,
 			"complaint_status": complaint.Status,
+			"exception_reason": reason,
 		})
 		return
 	}
+
+	originalData, _ := json.Marshal(map[string]interface{}{
+		"manager_review": complaint.ManagerReview,
+		"current_phase":  complaint.CurrentPhase,
+	})
 
 	fromStatus := complaint.Status
 	fromPhase := complaint.CurrentPhase
@@ -388,8 +448,15 @@ func (h *ComplaintHandler) Review(c *gin.Context) {
 		return
 	}
 
-	h.createLedger(&complaint, "review", fromStatus, complaint.Status, fromPhase, complaint.CurrentPhase,
-		"集团复核负责人完成经理复盘", "", "", userID, userName, userRole)
+	diffData, _ := json.Marshal(map[string]interface{}{
+		"manager_review":       req.ManagerReview,
+		"review_completed_at":  now.Format(time.RFC3339),
+		"from_phase":           fromPhase,
+		"to_phase":             models.PhaseReview,
+	})
+
+	h.createLedgerWithData(&complaint, "review", fromStatus, complaint.Status, fromPhase, complaint.CurrentPhase,
+		"集团复核负责人完成经理复盘", "", "", userID, userName, userRole, string(originalData), string(diffData))
 
 	h.enrichComplaint(c, &complaint)
 	c.JSON(http.StatusOK, gin.H{"message": "复核成功", "complaint": complaint})
@@ -411,42 +478,47 @@ func (h *ComplaintHandler) Archive(c *gin.Context) {
 	}
 
 	if complaint.Status != models.StatusSigned || complaint.CurrentPhase != models.PhaseReview {
+		reason := "状态/阶段冲突：当前状态「" + complaint.Status + "」/阶段「" + complaint.CurrentPhase + "」，仅经理复盘阶段且签收完成的单据可归档"
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeStatusConflict, reason, "archive",
+			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":          "状态冲突",
-			"exception_type": models.ExceptionTypeStatusConflict,
-			"current_status": complaint.Status,
-			"current_phase":  complaint.CurrentPhase,
+			"error":            reason,
+			"exception_type":   models.ExceptionTypeStatusConflict,
+			"complaint_status": complaint.Status,
+			"exception_reason": reason,
 		})
 		return
 	}
 
 	if ok, reason := middleware.CheckRequiredAttachments(h.db, complaint.ID, models.PhaseReview); !ok {
-		complaint.Status = models.StatusExceptionBack
-		complaint.HasException = true
-		complaint.ExceptionType = models.ExceptionTypeMissingMaterial
-		complaint.ExceptionReason = reason
-		h.db.Save(&complaint)
-		h.createLedger(&complaint, "exception", complaint.Status, models.StatusExceptionBack,
-			complaint.CurrentPhase, complaint.CurrentPhase,
-			"拦截异常：复盘材料缺失", models.ExceptionTypeMissingMaterial, reason,
+		h.recordExceptionAndStop(&complaint, models.ExceptionTypeMissingMaterial, reason, "archive",
 			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":            reason,
 			"exception_type":   models.ExceptionTypeMissingMaterial,
 			"complaint_status": complaint.Status,
+			"exception_reason": reason,
 		})
 		return
 	}
 
 	if complaint.HasException && complaint.ExceptionType != "" {
+		reason := "存在未处理异常（" + complaint.ExceptionType + "：" + complaint.ExceptionReason + "），需先补正后再归档"
+		h.recordExceptionAndStop(&complaint, complaint.ExceptionType, reason, "archive",
+			userID, userName, userRole)
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":            "存在未处理异常，无法归档",
+			"error":            reason,
 			"exception_type":   complaint.ExceptionType,
 			"exception_reason": complaint.ExceptionReason,
 			"complaint_status": complaint.Status,
 		})
 		return
 	}
+
+	originalData, _ := json.Marshal(map[string]interface{}{
+		"manager_review": complaint.ManagerReview,
+		"current_phase":  complaint.CurrentPhase,
+	})
 
 	fromStatus := complaint.Status
 	fromPhase := complaint.CurrentPhase
@@ -459,8 +531,12 @@ func (h *ComplaintHandler) Archive(c *gin.Context) {
 		return
 	}
 
-	h.createLedger(&complaint, "archive", fromStatus, complaint.Status, fromPhase, complaint.CurrentPhase,
-		"投诉处理单归档完成", "", "", userID, userName, userRole)
+	diffData, _ := json.Marshal(map[string]interface{}{
+		"archive_completed_at": now.Format(time.RFC3339),
+	})
+
+	h.createLedgerWithData(&complaint, "archive", fromStatus, complaint.Status, fromPhase, complaint.CurrentPhase,
+		"投诉处理单归档完成", "", "", userID, userName, userRole, string(originalData), string(diffData))
 
 	h.enrichComplaint(c, &complaint)
 	c.JSON(http.StatusOK, gin.H{"message": "归档成功", "complaint": complaint})

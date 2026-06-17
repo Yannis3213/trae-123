@@ -88,6 +88,7 @@ func (h *ImportHandler) BatchImport(c *gin.Context) {
 		err := h.db.Where("complaint_no = ?", item.ComplaintNo).First(&existing).Error
 
 		if err == nil {
+			record.ComplaintID = existing.ID
 			record.IsDuplicate = true
 			record.DuplicateOf = existing.ComplaintNo
 			record.IsException = true
@@ -171,6 +172,7 @@ func (h *ImportHandler) BatchImport(c *gin.Context) {
 
 				h.db.Create(&complaint)
 				record.IsSuccess = true
+				record.ComplaintID = complaint.ID
 				record.ComplaintNo = complaint.ComplaintNo
 				successCount++
 				createdComplaints = append(createdComplaints, complaint)

@@ -124,6 +124,7 @@ type ImportRecord struct {
 	ID            uint      `gorm:"primaryKey" json:"id"`
 	BatchID       uint      `gorm:"index;not null" json:"batch_id"`
 	BatchNo       string    `gorm:"size:50;index" json:"batch_no"`
+	ComplaintID   uint      `gorm:"index" json:"complaint_id"`
 	ComplaintNo   string    `gorm:"size:50;index" json:"complaint_no"`
 	RowIndex      int       `json:"row_index"`
 	IsSuccess     bool      `gorm:"default:false" json:"is_success"`

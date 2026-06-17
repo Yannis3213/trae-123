@@ -91,6 +91,7 @@ export interface ImportRecord {
   id: number;
   batch_id: number;
   batch_no: string;
+  complaint_id: number;
   complaint_no: string;
   row_index: number;
   is_success: boolean;

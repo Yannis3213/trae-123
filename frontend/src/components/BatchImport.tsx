@@ -230,6 +230,12 @@ export default function BatchImport() {
         <div className="card">
           <div className="section-title">
             批次明细：{selectedBatch.batch.batch_no}
+            <span className="text-muted" style={{ fontWeight: 400, marginLeft: 12 }}>
+              成功 {selectedBatch.batch.success_count} ｜
+              异常 {selectedBatch.batch.exception_count} ｜
+              重复 {selectedBatch.batch.duplicate_count} ｜
+              差异 {selectedBatch.batch.diff_count}
+            </span>
             <button
               className="btn btn-secondary btn-sm"
               style={{ marginLeft: 12 }}
@@ -242,24 +248,50 @@ export default function BatchImport() {
             <thead>
               <tr>
                 <th>行号</th>
-                <th>投诉单号</th>
+                <th>投诉单号（点击跳转详情）</th>
                 <th>结果</th>
                 <th>异常类型</th>
-                <th>异常原因 / Diff</th>
+                <th>拦截原因 / 字段差异</th>
               </tr>
             </thead>
             <tbody>
               {selectedBatch.records.map((r) => (
-                <tr key={r.id}>
+                <tr
+                  key={r.id}
+                  style={
+                    r.is_exception
+                      ? { background: '#fff5f5' }
+                      : r.is_success
+                      ? { background: '#f0fdf4' }
+                      : undefined
+                  }
+                >
                   <td>{r.row_index}</td>
                   <td style={{ fontFamily: 'monospace' }}>
-                    {r.complaint_no || <span className="text-muted">（缺失）</span>}
+                    {r.complaint_no ? (
+                      r.complaint_id ? (
+                        <a
+                          href={`/complaints/${r.complaint_id}`}
+                          style={{
+                            color: '#2563eb',
+                            textDecoration: 'underline',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {r.complaint_no} →
+                        </a>
+                      ) : (
+                        <span>{r.complaint_no}</span>
+                      )
+                    ) : (
+                      <span className="text-muted">（缺失）</span>
+                    )}
                   </td>
                   <td>
                     {r.is_success ? (
-                      <span className="badge badge-signed">成功</span>
+                      <span className="badge badge-signed">✓ 成功入库</span>
                     ) : (
-                      <span className="badge badge-exception">异常</span>
+                      <span className="badge badge-exception">⛔ 已拦截</span>
                     )}
                     {r.is_duplicate && (
                       <span className="badge badge-overdue" style={{ marginLeft: 4 }}>
@@ -274,21 +306,48 @@ export default function BatchImport() {
                   </td>
                   <td>
                     {r.exception_type ? (
-                      <span className="badge badge-exception">
-                        {EXCEPTION_MAP[r.exception_type] || r.exception_type}
+                      <span className="badge badge-exception" style={{ fontSize: 13 }}>
+                        🚨 {EXCEPTION_MAP[r.exception_type] || r.exception_type}
                       </span>
                     ) : (
                       <span className="text-muted">-</span>
                     )}
                     {r.duplicate_of && (
-                      <div className="text-muted" style={{ fontSize: 12 }}>
-                        与 {r.duplicate_of} 重复
+                      <div className="text-muted" style={{ fontSize: 12, marginTop: 4 }}>
+                        与 <code>{r.duplicate_of}</code> 重复
                       </div>
                     )}
                   </td>
-                  <td style={{ maxWidth: 480 }}>
+                  <td style={{ maxWidth: 520 }}>
                     {r.exception_reason && (
-                      <div style={{ fontSize: 13, color: '#991b1b' }}>{r.exception_reason}</div>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          color: '#991b1b',
+                          background: '#fef2f2',
+                          padding: '8px 12px',
+                          borderRadius: 4,
+                          border: '1px solid #fecaca',
+                          fontWeight: 500,
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        🛑 拦截原因：{r.exception_reason}
+                        {r.complaint_id && (
+                          <div style={{ marginTop: 6 }}>
+                            <a
+                              href={`/complaints/${r.complaint_id}`}
+                              style={{
+                                color: '#991b1b',
+                                textDecoration: 'underline',
+                                fontSize: 12,
+                              }}
+                            >
+                              → 前往投诉单详情查看并补正
+                            </a>
+                          </div>
+                        )}
+                      </div>
                     )}
                     {r.diff_info && (
                       <div
@@ -296,14 +355,18 @@ export default function BatchImport() {
                           fontSize: 12,
                           color: '#92400e',
                           background: '#fffbeb',
-                          padding: 8,
+                          padding: 10,
                           borderRadius: 4,
-                          marginTop: 4,
+                          border: '1px solid #fde68a',
+                          marginTop: r.exception_reason ? 8 : 0,
                           fontFamily: 'monospace',
                           wordBreak: 'break-all',
+                          lineHeight: 1.5,
                         }}
                       >
-                        Diff: {r.diff_info}
+                        <strong>📋 字段差异 Diff：</strong>
+                        <br />
+                        {r.diff_info}
                       </div>
                     )}
                     {!r.exception_reason && !r.diff_info && (
