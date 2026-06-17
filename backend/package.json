@@ -1,0 +1,17 @@
+{
+  "name": "customs-declaration-backend",
+  "version": "1.0.0",
+  "description": "外贸公司-月底集中处理报关单证单系统 - 后端服务",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "fastify": "^4.26.0",
+    "@fastify/cors": "^9.0.0",
+    "better-sqlite3": "^9.4.0",
+    "bcryptjs": "^2.4.3",
+    "jsonwebtoken": "^9.0.2"
+  }
+}
