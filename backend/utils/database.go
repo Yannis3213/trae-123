@@ -153,44 +153,44 @@ func SeedData() {
 	}
 
 	tracks := []models.ProcessTrack{
-		{AssessmentID: 1, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入期末数学测评，成绩已登记，学习建议待班主任填写", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t1},
-		{AssessmentID: 1, Action: "上传附件", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传报名表扫描件", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", CreatedAt: t1.Add(time.Hour)},
+		{AssessmentID: 1, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入期末数学测评，成绩已登记，学习建议待班主任填写", FromStatus: "/", ToStatus: "normal/to_sign", Score: 85.5, Suggestion: "", CreatedAt: t1},
+		{AssessmentID: 1, Action: "上传附件", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传报名表扫描件", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", Score: 85.5, Suggestion: "", CreatedAt: t1.Add(time.Hour)},
 
-		{AssessmentID: 2, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入期末语文测评", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t1},
-		{AssessmentID: 2, Action: "班主任标记缺料", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "缺少报名表附件且成绩未录入，请教务老师补正", FromStatus: "normal/to_sign", ToStatus: "lack_material/abnormal", CreatedAt: t3},
+		{AssessmentID: 2, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入期末语文测评", FromStatus: "/", ToStatus: "normal/to_sign", Score: 0, Suggestion: "", CreatedAt: t1},
+		{AssessmentID: 2, Action: "班主任标记缺料", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "缺少报名表附件且成绩未录入，请教务老师补正", FromStatus: "normal/to_sign", ToStatus: "lack_material/abnormal", Score: 0, Suggestion: "", AbnormalReason: "缺少报名表附件且成绩未录入，请教务老师补正", CreatedAt: t3},
 
-		{AssessmentID: 3, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入期末英语测评", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t1},
-		{AssessmentID: 3, Action: "班主任标记逾期", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "已逾期5天，班主任未完成处理，需重新确认截止日期", FromStatus: "normal/to_sign", ToStatus: "overdue/abnormal", CreatedAt: t3},
+		{AssessmentID: 3, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入期末英语测评", FromStatus: "/", ToStatus: "normal/to_sign", Score: 76.0, Suggestion: "", CreatedAt: t1},
+		{AssessmentID: 3, Action: "班主任标记逾期", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "已逾期5天，班主任未完成处理，需重新确认截止日期", FromStatus: "normal/to_sign", ToStatus: "overdue/abnormal", Score: 76.0, Suggestion: "", AbnormalReason: "已逾期5天，班主任未完成处理，需重新确认截止日期", CreatedAt: t3},
 
-		{AssessmentID: 4, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入期中数学测评，成绩完整", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t1},
-		{AssessmentID: 4, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传报名表", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", CreatedAt: t1.Add(time.Hour)},
-		{AssessmentID: 4, Action: "上传附件-成绩条", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传成绩条扫描件", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", CreatedAt: t1.Add(2 * time.Hour)},
-		{AssessmentID: 4, Action: "班主任审核通过", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "成绩92分优秀，学习建议详实，审核通过", FromStatus: "normal/to_sign", ToStatus: "completed/to_sign", CreatedAt: t4},
-		{AssessmentID: 4, Action: "上传附件-学习建议", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "上传学习建议文档", FromStatus: "completed/to_sign", ToStatus: "completed/to_sign", CreatedAt: t4.Add(time.Hour)},
-		{AssessmentID: 4, Action: "校长复核通过", OperatorID: 4, OperatorName: "张校长", OperatorRole: "principal", Remark: "资料齐全、建议到位，复核通过并归档", FromStatus: "completed/to_sign", ToStatus: "completed/signed", CreatedAt: t5},
+		{AssessmentID: 4, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入期中数学测评，成绩完整", FromStatus: "/", ToStatus: "normal/to_sign", Score: 92.0, Suggestion: "", CreatedAt: t1},
+		{AssessmentID: 4, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传报名表", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", Score: 92.0, Suggestion: "", CreatedAt: t1.Add(time.Hour)},
+		{AssessmentID: 4, Action: "上传附件-成绩条", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传成绩条扫描件", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", Score: 92.0, Suggestion: "", CreatedAt: t1.Add(2 * time.Hour)},
+		{AssessmentID: 4, Action: "班主任审核通过", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "成绩92分优秀，学习建议详实，审核通过", FromStatus: "normal/to_sign", ToStatus: "completed/to_sign", Score: 92.0, Suggestion: "基础扎实，逻辑思维能力突出，建议加强奥数训练，参加竞赛训练班", CreatedAt: t4},
+		{AssessmentID: 4, Action: "上传附件-学习建议", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "上传学习建议文档", FromStatus: "completed/to_sign", ToStatus: "completed/to_sign", Score: 92.0, Suggestion: "基础扎实，逻辑思维能力突出，建议加强奥数训练，参加竞赛训练班", CreatedAt: t4.Add(time.Hour)},
+		{AssessmentID: 4, Action: "校长复核通过", OperatorID: 4, OperatorName: "张校长", OperatorRole: "principal", Remark: "资料齐全、建议到位，复核通过并归档", FromStatus: "completed/to_sign", ToStatus: "completed/signed", Score: 92.0, Suggestion: "基础扎实，逻辑思维能力突出，建议加强奥数训练，参加竞赛训练班", CreatedAt: t5},
 
-		{AssessmentID: 5, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入单元测试", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t2},
-		{AssessmentID: 5, Action: "班主任退回", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "成绩录入有误，原86写成68，且缺少学习建议，请核对后重新提交", FromStatus: "normal/to_sign", ToStatus: "returned/abnormal", CreatedAt: t4},
+		{AssessmentID: 5, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入单元测试", FromStatus: "/", ToStatus: "normal/to_sign", Score: 86.0, Suggestion: "", CreatedAt: t2},
+		{AssessmentID: 5, Action: "班主任退回", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "成绩录入有误，原86写成68，且缺少学习建议，请核对后重新提交", FromStatus: "normal/to_sign", ToStatus: "returned/abnormal", Score: 68.0, Suggestion: "", AbnormalReason: "成绩录入有误，原86写成68，且缺少学习建议，请核对后重新提交", CreatedAt: t4},
 
-		{AssessmentID: 6, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入毕业测评", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t1},
-		{AssessmentID: 6, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传报名表扫描件", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", CreatedAt: t1.Add(time.Hour)},
-		{AssessmentID: 6, Action: "班主任审核通过", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "成绩和建议完整，待校长复核", FromStatus: "normal/to_sign", ToStatus: "completed/to_sign", CreatedAt: t5},
+		{AssessmentID: 6, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入毕业测评", FromStatus: "/", ToStatus: "normal/to_sign", Score: 78.0, Suggestion: "", CreatedAt: t1},
+		{AssessmentID: 6, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传报名表扫描件", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", Score: 78.0, Suggestion: "", CreatedAt: t1.Add(time.Hour)},
+		{AssessmentID: 6, Action: "班主任审核通过", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "成绩和建议完整，待校长复核", FromStatus: "normal/to_sign", ToStatus: "completed/to_sign", Score: 78.0, Suggestion: "英语基础一般，建议加强阅读训练，每天背诵20个单词并做阅读理解练习", CreatedAt: t5},
 
-		{AssessmentID: 7, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入口算比赛，成绩优秀95分", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t2},
-		{AssessmentID: 7, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "报名表+成绩条上传", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", CreatedAt: t2.Add(30 * time.Minute)},
+		{AssessmentID: 7, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入口算比赛，成绩优秀95分", FromStatus: "/", ToStatus: "normal/to_sign", Score: 95.0, Suggestion: "口算速度快、准确率高，建议开始训练简单的应用题和思维题", CreatedAt: t2},
+		{AssessmentID: 7, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "报名表+成绩条上传", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", Score: 95.0, Suggestion: "口算速度快、准确率高，建议开始训练简单的应用题和思维题", CreatedAt: t2.Add(30 * time.Minute)},
 
-		{AssessmentID: 8, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入科学实验测评", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t1},
-		{AssessmentID: 8, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "报名表+实验报告上传", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", CreatedAt: t1.Add(time.Hour)},
-		{AssessmentID: 8, Action: "班主任审核通过", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "实验成绩和建议完整，通过", FromStatus: "normal/to_sign", ToStatus: "completed/to_sign", CreatedAt: t4},
-		{AssessmentID: 8, Action: "校长复核通过", OperatorID: 4, OperatorName: "张校长", OperatorRole: "principal", Remark: "资料完整，复核通过并归档", FromStatus: "completed/to_sign", ToStatus: "completed/signed", CreatedAt: t5},
+		{AssessmentID: 8, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入科学实验测评", FromStatus: "/", ToStatus: "normal/to_sign", Score: 88.0, Suggestion: "", CreatedAt: t1},
+		{AssessmentID: 8, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "报名表+实验报告上传", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", Score: 88.0, Suggestion: "", CreatedAt: t1.Add(time.Hour)},
+		{AssessmentID: 8, Action: "班主任审核通过", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "实验成绩和建议完整，通过", FromStatus: "normal/to_sign", ToStatus: "completed/to_sign", Score: 88.0, Suggestion: "动手实验能力强，科学探究兴趣高，建议补充理论知识深度，参加科学社团", CreatedAt: t4},
+		{AssessmentID: 8, Action: "校长复核通过", OperatorID: 4, OperatorName: "张校长", OperatorRole: "principal", Remark: "资料完整，复核通过并归档", FromStatus: "completed/to_sign", ToStatus: "completed/signed", Score: 88.0, Suggestion: "动手实验能力强，科学探究兴趣高，建议补充理论知识深度，参加科学社团", CreatedAt: t5},
 
-		{AssessmentID: 9, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入作文竞赛记录", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t2},
-		{AssessmentID: 9, Action: "班主任标记缺料", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "缺少作文原稿扫描件，且成绩尚未登分", FromStatus: "normal/to_sign", ToStatus: "lack_material/abnormal", CreatedAt: t4},
+		{AssessmentID: 9, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入作文竞赛记录", FromStatus: "/", ToStatus: "normal/to_sign", Score: 0, Suggestion: "", CreatedAt: t2},
+		{AssessmentID: 9, Action: "班主任标记缺料", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "缺少作文原稿扫描件，且成绩尚未登分", FromStatus: "normal/to_sign", ToStatus: "lack_material/abnormal", Score: 0, Suggestion: "", AbnormalReason: "缺少作文原稿扫描件，且成绩尚未登分", CreatedAt: t4},
 
-		{AssessmentID: 10, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入小升初模拟考", FromStatus: "/", ToStatus: "normal/to_sign", CreatedAt: t1},
-		{AssessmentID: 10, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传报名表+答题卡", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", CreatedAt: t1.Add(time.Hour)},
-		{AssessmentID: 10, Action: "班主任审核通过", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "成绩和建议完整，提交复核", FromStatus: "normal/to_sign", ToStatus: "completed/to_sign", CreatedAt: t3},
-		{AssessmentID: 10, Action: "校长复核退回", OperatorID: 4, OperatorName: "张校长", OperatorRole: "principal", Remark: "学习建议深度不足，需要补充针对小升初的专项建议", FromStatus: "completed/to_sign", ToStatus: "returned/abnormal", CreatedAt: t5},
+		{AssessmentID: 10, Action: "教务创建测评记录", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "录入小升初模拟考", FromStatus: "/", ToStatus: "normal/to_sign", Score: 82.0, Suggestion: "几何部分需加强，代数基础较好，建议多做综合模拟卷", CreatedAt: t1},
+		{AssessmentID: 10, Action: "上传附件-报名表", OperatorID: 2, OperatorName: "李老师", OperatorRole: "teacher", Remark: "上传报名表+答题卡", FromStatus: "normal/to_sign", ToStatus: "normal/to_sign", Score: 82.0, Suggestion: "几何部分需加强，代数基础较好，建议多做综合模拟卷", CreatedAt: t1.Add(time.Hour)},
+		{AssessmentID: 10, Action: "班主任审核通过", OperatorID: 3, OperatorName: "王班主任", OperatorRole: "homeroom", Remark: "成绩和建议完整，提交复核", FromStatus: "normal/to_sign", ToStatus: "completed/to_sign", Score: 82.0, Suggestion: "几何部分需加强，代数基础较好，建议多做综合模拟卷", CreatedAt: t3},
+		{AssessmentID: 10, Action: "校长复核退回", OperatorID: 4, OperatorName: "张校长", OperatorRole: "principal", Remark: "学习建议深度不足，需要补充针对小升初的专项建议", FromStatus: "completed/to_sign", ToStatus: "returned/abnormal", Score: 82.0, Suggestion: "几何部分需加强，代数基础较好，建议多做综合模拟卷", AbnormalReason: "校长复核发现学习建议深度不足，需要补充针对小升初的专项建议", CreatedAt: t5},
 	}
 
 	for _, t := range tracks {

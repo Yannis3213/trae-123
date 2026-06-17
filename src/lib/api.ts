@@ -88,10 +88,15 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  batchHandle: (ids: number[], action: string, remark?: string) =>
+  batchHandle: (ids: number[], action: string, data?: {
+    remark?: string;
+    score?: number;
+    suggestion?: string;
+    abnormal_reason?: string;
+  }) =>
     request("/assessments/batch", {
       method: "POST",
-      body: JSON.stringify({ ids, action, remark }),
+      body: JSON.stringify({ ids, action, ...(data || {}) }),
     }),
 
   deleteAssessment: (id: number) =>

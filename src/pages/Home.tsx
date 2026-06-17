@@ -1,5 +1,6 @@
 import { createSignal, createEffect, For, Show } from "solid-js";
-import { api } from "../lib/api";
+import { useNavigate } from "@solidjs/router";
+import { api, clearToken } from "../lib/api";
 
 interface User {
   id: number;
@@ -104,7 +105,8 @@ const roleMap: Record<string, string> = {
   principal: "校区校长",
 };
 
-export default function Home(props: { onLogout: () => void }) {
+export default function Home() {
+  const navigate = useNavigate();
   const [user, setUser] = createSignal<User | null>(null);
   const [assessments, setAssessments] = createSignal<Assessment[]>([]);
   const [stats, setStats] = createSignal<Stats>({
@@ -215,7 +217,9 @@ export default function Home(props: { onLogout: () => void }) {
   };
 
   const handleLogout = () => {
-    props.onLogout();
+    clearToken();
+    localStorage.removeItem("user");
+    navigate("/login");
   };
 
   const roleAccounts = [
@@ -295,10 +299,15 @@ export default function Home(props: { onLogout: () => void }) {
     setShowHandleModal(true);
   };
 
-  const handleBatch = async (action: string, remark: string) => {
+  const handleBatch = async (action: string, data: {
+    remark?: string;
+    score?: number;
+    suggestion?: string;
+    abnormal_reason?: string;
+  }) => {
     setLoading(true);
     try {
-      const res: any = await api.batchHandle(selectedIds(), action, remark);
+      const res: any = await api.batchHandle(selectedIds(), action, data);
       setBatchResults(res.results);
       setBatchSummary({
         success: res.success_count,
@@ -743,7 +752,7 @@ export default function Home(props: { onLogout: () => void }) {
           action={handleAction()}
           count={selectedIds().length}
           onClose={() => setShowHandleModal(false)}
-          onSubmit={(remark) => handleBatch(handleAction(), remark)}
+          onSubmit={(data) => handleBatch(handleAction(), data)}
           loading={loading()}
         />
       </Show>
@@ -1216,64 +1225,121 @@ function HandleModal(props: {
   action: string;
   count: number;
   onClose: () => void;
-  onSubmit: (remark: string) => void;
+  onSubmit: (data: { remark?: string; score?: number; suggestion?: string; abnormal_reason?: string }) => void;
   loading: boolean;
 }) {
   const [remark, setRemark] = createSignal("");
+  const [score, setScore] = createSignal("");
+  const [suggestion, setSuggestion] = createSignal("");
+  const [abnormalReason, setAbnormalReason] = createSignal("");
   const isReturn = props.action === "return";
   const title = props.action === "approve" ? "✅ 批量通过" : "⏪ 批量退回";
 
   const handleSubmit = (e: Event) => {
     e.preventDefault();
-    if (isReturn && !remark()) {
+    if (isReturn && !abnormalReason()) {
       alert("请输入退回原因");
       return;
     }
-    props.onSubmit(remark());
+    props.onSubmit({
+      remark: remark(),
+      score: score() ? parseFloat(score()) : undefined,
+      suggestion: suggestion() || undefined,
+      abnormal_reason: abnormalReason() || undefined,
+    });
   };
 
   return (
     <div style={modalStyles.overlay} onClick={props.onClose}>
-      <div style={modalStyles.modal} onClick={(e) => e.stopPropagation()}>
+      <div style={{ ...modalStyles.modal, maxWidth: "560px" }} onClick={(e) => e.stopPropagation()}>
         <div style={modalStyles.header}>
-          <h3>{title}</h3>
+          <div>
+            <h3 style={{ margin: 0, ...modalStyles.headerTitle }}>{title}</h3>
+            <p style={{ margin: "4px 0 0 0", ...modalStyles.headerSub }}>
+              已选择 <strong style={{ color: "#3b82f6" }}>{props.count}</strong> 条记录
+            </p>
+          </div>
           <button onClick={props.onClose} style={modalStyles.closeBtn}>
             ×
           </button>
         </div>
         <form onSubmit={handleSubmit} style={modalStyles.body}>
-          <p style={{ marginBottom: "16px" }}>
-            确定要{title}选中的 <strong style={{ fontSize: 16 }}>{props.count}</strong> 条记录吗？
-          </p>
-          <div style={{ ...modalStyles.tip, background: isReturn ? "#fef3c7" : "#dcfce7", color: isReturn ? "#92400e" : "#166534" }}>
-            {isReturn
-              ? "⚠️ 批量退回后会进入异常回传，教务老师需要逐一补正。"
-              : "ℹ️ 批量操作会逐条校验，逾期、缺料等记录会自动拦截并逐条返回失败原因。"}
-          </div>
-          {isReturn && (
-            <div style={modalStyles.field}>
-              <label style={modalStyles.label}>退回原因 *</label>
-              <textarea
-                value={remark()}
-                onInput={(e) => setRemark(e.target.value)}
-                style={{ ...modalStyles.input, minHeight: "80px" }}
-                placeholder="请输入退回原因，会同步写入每条失败记录的异常原因字段"
-                rows={3}
-                required
-              />
-            </div>
-          )}
-          {!isReturn && (
-            <div style={modalStyles.field}>
-              <label style={modalStyles.label}>备注</label>
-              <textarea
-                value={remark()}
-                onInput={(e) => setRemark(e.target.value)}
-                style={{ ...modalStyles.input, minHeight: "80px" }}
-                placeholder="可选备注信息"
-                rows={3}
-              />
-            </div>
+          {isReturn ? (
+            <>
+              <div style={{ ...modalStyles.warnBar, marginBottom: "16px" }}>
+                ⚠️ 批量退回后会进入异常回传，教务老师需要逐一补正。
+              </div>
+              <div style={modalStyles.fieldFull}>
+                <label style={modalStyles.label}>
+                  退回原因<span style={modalStyles.required}>*</span>
+                </label>
+                <textarea
+                  value={abnormalReason()}
+                  onInput={(e) => setAbnormalReason((e.target as HTMLTextAreaElement).value)}
+                  style={modalStyles.textarea}
+                  placeholder="请输入退回原因，会同步写入每条记录的异常原因字段"
+                  rows={3}
+                  required
+                />
+              </div>
+              <div style={modalStyles.fieldFull}>
+                <label style={modalStyles.label}>备注（可选）</label>
+                <textarea
+                  value={remark()}
+                  onInput={(e) => setRemark((e.target as HTMLTextAreaElement).value)}
+                  style={modalStyles.textarea}
+                  placeholder="可选：补充说明"
+                  rows={2}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ ...modalStyles.tipBar, marginBottom: "16px" }}>
+                ℹ️ 可统一补录成绩和学习建议，系统会逐条校验。已有成绩/建议的记录会保留原值，逾期、缺料等异常记录会自动拦截。
+              </div>
+              <div style={modalStyles.grid2}>
+                <div style={modalStyles.field}>
+                  <label style={modalStyles.label}>补录成绩</label>
+                  <input
+                    type="number"
+                    value={score()}
+                    onInput={(e) => setScore((e.target as HTMLInputElement).value)}
+                    style={modalStyles.input}
+                    placeholder="0-100，留空不修改"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                  />
+                </div>
+                <div style={modalStyles.field}>
+                  <label style={modalStyles.label}> &nbsp;</label>
+                  <div style={{ fontSize: "12px", color: "#6b7280", lineHeight: 1.5, paddingTop: "2px" }}>
+                    系统会逐行校验：成绩缺失或为0会拦截并返回 <code style={{ background: "#f3f4f6", padding: "2px 6px", borderRadius: "4px" }}>LACK_SCORE</code>
+                  </div>
+                </div>
+              </div>
+              <div style={modalStyles.fieldFull}>
+                <label style={modalStyles.label}>补录学习建议</label>
+                <textarea
+                  value={suggestion()}
+                  onInput={(e) => setSuggestion((e.target as HTMLTextAreaElement).value)}
+                  style={modalStyles.textarea}
+                  placeholder="请输入统一的学习建议，留空则使用各记录已有内容。建议为空的记录会被拦截并返回 LACK_SUGGESTION"
+                  rows={4}
+                />
+              </div>
+              <div style={modalStyles.fieldFull}>
+                <label style={modalStyles.label}>备注（可选）</label>
+                <textarea
+                  value={remark()}
+                  onInput={(e) => setRemark((e.target as HTMLTextAreaElement).value)}
+                  style={modalStyles.textarea}
+                  placeholder="可选：操作备注，会写入处理轨迹"
+                  rows={2}
+                />
+              </div>
+            </>
           )}
           <div style={modalStyles.footer}>
             <button

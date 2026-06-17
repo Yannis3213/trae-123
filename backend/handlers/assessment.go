@@ -61,9 +61,12 @@ type HandleAssessmentRequest struct {
 }
 
 type BatchHandleRequest struct {
-	IDs    []uint `json:"ids" binding:"required"`
-	Action string `json:"action" binding:"required"`
-	Remark string `json:"remark"`
+	IDs            []uint  `json:"ids" binding:"required"`
+	Action         string  `json:"action" binding:"required"`
+	Remark         string  `json:"remark"`
+	Score          float64 `json:"score"`
+	Suggestion     string  `json:"suggestion"`
+	AbnormalReason string  `json:"abnormal_reason"`
 }
 
 func GetAssessments(c *gin.Context) {
@@ -359,12 +362,34 @@ func HandleAssessment(c *gin.Context) {
 				})
 				return
 			}
-			if req.Score > 0 {
+
+			scoreUpdated := req.Score > 0 && assessment.Score != req.Score
+			suggestionUpdated := req.Suggestion != "" && assessment.Suggestion != req.Suggestion
+
+			if scoreUpdated {
 				assessment.Score = req.Score
 			}
-			if req.Suggestion != "" {
+			if suggestionUpdated {
 				assessment.Suggestion = req.Suggestion
 			}
+			if scoreUpdated || suggestionUpdated {
+				utils.DB.Save(&assessment)
+				updateRemark := ""
+				if scoreUpdated {
+					updateRemark += fmt.Sprintf("补录成绩%.1f分；", req.Score)
+				}
+				if suggestionUpdated {
+					updateRemark += "补录学习建议；"
+				}
+				createTrack(assessment.ID, "补录成绩/建议",
+					userID.(uint), userName.(string), userRole,
+					updateRemark,
+					assessment.Status, assessment.SignStatus,
+					assessment.Status, assessment.SignStatus,
+					assessment.Score, assessment.Suggestion,
+					assessment.AbnormalReason, assessment.CorrectionNote)
+			}
+
 			if assessment.Score <= 0 {
 				c.JSON(http.StatusBadRequest, gin.H{
 					"error":      "成绩未录入，不能处理通过",
@@ -380,6 +405,7 @@ func HandleAssessment(c *gin.Context) {
 				return
 			}
 			assessment.Status = models.StatusCompleted
+			assessment.SignStatus = models.GroupToSign
 			assessment.HandlerID = userID.(uint)
 			assessment.HandlerName = userName.(string)
 			now := time.Now()
@@ -649,6 +675,34 @@ func BatchHandleAssessments(c *gin.Context) {
 					results = append(results, result)
 					continue
 				}
+
+				scoreUpdated := req.Score > 0 && assessment.Score != req.Score
+				suggestionUpdated := req.Suggestion != "" && assessment.Suggestion != req.Suggestion
+
+				if scoreUpdated {
+					assessment.Score = req.Score
+				}
+				if suggestionUpdated {
+					assessment.Suggestion = req.Suggestion
+				}
+				if scoreUpdated || suggestionUpdated {
+					utils.DB.Save(&assessment)
+					updateRemark := ""
+					if scoreUpdated {
+						updateRemark += fmt.Sprintf("批量补录成绩%.1f分；", req.Score)
+					}
+					if suggestionUpdated {
+						updateRemark += "批量补录学习建议；"
+					}
+					createTrack(assessment.ID, "批量补录成绩/建议",
+						userID.(uint), userName.(string), userRole,
+						updateRemark,
+						assessment.Status, assessment.SignStatus,
+						assessment.Status, assessment.SignStatus,
+						assessment.Score, assessment.Suggestion,
+						assessment.AbnormalReason, assessment.CorrectionNote)
+				}
+
 				if assessment.Score <= 0 {
 					result.ErrorCode = ErrCodeLackScore
 					result.Message = "成绩未录入，不能处理通过"
@@ -664,6 +718,7 @@ func BatchHandleAssessments(c *gin.Context) {
 					continue
 				}
 				assessment.Status = models.StatusCompleted
+				assessment.SignStatus = models.GroupToSign
 				assessment.HandlerID = userID.(uint)
 				assessment.HandlerName = userName.(string)
 				now := time.Now()
@@ -757,16 +812,27 @@ func BatchHandleAssessments(c *gin.Context) {
 				result.Detail = err.Error()
 			} else {
 				actionName := getActionName(req.Action, userRole)
+				remark := req.Remark
+				if req.Action == "return" && req.AbnormalReason != "" {
+					if remark != "" {
+						remark += " | "
+					}
+					remark += "异常原因: " + req.AbnormalReason
+				}
 				track := models.ProcessTrack{
-					AssessmentID: assessment.ID,
-					Action:       actionName + "(批量)",
-					OperatorID:   userID.(uint),
-					OperatorName: userName.(string),
-					OperatorRole: userRole,
-					Remark:       req.Remark,
-					FromStatus:   string(fromStatus) + "/" + string(fromSignStatus),
-					ToStatus:     string(assessment.Status) + "/" + string(assessment.SignStatus),
-					CreatedAt:    time.Now(),
+					AssessmentID:   assessment.ID,
+					Action:         actionName + "(批量)",
+					OperatorID:     userID.(uint),
+					OperatorName:   userName.(string),
+					OperatorRole:   userRole,
+					Remark:         remark,
+					FromStatus:     string(fromStatus) + "/" + string(fromSignStatus),
+					ToStatus:       string(assessment.Status) + "/" + string(assessment.SignStatus),
+					Score:          assessment.Score,
+					Suggestion:     assessment.Suggestion,
+					AbnormalReason: assessment.AbnormalReason,
+					CorrectionNote: assessment.CorrectionNote,
+					CreatedAt:      time.Now(),
 				}
 				utils.DB.Create(&track)
 			}
@@ -805,4 +871,25 @@ func DeleteAssessment(c *gin.Context) {
 
 	utils.DB.Delete(&assessment)
 	c.JSON(http.StatusOK, gin.H{"message": "Deleted successfully"})
+}
+
+func createTrack(assessmentID uint, action string, operatorID uint, operatorName string, operatorRole string,
+	remark string, fromStatus models.AssessmentStatus, fromSignStatus models.AssessmentGroup,
+	toStatus models.AssessmentStatus, toSignStatus models.AssessmentGroup,
+	score float64, suggestion string, abnormalReason string, correctionNote string) {
+	track := models.ProcessTrack{
+		AssessmentID:   assessmentID,
+		Action:         action,
+		OperatorID:     operatorID,
+		OperatorName:   operatorName,
+		OperatorRole:   operatorRole,
+		Remark:         remark,
+		FromStatus:     string(fromStatus) + "/" + string(fromSignStatus),
+		ToStatus:       string(toStatus) + "/" + string(toSignStatus),
+		Score:          score,
+		Suggestion:     suggestion,
+		AbnormalReason: abnormalReason,
+		CorrectionNote: correctionNote,
+	}
+	utils.DB.Create(&track)
 }
