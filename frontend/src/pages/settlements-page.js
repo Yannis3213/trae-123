@@ -65,6 +65,8 @@ class SettlementsPage extends LitElement {
     }
     tr:hover { background: #f5f5f5; cursor: pointer; }
     tr.selected { background: #e6f7ff; }
+    tr.has-exception { background: #fff7e6; }
+    tr.has-exception:hover { background: #ffe7ba; }
     .pagination {
       display: flex;
       justify-content: flex-end;
@@ -389,31 +391,47 @@ class SettlementsPage extends LitElement {
                 <tr>
                   <th>结算单号</th>
                   <th>承运商</th>
-                  <th>车牌号</th>
-                  <th>司机</th>
                   <th>金额</th>
-                  <th>状态</th>
+                  <th>结算状态</th>
                   <th>对账状态</th>
                   <th>付款状态</th>
+                  <th>异常标识</th>
                   <th>创建人</th>
                 </tr>
               </thead>
               <tbody>
-                ${this.list.map(item => html`
-                  <tr class="${this.selectedId == item.id ? 'selected' : ''}" @click=${() => this.handleRowClick(item)}>
-                    <td>${item.settlement_no}</td>
-                    <td>${item.carrier}</td>
-                    <td>${item.vehicle_no}</td>
-                    <td>${item.driver}</td>
-                    <td>¥${item.total_amount?.toFixed(2)}</td>
-                    <td><status-tag status=${item.status}></status-tag></td>
-                    <td>${item.reconciliation_status ? html`<status-tag status=${item.reconciliation_status}></status-tag>` : '-'}</td>
-                    <td>${item.payment_status ? html`<status-tag status=${item.payment_status}></status-tag>` : '-'}</td>
-                    <td>${item.creator_name}</td>
-                  </tr>
-                `)}
+                ${this.list.map(item => {
+                  const hasException = item.exception_reason || item.reconciliation_exception || item.payment_exception;
+                  return html`
+                    <tr class="${this.selectedId == item.id ? 'selected' : ''} ${hasException ? 'has-exception' : ''}" @click=${() => this.handleRowClick(item)}>
+                      <td>${item.settlement_no}</td>
+                      <td>${item.carrier}</td>
+                      <td>¥${item.total_amount?.toFixed(2)}</td>
+                      <td><status-tag status=${item.status}></status-tag></td>
+                      <td>
+                        ${item.reconciliation_status ? html`
+                          <status-tag status=${item.reconciliation_status}></status-tag>
+                          ${item.reconciliation_exception ? html`<span title="对账异常：${item.reconciliation_exception}" style="color:#ff4d4f;margin-left:4px;">⚠</span>` : ''}
+                        ` : '-'}
+                      </td>
+                      <td>
+                        ${item.payment_status ? html`
+                          <status-tag status=${item.payment_status}></status-tag>
+                          ${item.payment_exception ? html`<span title="付款异常：${item.payment_exception}" style="color:#ff4d4f;margin-left:4px;">⚠</span>` : ''}
+                        ` : '-'}
+                      </td>
+                      <td>
+                        ${item.exception_reason ? html`<span title="结算异常：${item.exception_reason}" style="color:#ff4d4f;">结算</span>` : ''}
+                        ${item.reconciliation_exception ? html`<span title="对账异常：${item.reconciliation_exception}" style="color:#faad14;margin-left:4px;">对账</span>` : ''}
+                        ${item.payment_exception ? html`<span title="付款异常：${item.payment_exception}" style="color:#722ed1;margin-left:4px;">付款</span>` : ''}
+                        ${!hasException ? html`<span style="color:#999;">-</span>` : ''}
+                      </td>
+                      <td>${item.creator_name}</td>
+                    </tr>
+                  `;
+                })}
                 ${this.list.length === 0 ? html`
-                  <tr><td colspan="9"><div class="empty">暂无数据</div></td></tr>
+                  <tr><td colspan="8"><div class="empty">暂无数据</div></td></tr>
                 ` : ''}
               </tbody>
             </table>
@@ -468,21 +486,33 @@ class SettlementsPage extends LitElement {
 
             ${this.detail.reconciliation ? html`
               <div class="section-title">对账确认信息</div>
+              ${this.detail.reconciliation.exception_reason ? html`
+                <div class="exception-box">对账异常：${this.detail.reconciliation.exception_reason}</div>
+              ` : ''}
               <div class="detail-grid">
                 <div class="label">对账单号</div><div class="value">${this.detail.reconciliation.reconciliation_no}</div>
-                <div class="label">状态</div><div class="value"><status-tag status=${this.detail.reconciliation.status}></status-tag></div>
+                <div class="label">核验状态</div><div class="value"><status-tag status=${this.detail.reconciliation.status}></status-tag></div>
                 <div class="label">凭证</div><div class="value">${this.detail.reconciliation.evidence || '无'}</div>
+                <div class="label">版本</div><div class="value">v${this.detail.reconciliation.version}</div>
                 <div class="label">确认人</div><div class="value">${this.detail.reconciliation.confirmer_name || '-'}</div>
+                <div class="label">确认时间</div><div class="value">${this.detail.reconciliation.confirmed_at || '-'}</div>
               </div>
             ` : ''}
 
             ${this.detail.payment ? html`
               <div class="section-title">付款申请信息</div>
+              ${this.detail.payment.exception_reason ? html`
+                <div class="exception-box">付款异常：${this.detail.payment.exception_reason}</div>
+              ` : ''}
               <div class="detail-grid">
                 <div class="label">付款单号</div><div class="value">${this.detail.payment.payment_no}</div>
-                <div class="label">状态</div><div class="value"><status-tag status=${this.detail.payment.status}></status-tag></div>
+                <div class="label">核验状态</div><div class="value"><status-tag status=${this.detail.payment.status}></status-tag></div>
+                <div class="label">凭证</div><div class="value">${this.detail.payment.evidence || '无'}</div>
+                <div class="label">版本</div><div class="value">v${this.detail.payment.version}</div>
                 <div class="label">申请人</div><div class="value">${this.detail.payment.applier_name || '-'}</div>
+                <div class="label">申请时间</div><div class="value">${this.detail.payment.applied_at || '-'}</div>
                 <div class="label">归档人</div><div class="value">${this.detail.payment.archiver_name || '-'}</div>
+                <div class="label">归档时间</div><div class="value">${this.detail.payment.archived_at || '-'}</div>
               </div>
             ` : ''}
 

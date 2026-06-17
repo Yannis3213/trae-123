@@ -102,6 +102,11 @@ router.post('/:id/audit', authMiddleware, roleMiddleware('operations_manager', '
     WHERE id = ?
   `).run(evidence || null, user.id, newVersion, ctx.params.id);
 
+  db.prepare(`
+    INSERT INTO operation_logs (settlement_id, type, operator_id, operator_name, detail, old_status, new_status)
+    VALUES (?, 'audit', ?, ?, '付款申请审核通过', ?, 'audited')
+  `).run(payment.settlement_id, user.id, user.name, payment.status);
+
   ctx.body = { success: true, version: newVersion };
 });
 
@@ -134,6 +139,11 @@ router.post('/:id/archive', authMiddleware, roleMiddleware('operations_manager',
     SET status = 'archived', archived_by = ?, archived_at = CURRENT_TIMESTAMP, version = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `).run(user.id, newVersion, ctx.params.id);
+
+  db.prepare(`
+    INSERT INTO operation_logs (settlement_id, type, operator_id, operator_name, detail, old_status, new_status)
+    VALUES (?, 'archive', ?, ?, '付款申请归档', ?, 'archived')
+  `).run(payment.settlement_id, user.id, user.name, payment.status);
 
   ctx.body = { success: true, version: newVersion };
 });

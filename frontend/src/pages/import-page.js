@@ -83,6 +83,8 @@ class ImportPage extends LitElement {
     .data-preview th { background: #fafafa; position: sticky; top: 0; }
     .data-preview input { width: 100%; padding: 4px 6px; border: 1px solid #d9d9d9; border-radius: 3px; font-size: 12px; box-sizing: border-box; }
     .data-preview select { padding: 4px 6px; border: 1px solid #d9d9d9; border-radius: 3px; font-size: 12px; }
+    .data-preview tr.row-success { background: #f6ffed; }
+    .data-preview tr.row-error { background: #fff2f0; }
     .action-area { display: flex; gap: 8px; justify-content: flex-end; }
     .hint-box {
       background: #e6f7ff;
@@ -267,6 +269,7 @@ class ImportPage extends LitElement {
       driver: '',
       total_amount: '',
       evidence: '',
+      version: '',
       action: 'new'
     }];
   }
@@ -330,10 +333,11 @@ class ImportPage extends LitElement {
 
           <div class="hint-box">
             <strong>导入说明：</strong><br>
-            • 支持 CSV 格式文件，表头包含：settlement_no, carrier, vehicle_no, driver, total_amount, evidence, action<br>
-            • action 可选：new（新增）、override（覆盖），不填默认新增<br>
-            • 导入时区分新增、覆盖和冲突，失败项会记录原因<br>
-            • 失败后支持单条重试，重试记录保留
+            • 支持 CSV 格式文件，表头包含：settlement_no, carrier, vehicle_no, driver, total_amount, evidence, version, action<br>
+            • action 可选：new（新增）、override（覆盖）、audit（审核），不填默认新增<br>
+            • 导入校验：缺证据、越权、旧版本、状态冲突，按行返回处理结果<br>
+            • 保留部分成功结果，失败项记录原因，支持单条重试且重试记录不丢失<br>
+            • 每次覆盖、补正、审核、同步都会记录版本号并写入操作日志
           </div>
 
           <div
@@ -360,26 +364,57 @@ class ImportPage extends LitElement {
                 <tr>
                   <th>结算单号</th>
                   <th>承运商</th>
+                  <th>车牌号</th>
+                  <th>司机</th>
                   <th>金额</th>
+                  <th>凭证</th>
+                  <th>版本</th>
                   <th>操作</th>
+                  ${this.result ? html`<th>处理结果</th>` : ''}
                 </tr>
               </thead>
               <tbody>
-                ${this.importData.map((row, idx) => html`
-                  <tr>
-                    <td><input type="text" .value=${row.settlement_no || ''} @input=${e => this.updateRow(idx, 'settlement_no', e.target.value)} placeholder="单号"></td>
-                    <td><input type="text" .value=${row.carrier || ''} @input=${e => this.updateRow(idx, 'carrier', e.target.value)} placeholder="承运商"></td>
-                    <td><input type="number" .value=${row.total_amount || ''} @input=${e => this.updateRow(idx, 'total_amount', e.target.value)} placeholder="金额"></td>
-                    <td>
-                      <select .value=${row.action || 'new'} @change=${e => this.updateRow(idx, 'action', e.target.value)}>
-                        <option value="new">新增</option>
-                        <option value="override">覆盖</option>
-                      </select>
-                    </td>
-                  </tr>
-                `)}
+                ${this.importData.map((row, idx) => {
+                  const res = this.result?.results?.[idx];
+                  return html`
+                    <tr class=${res && !res.success ? 'row-error' : res && res.success ? 'row-success' : ''}>
+                      <td><input type="text" .value=${row.settlement_no || ''} @input=${e => this.updateRow(idx, 'settlement_no', e.target.value)} placeholder="单号"></td>
+                      <td><input type="text" .value=${row.carrier || ''} @input=${e => this.updateRow(idx, 'carrier', e.target.value)} placeholder="承运商"></td>
+                      <td><input type="text" .value=${row.vehicle_no || ''} @input=${e => this.updateRow(idx, 'vehicle_no', e.target.value)} placeholder="车牌"></td>
+                      <td><input type="text" .value=${row.driver || ''} @input=${e => this.updateRow(idx, 'driver', e.target.value)} placeholder="司机"></td>
+                      <td><input type="number" .value=${row.total_amount || ''} @input=${e => this.updateRow(idx, 'total_amount', e.target.value)} placeholder="金额"></td>
+                      <td><input type="text" .value=${row.evidence || ''} @input=${e => this.updateRow(idx, 'evidence', e.target.value)} placeholder="凭证"></td>
+                      <td><input type="text" .value=${row.version || ''} @input=${e => this.updateRow(idx, 'version', e.target.value)} placeholder="版本" style="width:60px;"></td>
+                      <td>
+                        <select .value=${row.action || 'new'} @change=${e => this.updateRow(idx, 'action', e.target.value)}>
+                          <option value="new">新增</option>
+                          <option value="override">覆盖</option>
+                          <option value="audit">审核</option>
+                        </select>
+                      </td>
+                      ${this.result ? html`
+                        <td>
+                          ${res ? html`
+                            ${res.success ? html`
+                              <span style="color:#52c41a;font-size:12px;">
+                                ✓ ${res.action === 'new' ? '新增成功' : res.action === 'override' ? '覆盖成功(v' + res.version + ')' : res.action === 'audit' ? '审核成功(v' + res.version + ')' : res.action === 'audit_new' ? '新增+审核成功(v' + res.version + ')' : '成功(v' + res.version + ')'}
+                              </span>
+                            ` : html`
+                              <span style="color:#ff4d4f;font-size:12px;">
+                                ✗ ${res.error_message}
+                                <div style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:3px;font-size:11px;background:${this.getErrorStyle(res.error_type).color};color:#fff;">
+                                  ${this.getErrorStyle(res.error_type).label}
+                                </div>
+                              </span>
+                            `}
+                          ` : ''}
+                        </td>
+                      ` : ''}
+                    </tr>
+                  `;
+                })}
                 ${this.importData.length === 0 ? html`
-                  <tr><td colspan="4" style="text-align:center;color:#999;padding:20px;">暂无数据，请上传文件或手动添加</td></tr>
+                  <tr><td colspan=${this.result ? 9 : 8} style="text-align:center;color:#999;padding:20px;">暂无数据，请上传文件或手动添加</td></tr>
                 ` : ''}
               </tbody>
             </table>

@@ -25,10 +25,22 @@ router.get('/', authMiddleware, async (ctx) => {
   const offset = (page - 1) * pageSize;
   const list = db.prepare(`
     SELECT s.*, u.name as creator_name,
-      (SELECT status FROM reconciliations r WHERE r.settlement_id = s.id ORDER BY id DESC LIMIT 1) as reconciliation_status,
-      (SELECT status FROM payment_applications p WHERE p.settlement_id = s.id ORDER BY id DESC LIMIT 1) as payment_status
+      r.status as reconciliation_status,
+      r.exception_reason as reconciliation_exception,
+      p.status as payment_status,
+      p.exception_reason as payment_exception
     FROM freight_settlements s
     LEFT JOIN users u ON s.created_by = u.id
+    LEFT JOIN (
+      SELECT settlement_id, status, exception_reason
+      FROM reconciliations r1
+      WHERE id = (SELECT MAX(id) FROM reconciliations r2 WHERE r2.settlement_id = r1.settlement_id)
+    ) r ON r.settlement_id = s.id
+    LEFT JOIN (
+      SELECT settlement_id, status, exception_reason
+      FROM payment_applications p1
+      WHERE id = (SELECT MAX(id) FROM payment_applications p2 WHERE p2.settlement_id = p1.settlement_id)
+    ) p ON p.settlement_id = s.id
     ${whereSql}
     ORDER BY s.created_at DESC
     LIMIT ? OFFSET ?

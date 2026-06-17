@@ -103,6 +103,9 @@ router.post('/settlements', authMiddleware, roleMiddleware('dispatch_supervisor'
   const user = ctx.state.user;
   const batchNo = 'IMP' + Date.now().toString().slice(-8);
 
+  const canAudit = ['operations_manager', 'admin'].includes(user.role);
+  const canSync = user.role === 'admin';
+
   const importRecord = db.prepare(`
     INSERT INTO import_records (batch_no, filename, total_count, success_count, fail_count, status, imported_by)
     VALUES (?, ?, ?, 0, 0, 'completed', ?)
@@ -116,6 +119,20 @@ router.post('/settlements', authMiddleware, roleMiddleware('dispatch_supervisor'
   for (let i = 0; i < data.length; i++) {
     const row = data[i];
     const rowNo = i + 1;
+    let resultRow = {
+      rowNo,
+      settlement_no: row.settlement_no || '',
+      carrier: row.carrier || '',
+      vehicle_no: row.vehicle_no || '',
+      driver: row.driver || '',
+      total_amount: row.total_amount || '',
+      evidence: row.evidence || '',
+      version: row.version || '',
+      action: row.action || (row.override ? 'override' : 'new'),
+      success: false,
+      error_type: '',
+      error_message: ''
+    };
 
     try {
       if (!row.settlement_no) {
@@ -136,42 +153,117 @@ router.post('/settlements', authMiddleware, roleMiddleware('dispatch_supervisor'
 
       const existing = db.prepare('SELECT * FROM freight_settlements WHERE settlement_no = ?').get(row.settlement_no);
       let action = '';
+      let finalVersion = 1;
 
       if (existing) {
         if (existing.status === 'synced' || existing.status === 'archived') {
-          throw { type: 'status_conflict', message: '已同步或已归档的结算单不能覆盖' };
+          throw { type: 'status_conflict', message: `状态冲突：${existing.status === 'synced' ? '已同步' : '已归档'}的结算单不能覆盖` };
         }
-        if (row.override === true || row.action === 'override') {
-          const newVersion = existing.version + 1;
+
+        if (row.action === 'audit' || row.audit === true) {
+          if (!canAudit) {
+            throw { type: 'unauthorized', message: '越权操作：当前角色无审核权限' };
+          }
+          if (existing.status !== 'pending_audit') {
+            throw { type: 'status_conflict', message: '状态冲突：只有待审核状态可以审核' };
+          }
+          if (row.version && Number(row.version) !== existing.version) {
+            throw { type: 'version_conflict', message: `旧版本：当前版本v${existing.version}，请刷新后重试` };
+          }
+          if (!existing.evidence && !row.evidence) {
+            throw { type: 'missing_evidence', message: '缺证据：审核通过需要上传凭证' };
+          }
+
+          finalVersion = existing.version + 1;
+          db.prepare(`
+            UPDATE freight_settlements
+            SET status = 'audited', evidence = COALESCE(?, evidence), version = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE settlement_no = ?
+          `).run(row.evidence || null, finalVersion, row.settlement_no);
+
+          db.prepare(`INSERT INTO operation_logs (settlement_id, type, operator_id, operator_name, detail, old_status, new_status) VALUES (?, 'audit', ?, ?, '导入审核通过', ?, 'audited')`).run(
+            existing.id, user.id, user.name, existing.status
+          );
+
+          const recon = db.prepare('SELECT * FROM reconciliations WHERE settlement_id = ? ORDER BY id DESC LIMIT 1').get(existing.id);
+          if (!recon) {
+            const reconNo = 'DZ' + Date.now().toString().slice(-8) + Math.floor(Math.random() * 1000).toString().padStart(3, '0');
+            db.prepare(`
+              INSERT INTO reconciliations (reconciliation_no, settlement_id, status, evidence, confirmed_by, confirmed_at)
+              VALUES (?, ?, 'pending_audit', ?, ?, CURRENT_TIMESTAMP)
+            `).run(reconNo, existing.id, row.evidence || '', user.id);
+          }
+
+          action = 'audit';
+        } else if (row.override === true || row.action === 'override') {
+          if (row.version && Number(row.version) !== existing.version) {
+            throw { type: 'version_conflict', message: `旧版本：当前版本v${existing.version}，请刷新后重试` };
+          }
+
+          finalVersion = existing.version + 1;
           db.prepare(`
             UPDATE freight_settlements
             SET carrier = ?, vehicle_no = ?, driver = ?, total_amount = ?,
-                evidence = COALESCE(?, evidence), version = ?, updated_at = CURRENT_TIMESTAMP
+                evidence = COALESCE(?, evidence), exception_reason = '', version = ?, updated_at = CURRENT_TIMESTAMP
             WHERE settlement_no = ?
-          `).run(row.carrier, row.vehicle_no, row.driver, Number(row.total_amount), row.evidence || null, newVersion, row.settlement_no);
+          `).run(row.carrier, row.vehicle_no, row.driver, Number(row.total_amount), row.evidence || null, finalVersion, row.settlement_no);
 
-          db.prepare(`INSERT INTO operation_logs (settlement_id, type, operator_id, operator_name, detail, old_status, new_status) VALUES (?, 'correction', ?, ?, '导入覆盖', ?, ?)`).run(
+          db.prepare(`INSERT INTO operation_logs (settlement_id, type, operator_id, operator_name, detail, old_status, new_status) VALUES (?, 'correction', ?, ?, '导入覆盖补正', ?, ?)`).run(
             existing.id, user.id, user.name, existing.status, existing.status
           );
           action = 'override';
-          successCount++;
         } else {
-          throw { type: 'conflict', message: '结算单号已存在，请选择是否覆盖' };
+          throw { type: 'conflict', message: '结算单号已存在，请指定覆盖或审核操作' };
         }
-      } else {
-        const result = db.prepare(`
-          INSERT INTO freight_settlements (settlement_no, carrier, vehicle_no, driver, total_amount, evidence, created_by)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `).run(row.settlement_no, row.carrier, row.vehicle_no, row.driver, Number(row.total_amount), row.evidence || '', user.id);
 
-        db.prepare(`INSERT INTO operation_logs (settlement_id, type, operator_id, operator_name, detail, old_status, new_status) VALUES (?, 'create', ?, ?, '导入创建', NULL, 'pending_audit')`).run(
-          result.lastInsertRowid, user.id, user.name
+        successCount++;
+      } else {
+        if (row.action === 'audit' || row.audit === true) {
+          if (!canAudit) {
+            throw { type: 'unauthorized', message: '越权操作：当前角色无审核权限，新单只能创建' };
+          }
+          if (!row.evidence) {
+            throw { type: 'missing_evidence', message: '缺证据：审核通过需要上传凭证' };
+          }
+        }
+
+        if (row.action === 'sync' || row.sync === true) {
+          if (!canSync) {
+            throw { type: 'unauthorized', message: '越权操作：只有管理员可以同步' };
+          }
+        }
+
+        const initialStatus = (row.action === 'audit' || row.audit === true) ? 'audited' : 'pending_audit';
+        const result = db.prepare(`
+          INSERT INTO freight_settlements (settlement_no, carrier, vehicle_no, driver, total_amount, evidence, status, version, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+        `).run(row.settlement_no, row.carrier, row.vehicle_no, row.driver, Number(row.total_amount), row.evidence || '', initialStatus, user.id);
+
+        db.prepare(`INSERT INTO operation_logs (settlement_id, type, operator_id, operator_name, detail, old_status, new_status) VALUES (?, ?, ?, ?, ?, NULL, ?)`).run(
+          result.lastInsertRowid,
+          initialStatus === 'audited' ? 'audit' : 'create',
+          user.id, user.name,
+          initialStatus === 'audited' ? '导入创建并审核' : '导入创建',
+          initialStatus
         );
-        action = 'new';
+
+        if (initialStatus === 'audited') {
+          const reconNo = 'DZ' + Date.now().toString().slice(-8) + Math.floor(Math.random() * 1000).toString().padStart(3, '0');
+          db.prepare(`
+            INSERT INTO reconciliations (reconciliation_no, settlement_id, status, evidence, confirmed_by, confirmed_at)
+            VALUES (?, ?, 'pending_audit', ?, ?, CURRENT_TIMESTAMP)
+          `).run(reconNo, result.lastInsertRowid, row.evidence || '', user.id);
+        }
+
+        finalVersion = 1;
+        action = initialStatus === 'audited' ? 'audit_new' : 'new';
         successCount++;
       }
 
-      results.push({ rowNo, settlement_no: row.settlement_no, success: true, action });
+      resultRow.success = true;
+      resultRow.action = action;
+      resultRow.version = finalVersion;
+      results.push(resultRow);
 
     } catch (err) {
       failCount++;
@@ -183,7 +275,9 @@ router.post('/settlements', authMiddleware, roleMiddleware('dispatch_supervisor'
         VALUES (?, ?, ?, ?, ?, ?)
       `).run(recordId, rowNo, row.settlement_no || '', errorType, errorMessage, JSON.stringify(row));
 
-      results.push({ rowNo, settlement_no: row.settlement_no, success: false, error_type: errorType, error_message: errorMessage });
+      resultRow.error_type = errorType;
+      resultRow.error_message = errorMessage;
+      results.push(resultRow);
     }
   }
 
