@@ -153,6 +153,17 @@ const isSelectableForBatch = (item: any) => {
   return false
 }
 
+const buildExpectedVersions = () => {
+  const versions: Record<number, number> = {}
+  for (const id of selectedIds.value) {
+    const item = pageData.value.list.find((i: any) => i.id === id)
+    if (item && item.version !== undefined && item.version !== null) {
+      versions[id] = Number(item.version)
+    }
+  }
+  return versions
+}
+
 const handleBatchSubmit = async () => {
   if (selectedIds.value.length === 0) {
     alert('请选择要提交的用车申请单（仅草稿状态且当前处理人为自己的申请单）')
@@ -160,14 +171,16 @@ const handleBatchSubmit = async () => {
   }
   if (!confirm(`确定要提交选中的 ${selectedIds.value.length} 条用车申请单吗？`)) return
   try {
-    const res = await post('/vehicle-applications/batch/submit', { ids: selectedIds.value })
+    const expectedVersions = buildExpectedVersions()
+    const res = await post('/vehicle-applications/batch/submit', { ids: selectedIds.value, expectedVersions })
     const successCount = res.data.filter((r: any) => r.success).length
     const failCount = res.data.filter((r: any) => !r.success).length
     batchResultData.value = {
       type: '提交复核',
       results: res.data,
       successCount,
-      failCount
+      failCount,
+      expectedVersions
     }
     showBatchResult.value = true
     loadData()
@@ -183,14 +196,16 @@ const handleBatchArchive = async () => {
   }
   if (!confirm(`确定要归档选中的 ${selectedIds.value.length} 条用车申请单吗？`)) return
   try {
-    const res = await post('/vehicle-applications/batch/archive', { ids: selectedIds.value })
+    const expectedVersions = buildExpectedVersions()
+    const res = await post('/vehicle-applications/batch/archive', { ids: selectedIds.value, expectedVersions })
     const successCount = res.data.filter((r: any) => r.success).length
     const failCount = res.data.filter((r: any) => !r.success).length
     batchResultData.value = {
       type: '归档',
       results: res.data,
       successCount,
-      failCount
+      failCount,
+      expectedVersions
     }
     showBatchResult.value = true
     loadData()
@@ -422,7 +437,8 @@ onMounted(() => {
               <thead>
                 <tr>
                   <th>申请单号</th>
-                  <th>状态</th>
+                  <th>预期版本</th>
+                  <th>结果</th>
                   <th>说明</th>
                 </tr>
               </thead>
@@ -430,12 +446,32 @@ onMounted(() => {
                 <tr v-for="r in batchResultData.results" :key="r.id">
                   <td><strong>{{ r.applicationNo || ('ID ' + r.id) }}</strong></td>
                   <td>
-                    <span v-if="r.success" style="color: #059669; font-weight: 500;">成功</span>
-                    <span v-else style="color: #dc2626; font-weight: 500;">失败</span>
+                    <span v-if="batchResultData.expectedVersions && batchResultData.expectedVersions[r.id] !== undefined">
+                      v{{ batchResultData.expectedVersions[r.id] }}
+                    </span>
+                    <span v-else style="color: #b45309;">⚠️ 缺失</span>
                   </td>
                   <td>
-                    <span v-if="r.success" style="color: #6b7280;">批量{{ batchResultData.type }}成功</span>
+                    <span v-if="r.success" style="color: #059669; font-weight: 500;">✅ 成功</span>
+                    <span v-else-if="r.failType === 'version_missing'" style="color: #b45309; font-weight: 500;">⚠️ 版本缺失</span>
+                    <span v-else-if="r.failType === 'version_conflict'" style="color: #dc2626; font-weight: 500;">❌ 并发冲突</span>
+                    <span v-else style="color: #dc2626; font-weight: 500;">❌ 失败</span>
+                  </td>
+                  <td>
+                    <span v-if="r.success" style="color: #6b7280;">
+                      v{{ batchResultData.expectedVersions && batchResultData.expectedVersions[r.id] }} → v{{ r.versionAfter }}
+                    </span>
+                    <span v-else-if="r.failType === 'version_missing'" style="color: #b45309;">
+                      {{ r.error }}
+                    </span>
+                    <span v-else-if="r.failType === 'version_conflict'" style="color: #dc2626;">
+                      {{ r.error }}
+                    </span>
                     <span v-else style="color: #dc2626;">{{ r.error }}</span>
+                    <div v-if="r.failType === 'version_conflict' && r.versionBefore !== undefined && r.versionCurrent !== undefined"
+                      style="font-size: 11px; color: #991b1b; margin-top: 2px;">
+                      页面版本 v{{ r.versionBefore }}，实际已更新至 v{{ r.versionCurrent }}（请刷新页面后重试）
+                    </div>
                   </td>
                 </tr>
               </tbody>

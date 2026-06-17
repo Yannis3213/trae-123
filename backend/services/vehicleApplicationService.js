@@ -523,6 +523,7 @@ function batchSubmitForReview(ids, operator, options = {}) {
   const results = []
   const { createVersion } = require('./versionService')
   const { createAuditLog } = require('./auditService')
+  const { checkConflict } = require('./validationService')
 
   const tx = db.transaction(() => {
     for (const id of ids) {
@@ -542,19 +543,47 @@ function batchSubmitForReview(ids, operator, options = {}) {
           throw new Error(`状态不允许：当前「${existing.status}」，仅草稿可以提交复核`)
         }
 
+        const expectedVersion = options.expectedVersions?.[id]
+        if (expectedVersion === undefined || expectedVersion === null) {
+          throw Object.assign(new Error('缺少预期版本号，请刷新页面后重试'), {
+            __failType: 'version_missing'
+          })
+        }
+
+        const conflict = checkConflict(existing.version, expectedVersion)
+        if (conflict.hasConflict) {
+          throw Object.assign(new Error(conflict.message), {
+            __failType: 'version_conflict',
+            __versionBefore: expectedVersion,
+            __versionCurrent: existing.version
+          })
+        }
+
         const app = updateStatus(id, config.status.PENDING_REVIEW, operator, {
-          expectedVersion: options.expectedVersions?.[id] ?? null
+          expectedVersion
         })
-        results.push({ id, success: true, applicationNo: app.application_no, statusAfter: app.status })
+        results.push({
+          id,
+          success: true,
+          applicationNo: app.application_no,
+          statusAfter: app.status,
+          versionAfter: app.version
+        })
       } catch (err) {
         const existing = getApplicationById(id)
         const failureReason = err.message
+        const failType = err.__failType
+        const versionBefore = err.__versionBefore
+        const versionCurrent = err.__versionCurrent
         results.push({
           id,
           success: false,
+          failType,
           error: failureReason,
           applicationNo: existing?.application_no,
-          statusBefore: existing?.status
+          statusBefore: existing?.status,
+          versionBefore,
+          versionCurrent
         })
 
         if (existing) {
@@ -569,7 +598,11 @@ function batchSubmitForReview(ids, operator, options = {}) {
             handlerAfter: existing.current_handler_name || existing.current_handler,
             operator: operator.username,
             operatorName: operator.name,
-            operationRemark: `批量提交复核失败：${failureReason}`,
+            operationRemark: failType === 'version_missing'
+              ? `批量提交复核失败[版本缺失]：${failureReason}`
+              : failType === 'version_conflict'
+                ? `批量提交复核失败[并发冲突]：${failureReason}`
+                : `批量提交复核失败：${failureReason}`,
             failureReason
           })
         }
@@ -577,7 +610,11 @@ function batchSubmitForReview(ids, operator, options = {}) {
         createAuditLog({
           applicationId: id,
           applicationNo: existing?.application_no || null,
-          operationType: '批量提交复核失败',
+          operationType: failType === 'version_conflict'
+            ? '批量提交复核失败(并发冲突)'
+            : failType === 'version_missing'
+              ? '批量提交复核失败(版本缺失)'
+              : '批量提交复核失败',
           module: config.modules.VEHICLE_APPLICATION,
           statusBefore: existing?.status || null,
           statusAfter: existing?.status || null,
@@ -587,7 +624,9 @@ function batchSubmitForReview(ids, operator, options = {}) {
           operatorName: operator.name,
           operatorRole: operator.role,
           failureReason,
-          remark: failureReason
+          remark: failType === 'version_conflict'
+            ? `并发冲突：页面版本v${versionBefore}，当前版本v${versionCurrent} — ${failureReason}`
+            : failureReason
         })
       }
     }
@@ -602,6 +641,7 @@ function batchArchive(ids, operator, options = {}) {
   const results = []
   const { createVersion } = require('./versionService')
   const { createAuditLog } = require('./auditService')
+  const { checkConflict } = require('./validationService')
 
   const tx = db.transaction(() => {
     for (const id of ids) {
@@ -621,21 +661,49 @@ function batchArchive(ids, operator, options = {}) {
           throw new Error(`状态不允许：当前「${existing.status}」，仅待复核可以归档`)
         }
 
+        const expectedVersion = options.expectedVersions?.[id]
+        if (expectedVersion === undefined || expectedVersion === null) {
+          throw Object.assign(new Error('缺少预期版本号，请刷新页面后重试'), {
+            __failType: 'version_missing'
+          })
+        }
+
+        const conflict = checkConflict(existing.version, expectedVersion)
+        if (conflict.hasConflict) {
+          throw Object.assign(new Error(conflict.message), {
+            __failType: 'version_conflict',
+            __versionBefore: expectedVersion,
+            __versionCurrent: existing.version
+          })
+        }
+
         const app = updateStatus(id, config.status.ARCHIVED, operator, {
           remark: options.remarks?.[id] || options.remark || '',
-          expectedVersion: options.expectedVersions?.[id] ?? null
+          expectedVersion
         })
-        results.push({ id, success: true, applicationNo: app.application_no, statusAfter: app.status })
+        results.push({
+          id,
+          success: true,
+          applicationNo: app.application_no,
+          statusAfter: app.status,
+          versionAfter: app.version
+        })
       } catch (err) {
         const existing = getApplicationById(id)
         const failureReason = err.message
+        const failType = err.__failType
+        const versionBefore = err.__versionBefore
+        const versionCurrent = err.__versionCurrent
         results.push({
           id,
           success: false,
+          failType,
           error: failureReason,
           applicationNo: existing?.application_no,
           statusBefore: existing?.status,
-          currentHandler: existing?.current_handler_name
+          currentHandler: existing?.current_handler_name,
+          versionBefore,
+          versionCurrent
         })
 
         if (existing) {
@@ -650,7 +718,11 @@ function batchArchive(ids, operator, options = {}) {
             handlerAfter: existing.current_handler_name || existing.current_handler,
             operator: operator.username,
             operatorName: operator.name,
-            operationRemark: `批量归档失败：${failureReason}`,
+            operationRemark: failType === 'version_missing'
+              ? `批量归档失败[版本缺失]：${failureReason}`
+              : failType === 'version_conflict'
+                ? `批量归档失败[并发冲突]：${failureReason}`
+                : `批量归档失败：${failureReason}`,
             failureReason
           })
         }
@@ -658,7 +730,11 @@ function batchArchive(ids, operator, options = {}) {
         createAuditLog({
           applicationId: id,
           applicationNo: existing?.application_no || null,
-          operationType: '批量归档失败',
+          operationType: failType === 'version_conflict'
+            ? '批量归档失败(并发冲突)'
+            : failType === 'version_missing'
+              ? '批量归档失败(版本缺失)'
+              : '批量归档失败',
           module: config.modules.MILEAGE_WRITEBACK,
           statusBefore: existing?.status || null,
           statusAfter: existing?.status || null,
@@ -668,7 +744,9 @@ function batchArchive(ids, operator, options = {}) {
           operatorName: operator.name,
           operatorRole: operator.role,
           failureReason,
-          remark: failureReason
+          remark: failType === 'version_conflict'
+            ? `并发冲突：页面版本v${versionBefore}，当前版本v${versionCurrent} — ${failureReason}`
+            : failureReason
         })
       }
     }
