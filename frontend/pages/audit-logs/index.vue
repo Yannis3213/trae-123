@@ -72,7 +72,6 @@ const statusClass = (status: string) => {
     case '草稿': return 'status-draft'
     case '待复核': return 'status-pending'
     case '已归档': return 'status-archived'
-    case '已退回': return 'status-returned'
     default: return 'status-draft'
   }
 }

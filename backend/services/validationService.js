@@ -69,7 +69,7 @@ function validateApplication(data, { isUpdate = false, existingData = null } = {
     }
   }
 
-  if (existingData && existingData.status === config.status.RETURNED) {
+  if (existingData && existingData.exception_type === config.exceptionTypes.RETURNED) {
     exceptions.push({
       type: config.exceptionTypes.RETURNED,
       fields: ['status'],

@@ -21,7 +21,6 @@ const statusClass = (status: string) => {
     case '草稿': return 'status-draft'
     case '待复核': return 'status-pending'
     case '已归档': return 'status-archived'
-    case '已退回': return 'status-returned'
     default: return 'status-draft'
   }
 }
@@ -71,13 +70,14 @@ const canReturn = computed(() => {
 
 const canRedraft = computed(() => {
   return currentUser.value?.role === 'admin_staff'
-    && detail.value?.application?.status === '已退回'
+    && detail.value?.application?.status === '草稿'
+    && detail.value?.application?.exception_type === '退回'
     && detail.value?.application?.current_handler === currentUser.value?.username
 })
 
 const canEdit = computed(() => {
   return currentUser.value?.role === 'admin_staff'
-    && (detail.value?.application?.status === '草稿' || detail.value?.application?.status === '已退回')
+    && detail.value?.application?.status === '草稿'
     && detail.value?.application?.current_handler === currentUser.value?.username
 })
 
@@ -244,7 +244,7 @@ watch(() => currentUser.value, () => {
               </div>
             </div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <button v-if="canEdit" class="btn btn-default" @click="openEditForm">
+              <button v-if="canEdit" class="btn btn-info" @click="openEditForm">
                 ✏️ 维护数据
               </button>
               <button v-if="canSubmit" class="btn btn-primary" @click="handleSubmit">
@@ -258,9 +258,6 @@ watch(() => currentUser.value, () => {
               </button>
               <button v-if="canArchive" class="btn btn-success" @click="openReviewModal('archive')">
                 归档确认
-              </button>
-              <button v-if="canRedraft" class="btn btn-primary" @click="handleRedraft">
-                重新编辑
               </button>
               <button class="btn btn-default" @click="navigateTo('/')">
                 返回列表

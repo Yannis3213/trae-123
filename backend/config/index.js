@@ -13,8 +13,7 @@ module.exports = {
   status: {
     DRAFT: '草稿',
     PENDING_REVIEW: '待复核',
-    ARCHIVED: '已归档',
-    RETURNED: '已退回'
+    ARCHIVED: '已归档'
   },
   exceptionTypes: {
     MISSING_MATERIALS: '缺材料',

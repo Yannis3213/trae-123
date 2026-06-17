@@ -382,8 +382,7 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
 
   const statusFlow = {
     [config.status.DRAFT]: [config.status.PENDING_REVIEW],
-    [config.status.PENDING_REVIEW]: [config.status.ARCHIVED, config.status.RETURNED],
-    [config.status.RETURNED]: [config.status.DRAFT, config.status.PENDING_REVIEW]
+    [config.status.PENDING_REVIEW]: [config.status.ARCHIVED, config.status.DRAFT]
   }
 
   const allowedTransitions = statusFlow[existing.status] || []
@@ -424,16 +423,15 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
       operationType = '归档确认'
       module = config.modules.MILEAGE_WRITEBACK
       break
-    case config.status.RETURNED:
-      currentHandler = handlerMap[config.roles.ADMIN_STAFF]
-      currentHandlerName = handlerNameMap[config.roles.ADMIN_STAFF]
-      operationType = '复核退回'
-      module = config.modules.VEHICLE_DISPATCH
-      break
     case config.status.DRAFT:
       currentHandler = handlerMap[config.roles.ADMIN_STAFF]
       currentHandlerName = handlerNameMap[config.roles.ADMIN_STAFF]
-      operationType = '重新编辑'
+      if (existing.status === config.status.PENDING_REVIEW && remark) {
+        operationType = '复核退回'
+        module = config.modules.VEHICLE_DISPATCH
+      } else {
+        operationType = '重新编辑'
+      }
       break
   }
 
@@ -445,9 +443,14 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
     newExceptionRemark = null
   }
 
-  if (targetStatus === config.status.RETURNED && remark) {
+  if (targetStatus === config.status.DRAFT && existing.status === config.status.PENDING_REVIEW && remark) {
     newExceptionType = config.exceptionTypes.RETURNED
     newExceptionRemark = remark
+  }
+
+  if (targetStatus === config.status.PENDING_REVIEW) {
+    newExceptionType = null
+    newExceptionRemark = null
   }
 
   const newVersion = existing.version + 1
@@ -478,7 +481,7 @@ function updateStatus(id, targetStatus, operator, { remark = '', expectedVersion
   const updated = getApplicationById(id)
 
   let versionRemark = operationType
-  if (targetStatus === config.status.RETURNED && remark) {
+  if (targetStatus === config.status.DRAFT && existing.status === config.status.PENDING_REVIEW && remark) {
     versionRemark = `复核退回：${remark}`
   } else if (targetStatus === config.status.ARCHIVED && remark) {
     versionRemark = `归档确认：${remark}`
