@@ -48,10 +48,16 @@ export default function BatchDetail({ showToast, matches }) {
   const rate = batch.total_count > 0 ? Math.round(batch.success_count / batch.total_count * 100) : 0;
 
   const failTypeStats = {};
+  const failTypeRoleStats = {};
   items.filter(i => !i.success).forEach(i => {
     const ft = i.fail_type || '未分类';
     failTypeStats[ft] = (failTypeStats[ft] || 0) + 1;
+    const key = `${ft}__${i.operator_role || ''}`;
+    failTypeRoleStats[key] = (failTypeRoleStats[key] || 0) + 1;
   });
+  const ftRoleEntries = Object.entries(failTypeRoleStats)
+    .map(([k, c]) => { const [ft, role] = k.split('__'); return { ft, role, c }; })
+    .sort((a, b) => b.c - a.c);
 
   return (
     <div>
@@ -84,17 +90,26 @@ export default function BatchDetail({ showToast, matches }) {
           <div class="item"><div class="k">处理状态</div><div class="v">{batch.status}</div></div>
         </div>
 
-        {Object.keys(failTypeStats).length > 0 && (
+        {ftRoleEntries.length > 0 && (
           <>
-            <div class="section-title">失败类型分布（点击跳转到批次列表按该类型筛选）</div>
+            <div class="section-title">失败类型 × 操作者岗位（联合分布，点击跳转审计批量筛选）</div>
             <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
-              {Object.entries(failTypeStats).map(([ft, cnt]) => (
-                <a key={ft} href="javascript:;" onClick={() => route(`/batch?fail_type=${encodeURIComponent(ft)}`)}
-                   title="点击到批次列表按该失败类型筛选"
-                   style={Object.assign({padding:'6px 14px',borderRadius:4,fontSize:13,cursor:'pointer',textDecoration:'none'}, FAIL_TYPE_STYLE[ft] || FAIL_TYPE_STYLE['校验失败'])}>
-                  {ft}：<strong>{cnt}</strong> 条
-                </a>
-              ))}
+              {ftRoleEntries.map(({ ft, role, c }) => {
+                const p = new URLSearchParams();
+                p.set('type', 'batch');
+                p.set('fail_type', ft);
+                if (role) p.set('operator_role', role);
+                const target = '/audit?' + p.toString();
+                return (
+                  <a key={`${ft}-${role}`} href="javascript:;" onClick={() => route(target)}
+                     title={`点击跳转到审计批量筛选：失败类型=${ft}${role ? '，岗位=' + (ROLE_NAME[role] || role) : ''}`}
+                     style={Object.assign({padding:'6px 14px',borderRadius:4,fontSize:13,cursor:'pointer',textDecoration:'none'}, FAIL_TYPE_STYLE[ft] || FAIL_TYPE_STYLE['校验失败'])}>
+                    {ft}
+                    {role && <span style={{marginLeft:6,opacity:.8}}>· {ROLE_NAME[role] || role}</span>}
+                    ：<strong>{c}</strong> 条
+                  </a>
+                );
+              })}
             </div>
           </>
         )}
@@ -151,13 +166,25 @@ export default function BatchDetail({ showToast, matches }) {
                   : <span class="badge-mini no">失败</span>}</td>
                 <td style={{fontFamily:'monospace',fontSize:12}}>{i.order_no || '-'}</td>
                 <td>{i.fail_type
-                  ? <a href="javascript:;" onClick={() => route(`/batch?fail_type=${encodeURIComponent(i.fail_type)}`)} title="跳转到批次列表按此失败类型筛选"
-                       style={Object.assign({padding:'1px 8px',borderRadius:3,fontSize:11,textDecoration:'none'}, FAIL_TYPE_STYLE[i.fail_type] || {})}>{i.fail_type}</a>
+                  ? (() => {
+                      const p = new URLSearchParams();
+                      p.set('type', 'batch');
+                      p.set('fail_type', i.fail_type);
+                      if (i.operator_role) p.set('operator_role', i.operator_role);
+                      return <a href="javascript:;" onClick={() => route('/audit?' + p.toString())} title="跳转到审计批量筛选（按失败类型，保留本岗位）"
+                           style={Object.assign({padding:'1px 8px',borderRadius:3,fontSize:11,textDecoration:'none'}, FAIL_TYPE_STYLE[i.fail_type] || {})}>{i.fail_type}</a>;
+                    })()
                   : '-'}</td>
                 <td style={{fontSize:12}}>
                   {i.operator_role
-                    ? <a href="javascript:;" onClick={() => route(`/audit?type=batch&operator_role=${encodeURIComponent(i.operator_role)}`)} title="跳转到审计轨迹批量审计按此岗位筛选"
-                         style={{color:'#409eff',textDecoration:'none'}}>{ROLE_NAME[i.operator_role] || i.operator_role}</a>
+                    ? (() => {
+                        const p = new URLSearchParams();
+                        p.set('type', 'batch');
+                        p.set('operator_role', i.operator_role);
+                        if (i.fail_type) p.set('fail_type', i.fail_type);
+                        return <a href="javascript:;" onClick={() => route('/audit?' + p.toString())} title="跳转到审计批量筛选（按岗位，保留本失败类型）"
+                                 style={{color:'#409eff',textDecoration:'none'}}>{ROLE_NAME[i.operator_role] || i.operator_role}</a>;
+                      })()
                     : '-'}</td>
                 <td>{i.order_status ? <span class={`status-tag ${i.order_status}`}>{i.order_status}</span> : '-'}</td>
                 <td style={{fontSize:12}}>{i.current_handler || '-'}</td>

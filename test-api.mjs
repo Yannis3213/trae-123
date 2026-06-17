@@ -146,7 +146,7 @@ function req(method, path, body, headers = {}) {
   assert(trails.every(t => t.operator_role), '审计轨迹全部含 operator_role');
 
   console.log(hr);
-  console.log('9b. 批次列表/审计列表按 operator_role / fail_type / keyword 筛选');
+  console.log('9b. 批次列表/审计列表按 operator_role / fail_type / keyword 筛选 + matched_fail_count 一致');
   const listPm = await req('GET', '/api/batch?operator_role=project_manager');
   assert(listPm.data?.data?.total >= 1, '按 operator_role=project_manager 筛选批次列表结果 >= 1');
   const listFt = await req('GET', '/api/batch?fail_type=%E8%B6%8A%E6%9D%83');
@@ -163,9 +163,24 @@ function req(method, path, body, headers = {}) {
   assert(auditBatchFt.data?.data?.total >= 1, '批量审计按 fail_type=越权 筛选结果 >= 1');
   const auditBatchBoth = await req('GET', '/api/audit/all?type=batch&operator_role=project_manager&fail_type=%E8%B6%8A%E6%9D%83');
   assert(auditBatchBoth.data?.data?.total >= 1, '批量审计 operator_role+fail_type 联合筛选 >= 1');
-  const auditBatchFt2 = await req('GET', '/api/audit/all?type=batch&fail_type=%E7%BC%BA%E8%AF%81%E6%8D%AE');
-  assert(auditBatchFt2.data?.data?.total >= 1, '批量审计按 fail_type=缺证据 筛选结果 >= 1（客服批次包含）');
-  console.log('  所有筛选接口返回正常');
+  {
+    const auditBatchFt2 = await req('GET', '/api/audit/all?type=batch&fail_type=%E7%BC%BA%E8%AF%81%E6%8D%AE');
+    assert(auditBatchFt2.data?.data?.total >= 1, '批量审计按 fail_type=缺证据 筛选结果 >= 1（客服批次包含）');
+    const auditBatchBoth2 = await req('GET', '/api/audit/all?type=batch&operator_role=customer_service&fail_type=%E7%BC%BA%E8%AF%81%E6%8D%AE');
+    assert(auditBatchBoth2.data?.data?.total >= 1, '批量审计 customer_service+缺证据 联合筛选 >= 1');
+    const rows = auditBatchBoth2.data?.data?.list || [];
+    const sumMatched = rows.reduce((s, r) => s + (r.matched_fail_count || 0), 0);
+    assert(sumMatched >= 1, '联合筛选结果 matched_fail_count 汇总 >= 1（与 WHERE 口径一致）');
+    console.log('  联合筛选 customer_service+缺证据 matched_fail_count 汇总 =', sumMatched);
+  }
+  {
+    const auditPmYq = await req('GET', '/api/audit/all?type=batch&operator_role=project_manager&fail_type=%E8%B6%8A%E6%9D%83');
+    const rows = auditPmYq.data?.data?.list || [];
+    const sumMatched = rows.reduce((s, r) => s + (r.matched_fail_count || 0), 0);
+    assert(sumMatched >= 2, 'project_manager+越权 matched_fail_count 汇总 >= 2（演示数据越权 2 条）');
+    console.log('  联合筛选 project_manager+越权 matched_fail_count 汇总 =', sumMatched);
+  }
+  console.log('  所有筛选接口返回正常，matched_fail_count 口径一致');
 
   console.log(hr);
   console.log('10. 队列统计');

@@ -156,6 +156,78 @@ const users = [
 ];
 users.forEach(u => insertUser.run(...u));
 
+const needSeeds = (() => {
+  const s = db.prepare('SELECT COUNT(*) as c FROM batch_imports');
+  const r = s.get();
+  s.free();
+  return (r?.c || 0) === 0;
+})();
+
+if (needSeeds) {
+  const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+  // 演示批次1：客服管家（customer_service）批次 —— 成功2条 + 失败3条（缺证据/旧版本/状态冲突 各 1）
+  db.run(`INSERT INTO batch_imports (batch_no, imported_by, total_count, success_count, fail_count, created_at, status)
+          VALUES (${q('BATCH-20260617-DEMO01')}, ${q('kefu01')}, 5, 2, 3, ${q(now())}, ${q('completed')})`);
+  const b1 = db.exec('SELECT last_insert_rowid() as id')[0].values[0][0];
+  db.run(`INSERT INTO batch_audits (batch_id, action, operator, operator_role, remark, created_at)
+          VALUES (${b1}, ${q('批量导入开始')}, ${q('李管家')}, ${q('customer_service')}, ${q('初始化演示批次【客服管家导入】')}, ${q(now())})`);
+
+  // 成功订单1
+  db.run(`INSERT INTO inspection_orders (order_no, title, description, location, category, status, current_handler, version, created_by, created_at, updated_at, evidence_summary, hidden_danger_summary, recheck_summary, audit_remark)
+          VALUES (${q('XJZG202606170001')}, ${q('公共区域电梯异响')}, ${q('1号楼大堂电梯有异响需检修')}, ${q('1号楼大堂')}, ${q('公共巡检')}, ${q('待签收')}, ${q('kefu01')}, 1, ${q('kefu01')}, ${q(now())}, ${q(now())}, ${q('现场视频1段+照片3张')}, NULL, NULL, NULL)`);
+  const o1 = db.exec('SELECT last_insert_rowid() as id')[0].values[0][0];
+  db.run(`INSERT INTO batch_import_items (batch_id, row_index, order_no, success, fail_reason, fail_type, operator_role, order_id, created_at)
+          VALUES (${b1}, 0, ${q('XJZG202606170001')}, 1, NULL, NULL, ${q('customer_service')}, ${o1}, ${q(now())})`);
+
+  // 成功订单2
+  db.run(`INSERT INTO inspection_orders (order_no, title, description, location, category, status, current_handler, version, created_by, created_at, updated_at, evidence_summary, hidden_danger_summary, recheck_summary, audit_remark)
+          VALUES (${q('XJZG202606170002')}, ${q('B1车库消防隐患整改')}, ${q('B1车库消防通道有杂物堆积')}, ${q('B1车库')}, ${q('隐患整改')}, ${q('待签收')}, ${q('kefu01')}, 1, ${q('kefu01')}, ${q(now())}, ${q(now())}, NULL, ${q('通道堆物约5米，含易燃纸箱')}, NULL, NULL)`);
+  const o2 = db.exec('SELECT last_insert_rowid() as id')[0].values[0][0];
+  db.run(`INSERT INTO batch_import_items (batch_id, row_index, order_no, success, fail_reason, fail_type, operator_role, order_id, created_at)
+          VALUES (${b1}, 1, ${q('XJZG202606170002')}, 1, NULL, NULL, ${q('customer_service')}, ${o2}, ${q(now())})`);
+
+  // 失败3：缺证据
+  db.run(`INSERT INTO batch_import_items (batch_id, row_index, order_no, success, fail_reason, fail_type, operator_role, order_id, created_at)
+          VALUES (${b1}, 2, NULL, 0, ${q('第3行：缺证据 - 公共巡检必须填写 evidence_summary（证据摘要）')}, ${q('缺证据')}, ${q('customer_service')}, NULL, ${q(now())})`);
+  // 失败4：旧版本
+  db.run(`INSERT INTO batch_import_items (batch_id, row_index, order_no, success, fail_reason, fail_type, operator_role, order_id, created_at)
+          VALUES (${b1}, 3, ${q('XJZG202606170001')}, 0, ${q('第4行：旧版本 - 单号 XJZG202606170001 已存在，属旧版本')}, ${q('旧版本')}, ${q('customer_service')}, NULL, ${q(now())})`);
+  // 失败5：状态冲突
+  db.run(`INSERT INTO batch_import_items (batch_id, row_index, order_no, success, fail_reason, fail_type, operator_role, order_id, created_at)
+          VALUES (${b1}, 4, NULL, 0, ${q('第5行：非法状态 - status 只能是 [待签收/异常回传/签收完成]，实际 [已完成]')}, ${q('状态冲突')}, ${q('customer_service')}, NULL, ${q(now())})`);
+
+  db.run(`INSERT INTO batch_audits (batch_id, action, operator, operator_role, remark, created_at)
+          VALUES (${b1}, ${q('批量导入完成')}, ${q('李管家')}, ${q('customer_service')}, ${q('成功2条，失败3条（缺证据1/旧版本1/状态冲突1）')}, ${q(now())})`);
+
+  // 演示批次2：项目经理（project_manager）越权导入 —— 全部失败，fail_type=越权
+  db.run(`INSERT INTO batch_imports (batch_no, imported_by, total_count, success_count, fail_count, created_at, status)
+          VALUES (${q('BATCH-20260617-DEMO02')}, ${q('xiangmu01')}, 2, 0, 2, ${q(now())}, ${q('completed')})`);
+  const b2 = db.exec('SELECT last_insert_rowid() as id')[0].values[0][0];
+  db.run(`INSERT INTO batch_audits (batch_id, action, operator, operator_role, remark, created_at)
+          VALUES (${b2}, ${q('批量导入开始')}, ${q('张经理')}, ${q('project_manager')}, ${q('初始化演示批次【项目经理越权导入】')}, ${q(now())})`);
+  db.run(`INSERT INTO batch_import_items (batch_id, row_index, order_no, success, fail_reason, fail_type, operator_role, order_id, created_at)
+          VALUES (${b2}, 0, NULL, 0, ${q('第1行：越权 - 项目经理无权批量导入巡检整改单，仅允许客服管家或维修主管')}, ${q('越权')}, ${q('project_manager')}, NULL, ${q(now())})`);
+  db.run(`INSERT INTO batch_import_items (batch_id, row_index, order_no, success, fail_reason, fail_type, operator_role, order_id, created_at)
+          VALUES (${b2}, 1, NULL, 0, ${q('第2行：越权 - 项目经理无权批量导入巡检整改单，仅允许客服管家或维修主管')}, ${q('越权')}, ${q('project_manager')}, NULL, ${q(now())})`);
+  db.run(`INSERT INTO batch_audits (batch_id, action, operator, operator_role, remark, created_at)
+          VALUES (${b2}, ${q('批量导入完成')}, ${q('张经理')}, ${q('project_manager')}, ${q('成功0条，失败2条（全部越权）')}, ${q(now())})`);
+
+  // 演示订单：客服管家建单 → 维修主管推进 → 项目经理复核
+  db.run(`INSERT INTO inspection_orders (order_no, title, description, location, category, status, current_handler, version, created_by, created_at, updated_at, evidence_summary, hidden_danger_summary, recheck_summary, audit_remark)
+          VALUES (${q('XJZG202606170003')}, ${q('3号楼消防门复查关闭')}, ${q('复查3号楼消防门整改结果')}, ${q('3号楼1层')}, ${q('复查关闭')}, ${q('异常回传')}, ${q('xiangmu01')}, 3, ${q('kefu01')}, ${q(now())}, ${q(now())}, ${q('复查照片2张')}, NULL, ${q('复查通过 100%，消防门开关正常')}, ${q('项目经理复核：证据不够详细，需返工')})`);
+  const demo3Id = db.exec('SELECT last_insert_rowid() as id')[0].values[0][0];
+  db.run(`INSERT INTO audit_trails (order_id, action, from_status, to_status, operator, operator_role, remark, old_version, new_version, created_at)
+          VALUES (${demo3Id}, ${q('创建')}, NULL, ${q('待签收')}, ${q('李管家')}, ${q('customer_service')}, ${q('创建巡检整改单 [XJZG202606170003]')}, NULL, 1, ${q(now())})`);
+  db.run(`INSERT INTO audit_trails (order_id, action, from_status, to_status, operator, operator_role, remark, old_version, new_version, created_at)
+          VALUES (${demo3Id}, ${q('流转')}, ${q('待签收')}, ${q('签收完成')}, ${q('王主管')}, ${q('maintenance_supervisor')}, ${q('已完成整改')}, 1, 2, ${q(now())})`);
+  db.run(`INSERT INTO audit_trails (order_id, action, from_status, to_status, operator, operator_role, remark, old_version, new_version, created_at)
+          VALUES (${demo3Id}, ${q('流转')}, ${q('签收完成')}, ${q('异常回传')}, ${q('张经理')}, ${q('project_manager')}, ${q('项目经理复核：证据不够详细，需返工')}, 2, 3, ${q(now())})`);
+
+  console.log('  🎯 已插入演示数据：2 个批次（客服管家批次 + 项目经理越权批次）+ 1 个流程串联订单');
+}
+
 save();
 
 console.log('✅ 数据库初始化完成');

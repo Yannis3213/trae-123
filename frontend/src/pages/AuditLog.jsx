@@ -15,7 +15,9 @@ export default function AuditLog({ showToast }) {
     try { return new URLSearchParams(location.search).get('type') || 'order'; } catch { return 'order'; }
   });
   const [list, setList] = useState([]);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(() => {
+    try { return parseInt(new URLSearchParams(location.search).get('page')) || 1; } catch { return 1; }
+  });
   const [total, setTotal] = useState(0);
   const [size] = useState(30);
   const [loading, setL] = useState(false);
@@ -25,26 +27,15 @@ export default function AuditLog({ showToast }) {
   const [failType, setFailType] = useState(() => {
     try { return new URLSearchParams(location.search).get('fail_type') || ''; } catch { return ''; }
   });
-  const [kw, setKw] = useState('');
+  const [kw, setKw] = useState(() => {
+    try { return new URLSearchParams(location.search).get('keyword') || ''; } catch { return ''; }
+  });
 
-  useEffect(() => {
-    const syncFromUrl = () => {
-      const p = new URLSearchParams(location.search);
-      const nt = p.get('type') || 'order';
-      const no = p.get('operator_role') || '';
-      const nf = p.get('fail_type') || '';
-      if (nt !== type) setType(nt);
-      if (no !== opRole) setOpRole(no);
-      if (nf !== failType) setFailType(nf);
-      setPage(1);
-    };
-    window.addEventListener('popstate', syncFromUrl);
-    return () => window.removeEventListener('popstate', syncFromUrl);
-  }, []);
-
-  const syncUrl = (nextType, nextOpRole, nextFailType) => {
+  const syncUrl = (nextType, nextPage, nextKw, nextOpRole, nextFailType) => {
     const p = new URLSearchParams();
     if (nextType && nextType !== 'order') p.set('type', nextType);
+    if (nextPage && nextPage > 1) p.set('page', String(nextPage));
+    if (nextKw) p.set('keyword', nextKw);
     if (nextOpRole) p.set('operator_role', nextOpRole);
     if (nextFailType) p.set('fail_type', nextFailType);
     const qs = p.toString();
@@ -54,8 +45,25 @@ export default function AuditLog({ showToast }) {
     }
   };
 
-  useEffect(() => { setPage(1); load(); }, [type, opRole, failType, kw]);
-  useEffect(() => { load(); }, [page]);
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const p = new URLSearchParams(location.search);
+      const nt = p.get('type') || 'order';
+      const np = parseInt(p.get('page')) || 1;
+      const nk = p.get('keyword') || '';
+      const no = p.get('operator_role') || '';
+      const nf = p.get('fail_type') || '';
+      if (nt !== type) setType(nt);
+      if (np !== page) setPage(np);
+      if (nk !== kw) setKw(nk);
+      if (no !== opRole) setOpRole(no);
+      if (nf !== failType) setFailType(nf);
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
+
+  useEffect(() => { load(); }, [type, page, opRole, failType, kw]);
 
   const load = async () => {
     setL(true);
@@ -67,7 +75,7 @@ export default function AuditLog({ showToast }) {
       const r = await api.getAllAudit(params);
       setList(r.data.list);
       setTotal(r.data.total);
-      syncUrl(type, opRole, failType);
+      syncUrl(type, page, kw, opRole, failType);
     } catch (e) { showToast(e.message, 'error'); }
     finally { setL(false); }
   };
@@ -172,14 +180,15 @@ export default function AuditLog({ showToast }) {
                   <th>关联批次号</th>
                   <th>操作</th>
                   <th>操作人（岗位）</th>
+                  {(failType || opRole) && <th style={{textAlign:'center',color:'#e6a23c'}}>匹配失败数</th>}
                   <th>审计备注</th>
                   <th>时间</th>
                   <th>操作</th>
                 </tr>
               </thead>
               <tbody>
-                {loading && <tr><td colspan="7" class="empty">加载中...</td></tr>}
-                {!loading && list.length === 0 && <tr><td colspan="7" class="empty">暂无批量审计记录</td></tr>}
+                {loading && <tr><td colspan="8" class="empty">加载中...</td></tr>}
+                {!loading && list.length === 0 && <tr><td colspan="8" class="empty">暂无批量审计记录</td></tr>}
                 {list.map(a => (
                   <tr key={a.id}>
                     <td>{a.id}</td>
@@ -193,6 +202,7 @@ export default function AuditLog({ showToast }) {
                       {a.operator}<br />
                       <span style={{color:'#909399'}}>{ROLE_NAME[a.operator_role] || a.operator_role}</span>
                     </td>
+                    {(failType || opRole) && <td style={{textAlign:'center',color:'#e6a23c',fontWeight:'bold'}}>{a.matched_fail_count ?? '-'}</td>}
                     <td style={{fontSize:12,color:'#606266',maxWidth:320}}>{a.remark || '-'}</td>
                     <td style={{fontSize:12,color:'#909399'}}>{a.created_at}</td>
                     <td>

@@ -39,13 +39,20 @@ auditRoutes.get('/all', async (c) => {
   if (type === 'batch') {
     let where = [];
     let params = [];
+    let itemsWhere = [];
+    let itemsParams = [];
     if (operator_role) {
       where.push('ba.operator_role = ?');
       params.push(operator_role);
+      itemsWhere.push('bi.operator_role = ?');
+      itemsParams.push(operator_role);
     }
     if (fail_type) {
-      where.push(`ba.batch_id IN (SELECT DISTINCT batch_id FROM batch_import_items WHERE fail_type = ?)`);
+      where.push(`ba.batch_id IN (SELECT DISTINCT batch_id FROM batch_import_items WHERE fail_type = ?${operator_role ? ' AND operator_role = ?' : ''})`);
       params.push(fail_type);
+      if (operator_role) params.push(operator_role);
+      itemsWhere.push('bi.fail_type = ?');
+      itemsParams.push(fail_type);
     }
     if (keyword) {
       where.push('(b.batch_no LIKE ? OR ba.operator LIKE ? OR ba.remark LIKE ? OR ba.action LIKE ?)');
@@ -53,18 +60,19 @@ auditRoutes.get('/all', async (c) => {
       params.push(kw, kw, kw, kw);
     }
     const whereClause = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    const itemsWhereClause = itemsWhere.length ? 'AND ' + itemsWhere.join(' AND ') : '';
     const sT = dbPrepare(db, `SELECT COUNT(*) as c FROM batch_audits ba LEFT JOIN batch_imports b ON ba.batch_id = b.id ${whereClause}`);
     const total = sT.get(...params)?.c || 0;
     sT.free();
     const sL = dbPrepare(db, `
       SELECT ba.*, b.batch_no,
-        (SELECT COUNT(*) FROM batch_import_items bi WHERE bi.batch_id = b.id AND bi.fail_type = ?) as matched_fail_count
+        (SELECT COUNT(*) FROM batch_import_items bi WHERE bi.batch_id = b.id ${itemsWhereClause}) as matched_fail_count
       FROM batch_audits ba
       LEFT JOIN batch_imports b ON ba.batch_id = b.id
       ${whereClause}
       ORDER BY ba.id DESC LIMIT ? OFFSET ?
     `);
-    const list = sL.all(...params, fail_type || null, pageSize, offset);
+    const list = sL.all(...itemsParams, ...params, pageSize, offset);
     sL.free();
     return c.json({ code: 0, data: { list, total, page: pageNum, size: pageSize } });
   }

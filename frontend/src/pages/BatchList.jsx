@@ -12,10 +12,14 @@ const ROLE_OPTIONS = [
 
 export default function BatchList({ showToast }) {
   const [list, setList] = useState([]);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(() => {
+    try { return parseInt(new URLSearchParams(location.search).get('page')) || 1; } catch { return 1; }
+  });
   const [total, setTotal] = useState(0);
   const [size] = useState(15);
-  const [kw, setKw] = useState('');
+  const [kw, setKw] = useState(() => {
+    try { return new URLSearchParams(location.search).get('keyword') || ''; } catch { return ''; }
+  });
   const [loading, setL] = useState(false);
   const [failType, setFailType] = useState(() => {
     try { return new URLSearchParams(location.search).get('fail_type') || ''; } catch { return ''; }
@@ -24,21 +28,10 @@ export default function BatchList({ showToast }) {
     try { return new URLSearchParams(location.search).get('operator_role') || ''; } catch { return ''; }
   });
 
-  useEffect(() => {
-    const syncFromUrl = () => {
-      const p = new URLSearchParams(location.search);
-      const f = p.get('fail_type') || '';
-      const o = p.get('operator_role') || '';
-      if (f !== failType) setFailType(f);
-      if (o !== opRole) setOpRole(o);
-      setPage(1);
-    };
-    window.addEventListener('popstate', syncFromUrl);
-    return () => window.removeEventListener('popstate', syncFromUrl);
-  }, []);
-
-  const syncUrl = (nextFailType, nextOpRole) => {
+  const syncUrl = (nextPage, nextKw, nextFailType, nextOpRole) => {
     const p = new URLSearchParams();
+    if (nextPage && nextPage > 1) p.set('page', String(nextPage));
+    if (nextKw) p.set('keyword', nextKw);
     if (nextFailType) p.set('fail_type', nextFailType);
     if (nextOpRole) p.set('operator_role', nextOpRole);
     const qs = p.toString();
@@ -47,6 +40,22 @@ export default function BatchList({ showToast }) {
       history.replaceState(history.state, '', newUrl);
     }
   };
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const p = new URLSearchParams(location.search);
+      const np = parseInt(p.get('page')) || 1;
+      const nk = p.get('keyword') || '';
+      const nf = p.get('fail_type') || '';
+      const no = p.get('operator_role') || '';
+      if (np !== page) setPage(np);
+      if (nk !== kw) setKw(nk);
+      if (nf !== failType) setFailType(nf);
+      if (no !== opRole) setOpRole(no);
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
 
   useEffect(() => {
     load();
@@ -62,7 +71,7 @@ export default function BatchList({ showToast }) {
       const r = await api.listBatches(params);
       setList(r.data.list);
       setTotal(r.data.total);
-      syncUrl(failType, opRole);
+      syncUrl(page, kw, failType, opRole);
     } catch (e) { showToast(e.message, 'error'); }
     finally { setL(false); }
   };
@@ -75,6 +84,7 @@ export default function BatchList({ showToast }) {
     setOpRole('');
     setPage(1);
   };
+
 
   return (
     <div class="content">
