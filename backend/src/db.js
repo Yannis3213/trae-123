@@ -115,9 +115,15 @@ function init() {
       raw_data TEXT,
       is_retried INTEGER DEFAULT 0,
       retry_of INTEGER,
+      retry_operator_id INTEGER,
+      retry_operator_name TEXT,
+      retry_result TEXT,
+      retry_note TEXT,
+      retried_at DATETIME,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (import_record_id) REFERENCES import_records(id),
-      FOREIGN KEY (retry_of) REFERENCES import_errors(id)
+      FOREIGN KEY (retry_of) REFERENCES import_errors(id),
+      FOREIGN KEY (retry_operator_id) REFERENCES users(id)
     );
 
     CREATE INDEX IF NOT EXISTS idx_settlement_status ON freight_settlements(status);

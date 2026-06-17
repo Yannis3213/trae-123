@@ -153,6 +153,22 @@ class ImportPage extends LitElement {
     }
     .retry-btn:hover { text-decoration: underline; }
     .retry-btn:disabled { color: #d9d9d9; cursor: not-allowed; }
+    .error-main { display: flex; align-items: center; width: 100%; }
+    .error-editing { background: #f0f7ff; border-radius: 4px; padding: 8px; margin: 4px 0; }
+    .retry-edit-form { margin-top: 10px; padding: 10px; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; }
+    .form-row { display: flex; align-items: center; margin-bottom: 8px; }
+    .form-row label { width: 110px; font-size: 12px; color: #666; flex-shrink: 0; }
+    .form-row input, .form-row select {
+      flex: 1; padding: 5px 8px; border: 1px solid #d9d9d9; border-radius: 3px; font-size: 12px;
+    }
+    .form-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+    .retry-history { margin-top: 10px; padding: 8px 10px; background: #fafafa; border-left: 3px solid #1890ff; border-radius: 0 4px 4px 0; }
+    .retry-history-title { font-size: 12px; font-weight: 500; color: #1890ff; margin-bottom: 6px; }
+    .retry-history-item { padding: 6px 0; border-bottom: 1px dashed #f0f0f0; }
+    .retry-history-item:last-child { border-bottom: none; }
+    .retry-result-tag { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 11px; color: #fff; }
+    .retry-info { font-size: 12px; color: #333; margin: 4px 0 2px; }
+    .retry-meta { font-size: 11px; color: #999; }
 
     @media (max-width: 900px) {
       .page { flex-direction: column; }
@@ -170,7 +186,9 @@ class ImportPage extends LitElement {
     errors: { type: Array },
     result: { type: Object },
     user: { type: Object },
-    dragOver: { type: Boolean }
+    dragOver: { type: Boolean },
+    editingErrorId: { type: Number },
+    editingForm: { type: Object }
   };
 
   constructor() {
@@ -185,6 +203,8 @@ class ImportPage extends LitElement {
     this.result = null;
     this.user = getUser();
     this.dragOver = false;
+    this.editingErrorId = null;
+    this.editingForm = {};
   }
 
   firstUpdated() {
@@ -305,12 +325,40 @@ class ImportPage extends LitElement {
   }
 
   async handleRetry(errorId) {
+    const err = this.errors.find(e => e.id === errorId);
+    if (!err) return;
+
+    let rawData = {};
+    try { rawData = JSON.parse(err.raw_data || '{}'); } catch (e) {}
+
+    this.editingErrorId = errorId;
+    this.editingForm = {
+      evidence: rawData.evidence || '',
+      version: rawData.version || '',
+      action: rawData.action || 'override',
+      note: ''
+    };
+  }
+
+  cancelRetry() {
+    this.editingErrorId = null;
+    this.editingForm = {};
+  }
+
+  updateEditingField(field, value) {
+    this.editingForm = { ...this.editingForm, [field]: value };
+  }
+
+  async submitRetry() {
     try {
-      await api.retryImportError(errorId);
+      const result = await api.retryImportError(this.editingErrorId, this.editingForm);
+      alert(`重试成功！Action: ${result.action}, 版本: v${result.version}`);
+      this.cancelRetry();
       this.loadErrors(this.selectedRecordId);
       this.loadRecords();
     } catch (e) {
-      alert(e.message);
+      alert(`重试失败：${e.message}`);
+      this.loadErrors(this.selectedRecordId);
     }
   }
 
@@ -490,19 +538,73 @@ class ImportPage extends LitElement {
             <div class="errors-panel">
               <div style="font-size:14px; font-weight:500; margin-bottom:10px;">错误详情 (${this.errors.length} 条)</div>
               ${this.errors.map(err => html`
-                <div class="error-item">
-                  <span class="error-type-tag" style="background:${this.getErrorStyle(err.error_type).color};">
-                    ${this.getErrorStyle(err.error_type).label}
-                  </span>
-                  <div class="error-info">
-                    <div class="error-no">第 ${err.row_no} 行 ${err.settlement_no || ''}</div>
-                    <div class="error-msg">${err.error_message}</div>
+                <div class="error-item ${this.editingErrorId === err.id ? 'error-editing' : ''}">
+                  <div class="error-main">
+                    <span class="error-type-tag" style="background:${this.getErrorStyle(err.error_type).color};">
+                      ${this.getErrorStyle(err.error_type).label}
+                    </span>
+                    <div class="error-info">
+                      <div class="error-no">第 ${err.row_no} 行 ${err.settlement_no || ''}</div>
+                      <div class="error-msg">${err.error_message}</div>
+                    </div>
+                    ${err.is_retried ? html`
+                      <span style="color:#52c41a; font-size:12px;">已重试</span>
+                    ` : html`
+                      <span class="retry-btn" @click=${() => this.handleRetry(err.id)}>编辑重试</span>
+                    `}
                   </div>
-                  ${err.is_retried ? html`
-                    <span style="color:#52c41a; font-size:12px;">已重试</span>
-                  ` : html`
-                    <span class="retry-btn" @click=${() => this.handleRetry(err.id)}>重试</span>
-                  `}
+
+                  ${this.editingErrorId === err.id ? html`
+                    <div class="retry-edit-form">
+                      <div class="form-row">
+                        <label>凭证(evidence)</label>
+                        <input type="text" .value=${this.editingForm.evidence || ''} @input=${e => this.updateEditingField('evidence', e.target.value)} placeholder="上传凭证链接">
+                      </div>
+                      <div class="form-row">
+                        <label>版本号(version)</label>
+                        <input type="text" .value=${this.editingForm.version || ''} @input=${e => this.updateEditingField('version', e.target.value)} placeholder="当前版本号">
+                      </div>
+                      <div class="form-row">
+                        <label>操作类型(action)</label>
+                        <select .value=${this.editingForm.action || 'override'} @change=${e => this.updateEditingField('action', e.target.value)}>
+                          <option value="override">覆盖</option>
+                          <option value="audit">审核</option>
+                          <option value="new">新增</option>
+                        </select>
+                      </div>
+                      <div class="form-row">
+                        <label>审计备注</label>
+                        <input type="text" .value=${this.editingForm.note || ''} @input=${e => this.updateEditingField('note', e.target.value)} placeholder="可选，记录补正说明">
+                      </div>
+                      <div class="form-actions">
+                        <button class="btn btn-sm" @click=${this.cancelRetry}>取消</button>
+                        <button class="btn btn-sm btn-primary" @click=${this.submitRetry}>提交重试</button>
+                      </div>
+                    </div>
+                  ` : ''}
+
+                  ${err.retry_history && err.retry_history.length > 0 ? html`
+                    <div class="retry-history">
+                      <div class="retry-history-title">重试历史 (${err.retry_history.length} 次)</div>
+                      ${err.retry_history.map(h => html`
+                        <div class="retry-history-item">
+                          <span class="retry-result-tag" style="background:${h.retry_result === 'success' ? '#52c41a' : '#ff4d4f'};">
+                            ${h.retry_result === 'success' ? '成功' : '失败'}
+                          </span>
+                          <span class="error-type-tag" style="background:${this.getErrorStyle(h.error_type).color};margin-left:6px;">
+                            ${this.getErrorStyle(h.error_type).label}
+                          </span>
+                          <div class="retry-info">
+                            <span>${h.error_message}</span>
+                            ${h.retry_note ? html`<span style="color:#666;margin-left:8px;">备注：${h.retry_note}</span>` : ''}
+                          </div>
+                          <div class="retry-meta">
+                            ${h.retry_operator_name || '未知'} · ${h.retried_at || h.created_at}
+                          </div>
+                        </div>
+                      `)}
+                    </div>
+                  ` : ''}
                 </div>
               `)}
             </div>

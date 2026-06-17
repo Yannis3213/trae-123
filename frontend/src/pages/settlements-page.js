@@ -131,9 +131,10 @@ class SettlementsPage extends LitElement {
       font-size: 12px;
     }
     .log-item:last-child { border-bottom: none; }
-    .log-header { display: flex; justify-content: space-between; margin-bottom: 4px; }
+    .log-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
     .log-type { font-weight: 500; color: #333; }
-    .log-time { color: #999; }
+    .log-source-tag { padding: 1px 6px; border-radius: 3px; font-size: 11px; color: #fff; margin: 0 6px; }
+    .log-time { color: #999; flex: 1; text-align: right; }
     .log-detail { color: #666; }
     .modal-mask {
       position: fixed;
@@ -297,6 +298,17 @@ class SettlementsPage extends LitElement {
     const s = this.detail.settlement;
     if (s.status === 'synced' || s.status === 'archived') return false;
     return true;
+  }
+
+  getLogSourceTag(detail) {
+    if (!detail) return null;
+    if (detail.includes('导入')) return { label: '导入', color: '#1890ff' };
+    if (detail.includes('重试')) return { label: '重试', color: '#722ed1' };
+    if (detail.includes('付款')) return { label: '付款', color: '#fa8c16' };
+    if (detail.includes('对账')) return { label: '对账', color: '#13c2c2' };
+    if (detail.includes('补正')) return { label: '补正', color: '#52c41a' };
+    if (detail.includes('驳回')) return { label: '驳回', color: '#ff4d4f' };
+    return null;
   }
 
   async handleCreate(e) {
@@ -518,15 +530,18 @@ class SettlementsPage extends LitElement {
 
             <div class="section-title">操作日志</div>
             <div class="log-list">
-              ${this.detail.logs?.map(log => html`
+              ${this.detail.logs?.map(log => {
+                const sourceTag = this.getLogSourceTag(log.detail);
+                return html`
                 <div class="log-item">
                   <div class="log-header">
                     <span class="log-type">${log.type_name}</span>
+                    ${sourceTag ? html`<span class="log-source-tag" style="background:${sourceTag.color};">${sourceTag.label}</span>` : ''}
                     <span class="log-time">${log.created_at}</span>
                   </div>
                   <div class="log-detail">${log.operator_name} - ${log.detail}</div>
                 </div>
-              `)}
+              `})}
               ${this.detail.logs?.length === 0 ? html`<div class="log-item"><div class="log-detail" style="text-align:center;color:#999;">暂无日志</div></div>` : ''}
             </div>
           </div>

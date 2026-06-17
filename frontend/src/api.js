@@ -139,8 +139,9 @@ export const api = {
 
   getImportErrors: (recordId) => request(`/import/records/${recordId}/errors`),
 
-  retryImportError: (errorId) => request(`/import/retry/${errorId}`, {
-    method: 'POST'
+  retryImportError: (errorId, data = {}) => request(`/import/retry/${errorId}`, {
+    method: 'POST',
+    body: JSON.stringify(data)
   })
 };
 
