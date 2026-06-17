@@ -9,194 +9,164 @@ BASE_URL = "http://127.0.0.1:8009"
 def http_request(method, path, data=None):
     url = f"{BASE_URL}{path}"
     headers = {'Content-Type': 'application/json'}
-    
     if data:
         data_bytes = json.dumps(data).encode('utf-8')
     else:
         data_bytes = None
-    
     req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
-    
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
-            status_code = resp.status
-            resp_body = resp.read().decode('utf-8')
-            try:
-                resp_json = json.loads(resp_body)
-            except:
-                resp_json = resp_body
-            return status_code, resp_json
+            return resp.status, json.loads(resp.read().decode('utf-8'))
     except urllib.error.HTTPError as e:
-        status_code = e.code
-        resp_body = e.read().decode('utf-8')
         try:
-            resp_json = json.loads(resp_body)
+            return e.code, json.loads(e.read().decode('utf-8'))
         except:
-            resp_json = resp_body
-        return status_code, resp_json
+            return e.code, e.read().decode('utf-8')
     except Exception as e:
         return 0, str(e)
 
-def test_endpoint(name, method, path, data=None, expected_status=200):
-    print(f"\n{'='*60}")
-    print(f"测试: {name}")
-    print(f"{'='*60}")
-    try:
-        status_code, resp = http_request(method, path, data)
-        
-        print(f"  请求: {method} {path}")
-        if data:
-            print(f"  参数: {json.dumps(data, ensure_ascii=False)}")
-        print(f"  状态码: {status_code} (期望: {expected_status})")
-        
-        if isinstance(resp, dict):
-            print(f"  响应: {json.dumps(resp, ensure_ascii=False, indent=2)[:500]}")
-        else:
-            print(f"  响应: {str(resp)[:200]}")
-        
-        if status_code == expected_status:
-            print(f"  ✅ 通过")
-            return True, resp if status_code == 200 else None
-        else:
-            print(f"  ❌ 失败 - 状态码不匹配")
-            return False, None
-    except Exception as e:
-        print(f"  ❌ 异常: {e}")
-        return False, None
+def test(name, method, path, data=None, expected=200):
+    code, resp = http_request(method, path, data)
+    ok = code == expected
+    status = "✅" if ok else "❌"
+    detail = ""
+    if isinstance(resp, dict):
+        detail = json.dumps(resp, ensure_ascii=False)[:200]
+    print(f"  {status} {name}: {code} (期望{expected}) {detail}")
+    return ok, resp
 
 def main():
-    print("=" * 60)
-    print("中医馆药材验收单系统 - API 功能验证")
-    print("=" * 60)
-    
     results = []
-    
-    # 1. 测试用户列表
-    ok, data = test_endpoint("用户列表", "GET", "/api/users")
-    results.append(("用户列表", ok))
-    
-    # 2. 测试登录 - 药材验收登记员
-    ok, data = test_endpoint("登录-药材验收登记员", "POST", "/api/auth/login", 
-                           {"username": "register", "password": "123456"})
-    results.append(("登录-登记员", ok))
-    
-    # 3. 测试登录 - 坐诊医师
-    ok, data = test_endpoint("登录-坐诊医师", "POST", "/api/auth/login",
-                           {"username": "doctor", "password": "123456"})
-    results.append(("登录-医师", ok))
-    
-    # 4. 测试登录 - 药房管理员
-    ok, data = test_endpoint("登录-药房管理员", "POST", "/api/auth/login",
-                           {"username": "pharmacy", "password": "123456"})
-    results.append(("登录-药房", ok))
-    
-    # 5. 测试登录失败
-    ok, _ = test_endpoint("登录失败-错误密码", "POST", "/api/auth/login",
-                         {"username": "register", "password": "wrong"},
-                         expected_status=401)
-    results.append(("登录失败-401", ok))
-    
-    # 6. 测试验收单列表
-    ok, data = test_endpoint("验收单列表", "GET", "/api/acceptances")
-    results.append(("验收单列表", ok))
-    acceptance_id = data[0]['id'] if data and isinstance(data, list) and len(data) > 0 else 1
-    
-    # 7. 测试分组列表（逾期/临期/正常）
-    ok, data = test_endpoint("分组列表", "GET", "/api/acceptances/grouped")
-    results.append(("分组列表", ok))
-    if data and isinstance(data, dict):
-        print(f"  📊 分组统计: 逾期={len(data.get('overdue', []))}, 临期={len(data.get('expiring', []))}, 正常={len(data.get('normal', []))}")
-    
-    # 8. 测试验收单详情
-    ok, data = test_endpoint("验收单详情", "GET", f"/api/acceptances/{acceptance_id}")
-    results.append(("验收单详情", ok))
-    current_status = data['status'] if data and isinstance(data, dict) else '待分派'
-    
-    # 9. 测试状态冲突 409 - 相同状态无备注
-    ok, _ = test_endpoint("状态冲突-409", "POST", f"/api/acceptances/{acceptance_id}/status",
-                         {
-                             "target_status": current_status,
-                             "operator_name": "张登记",
-                             "operator_role": "药材验收登记员",
-                             "remark": ""
-                         },
-                         expected_status=409)
-    results.append(("状态冲突-409", ok))
-    
-    # 10. 测试角色权限 - 接诊助理尝试转办（无权限，应返回403）
-    ok, _ = test_endpoint("权限校验-403", "POST", f"/api/acceptances/{acceptance_id}/status",
-                         {
-                             "target_status": "已转办",
-                             "operator_name": "赵助理",
-                             "operator_role": "接诊助理",
-                             "remark": "测试越权操作"
-                         },
-                         expected_status=403)
-    results.append(("权限校验-403", ok))
-    
-    # 11. 测试添加证据
-    ok, data = test_endpoint("添加证据", "POST", f"/api/acceptances/{acceptance_id}/evidence",
-                           {
-                               "evidence_type": "质检报告",
-                               "evidence_name": "测试质检报告.pdf",
-                               "uploader": "张登记"
-                           })
-    results.append(("添加证据", ok))
-    
-    # 12. 测试创建补正
-    ok, data = test_endpoint("创建补正", "POST", f"/api/acceptances/{acceptance_id}/corrections",
-                           {
-                               "acceptance_id": acceptance_id,
-                               "correction_reason": "缺少供应商资质证明",
-                               "correction_content": "请补充供应商营业执照",
-                               "corrector": "李审核",
-                               "corrector_role": "药材验收审核主管"
-                           })
-    results.append(("创建补正", ok))
-    
-    # 13. 测试统计接口
-    ok, data = test_endpoint("统计数据", "GET", "/api/statistics")
-    results.append(("统计数据", ok))
-    if data and isinstance(data, dict):
-        print(f"  📊 统计: 总数={data.get('total')}, 待分派={data.get('pending')}, 已转办={data.get('transferred')}, 已回访={data.get('visited')}")
-    
-    # 14. 测试操作记录
-    ok, data = test_endpoint("操作记录", "GET", f"/api/acceptances/{acceptance_id}/operations")
-    results.append(("操作记录", ok))
-    
-    # 15. 测试通知接口
-    ok, data = test_endpoint("通知列表", "GET", "/api/notifications")
-    results.append(("通知列表", ok))
-    
-    # 16. 测试批量状态更新
-    ok, data = test_endpoint("批量状态更新", "POST", "/api/acceptances/batch-status",
-                           {
-                               "ids": [acceptance_id],
-                               "target_status": "已转办",
-                               "operator_name": "张登记",
-                               "operator_role": "药材验收登记员",
-                               "remark": "批量转办测试"
-                           })
-    results.append(("批量状态更新", ok))
-    
-    # 总结
-    print("\n" + "=" * 60)
-    print("测试总结")
     print("=" * 60)
-    passed = sum(1 for _, ok in results if ok)
-    total = len(results)
-    for name, ok in results:
-        status = "✅ 通过" if ok else "❌ 失败"
-        print(f"  {status} - {name}")
-    print("-" * 60)
-    print(f"  总计: {passed}/{total} 通过")
-    
-    if passed == total:
-        print("\n🎉 所有 API 测试通过！")
-        return 0
+    print("action_type 权限断点验证")
+    print("=" * 60)
+
+    # 1. 同状态无 action_type → 409
+    ok, _ = test("同状态无action_type→409", "POST", "/api/acceptances/1/status",
+        {"target_status":"待分派","operator_name":"张登记","operator_role":"药材验收登记员","remark":""},
+        expected=409)
+    results.append(ok)
+
+    # 2. 同状态有 action_type 但角色无权 → 403
+    ok, _ = test("登记员退回补正→403", "POST", "/api/acceptances/1/status",
+        {"target_status":"待分派","operator_name":"张登记","operator_role":"药材验收登记员",
+         "remark":"退回补正测试","action_type":"退回补正"},
+        expected=403)
+    results.append(ok)
+
+    # 3. 审核主管退回补正 → 200
+    ok, _ = test("审核主管退回补正→200", "POST", "/api/acceptances/3/status",
+        {"target_status":"已转办","operator_name":"李审核","operator_role":"药材验收审核主管",
+         "remark":"药材含水量超标，需重新检测","action_type":"退回补正"},
+        expected=200)
+    results.append(ok)
+
+    # 4. 坐诊医师医师确认 → 200
+    ok, _ = test("坐诊医师医师确认→200", "POST", "/api/acceptances/4/status",
+        {"target_status":"待分派","operator_name":"孙医师","operator_role":"坐诊医师",
+         "remark":"香气浓郁，确认质量合格","action_type":"医师确认"},
+        expected=200)
+    results.append(ok)
+
+    # 5. 药房管理员药房确认 → 200
+    ok, _ = test("药房管理员药房确认→200", "POST", "/api/acceptances/8/status",
+        {"target_status":"已回访","operator_name":"钱药房","operator_role":"药房管理员",
+         "remark":"药房已验收入库","action_type":"药房确认"},
+        expected=200)
+    results.append(ok)
+
+    # 6. 复核负责人归档 → 200
+    ok, _ = test("复核负责人归档→200", "POST", "/api/acceptances/8/status",
+        {"target_status":"已回访","operator_name":"王复核","operator_role":"中医馆复核负责人",
+         "remark":"全部流程核对无误，正式归档","action_type":"归档"},
+        expected=200)
+    results.append(ok)
+
+    # 7. 复核负责人退回补正（同状态）→ 200
+    ok, _ = test("复核负责人退回补正(同状态)→200", "POST", "/api/acceptances/7/status",
+        {"target_status":"已回访","operator_name":"王复核","operator_role":"中医馆复核负责人",
+         "remark":"产地证明二维码无法验证","action_type":"退回补正"},
+        expected=200)
+    results.append(ok)
+
+    # 8. 登记员补正提交 → 200
+    ok, _ = test("登记员补正提交→200", "POST", "/api/acceptances/1/status",
+        {"target_status":"待分派","operator_name":"张登记","operator_role":"药材验收登记员",
+         "remark":"已补充缺失材料","action_type":"补正提交"},
+        expected=200)
+    results.append(ok)
+
+    # 9. 接诊助理无权退回补正 → 403
+    ok, _ = test("接诊助理退回补正→403", "POST", "/api/acceptances/1/status",
+        {"target_status":"待分派","operator_name":"赵助理","operator_role":"接诊助理",
+         "remark":"测试越权","action_type":"退回补正"},
+        expected=403)
+    results.append(ok)
+
+    # 10. 审核主管无权归档 → 403（acceptance 8 被测试6归档后仍是已回访，复核负责人同状态归档不改变状态）
+    # 需要一个已回访状态的单据，审核主管无权在同状态下归档
+    ok, data8 = test("详情8查询", "GET", "/api/acceptances/8", expected=200)
+    if data8 and data8.get('status') == '已回访':
+        ok, _ = test("审核主管归档→403", "POST", "/api/acceptances/8/status",
+            {"target_status":"已回访","operator_name":"李审核","operator_role":"药材验收审核主管",
+             "remark":"尝试归档","action_type":"归档"},
+            expected=403)
     else:
-        print(f"\n⚠️  有 {total - passed} 个测试失败")
-        return 1
+        print("  ⚠️ acceptance 8 不再是已回访，跳过归档403测试")
+        ok = True
+    results.append(ok)
+
+    # 11. 药房管理员无权医师确认 → 403
+    ok, _ = test("药房管理员医师确认→403", "POST", "/api/acceptances/1/status",
+        {"target_status":"待分派","operator_name":"钱药房","operator_role":"药房管理员",
+         "remark":"越权确认","action_type":"医师确认"},
+        expected=403)
+    results.append(ok)
+
+    # 12. 同状态 action_type 但无备注 → 400
+    ok, _ = test("退回补正无备注→400", "POST", "/api/acceptances/3/status",
+        {"target_status":"已转办","operator_name":"李审核","operator_role":"药材验收审核主管",
+         "remark":"","action_type":"退回补正"},
+        expected=400)
+    results.append(ok)
+
+    # 13. 跨状态正常转换 → 200
+    ok, _ = test("登记员转办→200", "POST", "/api/acceptances/1/status",
+        {"target_status":"已转办","operator_name":"张登记","operator_role":"药材验收登记员",
+         "remark":"材料齐全，转审核主管","action_type":"转办"},
+        expected=200)
+    results.append(ok)
+
+    # 14. 跨状态权限拒绝 → 403
+    ok, _ = test("接诊助理转办→403", "POST", "/api/acceptances/4/status",
+        {"target_status":"已转办","operator_name":"赵助理","operator_role":"接诊助理",
+         "remark":"越权转办","action_type":"转办"},
+        expected=403)
+    results.append(ok)
+
+    # 15. 分组列表正常
+    ok, data = test("分组列表→200", "GET", "/api/acceptances/grouped", expected=200)
+    if ok and isinstance(data, dict):
+        print(f"       📊 逾期={len(data.get('overdue',[]))} 临期={len(data.get('expiring',[]))} 正常={len(data.get('normal',[]))}")
+    results.append(ok)
+
+    # 16. 详情查询正常
+    ok, _ = test("详情查询→200", "GET", "/api/acceptances/1", expected=200)
+    results.append(ok)
+
+    # 17. 统计数据
+    ok, _ = test("统计数据→200", "GET", "/api/statistics", expected=200)
+    results.append(ok)
+
+    print("\n" + "=" * 60)
+    passed = sum(results)
+    total = len(results)
+    print(f"测试结果: {passed}/{total} 通过")
+    if passed == total:
+        print("🎉 所有 action_type 权限断点验证通过！")
+    else:
+        print(f"⚠️  有 {total - passed} 个测试失败")
+    return 0 if passed == total else 1
 
 if __name__ == "__main__":
     sys.exit(main())

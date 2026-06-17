@@ -112,6 +112,7 @@ class StatusUpdate(BaseModel):
     operator_name: str
     operator_role: str
     remark: Optional[str] = None
+    action_type: Optional[str] = None
 
 
 class BatchStatusUpdate(BaseModel):
@@ -120,6 +121,7 @@ class BatchStatusUpdate(BaseModel):
     operator_name: str
     operator_role: str
     remark: Optional[str] = None
+    action_type: Optional[str] = None
 
 
 class HerbAcceptanceResponse(HerbAcceptanceBase):

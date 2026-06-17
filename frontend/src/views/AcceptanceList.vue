@@ -545,7 +545,8 @@ const submitStatus = async () => {
       target_status: statusForm.target_status,
       operator_name: statusForm.operator_name,
       operator_role: statusForm.operator_role,
-      remark: statusForm.remark
+      remark: statusForm.remark,
+      action_type: statusForm.action_type
     })
     ElMessage.success(`${statusForm.action_type}成功`)
   } else {
@@ -554,7 +555,8 @@ const submitStatus = async () => {
       target_status: statusForm.target_status,
       operator_name: statusForm.operator_name,
       operator_role: statusForm.operator_role,
-      remark: statusForm.remark
+      remark: statusForm.remark,
+      action_type: statusForm.action_type
     })
     ElMessage.success(res.message)
   }

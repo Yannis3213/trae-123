@@ -510,7 +510,13 @@ const submitStatus = async () => {
     ElMessage.warning('请填写备注说明')
     return
   }
-  await api.updateStatus(id, statusForm)
+  await api.updateStatus(id, {
+    target_status: statusForm.target_status,
+    operator_name: statusForm.operator_name,
+    operator_role: statusForm.operator_role,
+    remark: statusForm.remark,
+    action_type: statusForm.action_type
+  })
   ElMessage.success(`${statusForm.action_type}成功`)
   statusDialogVisible.value = false
   loadData()
@@ -523,7 +529,8 @@ const handleArchive = async () => {
       target_status: '已回访',
       operator_name: state.user?.full_name,
       operator_role: state.user?.role,
-      remark: '归档完成：全部流程核对无误，正式归档'
+      remark: '全部流程核对无误，正式归档',
+      action_type: '归档'
     })
     ElMessage.success('归档完成')
     loadData()
