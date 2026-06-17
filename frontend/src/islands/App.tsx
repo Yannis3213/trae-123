@@ -653,60 +653,150 @@ function FormsList({ user, showToast }) {
 function FormDetailView({ form, user, onClose, onAction, onUpdate, showToast }) {
   const f = form.form;
   const role = user.role;
-  const actions = [];
+  const clue = form.clue || {};
+  const judgment = form.judgment || {};
+  const attachments = form.attachments || [];
+  const trails = form.audit_trails || [];
+  const records = form.processing_records || [];
+  const abnormals = form.abnormal_reasons || [];
+  const remarks = form.audit_remarks || [];
 
-  if (role === 'registrar' && f.disposal_status === 'draft') actions.push({ key: 'submit', label: '提交处置单', cls: 'btn-primary' });
-  if (role === 'registrar' && f.disposal_status === 'supplementing') actions.push({ key: 'supplement', label: '提交补正内容', cls: 'btn-warning' });
-  if (role === 'auditor' && f.disposal_status === 'submitted') actions.push({ key: 'process', label: '开始办理', cls: 'btn-warning' });
+  const roleActions = [];
+  if (role === 'registrar' && f.disposal_status === 'draft') roleActions.push({ key: 'submit', label: '提交处置单', cls: 'btn-primary' });
+  if (role === 'registrar' && f.disposal_status === 'supplementing') roleActions.push({ key: 'supplement', label: '提交补正内容', cls: 'btn-warning' });
+  if (role === 'auditor' && f.disposal_status === 'submitted') roleActions.push({ key: 'process', label: '开始办理', cls: 'btn-warning' });
   if (role === 'auditor' && f.disposal_status === 'processing') {
-    actions.push({ key: 'request_supplement', label: '退回补正', cls: '' });
-    actions.push({ key: 'abnormal', label: '标记异常', cls: 'btn-danger' });
-    actions.push({ key: 'complete', label: '完成办理', cls: 'btn-success' });
+    roleActions.push({ key: 'request_supplement', label: '退回补正', cls: '' });
+    roleActions.push({ key: 'abnormal', label: '标记异常', cls: 'btn-danger' });
+    roleActions.push({ key: 'complete', label: '完成办理', cls: 'btn-success' });
   }
-  if (role === 'reviewer' && f.disposal_status === 'completed') actions.push({ key: 'review', label: '复核归档', cls: 'btn-success' });
+  if (role === 'reviewer' && f.disposal_status === 'completed') roleActions.push({ key: 'review', label: '复核归档', cls: 'btn-success' });
+
+  const splitAttachments = (list) => {
+    const clueAtt = list.filter(a => a.related_type === 'clue');
+    const judgmentAtt = list.filter(a => a.related_type === 'judgment');
+    const formAtt = list.filter(a => a.related_type !== 'clue' && a.related_type !== 'judgment');
+    return { clueAtt, judgmentAtt, formAtt };
+  };
+  const { clueAtt, judgmentAtt, formAtt } = splitAttachments(attachments);
+
+  const renderAttachments = (list) => (
+    list.length === 0 ? <div style={{ fontSize: 12, color: '#9ca3af' }}>暂无附件</div> :
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      {list.map(a => (
+        <a key={a.id} className="attachment-tag" href={a.file_path || '#'} target="_blank" rel="noreferrer">
+          📎 {a.file_name}
+          {a.file_size ? ` (${(a.file_size / 1024).toFixed(1)} KB)` : ''}
+        </a>
+      ))}
+    </div>
+  );
 
   return (
-    <Modal title={`舆情处置单详情 - ${f.form_no}`} onClose={onClose}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+    <Modal title={`舆情处置单详情 · ${f.form_no}`} onClose={onClose}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18, flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <RiskBadge level={f.risk_level} />
           <StatusBadge status={f.disposal_status} />
           {f.is_month_end_queue && <span className="badge badge-status-submitted">月底集中队列</span>}
+          <span style={{ fontSize: 12, color: '#64748b' }}>责任人：<strong>{f.responsible_person || '-'}</strong> · 截止：{formatDate(f.deadline)}</span>
         </div>
         {f.abnormal_reason && <span className="badge badge-status-abnormal">⚠️ {f.abnormal_reason}</span>}
       </div>
 
-      <div className="detail-section-title">基础信息</div>
-      {[
-        ['标题', f.title],
-        ['处置单编号', f.form_no],
-        ['风险等级', <RiskBadge level={f.risk_level} />],
-        ['责任人', f.responsible_person],
-        ['截止时间', formatDate(f.deadline)],
-        ['关联线索', f.clue_title || f.clue_id || '-'],
-        ['处置计划', f.disposal_plan],
-        ['处置结果', f.disposal_result || '-'],
-        ['证据链接', f.evidence_links ? <a href={f.evidence_links} target="_blank" rel="noreferrer">{f.evidence_links}</a> : '-'],
-        ['异常原因', f.abnormal_reason || '-'],
-        ['登记人', f.registered_by_name],
-        ['登记时间', formatDate(f.registered_at)],
-        ['办理人', f.processed_by_name || '-'],
-        ['办理时间', formatDate(f.processed_at)],
-        ['复核人', f.reviewed_by_name || '-'],
-        ['复核时间', formatDate(f.reviewed_at)],
-        ['归档时间', formatDate(f.archived_at)],
-      ].map(([k, v]) => (
-        <div className="info-item" key={k}><div className="info-label">{k}</div><div className="info-value">{v}</div></div>
-      ))}
+      <div className="detail-section-title">一、基础信息</div>
+      <div className="info-grid">
+        {[
+          ['标题', f.title],
+          ['处置单编号', f.form_no],
+          ['风险等级', <RiskBadge level={f.risk_level} />],
+          ['责任人', f.responsible_person],
+          ['截止时间', formatDate(f.deadline)],
+          ['处置计划', f.disposal_plan || '-'],
+          ['处置结果', f.disposal_result || '-'],
+          ['证据链接', f.evidence_links ? <a href={f.evidence_links} target="_blank" rel="noreferrer">{f.evidence_links}</a> : '-'],
+          ['登记人', f.registered_by_name || '-'],
+          ['登记时间', formatDate(f.registered_at)],
+          ['办理人', f.processed_by_name || '-'],
+          ['办理时间', formatDate(f.processed_at)],
+          ['复核人', f.reviewed_by_name || '-'],
+          ['复核时间', formatDate(f.reviewed_at)],
+          ['归档时间', formatDate(f.archived_at)],
+          ['异常简述', f.abnormal_reason || '-'],
+        ].map(([k, v]) => (
+          <div className="info-item" key={k}><div className="info-label">{k}</div><div className="info-value">{v}</div></div>
+        ))}
+      </div>
 
-      {form.abnormal_reasons?.length > 0 && (
-        <div style={{ marginTop: 20 }}>
-          <div className="detail-section-title">🚨 异常原因记录</div>
-          {form.abnormal_reasons.map(a => (
-            <div key={a.id} style={{ padding: 12, border: '1px solid #fecaca', borderRadius: 6, marginBottom: 8, background: '#fff5f5' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+      <div className="detail-section-title">二、上一环节 · 舆情线索材料</div>
+      {clue.id ? (
+        <div className="sub-card">
+          <div className="info-grid">
+            {[
+              ['线索编号', <code style={{ color: '#2563eb' }}>{clue.clue_no}</code>],
+              ['标题', clue.title],
+              ['来源平台', clue.source_platform || '-'],
+              ['来源链接', clue.source_url ? <a href={clue.source_url} target="_blank" rel="noreferrer">{clue.source_url}</a> : '-'],
+              ['线索状态', <StatusBadge status={clue.clue_status} />],
+              ['登记时间', formatDate(clue.reported_at || clue.created_at)],
+            ].map(([k, v]) => (
+              <div className="info-item" key={k}><div className="info-label">{k}</div><div className="info-value">{v}</div></div>
+            ))}
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: 12, color: '#475569', marginBottom: 4, fontWeight: 600 }}>线索摘要</div>
+            <div style={{ fontSize: 13, color: '#1f2937', padding: 10, background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+              {clue.summary || '-'}
+            </div>
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <div style={{ fontSize: 12, color: '#475569', marginBottom: 4, fontWeight: 600 }}>线索附件</div>
+            {renderAttachments(clueAtt)}
+          </div>
+        </div>
+      ) : <div className="empty-row">此处置单暂未关联舆情线索</div>}
+
+      <div className="detail-section-title">三、上一环节 · 研判分级意见</div>
+      {judgment.id ? (
+        <div className="sub-card">
+          <div className="info-grid">
+            {[
+              ['研判编号', <code style={{ color: '#7c3aed' }}>{judgment.judgment_no}</code>],
+              ['预警等级', <RiskBadge level={judgment.risk_level} />],
+              ['研判状态', <StatusBadge status={judgment.judgment_status} />],
+              ['涉及部门', judgment.involved_department || '-'],
+              ['影响范围', judgment.impact_scope || '-'],
+              ['研判时间', formatDate(judgment.judged_at)],
+            ].map(([k, v]) => (
+              <div className="info-item" key={k}><div className="info-label">{k}</div><div className="info-value">{v}</div></div>
+            ))}
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: 12, color: '#475569', marginBottom: 4, fontWeight: 600 }}>研判意见</div>
+            <div style={{ fontSize: 13, color: '#1f2937', padding: 10, background: '#faf5ff', borderRadius: 6, border: '1px solid #e9d5ff' }}>
+              {judgment.judgment_opinion || '-'}
+            </div>
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <div style={{ fontSize: 12, color: '#475569', marginBottom: 4, fontWeight: 600 }}>研判附件</div>
+            {renderAttachments(judgmentAtt)}
+          </div>
+        </div>
+      ) : <div className="empty-row">此处置单暂未关联研判分级</div>}
+
+      <div className="detail-section-title">四、处置附件与证据</div>
+      <div className="sub-card">
+        {renderAttachments(formAtt)}
+      </div>
+
+      {abnormals.length > 0 && (
+        <div>
+          <div className="detail-section-title">五、异常原因记录</div>
+          {abnormals.map(a => (
+            <div key={a.id} className="sub-card sub-card-danger">
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, alignItems: 'center' }}>
                 <span className="badge badge-status-abnormal">
-                  {a.reason_type === 'timeout' ? '超时' : a.reason_type === 'data_incomplete' ? '材料不全' : a.reason_type === 'policy_change' ? '政策变动' : '其他'}
+                  {a.reason_type === 'timeout' ? '超时未完成' : a.reason_type === 'data_incomplete' ? '材料不全' : a.reason_type === 'policy_change' ? '政策变动' : a.reason_type === 'other' ? '其他' : a.reason_type}
                 </span>
                 <span style={{ fontSize: 12, color: '#6b7280' }}>{a.reported_by_name} · {formatDate(a.reported_at)}</span>
               </div>
@@ -717,18 +807,32 @@ function FormDetailView({ form, user, onClose, onAction, onUpdate, showToast }) 
         </div>
       )}
 
-      {form.processing_records?.length > 0 && (
-        <div style={{ marginTop: 20 }}>
-          <div className="detail-section-title">📋 处理记录</div>
-          <div style={{ fontSize: 12, color: '#4b5563' }}>
-            {form.processing_records.map(r => (
-              <div key={r.id} style={{ padding: '10px 0', borderBottom: '1px solid #f3f4f6', display: 'flex', gap: 16 }}>
-                <span style={{ width: 120, flexShrink: 0, color: '#9ca3af' }}>{formatDate(r.processed_at)}</span>
-                <strong style={{ width: 100, flexShrink: 0 }}>{r.action}</strong>
+      {remarks.length > 0 && (
+        <div>
+          <div className="detail-section-title">六、审计备注</div>
+          <div className="sub-card">
+            {remarks.map(r => (
+              <div key={r.id} style={{ padding: 10, background: '#f8fafc', borderRadius: 6, marginBottom: 6, border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: 13, color: '#374151', marginBottom: 4 }}>{r.remark}</div>
+                <div style={{ fontSize: 11, color: '#9ca3af' }}>—— {r.remarked_by_name} · {formatDate(r.remarked_at)}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {records.length > 0 && (
+        <div>
+          <div className="detail-section-title">七、处理记录</div>
+          <div className="sub-card">
+            {records.map(r => (
+              <div key={r.id} style={{ padding: '10px 0', borderBottom: '1px solid #f3f4f6', display: 'flex', gap: 16, alignItems: 'center', fontSize: 13 }}>
+                <span style={{ width: 150, flexShrink: 0, color: '#9ca3af' }}>{formatDate(r.processed_at)}</span>
+                <strong style={{ width: 110, flexShrink: 0, color: '#1e293b' }}>{r.action}</strong>
                 <span style={{ color: '#6b7280' }}>{r.processed_by_name}</span>
                 {r.from_status && r.to_status && (
                   <span className="tag-list" style={{ marginLeft: 'auto' }}>
-                    <StatusBadge status={r.from_status} /><span>→</span><StatusBadge status={r.to_status} />
+                    <StatusBadge status={r.from_status} /><span style={{ margin: '0 4px' }}>→</span><StatusBadge status={r.to_status} />
                   </span>
                 )}
               </div>
@@ -737,45 +841,38 @@ function FormDetailView({ form, user, onClose, onAction, onUpdate, showToast }) 
         </div>
       )}
 
-      {form.audit_remarks?.length > 0 && (
-        <div style={{ marginTop: 20 }}>
-          <div className="detail-section-title">💬 审计备注</div>
-          {form.audit_remarks.map(r => (
-            <div key={r.id} style={{ padding: 10, background: '#f8fafc', borderRadius: 6, marginBottom: 6 }}>
-              <div style={{ fontSize: 13, color: '#374151', marginBottom: 4 }}>{r.remark}</div>
-              <div style={{ fontSize: 11, color: '#9ca3af' }}>{r.remarked_by_name} · {formatDate(r.remarked_at)}</div>
+      {trails.length > 0 && (
+        <div>
+          <div className="detail-section-title">八、审计轨迹（全状态变更）</div>
+          <div className="sub-card">
+            <div className="audit-timeline">
+              {trails.map(t => (
+                <div key={t.id} className="audit-item">
+                  <div className="audit-time">{formatDate(t.created_at)}</div>
+                  <div className="audit-user">
+                    {t.operator_name}
+                    <span className={`badge ${ROLE_MAP[t.operator_role]?.color}`} style={{ marginLeft: 8, fontSize: 10 }}>
+                      {ROLE_MAP[t.operator_role]?.name || t.operator_role}
+                    </span>
+                  </div>
+                  <div className="audit-detail">
+                    {t.operation}
+                    {t.status_from && t.status_to && `：${STATUS_TEXT[t.status_from] || t.status_from} → ${STATUS_TEXT[t.status_to] || t.status_to}`}
+                    {t.remark && `（${t.remark}）`}
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
-
-      {form.audit_trails?.length > 0 && (
-        <div style={{ marginTop: 20 }}>
-          <div className="detail-section-title">📝 审计轨迹</div>
-          <div className="audit-timeline">
-            {form.audit_trails.map(t => (
-              <div key={t.id} className="audit-item">
-                <div className="audit-time">{formatDate(t.created_at)}</div>
-                <div className="audit-user">
-                  {t.operator_name}
-                  <span className={`badge ${ROLE_MAP[t.operator_role]?.color}`} style={{ marginLeft: 8, fontSize: 10 }}>
-                    {ROLE_MAP[t.operator_role]?.name || t.operator_role}
-                  </span>
-                </div>
-                <div className="audit-detail">
-                  {t.operation}
-                  {t.status_from && t.status_to && `：${STATUS_TEXT[t.status_from] || t.status_from} → ${STATUS_TEXT[t.status_to] || t.status_to}`}
-                  {t.remark && `（${t.remark}）`}
-                </div>
-              </div>
-            ))}
           </div>
         </div>
       )}
 
-      {actions.length > 0 && (
+      {roleActions.length > 0 && (
         <div className="action-bar">
-          {actions.map(a => (
+          <div style={{ fontSize: 12, color: '#64748b', marginRight: 'auto' }}>
+            当前角色：<strong>{ROLE_MAP[role]?.name || role}</strong>，可执行操作：
+          </div>
+          {roleActions.map(a => (
             <button key={a.key} className={`btn ${a.cls}`} onClick={() => onAction(a.key)}>{a.label}</button>
           ))}
         </div>

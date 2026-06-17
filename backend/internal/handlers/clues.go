@@ -120,7 +120,38 @@ func GetClue(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"clue": clue, "judgments": judgments, "forms": forms})
+	var attachments []models.Attachment
+	rows3, _ := database.DB.Query(`SELECT a.id, COALESCE(a.form_id, 0), COALESCE(a.related_type, 'clue'), COALESCE(a.related_id, 0), 
+		a.file_name, COALESCE(a.file_path, ''), COALESCE(a.file_size, 0), COALESCE(a.file_type, ''),
+		a.uploaded_by, COALESCE(u.real_name, ''), a.created_at
+		FROM attachments a LEFT JOIN users u ON a.uploaded_by = u.id 
+		WHERE a.related_type = 'clue' AND a.related_id = ? ORDER BY a.created_at DESC`, id)
+	if rows3 != nil {
+		defer rows3.Close()
+		for rows3.Next() {
+			var a models.Attachment
+			rows3.Scan(&a.ID, &a.FormID, &a.RelatedType, &a.RelatedID,
+				&a.FileName, &a.FilePath, &a.FileSize, &a.FileType,
+				&a.UploadedBy, &a.UploadedByName, &a.CreatedAt)
+			attachments = append(attachments, a)
+		}
+	}
+
+	var trails []models.AuditTrail
+	rows4, _ := database.DB.Query(`SELECT id, COALESCE(form_id,0), related_type, related_id, operation, COALESCE(status_from,''), COALESCE(status_to,''),
+		operator_id, COALESCE(operator_name,''), COALESCE(operator_role,''), COALESCE(remark,''), created_at
+		FROM audit_trails WHERE related_type = 'clue' AND related_id = ? ORDER BY created_at DESC`, id)
+	if rows4 != nil {
+		defer rows4.Close()
+		for rows4.Next() {
+			var t models.AuditTrail
+			rows4.Scan(&t.ID, &t.FormID, &t.RelatedType, &t.RelatedID, &t.Operation, &t.StatusFrom, &t.StatusTo,
+				&t.OperatorID, &t.OperatorName, &t.OperatorRole, &t.Remark, &t.CreatedAt)
+			trails = append(trails, t)
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"clue": clue, "judgments": ifNil(judgments), "forms": ifNil(forms), "attachments": ifNil(attachments), "audit_trails": ifNil(trails)})
 }
 
 func CreateClue(c *gin.Context) {

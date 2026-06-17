@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"database/sql"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -183,11 +185,16 @@ func GetDisposalForm(c *gin.Context) {
 	}
 
 	var attachments []models.Attachment
-	attRows, _ := database.DB.Query(`SELECT a.id, a.form_id, COALESCE(a.related_type, 'form'), COALESCE(a.related_id, 0),
+	clueIDVal := f.ClueID
+	judgmentIDVal := f.JudgmentID
+	attRows, _ := database.DB.Query(`SELECT a.id, COALESCE(a.form_id, 0), COALESCE(a.related_type, 'form'), COALESCE(a.related_id, 0),
 		a.file_name, COALESCE(a.file_path, ''), COALESCE(a.file_size, 0), COALESCE(a.file_type, ''),
 		COALESCE(a.uploaded_by, 0), COALESCE(u.real_name, ''), a.created_at
 		FROM attachments a LEFT JOIN users u ON a.uploaded_by = u.id
-		WHERE a.form_id = ? ORDER BY a.created_at DESC`, f.ID)
+		WHERE a.form_id = ? 
+		   OR (a.related_type = 'clue' AND a.related_id = ?)
+		   OR (a.related_type = 'judgment' AND a.related_id = ?)
+		ORDER BY a.created_at DESC`, f.ID, clueIDVal, judgmentIDVal)
 	if attRows != nil {
 		defer attRows.Close()
 		for attRows.Next() {
@@ -263,6 +270,54 @@ func logProcessingRecord(formID int64, action, detail, fromStatus, toStatus stri
 		formID, action, detail, user.UserID, fromStatus, toStatus)
 }
 
+var actionRules = map[string]struct {
+	AllowedRoles []string
+	AllowedFrom  []string
+	ToStatus     string
+	Label        string
+}{
+	"submit":             {AllowedRoles: []string{"registrar"}, AllowedFrom: []string{"draft"}, ToStatus: "submitted", Label: "提交处置单"},
+	"supplement":         {AllowedRoles: []string{"registrar"}, AllowedFrom: []string{"supplementing"}, ToStatus: "submitted", Label: "补正后重新提交"},
+	"process":            {AllowedRoles: []string{"auditor"}, AllowedFrom: []string{"submitted"}, ToStatus: "processing", Label: "开始办理"},
+	"request_supplement": {AllowedRoles: []string{"auditor"}, AllowedFrom: []string{"processing"}, ToStatus: "supplementing", Label: "退回补正"},
+	"abnormal":           {AllowedRoles: []string{"auditor"}, AllowedFrom: []string{"submitted", "processing"}, ToStatus: "abnormal", Label: "标记异常"},
+	"complete":           {AllowedRoles: []string{"auditor"}, AllowedFrom: []string{"processing"}, ToStatus: "completed", Label: "完成办理"},
+	"review":             {AllowedRoles: []string{"reviewer"}, AllowedFrom: []string{"completed"}, ToStatus: "archived", Label: "复核归档"},
+}
+
+var batchActionRules = map[string]struct {
+	AllowedRoles []string
+	AllowedFrom  []string
+	ToStatus     string
+	BaseAction   string
+}{
+	"batch_submit":   {AllowedRoles: []string{"registrar"}, AllowedFrom: []string{"draft"}, ToStatus: "submitted", BaseAction: "submit"},
+	"batch_process":  {AllowedRoles: []string{"auditor"}, AllowedFrom: []string{"submitted"}, ToStatus: "processing", BaseAction: "process"},
+	"batch_archive":  {AllowedRoles: []string{"reviewer"}, AllowedFrom: []string{"completed"}, ToStatus: "archived", BaseAction: "review"},
+	"mark_month_end": {AllowedRoles: []string{"registrar", "auditor", "reviewer"}, AllowedFrom: nil, ToStatus: "", BaseAction: ""},
+}
+
+func checkRole(role string, allowed []string) bool {
+	for _, r := range allowed {
+		if r == role {
+			return true
+		}
+	}
+	return false
+}
+
+func containsStr(s string, list []string) bool {
+	if list == nil {
+		return true
+	}
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
 func ProcessDisposalForm(c *gin.Context) {
 	var req models.ProcessDisposalRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -270,135 +325,101 @@ func ProcessDisposalForm(c *gin.Context) {
 		return
 	}
 
-	user := middleware.GetUser(c)
-	var oldStatus string
-	err := database.DB.QueryRow("SELECT disposal_status FROM disposal_forms WHERE id = ?", req.FormID).Scan(&oldStatus)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "处置单不存在"})
+	rule, ok := actionRules[req.Action]
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "未知操作类型: " + req.Action})
 		return
 	}
 
-	newStatus := oldStatus
-	var errMsg string
+	user := middleware.GetUser(c)
+
+	var oldStatus string
+	err := database.DB.QueryRow("SELECT disposal_status FROM disposal_forms WHERE id = ?", req.FormID).Scan(&oldStatus)
+	if err != nil || oldStatus == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "舆情处置单不存在"})
+		return
+	}
+
+	if !checkRole(user.Role, rule.AllowedRoles) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "权限不足：该操作需要角色 " + strings.Join(rule.AllowedRoles, "/")})
+		return
+	}
+	if !containsStr(oldStatus, rule.AllowedFrom) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("当前状态「%s」不允许执行「%s」操作", oldStatus, rule.Label)})
+		return
+	}
+
+	newStatus := rule.ToStatus
+	var execErr error
 
 	switch req.Action {
 	case "submit":
-		if oldStatus != "draft" {
-			errMsg = "只有草稿状态可以提交"
-			break
-		}
-		newStatus = "submitted"
-		_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, registered_at = CURRENT_TIMESTAMP WHERE id = ?", newStatus, req.FormID)
+		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, registered_at = CURRENT_TIMESTAMP WHERE id = ?", newStatus, req.FormID)
 
 	case "supplement":
-		if user.Role != "registrar" {
-			errMsg = "只有登记员可以补正"
-			break
+		if req.DisposalResult == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请填写补正内容"})
+			return
 		}
-		if oldStatus != "supplementing" {
-			errMsg = "只有补正中状态可以补正"
-			break
-		}
-		newStatus = "submitted"
-		_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_plan = ?, disposal_status = ? WHERE id = ?",
+		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_plan = ?, disposal_status = ? WHERE id = ?",
 			req.DisposalResult, newStatus, req.FormID)
 
 	case "process":
-		if user.Role != "auditor" {
-			errMsg = "只有审核主管可以办理"
-			break
-		}
-		if oldStatus != "submitted" {
-			errMsg = "只有已提交状态可以办理"
-			break
-		}
-		newStatus = "processing"
-		_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, processed_by = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?",
+		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, processed_by = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?",
 			newStatus, user.UserID, req.FormID)
 
 	case "request_supplement":
-		if user.Role != "auditor" {
-			errMsg = "只有审核主管可以要求补正"
-			break
+		if req.Remark == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请填写补正要求备注"})
+			return
 		}
-		if oldStatus != "processing" {
-			errMsg = "只有办理中状态可以要求补正"
-			break
-		}
-		newStatus = "supplementing"
+		abnVal := req.Remark
 		if req.AbnormalReason != "" {
-			_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, abnormal_reason = ? WHERE id = ?",
-				newStatus, req.AbnormalReason, req.FormID)
-		} else {
-			_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ? WHERE id = ?", newStatus, req.FormID)
+			abnVal = req.AbnormalReason
 		}
+		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, abnormal_reason = ? WHERE id = ?",
+			newStatus, abnVal, req.FormID)
 
 	case "abnormal":
-		if user.Role != "auditor" {
-			errMsg = "只有审核主管可以标记异常"
-			break
+		if req.ReasonDetail == "" || req.ReasonType == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择异常类型并填写异常详情"})
+			return
 		}
-		if oldStatus != "processing" && oldStatus != "submitted" {
-			errMsg = "无法标记异常"
-			break
-		}
-		newStatus = "abnormal"
-		_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, abnormal_reason = ? WHERE id = ?",
+		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, abnormal_reason = ? WHERE id = ?",
 			newStatus, req.AbnormalReason, req.FormID)
-		if req.ReasonType != "" && req.ReasonDetail != "" {
+		if execErr == nil {
 			database.DB.Exec(`INSERT INTO abnormal_reasons (form_id, reason_type, reason_detail, reported_by)
 				VALUES (?, ?, ?, ?)`, req.FormID, req.ReasonType, req.ReasonDetail, user.UserID)
 		}
 
 	case "complete":
-		if user.Role != "auditor" {
-			errMsg = "只有审核主管可以完成办理"
-			break
+		if req.DisposalResult == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请填写处置结果"})
+			return
 		}
-		if oldStatus != "processing" {
-			errMsg = "只有办理中状态可以完成"
-			break
-		}
-		newStatus = "completed"
-		_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, disposal_result = ?, evidence_links = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?",
+		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, disposal_result = ?, evidence_links = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?",
 			newStatus, req.DisposalResult, req.EvidenceLinks, req.FormID)
 
 	case "review":
-		if user.Role != "reviewer" {
-			errMsg = "只有复核负责人可以复核"
-			break
-		}
-		if oldStatus != "completed" {
-			errMsg = "只有已完成状态可以复核"
-			break
-		}
-		newStatus = "archived"
-		_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP, archived_at = CURRENT_TIMESTAMP WHERE id = ?",
+		_, execErr = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP, archived_at = CURRENT_TIMESTAMP WHERE id = ?",
 			newStatus, user.UserID, req.FormID)
-
-	default:
-		errMsg = "未知操作: " + req.Action
 	}
 
-	if errMsg != "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
+	if execErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "处理失败: " + execErr.Error()})
 		return
 	}
 
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "处理失败: " + err.Error()})
-		return
-	}
-
-	logFormAudit(int64(req.FormID), "form", req.FormID, req.Action, oldStatus, newStatus, oldStatus, newStatus, user, req.Remark)
-	logProcessingRecord(int64(req.FormID), req.Action, req.Remark, oldStatus, newStatus, user)
+	formID64 := int64(req.FormID)
+	logFormAudit(formID64, "form", req.FormID, req.Action, oldStatus, newStatus, oldStatus, newStatus, user, req.Remark)
+	logProcessingRecord(formID64, req.Action, req.Remark, oldStatus, newStatus, user)
 
 	if req.Remark != "" {
 		database.DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by) VALUES (?, ?, ?)`,
 			req.FormID, req.Remark, user.UserID)
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "处理成功", "new_status": newStatus})
+	c.JSON(http.StatusOK, gin.H{"message": "处理成功", "new_status": newStatus, "action": req.Action, "label": rule.Label})
 }
 
 func BatchProcessForms(c *gin.Context) {
@@ -412,7 +433,18 @@ func BatchProcessForms(c *gin.Context) {
 		return
 	}
 
+	rule, ok := batchActionRules[req.Action]
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "未知批量操作: " + req.Action})
+		return
+	}
+
 	user := middleware.GetUser(c)
+	if !checkRole(user.Role, rule.AllowedRoles) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "权限不足：该批量操作需要角色 " + strings.Join(rule.AllowedRoles, "/")})
+		return
+	}
+
 	successCount := 0
 	failList := []map[string]interface{}{}
 
@@ -424,64 +456,47 @@ func BatchProcessForms(c *gin.Context) {
 			continue
 		}
 
-		newStatus := oldStatus
-		canProcess := true
-
-		switch req.Action {
-		case "batch_archive":
-			if user.Role != "reviewer" {
-				canProcess = false
-			}
-			if oldStatus == "completed" {
-				newStatus = "archived"
-			} else if oldStatus != "archived" {
-				canProcess = false
-			}
-		case "batch_process":
-			if user.Role != "auditor" {
-				canProcess = false
-			}
-			if oldStatus == "submitted" {
-				newStatus = "processing"
-			}
-		case "batch_submit":
-			if user.Role != "registrar" {
-				canProcess = false
-			}
-			if oldStatus == "draft" {
-				newStatus = "submitted"
-			}
-		case "mark_month_end":
-			if oldStatus != "" {
-				database.DB.Exec("UPDATE disposal_forms SET is_month_end_queue = 1 WHERE id = ?", fid)
-				successCount++
-				continue
-			}
+		if req.Action == "mark_month_end" {
+			database.DB.Exec("UPDATE disposal_forms SET is_month_end_queue = 1 WHERE id = ?", fid)
+			formID64 := int64(fid)
+			logFormAudit(formID64, "form", fid, "mark_month_end", oldStatus, oldStatus, "", "1", user, req.Remark)
+			logProcessingRecord(formID64, "mark_month_end", req.Remark, oldStatus, oldStatus, user)
+			successCount++
+			continue
 		}
 
-		if !canProcess || newStatus == oldStatus {
-			failList = append(failList, map[string]interface{}{"id": fid, "current_status": oldStatus, "error": "状态不允许或权限不足"})
+		newStatus := rule.ToStatus
+		if !containsStr(oldStatus, rule.AllowedFrom) {
+			failList = append(failList, map[string]interface{}{"id": fid, "current_status": oldStatus, "error": fmt.Sprintf("状态「%s」不允许此操作", oldStatus)})
 			continue
 		}
 
 		var err error
-		if req.Action == "batch_archive" {
+		switch req.Action {
+		case "batch_archive":
 			_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP, archived_at = CURRENT_TIMESTAMP WHERE id = ?",
 				newStatus, user.UserID, fid)
-		} else if req.Action == "batch_process" {
+		case "batch_process":
 			_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, processed_by = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?",
 				newStatus, user.UserID, fid)
-		} else {
-			_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ? WHERE id = ?", newStatus, fid)
+		case "batch_submit":
+			_, err = database.DB.Exec("UPDATE disposal_forms SET disposal_status = ?, registered_at = CURRENT_TIMESTAMP WHERE id = ?",
+				newStatus, fid)
 		}
 
 		if err != nil {
 			failList = append(failList, map[string]interface{}{"id": fid, "error": err.Error()})
-		} else {
-			successCount++
-			logFormAudit(int64(fid), "form", fid, req.Action, oldStatus, newStatus, oldStatus, newStatus, user, req.Remark)
-			logProcessingRecord(int64(fid), req.Action, req.Remark, oldStatus, newStatus, user)
+			continue
 		}
+
+		formID64 := int64(fid)
+		logFormAudit(formID64, "form", fid, req.Action, oldStatus, newStatus, oldStatus, newStatus, user, req.Remark)
+		logProcessingRecord(formID64, req.Action, req.Remark, oldStatus, newStatus, user)
+		if req.Remark != "" {
+			database.DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by) VALUES (?, ?, ?)`,
+				fid, req.Remark, user.UserID)
+		}
+		successCount++
 	}
 
 	c.JSON(http.StatusOK, gin.H{
