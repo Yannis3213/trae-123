@@ -268,11 +268,14 @@ export function BillDetail(props: BillDetailProps) {
                         {item.stage_name || ""} · {item.uploaded_by} · {new Date(item.uploaded_at).toLocaleString("zh-CN")}
                       </span>
                     </div>
-                    {item.file_url && (
-                      <div style="margin-top: 8px;">
-                        <a href={item.file_url} target="_blank" rel="noopener noreferrer" style="color: #409eff; text-decoration: none; font-size: 13px;">
-                          📎 查看附件
-                        </a>
+                    {item.file_name && (
+                      <div style="margin-top: 8px; font-size: 13px; color: #409eff;">
+                        📎 {item.file_name}
+                      </div>
+                    )}
+                    {item.difference && (
+                      <div style="margin-top: 4px; font-size: 13px; color: #e6a23c;">
+                        差异: {item.difference}
                       </div>
                     )}
                   </div>
@@ -304,7 +307,12 @@ export function BillDetail(props: BillDetailProps) {
                     </div>
                     {item.correction && (
                       <div class="exception-correction">
-                        整改措施: {item.correction}
+                        补正: {item.correction}
+                      </div>
+                    )}
+                    {item.difference && (
+                      <div style="margin-top: 4px; font-size: 13px; color: #e6a23c;">
+                        差异: {item.difference}
                       </div>
                     )}
                   </div>

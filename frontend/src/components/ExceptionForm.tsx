@@ -13,7 +13,8 @@ interface ExceptionFormProps {
 export function ExceptionForm(props: ExceptionFormProps) {
   const [type, setType] = createSignal("");
   const [reason, setReason] = createSignal("");
-  const [correction, setCorrection] = createSignal("");
+  const [originalValue, setOriginalValue] = createSignal("");
+  const [correctedValue, setCorrectedValue] = createSignal("");
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal("");
 
@@ -30,15 +31,16 @@ export function ExceptionForm(props: ExceptionFormProps) {
     try {
       const result = await api.exceptions.add(props.billId, {
         field: type(),
-        original_value: "",
-        corrected_value: correction() || "",
+        original_value: originalValue() || "",
+        corrected_value: correctedValue() || "",
         reason: reason(),
         stage: props.stage,
       });
 
       setType("");
       setReason("");
-      setCorrection("");
+      setOriginalValue("");
+      setCorrectedValue("");
 
       props.onSuccess?.(result.exception);
       props.onClose?.();
@@ -70,21 +72,32 @@ export function ExceptionForm(props: ExceptionFormProps) {
           </select>
         </div>
         <div class="form-group">
+          <label class="form-label">原始值</label>
+          <input
+            type="text"
+            class="form-input"
+            placeholder="请输入异常字段的原始值，如：45000.00"
+            value={originalValue()}
+            onInput={(e) => setOriginalValue(e.currentTarget.value)}
+          />
+        </div>
+        <div class="form-group">
+          <label class="form-label">更正后的值（可选）</label>
+          <input
+            type="text"
+            class="form-input"
+            placeholder="请输入更正后的值，如：48000.00"
+            value={correctedValue()}
+            onInput={(e) => setCorrectedValue(e.currentTarget.value)}
+          />
+        </div>
+        <div class="form-group">
           <label class="form-label">异常原因</label>
           <textarea
             class="form-textarea"
             placeholder="请详细描述异常原因"
             value={reason()}
             onInput={(e) => setReason(e.currentTarget.value)}
-          />
-        </div>
-        <div class="form-group">
-          <label class="form-label">整改措施（可选）</label>
-          <textarea
-            class="form-textarea"
-            placeholder="请描述整改措施或解决方案"
-            value={correction()}
-            onInput={(e) => setCorrection(e.currentTarget.value)}
           />
         </div>
         <div class="modal-footer">

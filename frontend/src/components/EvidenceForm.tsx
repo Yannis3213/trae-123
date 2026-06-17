@@ -13,6 +13,8 @@ interface EvidenceFormProps {
 export function EvidenceForm(props: EvidenceFormProps) {
   const [type, setType] = createSignal("");
   const [description, setDescription] = createSignal("");
+  const [difference, setDifference] = createSignal("");
+  const [fileName, setFileName] = createSignal("");
   const [file, setFile] = createSignal<File | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -32,11 +34,15 @@ export function EvidenceForm(props: EvidenceFormProps) {
         type: type(),
         description: description(),
         stage: props.stage,
+        difference: difference() || undefined,
+        file_name: fileName() || (file() ? file()?.name : undefined),
         file: file() || undefined,
       });
 
       setType("");
       setDescription("");
+      setDifference("");
+      setFileName("");
       setFile(null);
 
       props.onSuccess?.(result.evidence);
@@ -78,6 +84,25 @@ export function EvidenceForm(props: EvidenceFormProps) {
           />
         </div>
         <div class="form-group">
+          <label class="form-label">差异说明（可选）</label>
+          <textarea
+            class="form-textarea"
+            placeholder="请描述此证据与账单内容的差异，如：补充合同附件、发票金额与账单一致"
+            value={difference()}
+            onInput={(e) => setDifference(e.currentTarget.value)}
+          />
+        </div>
+        <div class="form-group">
+          <label class="form-label">附件名称（可选）</label>
+          <input
+            type="text"
+            class="form-input"
+            placeholder="如：service_contract_001.pdf"
+            value={fileName()}
+            onInput={(e) => setFileName(e.currentTarget.value)}
+          />
+        </div>
+        <div class="form-group">
           <label class="form-label">上传文件（可选）</label>
           <input
             type="file"
@@ -86,6 +111,9 @@ export function EvidenceForm(props: EvidenceFormProps) {
               const files = e.currentTarget.files;
               if (files && files[0]) {
                 setFile(files[0]);
+                if (!fileName()) {
+                  setFileName(files[0].name);
+                }
               }
             }}
           />

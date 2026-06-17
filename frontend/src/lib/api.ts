@@ -127,21 +127,34 @@ export const api = {
         type: string;
         description: string;
         stage: string;
+        difference?: string;
+        file_name?: string;
         file?: File;
       }
     ): Promise<{ evidence: Evidence; message: string; current_role: string; current_role_name: string }> {
-      const formData = new FormData();
-      formData.append("type", data.type);
-      formData.append("description", data.description);
-      formData.append("stage", data.stage);
       if (data.file) {
+        const formData = new FormData();
+        formData.append("type", data.type);
+        formData.append("description", data.description);
+        formData.append("stage", data.stage);
+        if (data.difference) formData.append("difference", data.difference);
+        if (data.file_name) formData.append("file_name", data.file_name);
         formData.append("file", data.file);
+        return request(`/legal-bills/${billId}/evidence`, {
+          method: "POST",
+          body: formData as unknown as BodyInit,
+          headers: {},
+        });
       }
-
       return request(`/legal-bills/${billId}/evidence`, {
         method: "POST",
-        body: formData as unknown as BodyInit,
-        headers: {},
+        body: JSON.stringify({
+          type: data.type,
+          description: data.description,
+          stage: data.stage,
+          difference: data.difference || "",
+          file_name: data.file_name || "",
+        }),
       });
     },
   },

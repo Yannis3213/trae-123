@@ -75,27 +75,34 @@ npm run dev
 
 ## 📊 四类演示数据
 
-系统预置了 **13条** 法律服务账单，覆盖以下四类典型场景：
+系统预置了 **10条** 法律服务账单，覆盖以下四类典型场景：
 
 ### 1. 正常账单 (BILL-NORM-001 ~ BILL-NORM-003)
 - 状态覆盖: 待接单、已接单、验收通过
 - 包含完整的客户信息、案件信息、金额等
+- 证据: 登记阶段案件进展报告（1条）
 - 用途: 演示正常流程流转
 
-### 2. 需补正账单 (BILL-CORR-001 ~ BILL-CORR-004)
-- 包含字段异常（如案件编号格式错误、律师名称不匹配等）
+### 2. 需补正账单 (BILL-CORR-001 ~ BILL-CORR-002)
+- 包含字段异常（案件编号格式错误、律师名称不匹配等）
 - 已记录异常原因和补正历史
+- 证据: 核验阶段编号调整申请单（1条）
+- 异常: 登记阶段资料缺失、核验阶段格式问题（2条）
 - **补正入口**: 账单详情页 → 「法律服务账单登记」标签页 → 异常记录 → 添加补正
 - 用途: 演示异常补正流程
 
-### 3. 带证据账单 (BILL-EVID-001 ~ BILL-EVID-003)
+### 3. 带证据账单 (BILL-EVID-001 ~ BILL-EVID-002)
 - 附带合同、发票、交付单等证据材料
 - 证据与工作流阶段关联（登记/核验/复核）
+- 证据: 登记阶段合同+核验阶段合同发票交付单（5条）
+- 每条证据含: `type`(类型)、`description`(描述)、`file_name`(附件名)、`stage`(阶段)、`handler_name`(处理人)、`difference`(差异说明)
 - 用途: 演示证据链管理
 
 ### 4. 带异常账单 (BILL-EXCP-001 ~ BILL-EXCP-003)
 - 包含金额差异、客户名称更正、律师指派调整等异常记录
 - 完整的审计追踪可追溯每次修改
+- 异常: 登记/核验/复核三阶段共4条
+- 每条异常含: `field`(异常类型)、`original_value`(原值)、`corrected_value`(改后值)、`reason`(原因)、`stage`(阶段)、`handler_name`(处理人)、`difference`(差异)、`audit_remark`(审计备注)
 - 用途: 演示异常处理和责任追溯
 
 ---
@@ -178,12 +185,23 @@ npm run dev
 ### 4. 异常与补正管理
 
 - 异常记录存储在 `bill_exceptions` 表，包含:
-  - `field` 异常字段
+  - `field` 异常类型（金额不符、资料缺失、时间冲突、信息错误、格式问题）
   - `original_value` 原始值
   - `corrected_value` 更正后的值
   - `reason` 异常原因
-  - `handler_id` 处理人
-- 支持从账单详情页直接回溯异常历史
+  - `stage` 阶段（registration/verification/review）
+  - `handler_id` / `handler_name` 处理人
+  - `difference` 差异说明
+  - `audit_remark` 审计备注
+- 证据材料存储在 `bill_evidence` 表，包含:
+  - `type` 证据类型（发票、合同、委托函、工作记录、出庭证明、其他）
+  - `description` 描述
+  - `file_name` 附件名称
+  - `stage` 阶段
+  - `handler_name` 处理人
+  - `difference` 差异说明
+  - `audit_remark` 审计备注
+- 支持从账单详情页直接回溯异常历史和证据链
 
 ---
 
@@ -251,8 +269,8 @@ trae-123-6/
 |------|------|----------|
 | `users` | 用户表 | `id`, `username`, `password`, `role`, `full_name` |
 | `legal_bills` | 法律服务账单主表 | `id`, `bill_no`, `batch_no`, `source`, `client_name`, `case_no`, `lawyer_name`, `amount`, `status`, `registrant_id`, `supervisor_id`, `reviewer_id` |
-| `bill_evidence` | 证据材料表 | `id`, `bill_id`, `type`, `description`, `file_name`, `uploader_id`, `category` |
-| `bill_exceptions` | 异常记录表 | `id`, `bill_id`, `field`, `original_value`, `corrected_value`, `reason`, `handler_id` |
+| `bill_evidence` | 证据材料表 | `id`, `bill_id`, `type`, `description`, `file_name`, `stage`, `uploader_id`, `handler_name`, `difference`, `audit_remark` |
+| `bill_exceptions` | 异常记录表 | `id`, `bill_id`, `field`, `original_value`, `corrected_value`, `reason`, `stage`, `handler_id`, `handler_name`, `difference`, `audit_remark` |
 | `bill_audits` | 审计追踪表 | `id`, `bill_id`, `operator_id`, `operator_role`, `action`, `old_status`, `new_status`, `remark` |
 | `bill_offline_ledger` | 批量导入台账 | `id`, `bill_id`, `batch_no`, `source`, `original_content`, `difference`, `duplicate_flag`, `import_time` |
 

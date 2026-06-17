@@ -40,7 +40,7 @@ export interface Evidence {
   bill_id: number;
   type: string;
   description: string;
-  file_url?: string;
+  file_name: string;
   uploaded_by: string;
   uploaded_at: string;
   category: "registration" | "verification" | "review";
@@ -48,6 +48,7 @@ export interface Evidence {
   stage_name: string;
   handler_name: string;
   difference: string;
+  audit_remark: string;
 }
 
 export interface ExceptionRecord {
