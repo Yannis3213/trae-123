@@ -82,6 +82,7 @@ def init_db():
             uploader_id INTEGER,
             handler_name TEXT,
             difference TEXT,
+            audit_remark TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (bill_id) REFERENCES legal_bills (id),
             FOREIGN KEY (uploader_id) REFERENCES users (id)

@@ -250,66 +250,73 @@ def seed_evidence(bill_ids):
     evidence_list = [
         {
             'bill_no': 'BILL-EVID-001',
-            'type': 'contract',
+            'type': '合同',
             'description': '服务合同原件扫描件',
             'file_name': 'service_contract_001.pdf',
             'uploader': 'supervisor1',
             'stage': 'verification',
-            'difference': '补充合同附件'
+            'difference': '补充合同附件',
+            'audit_remark': '[核验阶段] 添加证据: 服务合同原件扫描件 (差异: 补充合同附件)'
         },
         {
             'bill_no': 'BILL-EVID-001',
-            'type': 'invoice',
+            'type': '发票',
             'description': '增值税专用发票',
             'file_name': 'invoice_001.pdf',
             'uploader': 'supervisor1',
             'stage': 'verification',
-            'difference': '发票金额与账单一致'
+            'difference': '发票金额与账单一致',
+            'audit_remark': '[核验阶段] 添加证据: 增值税专用发票 (差异: 发票金额与账单一致)'
         },
         {
             'bill_no': 'BILL-EVID-002',
-            'type': 'contract',
+            'type': '合同',
             'description': '涉外法律服务协议',
             'file_name': 'international_agreement.pdf',
             'uploader': 'registrant1',
             'stage': 'registration',
-            'difference': '登记时上传的基础材料'
+            'difference': '登记时上传的基础材料',
+            'audit_remark': '[登记阶段] 添加证据: 涉外法律服务协议 (差异: 登记时上传的基础材料)'
         },
         {
             'bill_no': 'BILL-EVID-002',
-            'type': 'delivery',
+            'type': '工作记录',
             'description': '工作成果交付确认单',
             'file_name': 'delivery_note.pdf',
             'uploader': 'supervisor1',
             'stage': 'verification',
-            'difference': '核验阶段补充交付凭证'
+            'difference': '核验阶段补充交付凭证',
+            'audit_remark': '[核验阶段] 添加证据: 工作成果交付确认单 (差异: 核验阶段补充交付凭证)'
         },
         {
             'bill_no': 'BILL-NORM-001',
-            'type': 'other',
+            'type': '其他',
             'description': '案件进展报告',
             'file_name': 'case_report.pdf',
             'uploader': 'registrant1',
             'stage': 'registration',
-            'difference': '登记阶段收集的进展材料'
+            'difference': '登记阶段收集的进展材料',
+            'audit_remark': '[登记阶段] 添加证据: 案件进展报告 (差异: 登记阶段收集的进展材料)'
         },
         {
             'bill_no': 'BILL-EXCP-003',
-            'type': 'correction',
+            'type': '委托函',
             'description': '客户名称更正说明函',
             'file_name': 'name_correction_letter.pdf',
             'uploader': 'reviewer1',
             'stage': 'review',
-            'difference': '复核阶段发现客户名称不完整，补充更正说明'
+            'difference': '复核阶段发现客户名称不完整，补充更正说明',
+            'audit_remark': '[复核阶段] 添加证据: 客户名称更正说明函 (差异: 复核阶段发现客户名称不完整，补充更正说明)'
         },
         {
             'bill_no': 'BILL-CORR-001',
-            'type': 'supplement',
+            'type': '出庭证明',
             'description': '案件编号调整申请单',
             'file_name': 'case_no_adjustment.pdf',
             'uploader': 'supervisor1',
             'stage': 'verification',
-            'difference': '核验阶段发现编号格式问题，补充申请单'
+            'difference': '核验阶段发现编号格式问题，补充申请单',
+            'audit_remark': '[核验阶段] 添加证据: 案件编号调整申请单 (差异: 核验阶段发现编号格式问题，补充申请单)'
         }
     ]
     
@@ -321,12 +328,12 @@ def seed_evidence(bill_ids):
         uploader = user_map[ev['uploader']]
         cursor.execute('''
             INSERT INTO bill_evidence 
-            (bill_id, type, description, file_name, uploader_id, stage, handler_name, difference)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (bill_id, type, description, file_name, uploader_id, stage, handler_name, difference, audit_remark)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             bill_id, ev['type'], ev['description'],
             ev['file_name'], uploader['id'],
-            ev['stage'], uploader['full_name'], ev['difference']
+            ev['stage'], uploader['full_name'], ev['difference'], ev['audit_remark']
         ))
     
     conn.commit()
@@ -344,69 +351,69 @@ def seed_exceptions(bill_ids):
     exceptions = [
         {
             'bill_no': 'BILL-EXCP-001',
-            'field': 'amount',
+            'field': '金额不符',
             'original_value': '45000.00',
             'corrected_value': '48000.00',
             'reason': '客户反馈金额计算有误，经核实确实少算3000元服务费',
             'handler': 'reviewer1',
             'stage': 'review',
             'difference': '45000.00 → 48000.00',
-            'audit_remark': '复核阶段发现金额差异，已更正并记录'
+            'audit_remark': '[复核阶段] 异常记录: 金额不符 - 45000.00 → 48000.00'
         },
         {
             'bill_no': 'BILL-EXCP-001',
-            'field': 'lawyer_name',
+            'field': '信息错误',
             'original_value': '郑华律师',
             'corrected_value': '郑华律师、王芳律师',
             'reason': '遗漏了协办律师信息',
             'handler': 'supervisor1',
             'stage': 'verification',
             'difference': '单人 → 双人',
-            'audit_remark': '核验阶段补充协办律师信息'
+            'audit_remark': '[核验阶段] 异常记录: 信息错误 - 单人 → 双人'
         },
         {
             'bill_no': 'BILL-EXCP-002',
-            'field': 'due_date',
+            'field': '时间冲突',
             'original_value': '2024-03-08',
             'corrected_value': '2024-04-08',
             'reason': '客户申请延期付款一个月',
             'handler': 'registrant1',
             'stage': 'registration',
             'difference': '延期30天',
-            'audit_remark': '登记阶段客户申请延期'
+            'audit_remark': '[登记阶段] 异常记录: 时间冲突 - 延期30天'
         },
         {
             'bill_no': 'BILL-EXCP-003',
-            'field': 'client_name',
+            'field': '信息错误',
             'original_value': '重庆建设集团',
             'corrected_value': '重庆建设（集团）有限责任公司',
             'reason': '客户名称不完整，补充完整工商注册名称',
             'handler': 'reviewer1',
             'stage': 'review',
             'difference': '简称 → 全称',
-            'audit_remark': '复核阶段发现客户名称不规范，已修正'
+            'audit_remark': '[复核阶段] 异常记录: 信息错误 - 简称 → 全称'
         },
         {
             'bill_no': 'BILL-CORR-001',
-            'field': 'case_no',
+            'field': '格式问题',
             'original_value': 'CASE-2024-004',
             'corrected_value': 'CASE-2024-004-LAW',
             'reason': '案件编号格式不规范，需要添加部门标识',
             'handler': 'supervisor1',
             'stage': 'verification',
             'difference': 'CASE-2024-004 → CASE-2024-004-LAW',
-            'audit_remark': '核验阶段发现编号格式问题，已补正'
+            'audit_remark': '[核验阶段] 异常记录: 格式问题 - CASE-2024-004 → CASE-2024-004-LAW'
         },
         {
             'bill_no': 'BILL-CORR-002',
-            'field': 'lawyer_name',
+            'field': '资料缺失',
             'original_value': '陈静律师',
             'corrected_value': '陈静律师（主办）、赵磊律师（协办）',
             'reason': '律师信息不完整，需补充协办律师',
             'handler': 'registrant1',
             'stage': 'registration',
             'difference': '单人 → 主协办两人',
-            'audit_remark': '登记阶段补正律师信息'
+            'audit_remark': '[登记阶段] 异常记录: 资料缺失 - 单人 → 主协办两人'
         }
     ]
     

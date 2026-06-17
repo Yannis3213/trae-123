@@ -126,7 +126,7 @@ export function BatchImport() {
     try {
       const bills = preview()!.rows.map((row) => mapRowToBill(row));
       const importResult = await api.bills.batchImport(bills, batchNo() || undefined);
-      setResult(importResult.result);
+      setResult(importResult);
     } catch (err) {
       setError(err instanceof Error ? err.message : "导入失败");
     } finally {

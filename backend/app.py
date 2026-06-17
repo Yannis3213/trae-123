@@ -84,6 +84,48 @@ def add_status_info(bill):
     return bill
 
 
+def enrich_evidence(e):
+    if not e:
+        return e
+    stage = e.get('stage', '')
+    e['category'] = stage
+    e['stage_name'] = STAGE_MAPPING.get(stage, stage) if stage else ''
+    e['uploaded_by'] = e.get('handler_name') or e.get('uploader_name') or ''
+    e['uploaded_at'] = e.get('created_at', '')
+    return e
+
+
+def enrich_exception(ex):
+    if not ex:
+        return ex
+    stage = ex.get('stage', '')
+    ex['category'] = stage
+    ex['stage_name'] = STAGE_MAPPING.get(stage, stage) if stage else ''
+    ex['type'] = ex.get('field', '')
+    original = ex.get('original_value', '')
+    corrected = ex.get('corrected_value', '')
+    if corrected:
+        ex['correction'] = f'{original} → {corrected}'
+    else:
+        ex['correction'] = ''
+    ex['recorded_by'] = ex.get('handler_name') or ex.get('handler_name_from_join') or ''
+    ex['recorded_at'] = ex.get('created_at', '')
+    return ex
+
+
+def enrich_audit(a):
+    if not a:
+        return a
+    a['performed_by'] = a.get('operator_name') or ''
+    a['performed_at'] = a.get('created_at', '')
+    a['note'] = a.get('remark', '')
+    a['from_status'] = a.get('old_status', '')
+    a['to_status'] = a.get('new_status', '')
+    a['from_status_name'] = STATUS_MAPPING.get(a.get('old_status', ''), a.get('old_status', ''))
+    a['to_status_name'] = STATUS_MAPPING.get(a.get('new_status', ''), a.get('new_status', ''))
+    return a
+
+
 def add_audit_trail(bill_id):
     conn = get_db()
     audits = conn.execute('''
@@ -94,7 +136,17 @@ def add_audit_trail(bill_id):
         ORDER BY a.created_at DESC
     ''', (bill_id,)).fetchall()
     conn.close()
-    return rows_to_list(audits)
+    audit_list = rows_to_list(audits)
+    return [enrich_audit(a) for a in audit_list]
+
+
+def get_request_data():
+    if request.content_type and 'multipart/form-data' in request.content_type:
+        data = {}
+        for key in request.form:
+            data[key] = request.form[key]
+        return data
+    return request.get_json(silent=True) or {}
 
 
 @app.route('/api/auth/login', methods=['POST'])
@@ -542,7 +594,7 @@ def list_evidence(bill_id):
     evidence = conn.execute('''
         SELECT be.id, be.bill_id, be.type, be.description, be.file_name, 
                be.stage, be.uploader_id, be.handler_name, be.difference,
-               be.created_at, u.full_name as uploader_name,
+               be.audit_remark, be.created_at, u.full_name as uploader_name,
                COALESCE(be.handler_name, u.full_name) as handler_name
         FROM bill_evidence be
         LEFT JOIN users u ON be.uploader_id = u.id
@@ -550,12 +602,15 @@ def list_evidence(bill_id):
         ORDER BY be.created_at DESC
     ''', (bill_id,)).fetchall()
     conn.close()
-    
+
+    evidence_list = rows_to_list(evidence)
+    evidence_list = [enrich_evidence(e) for e in evidence_list]
+
     user_info = add_role_info(g.current_user)
     user_info.pop('password', None)
-    
+
     return jsonify({
-        'evidence': rows_to_list(evidence),
+        'evidence': evidence_list,
         'current_role': user_info['role'],
         'current_role_name': user_info['role_name'],
         'current_user': user_info
@@ -566,25 +621,33 @@ def list_evidence(bill_id):
 @require_auth
 def add_evidence(bill_id):
     current_user = g.current_user
-    data = request.get_json()
-    
+    data = get_request_data()
+
     if not data.get('description'):
         return jsonify({'error': '请填写证据描述'}), 400
-    
+
     stage = data.get('stage')
     stage_name = STAGE_MAPPING.get(stage, stage) if stage else ''
-    
+    difference = data.get('difference', '')
+
     conn = get_db()
     bill = conn.execute('SELECT id, status FROM legal_bills WHERE id = ?', (bill_id,)).fetchone()
     if not bill:
         conn.close()
         return jsonify({'error': '账单不存在'}), 404
-    
+
     cursor = conn.cursor()
+
+    audit_remark_text = f'添加证据: {data.get("description")[:50]}'
+    if stage:
+        audit_remark_text = f'[{stage_name}] {audit_remark_text}'
+    if difference:
+        audit_remark_text = f'{audit_remark_text} (差异: {difference})'
+
     cursor.execute('''
         INSERT INTO bill_evidence 
-        (bill_id, type, description, file_name, stage, uploader_id, handler_name)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        (bill_id, type, description, file_name, stage, uploader_id, handler_name, difference, audit_remark)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', (
         bill_id,
         data.get('type', 'other'),
@@ -592,15 +655,13 @@ def add_evidence(bill_id):
         data.get('file_name'),
         stage,
         current_user['id'],
-        current_user.get('full_name')
+        current_user.get('full_name'),
+        difference,
+        audit_remark_text
     ))
-    
+
     evidence_id = cursor.lastrowid
-    
-    audit_remark = f'添加证据: {data.get("description")[:50]}'
-    if stage:
-        audit_remark = f'[{stage_name}] {audit_remark}'
-    
+
     cursor.execute('''
         INSERT INTO bill_audits 
         (bill_id, operator_id, operator_role, action, old_status, new_status, remark)
@@ -611,27 +672,28 @@ def add_evidence(bill_id):
         current_user['role'],
         bill['status'],
         bill['status'],
-        audit_remark
+        audit_remark_text
     ))
-    
+
     evidence = conn.execute('''
         SELECT be.id, be.bill_id, be.type, be.description, be.file_name, 
                be.stage, be.uploader_id, be.handler_name, be.difference,
-               be.created_at, u.full_name as uploader_name,
+               be.audit_remark, be.created_at, u.full_name as uploader_name,
                COALESCE(be.handler_name, u.full_name) as handler_name
         FROM bill_evidence be
         LEFT JOIN users u ON be.uploader_id = u.id
         WHERE be.id = ?
     ''', (evidence_id,)).fetchone()
-    
+
     conn.commit()
     conn.close()
-    
+
     evidence_dict = row_to_dict(evidence)
-    
+    evidence_dict = enrich_evidence(evidence_dict)
+
     user_info = add_role_info(current_user)
     user_info.pop('password', None)
-    
+
     return jsonify({
         'message': '证据添加成功',
         'evidence': evidence_dict,
@@ -656,12 +718,15 @@ def list_exceptions(bill_id):
         ORDER BY be.created_at DESC
     ''', (bill_id,)).fetchall()
     conn.close()
-    
+
+    exception_list = rows_to_list(exceptions)
+    exception_list = [enrich_exception(ex) for ex in exception_list]
+
     user_info = add_role_info(g.current_user)
     user_info.pop('password', None)
-    
+
     return jsonify({
-        'exceptions': rows_to_list(exceptions),
+        'exceptions': exception_list,
         'current_role': user_info['role'],
         'current_role_name': user_info['role_name'],
         'current_user': user_info
@@ -672,36 +737,40 @@ def list_exceptions(bill_id):
 @require_auth
 def add_exception(bill_id):
     current_user = g.current_user
-    data = request.get_json()
-    
+    data = get_request_data()
+
     if current_user['role'] not in ['reviewer', 'supervisor', 'registrant']:
         return jsonify({'error': '权限不足'}), 403
-    
+
     required_fields = ['field', 'original_value', 'reason']
     for field in required_fields:
         if field not in data:
             return jsonify({'error': f'缺少必填字段: {field}'}), 400
-    
+
     stage = data.get('stage')
     stage_name = STAGE_MAPPING.get(stage, stage) if stage else ''
-    
+
     original_value = data.get('original_value', '')
     corrected_value = data.get('corrected_value', '')
-    difference = f'{original_value} -> {corrected_value}' if corrected_value else original_value
-    
+    difference = f'{original_value} → {corrected_value}' if corrected_value else original_value
+
     conn = get_db()
     bill = conn.execute('SELECT * FROM legal_bills WHERE id = ?', (bill_id,)).fetchone()
     if not bill:
         conn.close()
         return jsonify({'error': '账单不存在'}), 404
-    
+
     bill_dict = row_to_dict(bill)
-    
+
+    audit_remark_text = f'异常记录: {data.get("field")} - {difference}'
+    if stage:
+        audit_remark_text = f'[{stage_name}] {audit_remark_text}'
+
     cursor = conn.cursor()
     cursor.execute('''
         INSERT INTO bill_exceptions 
-        (bill_id, field, original_value, corrected_value, reason, stage, handler_id, handler_name, difference)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (bill_id, field, original_value, corrected_value, reason, stage, handler_id, handler_name, difference, audit_remark)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', (
         bill_id,
         data.get('field'),
@@ -711,22 +780,19 @@ def add_exception(bill_id):
         stage,
         current_user['id'],
         current_user.get('full_name'),
-        difference
+        difference,
+        audit_remark_text
     ))
-    
+
     exception_id = cursor.lastrowid
-    
+
     if corrected_value and data.get('field') in bill_dict:
         field = data['field']
         cursor.execute(
             f'UPDATE legal_bills SET {field} = ?, updated_at = ? WHERE id = ?',
             (corrected_value, datetime.now().isoformat(), bill_id)
         )
-    
-    audit_remark = f'异常记录: {data.get("field")} - {difference}'
-    if stage:
-        audit_remark = f'[{stage_name}] {audit_remark}'
-    
+
     cursor.execute('''
         INSERT INTO bill_audits 
         (bill_id, operator_id, operator_role, action, old_status, new_status, remark)
@@ -737,9 +803,9 @@ def add_exception(bill_id):
         current_user['role'],
         bill_dict['status'],
         bill_dict['status'],
-        audit_remark
+        audit_remark_text
     ))
-    
+
     exception = conn.execute('''
         SELECT be.id, be.bill_id, be.field, be.original_value, be.corrected_value,
                be.reason, be.stage, be.handler_id, be.handler_name, be.difference,
@@ -749,15 +815,16 @@ def add_exception(bill_id):
         LEFT JOIN users u ON be.handler_id = u.id
         WHERE be.id = ?
     ''', (exception_id,)).fetchone()
-    
+
     conn.commit()
     conn.close()
-    
+
     exception_dict = row_to_dict(exception)
-    
+    exception_dict = enrich_exception(exception_dict)
+
     user_info = add_role_info(current_user)
     user_info.pop('password', None)
-    
+
     return jsonify({
         'message': '异常记录添加成功',
         'exception': exception_dict,

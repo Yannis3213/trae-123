@@ -151,6 +151,14 @@ export interface StatusUpdateResponse extends ApiResponse<Bill> {
   bill: Bill;
 }
 
-export interface BatchImportResponse extends ApiResponse<BatchImportResult> {
-  result: BatchImportResult;
+export interface BatchImportResponse extends ApiResponse<BatchImportResult>, BatchImportResult {
+  total: number;
+  success_count: number;
+  failed_count: number;
+  duplicate_count: number;
+  batch_no: string;
+  success_items: Bill[];
+  failed_items: Array<{ index: number; bill_no: string; error: string; data?: Record<string, unknown> }>;
+  duplicate_items: Array<{ index: number; bill_no: string; error: string }>;
+  message: string;
 }
