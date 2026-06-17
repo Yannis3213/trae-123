@@ -1,0 +1,25 @@
+{
+  "name": "eye-clinic-followup-frontend",
+  "version": "1.0.0",
+  "description": "眼科诊所-月底集中处理随访任务系统前端",
+  "scripts": {
+    "dev": "vite --port 3007",
+    "build": "vite build",
+    "preview": "vite preview --port 3007",
+    "start": "vite --port 3007"
+  },
+  "dependencies": {
+    "@builder.io/qwik": "^1.5.0",
+    "@builder.io/qwik-city": "^1.5.0",
+    "undici": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.4.0",
+    "vite": "^5.2.0",
+    "vite-tsconfig-paths": "^4.3.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

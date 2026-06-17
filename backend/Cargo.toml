@@ -1,0 +1,17 @@
+[package]
+name = "eye-clinic-followup"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rocket = { version = "0.5.0", features = ["json"] }
+rocket_sync_db_pools = { version = "0.1.0", features = ["sqlite"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+jsonwebtoken = "9.3"
+bcrypt = "0.15"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.0", features = ["v4", "serde"] }
+rusqlite = { version = "0.31", features = ["chrono", "uuid", "serde_json"] }
+rand = "0.8"
+base64 = "0.21"

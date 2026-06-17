@@ -1,0 +1,7 @@
+[default]
+address = "0.0.0.0"
+port = 8007
+ident = "eye-clinic-followup-api"
+
+[default.databases.main_db]
+url = "data/app.db"
