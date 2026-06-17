@@ -1,6 +1,6 @@
 # 长租公寓 · 批量导入后校验维修工单系统
 
-基于 **TanStack Router (Vite + React) + Python + Litestar + SQLite** 的全栈维修工单校验系统，实现设施报修、师傅接单、验收回访三段主流程的状态联动、队列流转与审计追溯。
+基于 **TanStack Start (React 18) + Python + Litestar + SQLite** 的全栈维修工单校验系统，实现设施报修、师傅接单、验收回访三段主流程的状态联动、队列流转与审计追溯。
 
 ---
 
@@ -159,14 +159,19 @@ npm run dev
 ```
 前端启动后访问：<http://localhost:3007>
 
+### 接口类型契约
+后端提供 OpenAPI 3.1 规范：<http://localhost:8007/api/openapi.json>
+- 所有请求/响应模型基于 Pydantic v2 自动生成 JSON Schema
+- `allowed_actions` 字段为前端按钮显示、权限控制的唯一来源
+- 统一响应格式：`{ "success": true, "data": ... }`
+
 ### CORS 与请求地址
 - 后端已配置 CORS 白名单：`http://localhost:3007`
-- 前端 API 请求基地址：`http://localhost:8007`（通过 `__API_BASE__` 全局变量注入）
+- 前端 API 请求基地址通过 `tanstack-start.config.ts` 的 Vite proxy 代理到 `http://localhost:8007`
 - 如需修改端口，请同步修改：
   - 后端：`backend/run.py` 中的 `port=8007`
   - 后端：`backend/app/main.py` 中 `CORSConfig.allow_origins`
-  - 前端：`frontend/app.config.ts` 中的 `defineConfig.vite.server.port`
-  - 前端：`frontend/app.config.ts` 中的 `__API_BASE__`
+  - 前端：`frontend/tanstack-start.config.ts` 中的 `server.port` 和 `proxy`
 
 ---
 
@@ -222,9 +227,9 @@ npm run dev
 
 | 层级 | 技术 | 版本 |
 |------|------|------|
-| 前端框架 | Vite + React 18 | 5.4 / 18.3 |
-| 前端路由 | TanStack Router | 1.82 |
-| 前端样式 | Tailwind CSS (CDN) | 3.4 |
+| 前端框架 | TanStack Start (React 18) | 1.168 |
+| 前端路由 | TanStack Router (文件路由) | 1.x |
+| 前端样式 | Tailwind CSS (本地) | 3.4 |
 | 后端框架 | Litestar | 2.12 |
 | 后端运行 | Uvicorn | 0.30 |
 | 数据验证 | Pydantic | 2.9 |

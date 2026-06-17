@@ -1,9 +1,16 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import path from "path";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    TanStackRouterVite({
+      routesDirectory: "app/routes",
+      generatedRouteTree: "app/routeTree.gen.ts",
+    }),
+    react(),
+  ],
   server: {
     port: 3007,
     proxy: {
@@ -15,7 +22,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "~": path.resolve(__dirname, "./src"),
+      "~": path.resolve(__dirname, "./app"),
     },
   },
 });

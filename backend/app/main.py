@@ -929,6 +929,167 @@ class HealthController(Controller):
     async def health(self) -> Dict[str, Any]:
         return {"status": "ok", "time": datetime.now().isoformat()}
 
+    @get("/openapi.json")
+    async def openapi_schema(self) -> Dict[str, Any]:
+        from .schemas import (
+            LoginRequest, UserResponse, WorkOrderListItem, WorkOrderDetailResponse,
+            RepairReportResponse, MasterAcceptanceResponse, AcceptanceRevisitResponse,
+            AuditTrailResponse, WorkOrderDiffResponse, UpdateRepairReportRequest,
+            UpdateMasterAcceptanceRequest, UpdateAcceptanceRevisitRequest,
+            WorkOrderTransitionRequest, ResolveDiffRequest, BatchImportResult, StatsResponse,
+            AllowedActions,
+        )
+
+        def model_to_schema(cls: type) -> Dict[str, Any]:
+            schema = cls.model_json_schema()
+            return schema
+
+        paths: Dict[str, Any] = {}
+
+        paths["/api/auth/login"] = {
+            "post": {
+                "tags": ["认证"],
+                "summary": "登录",
+                "requestBody": {"content": {"application/json": {"schema": model_to_schema(LoginRequest)}}},
+                "responses": {"200": {"description": "成功返回 token 和 user"}},
+            },
+        }
+        paths["/api/auth/users"] = {
+            "get": {"tags": ["认证"], "summary": "获取所有用户列表", "responses": {"200": {"description": "用户列表"}}},
+        }
+        paths["/api/auth/me"] = {
+            "get": {"tags": ["认证"], "summary": "获取当前登录用户", "responses": {"200": {"description": "当前用户"}}},
+        }
+
+        paths["/api/work-orders/"] = {
+            "get": {
+                "tags": ["工单"],
+                "summary": "获取工单列表（按登录角色自动过滤队列）",
+                "parameters": [
+                    {"name": "status", "in": "query", "schema": {"type": "string"}},
+                    {"name": "priority", "in": "query", "schema": {"type": "string"}},
+                    {"name": "current_queue", "in": "query", "schema": {"type": "string"}},
+                    {"name": "responsible_id", "in": "query", "schema": {"type": "integer"}},
+                    {"name": "deadline_from", "in": "query", "schema": {"type": "string"}},
+                    {"name": "deadline_to", "in": "query", "schema": {"type": "string"}},
+                    {"name": "keyword", "in": "query", "schema": {"type": "string"}},
+                ],
+                "responses": {"200": {"description": "工单列表"}},
+            },
+        }
+        paths["/api/work-orders/stats"] = {
+            "get": {"tags": ["工单"], "summary": "获取工单统计（按登录角色自动过滤队列）", "responses": {"200": {"description": "统计信息"}}},
+        }
+        paths["/api/work-orders/{order_id}"] = {
+            "get": {
+                "tags": ["工单"],
+                "summary": "获取工单详情（包含 allowed_actions 权限来源）",
+                "parameters": [{"name": "order_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
+                "responses": {"200": {"description": "工单详情"}},
+            },
+        }
+        paths["/api/work-orders/{order_id}/transition"] = {
+            "post": {
+                "tags": ["工单流转"],
+                "summary": "工单状态流转（派发/提交经理/关闭/退回）",
+                "parameters": [{"name": "order_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
+                "requestBody": {"content": {"application/json": {"schema": model_to_schema(WorkOrderTransitionRequest)}}},
+                "responses": {"200": {"description": "流转成功或错误信息"}},
+            },
+        }
+        paths["/api/work-orders/{order_id}/repair-report"] = {
+            "put": {
+                "tags": ["工单编辑"],
+                "summary": "编辑设施报修信息（仅租务队列+租务专员）",
+                "parameters": [{"name": "order_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
+                "requestBody": {"content": {"application/json": {"schema": model_to_schema(UpdateRepairReportRequest)}}},
+                "responses": {"200": {"description": "更新成功或错误信息"}},
+            },
+        }
+        paths["/api/work-orders/{order_id}/master-acceptance"] = {
+            "put": {
+                "tags": ["工单编辑"],
+                "summary": "编辑师傅接单信息（仅协调队列+协调员）",
+                "parameters": [{"name": "order_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
+                "requestBody": {"content": {"application/json": {"schema": model_to_schema(UpdateMasterAcceptanceRequest)}}},
+                "responses": {"200": {"description": "更新成功或错误信息"}},
+            },
+        }
+        paths["/api/work-orders/{order_id}/acceptance-revisit"] = {
+            "put": {
+                "tags": ["工单编辑"],
+                "summary": "编辑验收回访信息（仅经理队列+门店经理）",
+                "parameters": [{"name": "order_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
+                "requestBody": {"content": {"application/json": {"schema": model_to_schema(UpdateAcceptanceRevisitRequest)}}},
+                "responses": {"200": {"description": "更新成功或错误信息"}},
+            },
+        }
+        paths["/api/work-orders/{order_id}/diffs/{diff_id}/resolve"] = {
+            "put": {
+                "tags": ["差异处理"],
+                "summary": "处理字段差异（保留线上值 / 使用导入值）",
+                "parameters": [
+                    {"name": "order_id", "in": "path", "required": True, "schema": {"type": "integer"}},
+                    {"name": "diff_id", "in": "path", "required": True, "schema": {"type": "integer"}},
+                ],
+                "requestBody": {"content": {"application/json": {"schema": model_to_schema(ResolveDiffRequest)}}},
+                "responses": {"200": {"description": "处理成功或错误信息"}},
+            },
+        }
+
+        paths["/api/batch-import/upload"] = {
+            "post": {"tags": ["批量导入"], "summary": "批量导入工单", "responses": {"200": {"description": "导入结果"}}},
+        }
+        paths["/api/batch-import/batches"] = {
+            "get": {"tags": ["批量导入"], "summary": "获取导入批次列表", "responses": {"200": {"description": "批次列表"}}},
+        }
+
+        schemas: Dict[str, Any] = {
+            "LoginRequest": model_to_schema(LoginRequest),
+            "UserResponse": model_to_schema(UserResponse),
+            "WorkOrderListItem": model_to_schema(WorkOrderListItem),
+            "WorkOrderDetailResponse": model_to_schema(WorkOrderDetailResponse),
+            "RepairReportResponse": model_to_schema(RepairReportResponse),
+            "MasterAcceptanceResponse": model_to_schema(MasterAcceptanceResponse),
+            "AcceptanceRevisitResponse": model_to_schema(AcceptanceRevisitResponse),
+            "AuditTrailResponse": model_to_schema(AuditTrailResponse),
+            "WorkOrderDiffResponse": model_to_schema(WorkOrderDiffResponse),
+            "UpdateRepairReportRequest": model_to_schema(UpdateRepairReportRequest),
+            "UpdateMasterAcceptanceRequest": model_to_schema(UpdateMasterAcceptanceRequest),
+            "UpdateAcceptanceRevisitRequest": model_to_schema(UpdateAcceptanceRevisitRequest),
+            "WorkOrderTransitionRequest": model_to_schema(WorkOrderTransitionRequest),
+            "ResolveDiffRequest": model_to_schema(ResolveDiffRequest),
+            "BatchImportResult": model_to_schema(BatchImportResult),
+            "StatsResponse": model_to_schema(StatsResponse),
+            "AllowedActions": model_to_schema(AllowedActions),
+        }
+
+        return {
+            "openapi": "3.1.0",
+            "info": {
+                "title": "长租公寓 · 批量导入后校验维修工单系统 API",
+                "version": "1.0.0",
+                "description": (
+                    "维修工单办理闭环 API：\n"
+                    "- 队列流转：租务队列 → 协调队列 → 经理队列 → 已关闭\n"
+                    "- 验收回访信息不齐时，工单停留在经理队列，无法关闭\n"
+                    "- 经理队列允许：经理编辑验收回访、关闭工单、退回协调队列\n"
+                    "- allowed_actions 字段为前端按钮显示、权限控制的唯一来源\n"
+                ),
+            },
+            "servers": [{"url": "http://localhost:8007"}],
+            "paths": paths,
+            "components": {"schemas": schemas},
+            "tags": [
+                {"name": "认证"},
+                {"name": "工单"},
+                {"name": "工单流转"},
+                {"name": "工单编辑"},
+                {"name": "差异处理"},
+                {"name": "批量导入"},
+            ],
+        }
+
 
 def on_startup():
     init_db()

@@ -17,8 +17,9 @@
     "forceConsistentCasingInFileNames": true,
     "baseUrl": ".",
     "paths": {
-      "~/*": ["./src/*"]
-    }
+      "~/*": ["./app/*"]
+    },
+    "types": ["@tanstack/react-start"]
   },
-  "include": ["src"]
+  "include": ["app"]
 }
