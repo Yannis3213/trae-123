@@ -38,6 +38,84 @@ ROLE_TRANSITION_MAP = {
     "药房管理员": "完成"
 }
 
+ROLE_PERMISSION_MATRIX = {
+    "接诊助理": {
+        "allowed_status_from": [],
+        "allowed_actions": ["创建", "提交入库"],
+        "can_view_all": True,
+        "can_edit_basic": True,
+        "can_add_evidence": True,
+        "can_create_correction": False,
+        "can_resolve_correction": False
+    },
+    "药材验收登记员": {
+        "allowed_transitions": [
+            ("待分派", "已转办"),
+            ("已转办", "待分派"),
+        ],
+        "allowed_same_status_actions": ["补正提交"],
+        "can_view_all": True,
+        "can_edit_basic": True,
+        "can_add_evidence": True,
+        "can_create_correction": True,
+        "can_resolve_correction": True,
+        "can_batch": ["待分派", "已转办"]
+    },
+    "药材验收审核主管": {
+        "allowed_transitions": [
+            ("已转办", "已回访"),
+            ("已转办", "待分派"),
+            ("已回访", "已转办"),
+        ],
+        "allowed_same_status_actions": ["退回补正"],
+        "can_view_all": True,
+        "can_edit_basic": True,
+        "can_add_evidence": True,
+        "can_create_correction": True,
+        "can_resolve_correction": False,
+        "can_batch": ["已转办", "已回访"]
+    },
+    "中医馆复核负责人": {
+        "allowed_transitions": [
+            ("已回访", "已转办"),
+        ],
+        "allowed_same_status_actions": ["归档"],
+        "can_view_all": True,
+        "can_edit_basic": True,
+        "can_add_evidence": True,
+        "can_create_correction": True,
+        "can_resolve_correction": False,
+        "can_archive": True,
+        "can_batch": ["已回访"]
+    },
+    "坐诊医师": {
+        "allowed_transitions": [],
+        "allowed_same_status_actions": ["医师确认"],
+        "can_view_all": True,
+        "can_edit_basic": False,
+        "can_add_evidence": True,
+        "can_create_correction": False,
+        "can_resolve_correction": False
+    },
+    "药房管理员": {
+        "allowed_transitions": [],
+        "allowed_same_status_actions": ["药房确认"],
+        "can_view_all": True,
+        "can_edit_basic": False,
+        "can_add_evidence": True,
+        "can_create_correction": False,
+        "can_resolve_correction": False
+    }
+}
+
+STATUS_ROLE_MAP = {
+    "待分派": "药材验收登记员",
+    "已转办": "药材验收审核主管",
+    "已回访": "中医馆复核负责人"
+}
+
+EVIDENCE_REQUIRED_TYPES = ["入库单", "质检报告", "资质证明"]
+
 
 def generate_order_no():
     now = datetime.now()
@@ -52,6 +130,62 @@ def check_overdue_and_expiring(db: Session, acceptance: HerbAcceptance):
             acceptance.expected_date >= now
             and acceptance.expected_date <= now + timedelta(days=3)
         )
+
+
+def update_evidence_status(db: Session, acceptance: HerbAcceptance):
+    evidence_types = set(e.evidence_type for e in acceptance.evidence)
+    missing_types = [t for t in EVIDENCE_REQUIRED_TYPES if t not in evidence_types]
+    acceptance.evidence_complete = len(missing_types) == 0
+    if not acceptance.evidence_complete:
+        reasons = []
+        if acceptance.abnormal_reason:
+            reasons.append(acceptance.abnormal_reason)
+        reasons.append(f"缺少：{', '.join(missing_types)}")
+        acceptance.abnormal_reason = "；".join(reasons)
+    else:
+        if acceptance.abnormal_reason and "缺少" in acceptance.abnormal_reason:
+            parts = [p for p in acceptance.abnormal_reason.split("；") if "缺少" not in p]
+            acceptance.abnormal_reason = "；".join(parts) if parts else None
+
+
+def check_correction_status(db: Session, acceptance: HerbAcceptance):
+    unresolved = db.query(CorrectionRecord).filter(
+        CorrectionRecord.acceptance_id == acceptance.id,
+        CorrectionRecord.is_resolved == False
+    ).count()
+    if unresolved > 0 and acceptance.status == "已回访":
+        acceptance.status = "已转办"
+        acceptance.current_role = STATUS_ROLE_MAP["已转办"]
+        if acceptance.abnormal_reason:
+            acceptance.abnormal_reason += f"；还有{unresolved}条补正未完成"
+        else:
+            acceptance.abnormal_reason = f"还有{unresolved}条补正未完成"
+    elif unresolved == 0 and acceptance.abnormal_reason and "补正未完成" in acceptance.abnormal_reason:
+        parts = [p for p in acceptance.abnormal_reason.split("；") if "补正未完成" not in p]
+        acceptance.abnormal_reason = "；".join(parts) if parts else None
+
+
+def check_role_permission(operator_role: str, from_status: str, to_status: str, remark: str = None):
+    if operator_role not in ROLE_PERMISSION_MATRIX:
+        raise HTTPException(status_code=403, detail=f"角色「{operator_role}」无权限")
+
+    perm = ROLE_PERMISSION_MATRIX[operator_role]
+
+    if from_status == to_status:
+        if remark and "补正" in remark and operator_role not in ["药材验收登记员"]:
+            raise HTTPException(status_code=403, detail=f"角色「{operator_role}」无权提交补正")
+        if remark and "退回" in remark and operator_role not in ["药材验收审核主管", "中医馆复核负责人"]:
+            raise HTTPException(status_code=403, detail=f"角色「{operator_role}」无权退回补正")
+        return True
+
+    allowed = perm.get("allowed_transitions", [])
+    if (from_status, to_status) not in allowed:
+        allowed_desc = "、".join([f"{f}→{t}" for f, t in allowed]) if allowed else "无"
+        raise HTTPException(
+            status_code=403,
+            detail=f"角色「{operator_role}」无权执行「{from_status}→{to_status}」，允许的转换：{allowed_desc}"
+        )
+    return True
 
 
 def add_operation_log(db: Session, acceptance_id: int, operator_name: str,
@@ -208,39 +342,84 @@ def update_status(acceptance_id: int, data: StatusUpdate, db: Session = Depends(
         raise HTTPException(status_code=400, detail=f"无效状态，可选值: {VALID_STATUSES}")
 
     old_status = acceptance.status
+    operator_role = data.operator_role
+
+    check_role_permission(operator_role, old_status, data.target_status, data.remark)
 
     if old_status == data.target_status:
-        if data.remark and "补正" in data.remark:
+        if not data.remark:
+            raise HTTPException(
+                status_code=409,
+                detail=f"状态冲突：当前已为「{old_status}」，无需重复操作。如需补正/退回请填写备注说明。"
+            )
+
+        is_correction_submit = "补正" in data.remark and "提交" in data.remark
+        is_return_correction = "退回" in data.remark and "补正" in data.remark
+        is_archive = "归档" in data.remark
+        is_doctor_confirm = "医师确认" in data.remark
+        is_pharmacy_confirm = "药房确认" in data.remark
+
+        if is_return_correction:
+            acceptance.correction_count += 1
+            if acceptance.abnormal_reason:
+                acceptance.abnormal_reason += f"；{data.remark}"
+            else:
+                acceptance.abnormal_reason = data.remark
+            add_operation_log(
+                db, acceptance.id, data.operator_name, data.operator_role,
+                "退回补正", old_status, data.target_status, data.remark
+            )
+            check_correction_status(db, acceptance)
+        elif is_correction_submit:
             acceptance.correction_count += 1
             add_operation_log(
                 db, acceptance.id, data.operator_name, data.operator_role,
                 "补正提交", old_status, data.target_status, data.remark
             )
-        elif data.remark and "退回" in data.remark:
-            acceptance.correction_count += 1
+        elif is_archive:
             add_operation_log(
                 db, acceptance.id, data.operator_name, data.operator_role,
-                "退回补正", old_status, data.target_status, data.remark
+                "归档完成", old_status, data.target_status, data.remark
             )
+        elif is_doctor_confirm:
+            add_operation_log(
+                db, acceptance.id, data.operator_name, data.operator_role,
+                "医师确认", old_status, data.target_status, data.remark
+            )
+        elif is_pharmacy_confirm:
+            add_operation_log(
+                db, acceptance.id, data.operator_name, data.operator_role,
+                "药房确认", old_status, data.target_status, data.remark
+            )
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="相同状态下仅支持：补正提交、退回补正、归档、医师确认、药房确认操作"
+            )
+
+        check_overdue_and_expiring(db, acceptance)
+        update_evidence_status(db, acceptance)
         db.commit()
         db.refresh(acceptance)
         return acceptance
 
-    role_map = {
-        "待分派": "药材验收登记员",
-        "已转办": "药材验收审核主管",
-        "已回访": "中医馆复核负责人"
-    }
-    acceptance.current_role = role_map.get(data.target_status, acceptance.current_role)
-    acceptance.status = data.target_status
-
     action_map = {
         ("待分派", "已转办"): "转办",
         ("已转办", "已回访"): "回访",
-        ("已转办", "待分派"): "回退",
+        ("已转办", "待分派"): "回退登记员",
         ("已回访", "已转办"): "退回补正",
     }
     action = action_map.get((old_status, data.target_status), "状态变更")
+
+    if (old_status, data.target_status) == ("已回访", "已转办"):
+        acceptance.correction_count += 1
+        if acceptance.abnormal_reason:
+            acceptance.abnormal_reason += f"；复核退回，需补正：{data.remark or '材料不足'}"
+        else:
+            acceptance.abnormal_reason = f"复核退回，需补正：{data.remark or '材料不足'}"
+
+    acceptance.current_role = STATUS_ROLE_MAP.get(data.target_status, acceptance.current_role)
+    acceptance.status = data.target_status
 
     add_operation_log(
         db, acceptance.id, data.operator_name, data.operator_role,
@@ -248,12 +427,14 @@ def update_status(acceptance_id: int, data: StatusUpdate, db: Session = Depends(
     )
 
     if data.target_status == "已回访":
+        check_correction_status(db, acceptance)
         add_operation_log(
             db, acceptance.id, "系统", "系统",
             "归档待办", data.target_status, None, "进入中医馆复核归档流程"
         )
 
     check_overdue_and_expiring(db, acceptance)
+    update_evidence_status(db, acceptance)
     db.commit()
     db.refresh(acceptance)
     return acceptance
@@ -264,31 +445,51 @@ def batch_update_status(data: BatchStatusUpdate, db: Session = Depends(get_db)):
     if data.target_status not in VALID_STATUSES:
         raise HTTPException(status_code=400, detail=f"无效状态，可选值: {VALID_STATUSES}")
 
+    operator_role = data.operator_role
+    perm = ROLE_PERMISSION_MATRIX.get(operator_role, {})
+    allowed_batch = perm.get("can_batch", [])
+    if data.target_status not in allowed_batch:
+        raise HTTPException(
+            status_code=403,
+            detail=f"角色「{operator_role}」无批量「{data.target_status}」权限，允许批量：{allowed_batch}"
+        )
+
     success_count = 0
     failed_ids = []
-    role_map = {
-        "待分派": "药材验收登记员",
-        "已转办": "药材验收审核主管",
-        "已回访": "中医馆复核负责人"
-    }
 
     for aid in data.ids:
         acceptance = db.query(HerbAcceptance).filter(HerbAcceptance.id == aid).first()
         if not acceptance:
-            failed_ids.append(aid)
-            continue
-        old_status = acceptance.status
-        if old_status == data.target_status:
-            failed_ids.append(aid)
+            failed_ids.append({"id": aid, "reason": "验收单不存在"})
             continue
 
+        old_status = acceptance.status
+        if old_status == data.target_status:
+            failed_ids.append({"id": aid, "reason": f"状态冲突：已为「{old_status}」"})
+            continue
+
+        try:
+            check_role_permission(operator_role, old_status, data.target_status, data.remark)
+        except HTTPException as e:
+            failed_ids.append({"id": aid, "reason": e.detail})
+            continue
+
+        action_map = {
+            ("待分派", "已转办"): "批量转办",
+            ("已转办", "已回访"): "批量回访",
+            ("已转办", "待分派"): "批量回退",
+            ("已回访", "已转办"): "批量退回补正",
+        }
+        action = action_map.get((old_status, data.target_status), "批量状态变更")
+
         acceptance.status = data.target_status
-        acceptance.current_role = role_map.get(data.target_status, acceptance.current_role)
+        acceptance.current_role = STATUS_ROLE_MAP.get(data.target_status, acceptance.current_role)
         check_overdue_and_expiring(db, acceptance)
+        update_evidence_status(db, acceptance)
 
         add_operation_log(
             db, acceptance.id, data.operator_name, data.operator_role,
-            f"批量{data.target_status}", old_status, data.target_status, data.remark
+            action, old_status, data.target_status, data.remark
         )
         success_count += 1
 
@@ -306,17 +507,30 @@ def create_correction(acceptance_id: int, data: CorrectionCreate, db: Session = 
     if not acceptance:
         raise HTTPException(status_code=404, detail="验收单不存在")
 
+    perm = ROLE_PERMISSION_MATRIX.get(data.corrector_role, {})
+    if not perm.get("can_create_correction", False):
+        raise HTTPException(status_code=403, detail=f"角色「{data.corrector_role}」无权发起补正")
+
     correction = CorrectionRecord(**data.model_dump())
     db.add(correction)
     acceptance.correction_count += 1
-    if acceptance.abnormal_reason is None:
+    if acceptance.abnormal_reason:
+        acceptance.abnormal_reason += f"；{data.correction_reason}"
+    else:
         acceptance.abnormal_reason = data.correction_reason
+
+    if acceptance.status == "已回访":
+        acceptance.status = "已转办"
+        acceptance.current_role = STATUS_ROLE_MAP["已转办"]
 
     add_operation_log(
         db, acceptance_id, data.corrector, data.corrector_role,
         "发起补正", acceptance.status, acceptance.status, data.correction_reason
     )
 
+    check_correction_status(db, acceptance)
+    update_evidence_status(db, acceptance)
+    check_overdue_and_expiring(db, acceptance)
     db.commit()
     db.refresh(correction)
     return correction
@@ -332,15 +546,24 @@ def resolve_correction(acceptance_id: int, correction_id: int, data: CorrectionR
     if not correction:
         raise HTTPException(status_code=404, detail="补正记录不存在")
 
+    perm = ROLE_PERMISSION_MATRIX.get(data.resolver_role, {})
+    if not perm.get("can_resolve_correction", False):
+        raise HTTPException(status_code=403, detail=f"角色「{data.resolver_role}」无权完成补正")
+
     correction.correction_content = data.correction_content
     correction.is_resolved = True
     correction.resolved_at = datetime.now()
 
+    acceptance = db.query(HerbAcceptance).filter(HerbAcceptance.id == acceptance_id).first()
+
     add_operation_log(
         db, acceptance_id, data.resolver, data.resolver_role,
-        "完成补正", None, None, data.correction_content
+        "完成补正", acceptance.status, acceptance.status, data.correction_content
     )
 
+    check_correction_status(db, acceptance)
+    update_evidence_status(db, acceptance)
+    check_overdue_and_expiring(db, acceptance)
     db.commit()
     db.refresh(correction)
     return correction
@@ -362,6 +585,18 @@ def add_evidence(acceptance_id: int, data: EvidenceBase, db: Session = Depends(g
 
     evidence = EvidenceRecord(acceptance_id=acceptance_id, **data.model_dump())
     db.add(evidence)
+    db.flush()
+
+    update_evidence_status(db, acceptance)
+    check_correction_status(db, acceptance)
+    check_overdue_and_expiring(db, acceptance)
+
+    add_operation_log(
+        db, acceptance_id, data.uploader or "系统",
+        "系统", "添加证据", acceptance.status, acceptance.status,
+        f"{data.evidence_type}: {data.evidence_name}"
+    )
+
     db.commit()
     db.refresh(evidence)
     return evidence
@@ -375,7 +610,21 @@ def delete_evidence(acceptance_id: int, evidence_id: int, db: Session = Depends(
     ).first()
     if not evidence:
         raise HTTPException(status_code=404, detail="证据不存在")
+
     db.delete(evidence)
+    db.flush()
+
+    acceptance = db.query(HerbAcceptance).filter(HerbAcceptance.id == acceptance_id).first()
+    update_evidence_status(db, acceptance)
+    check_correction_status(db, acceptance)
+    check_overdue_and_expiring(db, acceptance)
+
+    add_operation_log(
+        db, acceptance_id, evidence.uploader or "系统",
+        "系统", "删除证据", acceptance.status, acceptance.status,
+        f"{evidence.evidence_type}: {evidence.evidence_name}"
+    )
+
     db.commit()
     return {"message": "证据已删除"}
 

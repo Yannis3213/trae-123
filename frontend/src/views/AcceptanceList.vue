@@ -1,5 +1,11 @@
 <template>
   <div>
+    <div class="role-banner mb-16">
+      <el-icon><UserFilled /></el-icon>
+      <span>当前登录：<b>{{ state.user?.full_name }}</b>（{{ state.user?.role }}）</span>
+      <el-tag size="small" type="primary" style="margin-left: 10px">{{ roleAction }}</el-tag>
+    </div>
+
     <div class="stats-row mb-20">
       <el-card v-for="stat in statCards" :key="stat.key" class="stat-card" :body-style="{ padding: '20px' }">
         <div class="stat-content" @click="quickFilter(stat)">
@@ -16,7 +22,7 @@
       <div class="flex-between mb-16">
         <h3>药材验收单列表</h3>
         <div>
-          <el-button type="primary" :icon="Plus" @click="showCreate = true">新建验收单</el-button>
+          <el-button v-if="canCreate" type="primary" :icon="Plus" @click="showCreate = true">新建验收单</el-button>
           <el-button :icon="Download" @click="handleExport" class="mr-8">导出CSV</el-button>
           <el-button :icon="Refresh" @click="loadData">刷新</el-button>
         </div>
@@ -51,9 +57,9 @@
 
       <div class="batch-bar mb-16" v-if="selectedIds.length > 0">
         <span>已选择 <b>{{ selectedIds.length }}</b> 条</span>
-        <el-button size="small" type="primary" @click="showBatchStatus('待分派')">批量分派</el-button>
-        <el-button size="small" type="warning" @click="showBatchStatus('已转办')">批量转办</el-button>
-        <el-button size="small" type="success" @click="showBatchStatus('已回访')">批量回访</el-button>
+        <el-button v-if="canBatch('待分派')" size="small" type="primary" @click="showBatchStatus('待分派')">批量分派</el-button>
+        <el-button v-if="canBatch('已转办')" size="small" type="warning" @click="showBatchStatus('已转办')">批量转办</el-button>
+        <el-button v-if="canBatch('已回访')" size="small" type="success" @click="showBatchStatus('已回访')">批量回访</el-button>
         <el-button size="small" @click="clearSelection">取消选择</el-button>
       </div>
 
@@ -65,7 +71,7 @@
       </el-tabs>
 
       <el-table
-        :data="displayList"
+        :data="currentDisplayList"
         @selection-change="handleSelectionChange"
         row-key="id"
         stripe
@@ -100,7 +106,7 @@
         </el-table-column>
         <el-table-column label="当前角色" prop="current_role" width="150">
           <template #default="{ row }">
-            <el-tag size="small">{{ row.current_role }}</el-tag>
+            <el-tag size="small" :type="row.current_role === state.user?.role ? 'primary' : ''">{{ row.current_role }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="异常" width="100">
@@ -112,18 +118,23 @@
             <span v-else><el-tag type="success" size="small">正常</el-tag></span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="220" fixed="right">
+        <el-table-column label="操作" width="300" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" link @click="goDetail(row.id)">详情</el-button>
             <template v-if="row.status === '待分派'">
-              <el-button size="small" type="warning" link @click="showSingleStatus(row, '已转办')">转办</el-button>
+              <el-button v-if="canTransition(row.status, '已转办')" size="small" type="warning" link @click="showSingleStatus(row, '已转办')">转办</el-button>
+              <el-button v-if="canDoctorConfirm" size="small" type="success" link @click="showDoctorConfirm(row)">医师确认</el-button>
             </template>
             <template v-else-if="row.status === '已转办'">
-              <el-button size="small" type="success" link @click="showSingleStatus(row, '已回访')">回访</el-button>
-              <el-button size="small" type="danger" link @click="showSingleStatus(row, '待分派')">退回</el-button>
+              <el-button v-if="canTransition(row.status, '已回访')" size="small" type="success" link @click="showSingleStatus(row, '已回访')">回访</el-button>
+              <el-button v-if="canTransition(row.status, '待分派')" size="small" type="danger" link @click="showSingleStatus(row, '待分派')">回退</el-button>
+              <el-button v-if="canReturnCorrection(row.status)" size="small" type="warning" link @click="showReturnCorrection(row)">退回补正</el-button>
+              <el-button v-if="canPharmacyConfirm" size="small" type="success" link @click="showPharmacyConfirm(row)">药房确认</el-button>
             </template>
             <template v-else-if="row.status === '已回访'">
-              <el-button size="small" type="warning" link @click="showSingleStatus(row, '已转办')">退回补正</el-button>
+              <el-button v-if="canTransition(row.status, '已转办')" size="small" type="warning" link @click="showSingleStatus(row, '已转办')">退回补正</el-button>
+              <el-button v-if="canArchive" size="small" type="primary" link @click="showArchive(row)">归档</el-button>
+              <el-button v-if="canPharmacyConfirm" size="small" type="success" link @click="showPharmacyConfirm(row)">药房确认</el-button>
             </template>
           </template>
         </el-table-column>
@@ -163,8 +174,12 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showStatusDialog" :title="`状态变更 - ${statusForm.target_status}`" width="500px">
-      <el-form label-width="90px">
+    <el-dialog v-model="showStatusDialog" :title="statusDialogTitle" width="520px">
+      <el-form label-width="100px">
+        <el-form-item label="验收单号">
+          <el-tag v-if="statusForm.singleRow">{{ statusForm.singleRow.order_no }}</el-tag>
+          <span v-else>共 {{ statusForm.ids.length }} 条</span>
+        </el-form-item>
         <el-form-item label="目标状态">
           <el-tag :type="statusType(statusForm.target_status)">{{ statusForm.target_status }}</el-tag>
         </el-form-item>
@@ -174,28 +189,143 @@
         <el-form-item label="角色">
           <el-input v-model="statusForm.operator_role" disabled />
         </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="statusForm.remark" type="textarea" :rows="3" placeholder="请输入备注说明（可选）" />
+        <el-form-item label="操作类型">
+          <el-tag type="primary">{{ statusForm.action_type }}</el-tag>
+        </el-form-item>
+        <el-form-item label="备注说明" :required="statusForm.remark_required">
+          <el-input v-model="statusForm.remark" type="textarea" :rows="3" :placeholder="statusForm.remark_placeholder" />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showStatusDialog = false">取消</el-button>
-        <el-button type="primary" @click="submitStatus">确认</el-button>
+        <el-button type="primary" @click="submitStatus">确认{{ statusForm.action_type }}</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, reactive, computed, onMounted, provide, watch } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Download, Refresh, Document, Tickets, Clock, Warning, CircleCheck, DataLine } from '@element-plus/icons-vue'
+import { Plus, Download, Refresh, Document, Tickets, Clock, Warning, CircleCheck, DataLine, UserFilled } from '@element-plus/icons-vue'
 import { api } from '@/api'
 import { useStore } from '@/store'
 
 const router = useRouter()
+const route = useRoute()
 const { state } = useStore()
+
+const ROLE_PERMISSIONS = {
+  '接诊助理': {
+    can_create: true,
+    can_edit: true,
+    allowed_transitions: [],
+    allowed_batch: [],
+    can_doctor_confirm: false,
+    can_pharmacy_confirm: false,
+    can_archive: false,
+    can_return_correction: false
+  },
+  '药材验收登记员': {
+    can_create: true,
+    can_edit: true,
+    allowed_transitions: [
+      ['待分派', '已转办'],
+      ['已转办', '待分派']
+    ],
+    allowed_batch: ['待分派', '已转办'],
+    can_doctor_confirm: false,
+    can_pharmacy_confirm: false,
+    can_archive: false,
+    can_return_correction: false
+  },
+  '药材验收审核主管': {
+    can_create: false,
+    can_edit: true,
+    allowed_transitions: [
+      ['已转办', '已回访'],
+      ['已转办', '待分派'],
+      ['已回访', '已转办']
+    ],
+    allowed_batch: ['已转办', '已回访'],
+    can_doctor_confirm: false,
+    can_pharmacy_confirm: false,
+    can_archive: false,
+    can_return_correction: true,
+    return_correction_status: ['已转办']
+  },
+  '中医馆复核负责人': {
+    can_create: false,
+    can_edit: true,
+    allowed_transitions: [
+      ['已回访', '已转办']
+    ],
+    allowed_batch: ['已回访'],
+    can_doctor_confirm: false,
+    can_pharmacy_confirm: false,
+    can_archive: true,
+    can_return_correction: true,
+    return_correction_status: ['已回访']
+  },
+  '坐诊医师': {
+    can_create: false,
+    can_edit: false,
+    allowed_transitions: [],
+    allowed_batch: [],
+    can_doctor_confirm: true,
+    can_pharmacy_confirm: false,
+    can_archive: false,
+    can_return_correction: false
+  },
+  '药房管理员': {
+    can_create: false,
+    can_edit: false,
+    allowed_transitions: [],
+    allowed_batch: [],
+    can_doctor_confirm: false,
+    can_pharmacy_confirm: true,
+    can_archive: false,
+    can_return_correction: false
+  }
+}
+
+const currentRolePerm = computed(() => {
+  return ROLE_PERMISSIONS[state.user?.role] || {}
+})
+
+const roleAction = computed(() => {
+  const map = {
+    '接诊助理': '负责登记入库',
+    '药材验收登记员': '负责补正、分派',
+    '药材验收审核主管': '负责办理、审核',
+    '中医馆复核负责人': '负责归档、复核',
+    '坐诊医师': '负责医师确认',
+    '药房管理员': '负责药房确认'
+  }
+  return map[state.user?.role] || ''
+})
+
+const canCreate = computed(() => currentRolePerm.value.can_create)
+const canDoctorConfirm = computed(() => currentRolePerm.value.can_doctor_confirm)
+const canPharmacyConfirm = computed(() => currentRolePerm.value.can_pharmacy_confirm)
+const canArchive = computed(() => currentRolePerm.value.can_archive)
+
+const canTransition = (from, to) => {
+  const allowed = currentRolePerm.value.allowed_transitions || []
+  return allowed.some(([f, t]) => f === from && t === to)
+}
+
+const canBatch = (target) => {
+  const allowed = currentRolePerm.value.allowed_batch || []
+  return allowed.includes(target)
+}
+
+const canReturnCorrection = (status) => {
+  if (!currentRolePerm.value.can_return_correction) return false
+  const allowed = currentRolePerm.value.return_correction_status || []
+  return allowed.includes(status)
+}
 
 const filters = reactive({ status: '', current_role: '', keyword: '' })
 const abnormalFilter = ref('')
@@ -220,7 +350,30 @@ const createRules = {
 
 const showStatusDialog = ref(false)
 const statusForm = reactive({
-  target_status: '', operator_name: '', operator_role: '', remark: '', ids: [], singleRow: null
+  target_status: '',
+  operator_name: '',
+  operator_role: '',
+  remark: '',
+  remark_required: false,
+  remark_placeholder: '',
+  action_type: '',
+  ids: [],
+  singleRow: null
+})
+
+const statusDialogTitle = computed(() => {
+  if (statusForm.ids.length > 1) {
+    return `批量${statusForm.action_type} - ${statusForm.target_status}`
+  }
+  return `${statusForm.action_type} - ${statusForm.target_status}`
+})
+
+const currentDisplayList = computed(() => {
+  if (activeGroup.value === 'all') return displayList.value
+  if (activeGroup.value === 'overdue') return grouped.overdue
+  if (activeGroup.value === 'expiring') return grouped.expiring
+  if (activeGroup.value === 'normal') return grouped.normal
+  return displayList.value
 })
 
 const statCards = [
@@ -233,7 +386,6 @@ const statCards = [
 ]
 
 const statusType = (s) => ({ '待分派': 'warning', '已转办': 'info', '已回访': 'success' }[s] || '')
-
 const formatDate = (d) => d ? new Date(d).toLocaleDateString('zh-CN') : '-'
 
 const goDetail = (id) => router.push(`/acceptance/${id}`)
@@ -283,12 +435,11 @@ const loadData = async () => {
   Object.assign(grouped, groupedData)
 }
 
-const computeDisplay = computed(() => {
-  if (activeGroup.value === 'all') return displayList.value
-  return grouped[activeGroup.value] || []
-})
+const reloadList = () => {
+  loadData()
+}
 
-watch(activeGroup, () => {})
+provide('reloadList', reloadList)
 
 const handleSelectionChange = (rows) => {
   selectedIds.value = rows.map(r => r.id)
@@ -296,12 +447,21 @@ const handleSelectionChange = (rows) => {
 const clearSelection = () => { selectedIds.value = [] }
 
 const showSingleStatus = (row, target) => {
+  const actionMap = {
+    '待分派→已转办': '转办',
+    '已转办→已回访': '回访',
+    '已转办→待分派': '回退登记员',
+    '已回访→已转办': '退回补正'
+  }
   statusForm.target_status = target
   statusForm.operator_name = state.user?.full_name || ''
   statusForm.operator_role = state.user?.role || ''
   statusForm.ids = [row.id]
   statusForm.singleRow = row
   statusForm.remark = ''
+  statusForm.action_type = actionMap[`${row.status}→${target}`] || '状态变更'
+  statusForm.remark_required = target === row.status
+  statusForm.remark_placeholder = statusForm.remark_required ? '请填写备注说明（必填）' : '请输入备注说明（可选）'
   showStatusDialog.value = true
 }
 
@@ -316,10 +476,70 @@ const showBatchStatus = (target) => {
   statusForm.ids = [...selectedIds.value]
   statusForm.singleRow = null
   statusForm.remark = ''
+  statusForm.action_type = `批量${target}`
+  statusForm.remark_required = false
+  statusForm.remark_placeholder = '批量操作备注（可选）'
+  showStatusDialog.value = true
+}
+
+const showReturnCorrection = (row) => {
+  statusForm.target_status = row.status
+  statusForm.operator_name = state.user?.full_name || ''
+  statusForm.operator_role = state.user?.role || ''
+  statusForm.ids = [row.id]
+  statusForm.singleRow = row
+  statusForm.remark = '退回补正：'
+  statusForm.action_type = '退回补正'
+  statusForm.remark_required = true
+  statusForm.remark_placeholder = '请填写退回补正的原因（必填）'
+  showStatusDialog.value = true
+}
+
+const showDoctorConfirm = (row) => {
+  statusForm.target_status = row.status
+  statusForm.operator_name = state.user?.full_name || ''
+  statusForm.operator_role = state.user?.role || ''
+  statusForm.ids = [row.id]
+  statusForm.singleRow = row
+  statusForm.remark = '医师确认：该批次药材符合处方使用标准，同意验收'
+  statusForm.action_type = '医师确认'
+  statusForm.remark_required = true
+  statusForm.remark_placeholder = '请填写医师确认意见（必填）'
+  showStatusDialog.value = true
+}
+
+const showPharmacyConfirm = (row) => {
+  statusForm.target_status = row.status
+  statusForm.operator_name = state.user?.full_name || ''
+  statusForm.operator_role = state.user?.role || ''
+  statusForm.ids = [row.id]
+  statusForm.singleRow = row
+  statusForm.remark = '药房确认：已验收入库'
+  statusForm.action_type = '药房确认'
+  statusForm.remark_required = true
+  statusForm.remark_placeholder = '请填写药房确认意见（必填）'
+  showStatusDialog.value = true
+}
+
+const showArchive = (row) => {
+  statusForm.target_status = row.status
+  statusForm.operator_name = state.user?.full_name || ''
+  statusForm.operator_role = state.user?.role || ''
+  statusForm.ids = [row.id]
+  statusForm.singleRow = row
+  statusForm.remark = '归档完成：全部流程核对无误，正式归档'
+  statusForm.action_type = '归档'
+  statusForm.remark_required = true
+  statusForm.remark_placeholder = '请填写归档说明（必填）'
   showStatusDialog.value = true
 }
 
 const submitStatus = async () => {
+  if (statusForm.remark_required && !statusForm.remark) {
+    ElMessage.warning('请填写备注说明')
+    return
+  }
+
   if (statusForm.ids.length === 1) {
     await api.updateStatus(statusForm.ids[0], {
       target_status: statusForm.target_status,
@@ -327,7 +547,7 @@ const submitStatus = async () => {
       operator_role: statusForm.operator_role,
       remark: statusForm.remark
     })
-    ElMessage.success('状态更新成功')
+    ElMessage.success(`${statusForm.action_type}成功`)
   } else {
     const res = await api.batchUpdateStatus({
       ids: statusForm.ids,
@@ -365,10 +585,33 @@ const handleExport = () => {
   ElMessage.success('导出任务已发起')
 }
 
-onMounted(loadData)
+watch(() => route.query, (q) => {
+  if (q.refresh === '1') {
+    router.replace({ query: {} })
+    loadData()
+  }
+}, { immediate: true })
+
+onMounted(() => {
+  if (!route.query.refresh) {
+    loadData()
+  }
+})
 </script>
 
 <style scoped>
+.role-banner {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #fff;
+  padding: 12px 20px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.role-banner b {
+  color: #fff;
+}
 .stats-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -409,4 +652,7 @@ onMounted(loadData)
 }
 .danger { color: #F56C6C; font-weight: 500; }
 .warning { color: #E6A23C; font-weight: 500; }
+.mb-16 { margin-bottom: 16px; }
+.mb-20 { margin-bottom: 20px; }
+.mr-8 { margin-right: 8px; }
 </style>
