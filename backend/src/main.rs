@@ -1,0 +1,747 @@
+mod db;
+
+use poem::{get, handler, listener::TcpListener, middleware::Cors, post, web::Json, web::Path, web::Query, EndpointExt, Route, Server};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tokio::sync::Mutex;
+use db::*;
+
+#[derive(Clone)]
+struct AppState {
+    db: Arc<Mutex<Database>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ApiResponse<T> {
+    code: i32,
+    message: String,
+    data: Option<T>,
+}
+
+impl<T> ApiResponse<T> {
+    fn success(data: T) -> Self {
+        ApiResponse {
+            code: 0,
+            message: "success".to_string(),
+            data: Some(data),
+        }
+    }
+
+    fn error(message: &str) -> Self {
+        ApiResponse {
+            code: -1,
+            message: message.to_string(),
+            data: None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct LoginRequest {
+    username: String,
+    password: String,
+}
+
+#[derive(Debug, Serialize)]
+struct TaskListResponse {
+    list: Vec<PromotionTask>,
+    total: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListTaskParams {
+    status: Option<String>,
+    store: Option<String>,
+    current_role: Option<String>,
+    keyword: Option<String>,
+    overdue_level: Option<String>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateTaskRequest {
+    title: String,
+    description: Option<String>,
+    category: Option<String>,
+    promotion_type: Option<String>,
+    store: String,
+    start_date: String,
+    end_date: String,
+    deadline: String,
+    budget: f64,
+    created_by: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct AssignTaskRequest {
+    task_id: i64,
+    store_manager_id: i64,
+    process_deadline: String,
+    operator_id: i64,
+    operator_name: String,
+    operator_role: String,
+    remark: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProcessTaskRequest {
+    task_id: i64,
+    operator_id: i64,
+    operator_name: String,
+    operator_role: String,
+    remark: Option<String>,
+    evidence_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SubmitReviewRequest {
+    task_id: i64,
+    area_supervisor_id: i64,
+    actual_cost: f64,
+    review_deadline: String,
+    operator_id: i64,
+    operator_name: String,
+    operator_role: String,
+    remark: Option<String>,
+    evidence_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReturnTaskRequest {
+    task_id: i64,
+    return_reason: String,
+    operator_id: i64,
+    operator_name: String,
+    operator_role: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReviewTaskRequest {
+    task_id: i64,
+    operator_id: i64,
+    operator_name: String,
+    operator_role: String,
+    remark: Option<String>,
+    evidence_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ArchiveTaskRequest {
+    task_id: i64,
+    operator_id: i64,
+    operator_name: String,
+    operator_role: String,
+    remark: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BatchOperationRequest {
+    task_ids: Vec<i64>,
+    operator_id: i64,
+    operator_name: String,
+    operator_role: String,
+    action: String,
+    store_manager_id: Option<i64>,
+    process_deadline: Option<String>,
+    area_supervisor_id: Option<i64>,
+    review_deadline: Option<String>,
+    return_reason: Option<String>,
+    remark: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct BatchOperationResult {
+    success_count: i64,
+    failed_count: i64,
+    failed_details: Vec<BatchFailedDetail>,
+}
+
+#[derive(Debug, Serialize)]
+struct BatchFailedDetail {
+    task_id: i64,
+    task_no: Option<String>,
+    reason: String,
+}
+
+#[handler]
+async fn health() -> Json<ApiResponse<String>> {
+    Json(ApiResponse::success("ok".to_string()))
+}
+
+#[handler]
+async fn login(
+    body: Json<LoginRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<User>> {
+    let db = state.db.lock().await;
+    match get_user_by_username(&db.conn, &body.username) {
+        Ok(Some(user)) => Json(ApiResponse::success(user)),
+        Ok(None) => Json(ApiResponse::error("用户不存在")),
+        Err(e) => Json(ApiResponse::error(&format!("登录失败: {}", e))),
+    }
+}
+
+#[handler]
+async fn list_users(
+    query: Query<ListTaskParams>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<Vec<User>>> {
+    let db = state.db.lock().await;
+    let role = query.0.current_role.as_deref().unwrap_or("all");
+    let result = if role == "all" {
+        Err(anyhow::anyhow!("需指定角色"))
+    } else {
+        list_users_by_role(&db.conn, role).map_err(|e| anyhow::anyhow!(e))
+    };
+    match result {
+        Ok(users) => Json(ApiResponse::success(users)),
+        Err(e) => Json(ApiResponse::error(&format!("获取用户列表失败: {}", e))),
+    }
+}
+
+#[handler]
+async fn list_tasks_handler(
+    query: Query<ListTaskParams>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<TaskListResponse>> {
+    let mut db = state.db.lock().await;
+    let _ = db.update_overdue_status();
+    drop(db);
+
+    let db = state.db.lock().await;
+    let page = query.page.unwrap_or(1);
+    let page_size = query.page_size.unwrap_or(20);
+    let offset = (page - 1) * page_size;
+
+    match list_tasks(
+        &db.conn,
+        query.status.as_deref(),
+        query.store.as_deref(),
+        query.current_role.as_deref(),
+        query.keyword.as_deref(),
+        query.overdue_level.as_deref(),
+        page_size,
+        offset,
+    ) {
+        Ok((list, total)) => Json(ApiResponse::success(TaskListResponse { list, total })),
+        Err(e) => Json(ApiResponse::error(&format!("获取任务列表失败: {}", e))),
+    }
+}
+
+#[handler]
+async fn get_task_handler(
+    id: Path<i64>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<PromotionTask>> {
+    let mut db = state.db.lock().await;
+    let _ = db.update_overdue_status();
+    drop(db);
+
+    let db = state.db.lock().await;
+    match get_task_by_id(&db.conn, id.0) {
+        Ok(Some(task)) => Json(ApiResponse::success(task)),
+        Ok(None) => Json(ApiResponse::error("任务不存在")),
+        Err(e) => Json(ApiResponse::error(&format!("获取任务详情失败: {}", e))),
+    }
+}
+
+#[handler]
+async fn create_task_handler(
+    body: Json<CreateTaskRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<i64>> {
+    let db = state.db.lock().await;
+    let now = chrono::Local::now();
+    let task_no = format!("CX{}", now.format("%Y%m%d%H%M%S"));
+
+    let task_id = match create_task(
+        &db.conn,
+        &task_no,
+        &body.title,
+        body.description.as_deref(),
+        body.category.as_deref(),
+        body.promotion_type.as_deref(),
+        &body.store,
+        &body.start_date,
+        &body.end_date,
+        &body.deadline,
+        body.budget,
+        body.created_by,
+    ) {
+        Ok(id) => id,
+        Err(e) => return Json(ApiResponse::error(&format!("创建任务失败: {}", e))),
+    };
+
+    let user = match get_user_by_id(&db.conn, body.created_by) {
+        Ok(Some(u)) => u,
+        _ => return Json(ApiResponse::error("获取用户信息失败")),
+    };
+
+    let _ = add_audit_log(
+        &db.conn,
+        task_id,
+        body.created_by,
+        &user.name,
+        &user.role,
+        "create",
+        None,
+        "pending_assign",
+        Some("创建促销任务"),
+        None,
+    );
+
+    Json(ApiResponse::success(task_id))
+}
+
+#[handler]
+async fn assign_task_handler(
+    body: Json<AssignTaskRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<String>> {
+    let db = state.db.lock().await;
+    let task = match get_task_by_id(&db.conn, body.task_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Json(ApiResponse::error("任务不存在")),
+        Err(e) => return Json(ApiResponse::error(&format!("获取任务失败: {}", e))),
+    };
+
+    if task.status != "pending_assign" && task.status != "returned" {
+        return Json(ApiResponse::error("当前状态不支持分派操作"));
+    }
+
+    if let Err(e) = assign_task(
+        &db.conn,
+        body.task_id,
+        body.store_manager_id,
+        &body.process_deadline,
+    ) {
+        return Json(ApiResponse::error(&format!("分派任务失败: {}", e)));
+    }
+
+    let manager = match get_user_by_id(&db.conn, body.store_manager_id) {
+        Ok(Some(u)) => u,
+        _ => return Json(ApiResponse::error("门店主管不存在")),
+    };
+
+    let remark = format!(
+        "分派给 {} 处理，{}",
+        manager.name,
+        body.remark.as_deref().unwrap_or("")
+    );
+
+    let _ = add_audit_log(
+        &db.conn,
+        body.task_id,
+        body.operator_id,
+        &body.operator_name,
+        &body.operator_role,
+        "assign",
+        Some(&task.status),
+        "assigned",
+        Some(&remark),
+        None,
+    );
+
+    Json(ApiResponse::success("分派成功".to_string()))
+}
+
+#[handler]
+async fn process_task_handler(
+    body: Json<ProcessTaskRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<String>> {
+    let db = state.db.lock().await;
+    let task = match get_task_by_id(&db.conn, body.task_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Json(ApiResponse::error("任务不存在")),
+        Err(e) => return Json(ApiResponse::error(&format!("获取任务失败: {}", e))),
+    };
+
+    if task.status != "assigned" && task.status != "returned" {
+        return Json(ApiResponse::error("当前状态不支持处理操作"));
+    }
+
+    if let Err(e) = update_task_status(&db.conn, body.task_id, "in_progress", "store_manager") {
+        return Json(ApiResponse::error(&format!("处理任务失败: {}", e)));
+    }
+
+    let _ = add_audit_log(
+        &db.conn,
+        body.task_id,
+        body.operator_id,
+        &body.operator_name,
+        &body.operator_role,
+        "process",
+        Some(&task.status),
+        "in_progress",
+        body.remark.as_deref(),
+        body.evidence_url.as_deref(),
+    );
+
+    Json(ApiResponse::success("处理成功".to_string()))
+}
+
+#[handler]
+async fn submit_review_handler(
+    body: Json<SubmitReviewRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<String>> {
+    let db = state.db.lock().await;
+    let task = match get_task_by_id(&db.conn, body.task_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Json(ApiResponse::error("任务不存在")),
+        Err(e) => return Json(ApiResponse::error(&format!("获取任务失败: {}", e))),
+    };
+
+    if task.status != "in_progress" && task.status != "returned" {
+        return Json(ApiResponse::error("当前状态不支持提交复核"));
+    }
+
+    if let Err(e) = submit_task_review(
+        &db.conn,
+        body.task_id,
+        body.area_supervisor_id,
+        body.actual_cost,
+        &body.review_deadline,
+    ) {
+        return Json(ApiResponse::error(&format!("提交复核失败: {}", e)));
+    }
+
+    let _ = add_audit_log(
+        &db.conn,
+        body.task_id,
+        body.operator_id,
+        &body.operator_name,
+        &body.operator_role,
+        "submit",
+        Some(&task.status),
+        "pending_review",
+        body.remark.as_deref(),
+        body.evidence_url.as_deref(),
+    );
+
+    Json(ApiResponse::success("提交复核成功".to_string()))
+}
+
+#[handler]
+async fn return_task_handler(
+    body: Json<ReturnTaskRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<String>> {
+    let db = state.db.lock().await;
+    let task = match get_task_by_id(&db.conn, body.task_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Json(ApiResponse::error("任务不存在")),
+        Err(e) => return Json(ApiResponse::error(&format!("获取任务失败: {}", e))),
+    };
+
+    if task.status != "pending_review" {
+        return Json(ApiResponse::error("当前状态不支持退回操作"));
+    }
+
+    if let Err(e) = return_task(&db.conn, body.task_id, &body.return_reason) {
+        return Json(ApiResponse::error(&format!("退回任务失败: {}", e)));
+    }
+
+    let _ = add_audit_log(
+        &db.conn,
+        body.task_id,
+        body.operator_id,
+        &body.operator_name,
+        &body.operator_role,
+        "return",
+        Some(&task.status),
+        "returned",
+        Some(&body.return_reason),
+        None,
+    );
+
+    Json(ApiResponse::success("退回成功".to_string()))
+}
+
+#[handler]
+async fn review_task_handler(
+    body: Json<ReviewTaskRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<String>> {
+    let db = state.db.lock().await;
+    let task = match get_task_by_id(&db.conn, body.task_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Json(ApiResponse::error("任务不存在")),
+        Err(e) => return Json(ApiResponse::error(&format!("获取任务失败: {}", e))),
+    };
+
+    if task.status != "pending_review" {
+        return Json(ApiResponse::error("当前状态不支持复核操作"));
+    }
+
+    if let Err(e) = review_task(&db.conn, body.task_id) {
+        return Json(ApiResponse::error(&format!("复核任务失败: {}", e)));
+    }
+
+    let _ = add_audit_log(
+        &db.conn,
+        body.task_id,
+        body.operator_id,
+        &body.operator_name,
+        &body.operator_role,
+        "review",
+        Some(&task.status),
+        "reviewed",
+        body.remark.as_deref(),
+        body.evidence_url.as_deref(),
+    );
+
+    Json(ApiResponse::success("复核通过".to_string()))
+}
+
+#[handler]
+async fn archive_task_handler(
+    body: Json<ArchiveTaskRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<String>> {
+    let db = state.db.lock().await;
+    let task = match get_task_by_id(&db.conn, body.task_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Json(ApiResponse::error("任务不存在")),
+        Err(e) => return Json(ApiResponse::error(&format!("获取任务失败: {}", e))),
+    };
+
+    if task.status != "reviewed" {
+        return Json(ApiResponse::error("当前状态不支持归档操作"));
+    }
+
+    if let Err(e) = archive_task(&db.conn, body.task_id) {
+        return Json(ApiResponse::error(&format!("归档任务失败: {}", e)));
+    }
+
+    let _ = add_audit_log(
+        &db.conn,
+        body.task_id,
+        body.operator_id,
+        &body.operator_name,
+        &body.operator_role,
+        "archive",
+        Some(&task.status),
+        "completed",
+        body.remark.as_deref(),
+        None,
+    );
+
+    Json(ApiResponse::success("归档成功".to_string()))
+}
+
+#[handler]
+async fn batch_operation_handler(
+    body: Json<BatchOperationRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<BatchOperationResult>> {
+    let mut success_count = 0i64;
+    let mut failed_count = 0i64;
+    let mut failed_details = Vec::new();
+
+    let db = state.db.lock().await;
+
+    for &task_id in &body.task_ids {
+        let task = match get_task_by_id(&db.conn, task_id) {
+            Ok(Some(t)) => t,
+            Ok(None) => {
+                failed_count += 1;
+                failed_details.push(BatchFailedDetail {
+                    task_id,
+                    task_no: None,
+                    reason: "任务不存在".to_string(),
+                });
+                continue;
+            }
+            Err(e) => {
+                failed_count += 1;
+                failed_details.push(BatchFailedDetail {
+                    task_id,
+                    task_no: None,
+                    reason: format!("获取任务失败: {}", e),
+                });
+                continue;
+            }
+        };
+
+        let result = match body.action.as_str() {
+            "assign" => {
+                if task.status != "pending_assign" && task.status != "returned" {
+                    Err("当前状态不支持分派".to_string())
+                } else {
+                    let store_manager_id = body.store_manager_id.unwrap_or(0);
+                    let process_deadline = body.process_deadline.clone().unwrap_or_default();
+                    assign_task(&db.conn, task_id, store_manager_id, &process_deadline)
+                        .map_err(|e| e.to_string())
+                }
+            }
+            "submit-review" => {
+                if task.status != "in_progress" {
+                    Err("当前状态不支持提交复核".to_string())
+                } else {
+                    let area_supervisor_id = body.area_supervisor_id.unwrap_or(0);
+                    let review_deadline = body.review_deadline.clone().unwrap_or_default();
+                    submit_task_review(&db.conn, task_id, area_supervisor_id, 0.0, &review_deadline)
+                        .map_err(|e| e.to_string())
+                }
+            }
+            "review" => {
+                if task.status != "pending_review" {
+                    Err("当前状态不支持复核".to_string())
+                } else {
+                    review_task(&db.conn, task_id).map_err(|e| e.to_string())
+                }
+            }
+            "archive" => {
+                if task.status != "reviewed" {
+                    Err("当前状态不支持归档".to_string())
+                } else {
+                    archive_task(&db.conn, task_id).map_err(|e| e.to_string())
+                }
+            }
+            _ => Err("不支持的批量操作".to_string()),
+        };
+
+        match result {
+            Ok(_) => {
+                success_count += 1;
+                let action_map = [
+                    ("assign", "assign", "assigned"),
+                    ("submit-review", "submit", "pending_review"),
+                    ("review", "review", "reviewed"),
+                    ("archive", "archive", "completed"),
+                ];
+                if let Some(&(_, action, to_status)) =
+                    action_map.iter().find(|&&(a, _, _)| a == body.action)
+                {
+                    let _ = add_audit_log(
+                        &db.conn,
+                        task_id,
+                        body.operator_id,
+                        &body.operator_name,
+                        &body.operator_role,
+                        action,
+                        Some(&task.status),
+                        to_status,
+                        body.remark.as_deref(),
+                        None,
+                    );
+                }
+            }
+            Err(reason) => {
+                failed_count += 1;
+                failed_details.push(BatchFailedDetail {
+                    task_id,
+                    task_no: Some(task.task_no.clone()),
+                    reason,
+                });
+            }
+        }
+    }
+
+    Json(ApiResponse::success(BatchOperationResult {
+        success_count,
+        failed_count,
+        failed_details,
+    }))
+}
+
+#[handler]
+async fn get_audit_logs_handler(
+    id: Path<i64>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<Vec<AuditLog>>> {
+    let db = state.db.lock().await;
+    match list_audit_logs(&db.conn, id.0) {
+        Ok(logs) => Json(ApiResponse::success(logs)),
+        Err(e) => Json(ApiResponse::error(&format!("获取审计日志失败: {}", e))),
+    }
+}
+
+#[handler]
+async fn get_evidences_handler(
+    id: Path<i64>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<Vec<TaskEvidence>>> {
+    let db = state.db.lock().await;
+    match list_evidences(&db.conn, id.0) {
+        Ok(evidences) => Json(ApiResponse::success(evidences)),
+        Err(e) => Json(ApiResponse::error(&format!("获取证据列表失败: {}", e))),
+    }
+}
+
+#[handler]
+async fn get_stats_handler(
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<serde_json::Value>> {
+    let mut db = state.db.lock().await;
+    let _ = db.update_overdue_status();
+    drop(db);
+
+    let db = state.db.lock().await;
+    match get_task_stats(&db.conn) {
+        Ok(stats) => Json(ApiResponse::success(stats)),
+        Err(e) => Json(ApiResponse::error(&format!("获取统计数据失败: {}", e))),
+    }
+}
+
+#[handler]
+async fn list_stores_handler(
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<Vec<String>>> {
+    let db = state.db.lock().await;
+    match list_stores(&db.conn) {
+        Ok(stores) => Json(ApiResponse::success(stores)),
+        Err(e) => Json(ApiResponse::error(&format!("获取门店列表失败: {}", e))),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), std::io::Error> {
+    tracing_subscriber::fmt::init();
+
+    let db_path = "../data/promotion.db";
+    let schema_path = "../data/schema.sql";
+    let seed_path = "../data/seed.sql";
+
+    let db = Database::new(db_path).expect("Failed to open database");
+    db.init_schema(schema_path).expect("Failed to init schema");
+    let _ = db.seed_data(seed_path);
+    let _ = db.update_overdue_status();
+
+    let app_state = AppState {
+        db: Arc::new(Mutex::new(db)),
+    };
+
+    let cors = Cors::new()
+        .allow_origin("http://localhost:8010")
+        .allow_methods(vec!["GET", "POST", "PUT", "DELETE", "OPTIONS"])
+        .allow_headers(vec!["Content-Type", "Authorization"]);
+
+    let app = Route::new()
+        .at("/api/health", get(health))
+        .at("/api/auth/login", post(login))
+        .at("/api/users", get(list_users))
+        .at("/api/tasks", get(list_tasks_handler).post(create_task_handler))
+        .at("/api/tasks/:id", get(get_task_handler))
+        .at("/api/tasks/assign", post(assign_task_handler))
+        .at("/api/tasks/process", post(process_task_handler))
+        .at("/api/tasks/submit-review", post(submit_review_handler))
+        .at("/api/tasks/return", post(return_task_handler))
+        .at("/api/tasks/review", post(review_task_handler))
+        .at("/api/tasks/archive", post(archive_task_handler))
+        .at("/api/tasks/batch", post(batch_operation_handler))
+        .at("/api/tasks/:id/audit-logs", get(get_audit_logs_handler))
+        .at("/api/tasks/:id/evidences", get(get_evidences_handler))
+        .at("/api/tasks/stats", get(get_stats_handler))
+        .at("/api/stores", get(list_stores_handler))
+        .with(cors)
+        .data(app_state);
+
+    tracing::info!("Server starting on http://localhost:3010");
+    Server::new(TcpListener::bind("0.0.0.0:3010"))
+        .run(app)
+        .await
+}
