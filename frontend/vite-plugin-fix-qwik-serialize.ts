@@ -1,73 +1,53 @@
 import type { Plugin } from 'vite';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-const SAFE_STRINGIFY_FN = `function safeStringify(obj){const s=new WeakSet();return JSON.stringify(obj,(k,v)=>{if(typeof v==='object'&&v!==null){if(s.has(v))return'[Circular Reference]';s.add(v);}return v;})}`;
-
-export function applyQwikSerializePatch(rootDir: string): boolean {
-  let patched = false;
-  try {
-    const nodeModulesDir = path.join(rootDir, 'node_modules', '@builder.io', 'qwik', 'dist');
-    if (!fs.existsSync(nodeModulesDir)) {
-      return false;
-    }
-
-    const files = ['optimizer.mjs', 'optimizer.cjs'];
-    for (const file of files) {
-      const filePath = path.join(nodeModulesDir, file);
-      if (!fs.existsSync(filePath)) continue;
-
-      let content = fs.readFileSync(filePath, 'utf-8');
-      if (!content.includes('JSON.stringify(serverData)') || content.includes('safeStringify')) {
-        continue;
-      }
-
-      const result = content
-        .replace(
-          /function getViteDevIndexHtml\(entryUrl, serverData\)\s*\{/,
-          `function getViteDevIndexHtml(entryUrl, serverData){${SAFE_STRINGIFY_FN}`
-        )
-        .replace(
-          /JSON\.stringify\(serverData\)/g,
-          'JSON.stringify(safeStringify(serverData))'
-        );
-
-      fs.writeFileSync(filePath, result, 'utf-8');
-      patched = true;
-    }
-  } catch (e) {
-    console.warn('[fix-qwik-serialize] Patch failed:', e);
-  }
-  return patched;
-}
 
 const GLOBAL_SAFE_STRINGIFY_INJECTION = `
 <script>
 (function() {
+  if ((window as any).__SAFE_STRINGIFY_INSTALLED__) return;
+  (window as any).__SAFE_STRINGIFY_INSTALLED__ = true;
   const _origStringify = JSON.stringify;
-  let _inSafeStringify = false;
+  let _guard = false;
+  const BLOCKED_KEYS = new Set([
+    'socket','parser','_httpMessage','_httpAgent','_events','_eventsCount',
+    '_maxListeners','client','_consuming','_dumped','req','res',
+    'connection','readable','writable','server','domain','_readableState',
+    '_writableState','allowHalfOpen','httpModule','httpParser',
+    'rawHeaders','rawTrailers','joinDuplicateHeaders','aborted',
+    'upgrade','clientConn','sharedMap','originalUrl','_parsedUrl',
+    'statusCode','statusMessage','loadedRoute','node','_qContext','_qObj'
+  ]);
+  const BLOCKED_TYPES = new Set([
+    'Socket','Server','HTTPParser','IncomingMessage','ServerResponse',
+    'Transform','Readable','Writable','Duplex','Domain','TLSSocket'
+  ]);
   JSON.stringify = function(obj, replacer, space) {
-    if (_inSafeStringify || !obj || typeof obj !== 'object') {
+    if (_guard || obj === null || typeof obj !== 'object') {
       return _origStringify.call(this, obj, replacer, space);
     }
-    _inSafeStringify = true;
+    _guard = true;
     try {
       const seen = new WeakSet();
-      return _origStringify.call(this, obj, function(key, value) {
+      const wrappedReplacer = function(key, val) {
+        let v = val;
         if (typeof replacer === 'function') {
-          value = replacer.call(this, key, value);
+          v = replacer.call(this, key, v);
+        } else if (Array.isArray(replacer)) {
+          if (key !== '' && !replacer.includes(key)) return undefined;
         }
-        if (typeof value === 'object' && value !== null) {
-          if (seen.has(value)) return '[Circular Reference]';
-          seen.add(value);
+        if (key !== '' && BLOCKED_KEYS.has(key)) {
+          return '[' + (typeof v) + ']';
         }
-        return value;
-      }, space);
+        if (v !== null && typeof v === 'object') {
+          const cn = v.constructor && v.constructor.name;
+          if (cn && BLOCKED_TYPES.has(cn)) return '[' + cn + ']';
+          if (seen.has(v)) return '[Circular Reference]';
+          seen.add(v);
+        }
+        return v;
+      };
+      return _origStringify.call(this, obj, wrappedReplacer, space);
     } finally {
-      _inSafeStringify = false;
+      _guard = false;
     }
   };
 })();
@@ -79,7 +59,7 @@ export default function fixQwikSerialize(): Plugin {
     name: 'fix-qwik-serialize',
     enforce: 'pre',
     transformIndexHtml(html) {
-      if (html.includes('serverData') && !html.includes('_inSafeStringify')) {
+      if (!html.includes('__SAFE_STRINGIFY_INSTALLED__')) {
         return {
           html: html.replace('<head>', `<head>${GLOBAL_SAFE_STRINGIFY_INJECTION}`),
           tags: [],
@@ -88,17 +68,23 @@ export default function fixQwikSerialize(): Plugin {
       return html;
     },
     configureServer(server) {
-      const _send = server.httpServer?.emit.bind(server.httpServer);
       server.middlewares.use((req, res, next) => {
         const chunks: Buffer[] = [];
         const origWrite = res.write.bind(res);
         const origEnd = res.end.bind(res);
         let hasPatched = false;
+        let isHtml = false;
 
         (res as any).write = function (chunk: any, ...args: any[]) {
           if (!hasPatched && chunk) {
             const str = Buffer.isBuffer(chunk) ? chunk.toString('utf-8') : String(chunk);
-            if (str.includes('JSON.parse(') && str.includes('serverData')) {
+            if (!isHtml) {
+              const contentType = res.getHeader('content-type');
+              if (contentType && String(contentType).includes('text/html')) {
+                isHtml = true;
+              }
+            }
+            if (isHtml && (str.includes('serverData') || str.includes('JSON.parse'))) {
               chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(str, 'utf-8'));
               return true;
             }
@@ -110,7 +96,7 @@ export default function fixQwikSerialize(): Plugin {
           if (!hasPatched && (chunks.length > 0 || chunk)) {
             if (chunk) {
               const str = Buffer.isBuffer(chunk) ? chunk.toString('utf-8') : String(chunk);
-              if (str.includes('JSON.parse(') && str.includes('serverData')) {
+              if (str.includes('serverData') || str.includes('JSON.parse')) {
                 chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(str, 'utf-8'));
                 chunk = null;
               }
@@ -119,9 +105,10 @@ export default function fixQwikSerialize(): Plugin {
             if (chunks.length > 0) {
               hasPatched = true;
               const html = Buffer.concat(chunks).toString('utf-8');
+              const safeReplacer = '((k,v)=>{try{const s=new WeakSet();return JSON.stringify(v,(kk,vv)=>{if(typeof vv==="object"&&vv!==null){const cn=vv.constructor&&vv.constructor.name;if(cn&&["Socket","Server","HTTPParser","IncomingMessage","ServerResponse","TLSSocket"].includes(cn))return"["+cn+"]";if(s.has(vv))return"[Circular]";s.add(vv);}return vv;})}catch(e){return"null"}})(0,';
               const patched = html.replace(
-                /\$\{JSON\.stringify\(serverData\)\}/g,
-                '${(()=>{const s=new WeakSet();return JSON.stringify(serverData,(k,v)=>{if(typeof v==="object"&&v!==null){if(s.has(v))return"[Circular]";s.add(v);}return v;})})()}'
+                /JSON\.stringify\(serverData\)/g,
+                `${safeReplacer}serverData)`
               );
               return origEnd(Buffer.from(patched, 'utf-8'), ...args);
             }

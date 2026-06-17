@@ -20,6 +20,7 @@ type ErrorCode int
 
 const (
 	CodeSuccess            ErrorCode = 0
+	CodeBadRequest         ErrorCode = 40000
 	CodeMissingMaterials   ErrorCode = 40001
 	CodeMissingImages      ErrorCode = 40002
 	CodeMissingArchive     ErrorCode = 40003
@@ -37,6 +38,7 @@ const (
 	CodeForbidden          ErrorCode = 40300
 	CodeNotFound           ErrorCode = 40400
 	CodeVersionConflict    ErrorCode = 40900
+	CodeServerError        ErrorCode = 50000
 	CodeDBError            ErrorCode = 50001
 	CodeUploadFailed       ErrorCode = 50002
 	CodeThirdPartyError    ErrorCode = 50003
@@ -116,6 +118,10 @@ func (s *ReviewService) List(query *dto.ReviewQuery, username, role string) (*dt
 			ResponsiblePerson: r.ResponsiblePerson,
 			ExceptionTags:     tags,
 			CreatedAt:         r.CreatedAt.Format("2006-01-02 15:04:05"),
+			Version:           r.Version,
+			BatchID:           r.BatchID,
+			BatchNo:           r.BatchNo,
+			ProcessingResult:  r.ProcessingResult,
 		})
 	}
 
@@ -399,6 +405,9 @@ func (s *ReviewService) checkArchiveComplete(id int) (bool, string) {
 	}
 	if archive.ArchiveStatus != "completed" {
 		return false, "复核归档信息不完整：归档状态未完成"
+	}
+	if archive.ArchiveNumber == "" {
+		return false, "复核归档信息不完整：缺少归档编号"
 	}
 	return true, ""
 }
@@ -705,13 +714,15 @@ func (s *ReviewService) GetAuditLogs(id int, username, role string) ([]dto.Audit
 	logInfos := make([]dto.AuditLogInfo, 0, len(logs))
 	for _, l := range logs {
 		logInfos = append(logInfos, dto.AuditLogInfo{
-			ID:        l.ID,
-			Operator:  l.Operator,
-			Operation: l.Operation,
-			OldStatus: l.OldStatus,
-			NewStatus: l.NewStatus,
-			Remark:    l.Remark,
-			CreatedAt: l.CreatedAt.Format("2006-01-02 15:04:05"),
+			ID:           l.ID,
+			Operator:     l.Operator,
+			OperatorRole: l.OperatorRole,
+			Operation:    l.Operation,
+			OldStatus:    l.OldStatus,
+			NewStatus:    l.NewStatus,
+			Remark:       l.Remark,
+			CreatedAt:    l.CreatedAt.Format("2006-01-02 15:04:05"),
+			IPAddress:    l.IPAddress,
 		})
 	}
 

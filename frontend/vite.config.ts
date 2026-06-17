@@ -3,7 +3,7 @@ import { qwikCity } from '@builder.io/qwik-city/vite';
 import { qwikVite } from '@builder.io/qwik/optimizer';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import fixQwikSerialize, { applyQwikSerializePatch } from './vite-plugin-fix-qwik-serialize';
+import fixQwikSerialize from './vite-plugin-fix-qwik-serialize';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,7 +21,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
   ]);
   const BLOCKED_TYPES = new Set([
     'Socket', 'Server', 'HTTPParser', 'IncomingMessage', 'ServerResponse',
-    'Transform', 'Readable', 'Writable', 'Duplex', 'Domain',
+    'Transform', 'Readable', 'Writable', 'Duplex', 'Domain', 'TLSSocket',
   ]);
   (JSON as any).stringify = function (value: any, replacer?: any, space?: any) {
     if (_guard) return _orig.call(this, value, replacer, space);
@@ -54,11 +54,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
     }
   };
 })();
-
-const patchApplied = applyQwikSerializePatch(__dirname);
-if (patchApplied) {
-  console.log('[fix-qwik-serialize] Applied patch at startup');
-}
 
 export default defineConfig(() => {
   return {

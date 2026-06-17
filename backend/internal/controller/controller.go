@@ -24,7 +24,7 @@ func handleError(c *gin.Context, err error) {
 		response(c, int(se.Code), se.Message, nil)
 		return
 	}
-	response(c, 50000, "服务器内部错误", nil)
+	response(c, int(service.CodeServerError), "服务器内部错误", nil)
 }
 
 type AuthController struct {
@@ -40,7 +40,7 @@ func NewAuthController(db *gorm.DB) *AuthController {
 func (ctrl *AuthController) Login(c *gin.Context) {
 	var req dto.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response(c, 40000, "请求参数错误", nil)
+		response(c, int(service.CodeBadRequest), "请求参数错误", nil)
 		return
 	}
 
@@ -75,13 +75,13 @@ func NewReviewController(db *gorm.DB) *ReviewController {
 func (ctrl *ReviewController) List(c *gin.Context) {
 	var query dto.ReviewQuery
 	if err := c.ShouldBindQuery(&query); err != nil {
-		response(c, 40000, "请求参数错误", nil)
+		response(c, int(service.CodeBadRequest), "请求参数错误", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -98,13 +98,13 @@ func (ctrl *ReviewController) GetDetail(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		response(c, 40000, "无效的ID", nil)
+		response(c, int(service.CodeBadRequest), "无效的ID", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -120,13 +120,13 @@ func (ctrl *ReviewController) GetDetail(c *gin.Context) {
 func (ctrl *ReviewController) Create(c *gin.Context) {
 	var req dto.CreateReviewRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response(c, 40000, "请求参数错误", nil)
+		response(c, int(service.CodeBadRequest), "请求参数错误", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -143,19 +143,19 @@ func (ctrl *ReviewController) UpdateStatus(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		response(c, 40000, "无效的ID", nil)
+		response(c, int(service.CodeBadRequest), "无效的ID", nil)
 		return
 	}
 
 	var req dto.UpdateStatusRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response(c, 40000, "请求参数错误", nil)
+		response(c, int(service.CodeBadRequest), "请求参数错误", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -179,19 +179,19 @@ func (ctrl *ReviewController) SaveMaterials(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		response(c, 40000, "无效的ID", nil)
+		response(c, int(service.CodeBadRequest), "无效的ID", nil)
 		return
 	}
 
 	var req dto.SaveMaterialsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response(c, 40000, "请求参数错误", nil)
+		response(c, int(service.CodeBadRequest), "请求参数错误", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -208,19 +208,19 @@ func (ctrl *ReviewController) SaveImages(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		response(c, 40000, "无效的ID", nil)
+		response(c, int(service.CodeBadRequest), "无效的ID", nil)
 		return
 	}
 
 	var req dto.SaveImagesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response(c, 40000, "请求参数错误", nil)
+		response(c, int(service.CodeBadRequest), "请求参数错误", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -237,19 +237,19 @@ func (ctrl *ReviewController) SaveArchive(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		response(c, 40000, "无效的ID", nil)
+		response(c, int(service.CodeBadRequest), "无效的ID", nil)
 		return
 	}
 
 	var req dto.SaveArchiveRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response(c, 40000, "请求参数错误", nil)
+		response(c, int(service.CodeBadRequest), "请求参数错误", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -266,13 +266,13 @@ func (ctrl *ReviewController) GetAuditLogs(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		response(c, 40000, "无效的ID", nil)
+		response(c, int(service.CodeBadRequest), "无效的ID", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -298,14 +298,14 @@ func NewBatchController(db *gorm.DB) *BatchController {
 func (ctrl *BatchController) Import(c *gin.Context) {
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
-		response(c, 40000, "请选择要导入的CSV文件", nil)
+		response(c, int(service.CodeBadRequest), "请选择要导入的CSV文件", nil)
 		return
 	}
 	defer file.Close()
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -322,13 +322,13 @@ func (ctrl *BatchController) GetResult(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		response(c, 40000, "无效的ID", nil)
+		response(c, int(service.CodeBadRequest), "无效的ID", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -354,7 +354,7 @@ func NewAuditController(db *gorm.DB) *AuditController {
 func (ctrl *AuditController) GetStats(c *gin.Context) {
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 
@@ -370,13 +370,13 @@ func (ctrl *AuditController) GetStats(c *gin.Context) {
 func (ctrl *AuditController) GetLogs(c *gin.Context) {
 	var query dto.AuditLogQuery
 	if err := c.ShouldBindQuery(&query); err != nil {
-		response(c, 40000, "请求参数错误", nil)
+		response(c, int(service.CodeBadRequest), "请求参数错误", nil)
 		return
 	}
 
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
-		response(c, 40100, "未授权", nil)
+		response(c, int(service.CodeUnauthorized), "未授权", nil)
 		return
 	}
 

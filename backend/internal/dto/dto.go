@@ -48,6 +48,7 @@ type ReviewItem struct {
 	ResponsiblePerson string   `json:"responsiblePerson"`
 	ExceptionTags     []string `json:"exceptionTags"`
 	CreatedAt         string   `json:"createdAt"`
+	Version           int      `json:"version"`
 	BatchID           int      `json:"batchId,omitempty"`
 	BatchNo           string   `json:"batchNo,omitempty"`
 	ProcessingResult  string   `json:"processingResult,omitempty"`
