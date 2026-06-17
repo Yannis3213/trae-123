@@ -137,6 +137,7 @@ class WorkOrderListItem(BaseModel):
 
 class AllowedActions(BaseModel):
     can_dispatch: bool = False
+    can_submit_to_manager: bool = False
     can_close: bool = False
     can_revert: bool = False
     can_edit_report: bool = False

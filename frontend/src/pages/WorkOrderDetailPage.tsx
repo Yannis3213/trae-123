@@ -46,6 +46,7 @@ type WorkOrderDetail = {
 
 type AllowedActions = {
   can_dispatch: boolean;
+  can_submit_to_manager: boolean;
   can_close: boolean;
   can_revert: boolean;
   can_edit_report: boolean;
@@ -127,6 +128,7 @@ const STATUS_LABELS: Record<string, string> = {
 
 const ACTION_LABELS: Record<string, string> = {
   create: "创建", dispatch: "派发", close: "关闭", revert: "退回",
+  submit_to_manager: "提交经理", revert_to_coordination: "退回协调",
   update_report: "更新报修信息", update_acceptance: "更新接单信息",
   update_revisit: "更新回访信息", import: "批量导入", resolve_diff: "处理差异",
 };
@@ -268,9 +270,12 @@ export function WorkOrderDetailPage() {
     }
   };
 
-  const doTransition = async (target: string) => {
+  const doTransition = async (target: string, remark?: string) => {
     try {
-      await POST(`/api/work-orders/${id}/transition`, { target_status: target });
+      await POST(`/api/work-orders/${id}/transition`, { 
+        target_status: target,
+        remark: remark || undefined,
+      });
       showMsg("success", "状态流转成功");
       loadDetail();
     } catch (err: any) {
@@ -315,13 +320,21 @@ export function WorkOrderDetailPage() {
             )}
           </div>
         </div>
-        <div className="flex space-x-2">
+        <div className="flex flex-wrap gap-2">
           {actions.can_dispatch && (
             <button
               onClick={() => doTransition("in_progress")}
               className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-sm font-medium"
             >
-              派发工单（→ 处理中）
+              派发工单
+            </button>
+          )}
+          {actions.can_submit_to_manager && (
+            <button
+              onClick={() => doTransition("submit_to_manager")}
+              className="px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 transition text-sm font-medium"
+            >
+              提交经理（→ 经理队列）
             </button>
           )}
           {actions.can_close && (
@@ -329,15 +342,23 @@ export function WorkOrderDetailPage() {
               onClick={() => doTransition("closed")}
               className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 transition text-sm font-medium"
             >
-              关闭工单（→ 已关闭）
+              关闭工单
             </button>
           )}
-          {actions.can_revert && (
+          {actions.can_revert && detail.current_queue === "coordination" && (
             <button
               onClick={() => doTransition("pending_dispatch")}
               className="px-4 py-2 border border-gray-300 text-gray-700 rounded hover:bg-gray-50 transition text-sm font-medium"
             >
               退回租务队列
+            </button>
+          )}
+          {actions.can_revert && detail.current_queue === "management" && (
+            <button
+              onClick={() => doTransition("revert_to_coordination")}
+              className="px-4 py-2 border border-gray-300 text-gray-700 rounded hover:bg-gray-50 transition text-sm font-medium"
+            >
+              退回协调队列
             </button>
           )}
         </div>

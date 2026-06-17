@@ -420,13 +420,23 @@ class WorkOrdersController(Controller):
                 user.role == User.ROLE_RENTAL_SPECIALIST
                 and wo.status == WorkOrder.STATUS_PENDING_DISPATCH
             ),
-            "can_close": (
+            "can_submit_to_manager": (
                 user.role == User.ROLE_MAINTENANCE_COORDINATOR
                 and wo.status == WorkOrder.STATUS_IN_PROGRESS
+                and wo.current_queue == "coordination"
+            ),
+            "can_close": (
+                user.role == User.ROLE_STORE_MANAGER
+                and wo.status == WorkOrder.STATUS_IN_PROGRESS
+                and wo.current_queue == "management"
             ),
             "can_revert": (
-                (user.role == User.ROLE_MAINTENANCE_COORDINATOR and wo.status == WorkOrder.STATUS_IN_PROGRESS)
-                or (user.role == User.ROLE_STORE_MANAGER and wo.status == WorkOrder.STATUS_CLOSED)
+                (user.role == User.ROLE_MAINTENANCE_COORDINATOR 
+                 and wo.status == WorkOrder.STATUS_IN_PROGRESS 
+                 and wo.current_queue == "coordination")
+                or (user.role == User.ROLE_STORE_MANAGER 
+                    and wo.status == WorkOrder.STATUS_IN_PROGRESS 
+                    and wo.current_queue == "management")
             ),
             "can_edit_report": (
                 user.role == User.ROLE_RENTAL_SPECIALIST
@@ -435,10 +445,12 @@ class WorkOrdersController(Controller):
             "can_edit_acceptance": (
                 user.role == User.ROLE_MAINTENANCE_COORDINATOR
                 and wo.status == WorkOrder.STATUS_IN_PROGRESS
+                and wo.current_queue == "coordination"
             ),
             "can_edit_revisit": (
-                user.role == User.ROLE_MAINTENANCE_COORDINATOR
+                user.role == User.ROLE_STORE_MANAGER
                 and wo.status == WorkOrder.STATUS_IN_PROGRESS
+                and wo.current_queue == "management"
             ),
             "can_resolve_diff": (
                 user.role in [User.ROLE_MAINTENANCE_COORDINATOR, User.ROLE_STORE_MANAGER]
@@ -482,9 +494,9 @@ class WorkOrdersController(Controller):
             wo.queue_owner = User.ROLE_LABELS[User.ROLE_MAINTENANCE_COORDINATOR]
             wo.coordinator_id = user.id
             add_audit(db, wo.id, user.id, user.name, "dispatch", old_status, target,
-                      data.remark or f"{user.name} 派发工单，进入处理中队列")
+                      data.remark or f"{user.name} 派发工单，进入协调队列")
 
-        elif old_status == WorkOrder.STATUS_IN_PROGRESS and target == WorkOrder.STATUS_CLOSED:
+        elif old_status == WorkOrder.STATUS_IN_PROGRESS and wo.current_queue == "coordination" and target == "submit_to_manager":
             if err := require_role(user, [User.ROLE_MAINTENANCE_COORDINATOR]):
                 return err
             if not check_acceptance_complete(wo.master_acceptance):
@@ -492,9 +504,24 @@ class WorkOrdersController(Controller):
                     content={"success": False, "message": "师傅接单信息不完整，工单停留在协调队列"},
                     status_code=HTTP_400_BAD_REQUEST,
                 )
+            manager = db.query(User).filter(User.role == User.ROLE_STORE_MANAGER).first()
+            wo.current_queue = "management"
+            wo.queue_owner = User.ROLE_LABELS[User.ROLE_STORE_MANAGER]
+            wo.manager_id = manager.id if manager else None
+            add_audit(db, wo.id, user.id, user.name, "submit_to_manager", old_status, old_status,
+                      data.remark or f"{user.name} 提交工单至经理队列，等待验收回访")
+
+        elif old_status == WorkOrder.STATUS_IN_PROGRESS and wo.current_queue == "management" and target == WorkOrder.STATUS_CLOSED:
+            if err := require_role(user, [User.ROLE_STORE_MANAGER]):
+                return err
+            if not check_acceptance_complete(wo.master_acceptance):
+                return Response(
+                    content={"success": False, "message": "师傅接单信息不完整，工单停留在经理队列"},
+                    status_code=HTTP_400_BAD_REQUEST,
+                )
             if not check_revisit_complete(wo.acceptance_revisit):
                 return Response(
-                    content={"success": False, "message": "验收回访信息不完整，工单停留在协调队列"},
+                    content={"success": False, "message": "验收回访信息不完整，工单停留在经理队列"},
                     status_code=HTTP_400_BAD_REQUEST,
                 )
             wo.status = WorkOrder.STATUS_CLOSED
@@ -505,16 +532,11 @@ class WorkOrdersController(Controller):
                       data.remark or f"{user.name} 确认关闭工单")
 
         elif target == WorkOrder.STATUS_PENDING_DISPATCH:
-            if err := require_role(user, [User.ROLE_MAINTENANCE_COORDINATOR, User.ROLE_STORE_MANAGER]):
+            if err := require_role(user, [User.ROLE_MAINTENANCE_COORDINATOR]):
                 return err
-            if user.role == User.ROLE_MAINTENANCE_COORDINATOR and old_status != WorkOrder.STATUS_IN_PROGRESS:
+            if old_status != WorkOrder.STATUS_IN_PROGRESS or wo.current_queue != "coordination":
                 return Response(
-                    content={"success": False, "message": "协调员仅可将处理中工单退回租务队列"},
-                    status_code=HTTP_400_BAD_REQUEST,
-                )
-            if user.role == User.ROLE_STORE_MANAGER and old_status != WorkOrder.STATUS_CLOSED:
-                return Response(
-                    content={"success": False, "message": "经理仅可将已关闭工单退回协调队列"},
+                    content={"success": False, "message": "协调员仅可将协调队列处理中工单退回租务队列"},
                     status_code=HTTP_400_BAD_REQUEST,
                 )
             wo.status = WorkOrder.STATUS_PENDING_DISPATCH
@@ -522,6 +544,19 @@ class WorkOrdersController(Controller):
             wo.queue_owner = User.ROLE_LABELS[User.ROLE_RENTAL_SPECIALIST]
             add_audit(db, wo.id, user.id, user.name, "revert", old_status, target,
                       data.remark or f"{user.name} 退回工单至租务队列")
+
+        elif target == "revert_to_coordination":
+            if err := require_role(user, [User.ROLE_STORE_MANAGER]):
+                return err
+            if old_status != WorkOrder.STATUS_IN_PROGRESS or wo.current_queue != "management":
+                return Response(
+                    content={"success": False, "message": "经理仅可将经理队列处理中工单退回协调队列"},
+                    status_code=HTTP_400_BAD_REQUEST,
+                )
+            wo.current_queue = "coordination"
+            wo.queue_owner = User.ROLE_LABELS[User.ROLE_MAINTENANCE_COORDINATOR]
+            add_audit(db, wo.id, user.id, user.name, "revert_to_coordination", old_status, old_status,
+                      data.remark or f"{user.name} 退回工单至协调队列")
         else:
             return Response(
                 content={"success": False, "message": f"不支持的状态转换: {old_status} -> {target}"},
@@ -629,15 +664,15 @@ class WorkOrdersController(Controller):
         db: Session = next(get_session()),
     ) -> Response:
         user = get_current_user(db, authorization)
-        if err := require_role(user, [User.ROLE_MAINTENANCE_COORDINATOR]):
+        if err := require_role(user, [User.ROLE_STORE_MANAGER]):
             return err
 
         wo = db.query(WorkOrder).filter(WorkOrder.id == order_id).first()
         if not wo:
             return Response(content={"success": False, "message": "工单不存在"}, status_code=HTTP_404_NOT_FOUND)
-        if wo.status != WorkOrder.STATUS_IN_PROGRESS:
+        if wo.status != WorkOrder.STATUS_IN_PROGRESS or wo.current_queue != "management":
             return Response(
-                content={"success": False, "message": "仅处理中工单可编辑验收回访信息"},
+                content={"success": False, "message": "仅经理队列处理中工单可编辑验收回访信息"},
                 status_code=HTTP_400_BAD_REQUEST,
             )
 
@@ -658,7 +693,7 @@ class WorkOrdersController(Controller):
         else:
             ar.exception_note = "验收回访信息不完整"
 
-        wo.coordinator_id = user.id
+        wo.manager_id = user.id
 
         add_audit(db, wo.id, user.id, user.name, "update_revisit", wo.status, wo.status,
                   f"{user.name} 更新验收回访信息")
