@@ -135,20 +135,22 @@ def _compute_available_actions(order, user):
         if order.created_by == user.id and order.status in ('pending_sign',) and order.current_handler_role == 'meeting_registrar':
             actions.append({'key': 'edit_draft', 'label': '编辑', 'color': 'default'})
     elif user.role == 'meeting_auditor':
-        if order.status in ('pending_sign',) and order.current_handler_role == 'meeting_auditor':
-            actions.append({'key': 'sign_off', 'label': '签收办理', 'color': 'primary'})
-            actions.append({'key': 'return_for_correction', 'label': '退回补正', 'color': 'danger'})
-        if order.status == 'exception_return' and order.current_handler_role == 'meeting_auditor':
-            actions.append({'key': 'sign_off', 'label': '重新办理', 'color': 'primary'})
-            actions.append({'key': 'return_for_correction', 'label': '退回前厅', 'color': 'danger'})
+        if order.current_handler_role == 'meeting_auditor':
+            if order.status == 'pending_sign':
+                actions.append({'key': 'sign_off', 'label': '签收办理', 'color': 'primary'})
+                actions.append({'key': 'return_for_correction', 'label': '退回补正', 'color': 'danger'})
+            elif order.status == 'exception_return':
+                actions.append({'key': 'sign_off', 'label': '重新办理', 'color': 'primary'})
+                actions.append({'key': 'return_for_correction', 'label': '退回前厅', 'color': 'danger'})
     elif user.role == 'group_reviewer':
         if order.current_handler_role == 'group_reviewer':
             if order.status == 'pending_sign':
                 actions.append({'key': 'review', 'label': '复核', 'color': 'primary'})
                 actions.append({'key': 'archive', 'label': '复核并归档', 'color': 'success'})
                 actions.append({'key': 'return_for_correction', 'label': '退回办理', 'color': 'danger'})
-            elif order.status == 'exception_return' and order.current_handler_role == 'group_reviewer':
+            elif order.status == 'exception_return':
                 actions.append({'key': 'review', 'label': '重新复核', 'color': 'primary'})
+                actions.append({'key': 'return_for_correction', 'label': '退回办理', 'color': 'danger'})
     return actions
 
 

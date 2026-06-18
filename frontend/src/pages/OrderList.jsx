@@ -212,8 +212,6 @@ export default function OrderList() {
     }
   }
 
-  const role = userRole();
-
   return (
     <div>
       <div class="page-header">
@@ -299,7 +297,7 @@ export default function OrderList() {
 
       <div class="toolbar">
         <div class="toolbar-left">
-          <Show when={role === 'meeting_registrar' && permissions.can_create}>
+          <Show when={userRole() === 'meeting_registrar' && permissions().can_create}>
             <button class="primary" onClick={() => setCreateModal(true)}>+ 新建会议订单</button>
           </Show>
         </div>
@@ -312,14 +310,14 @@ export default function OrderList() {
       <Show when={selected().size > 0}>
         <div class="selected-bar">
           <span>已选 <strong>{selected().size}</strong> 项</span>
-          <Show when={role === 'meeting_auditor' && permissions.can_sign_off}>
+          <Show when={userRole() === 'meeting_auditor' && permissions().can_sign_off}>
             <button class="primary" onClick={doBatchSignOff}>批量签收办理</button>
           </Show>
-          <Show when={role === 'group_reviewer' && permissions.can_archive}>
+          <Show when={userRole() === 'group_reviewer' && permissions().can_archive}>
             <button class="success" onClick={doBatchArchive}>批量复核归档</button>
           </Show>
           <button onClick={() => setDeadlineModal('open', true)}>批量设置截止时间</button>
-          <Show when={role === 'meeting_auditor' || role === 'group_reviewer'}>
+          <Show when={userRole() === 'meeting_auditor' || userRole() === 'group_reviewer'}>
             <button class="danger" onClick={() => setReturnModal({ open: true, forBatch: true })}>批量退回</button>
           </Show>
           <button onClick={() => { setSelected(new Set()); setSelAll(false); }}>取消选择</button>
@@ -454,7 +452,7 @@ export default function OrderList() {
           </>
         }
       >
-        <Show when={role === 'group_reviewer'}>
+        <Show when={userRole() === 'group_reviewer'}>
           <div class="form-item" style={{ marginBottom: 16 }}>
             <label>退回到</label>
             <select
@@ -472,7 +470,7 @@ export default function OrderList() {
             value={returnForm.exception_type}
             onChange={e => setReturnForm('exception_type', e.target.value)}
           >
-            {role === 'meeting_auditor' && <option value="missing_material">缺材料</option>}
+            {userRole() === 'meeting_auditor' && <option value="missing_material">缺材料</option>}
             <option value="returned">退回（不通过）</option>
           </select>
         </div>

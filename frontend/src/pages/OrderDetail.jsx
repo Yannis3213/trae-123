@@ -10,7 +10,7 @@ import {
 export default function OrderDetail() {
   const params = useParams();
   const navigate = useNavigate();
-  const { userRole, currentUser } = useAuthStore();
+  const { userRole, permissions, currentUser } = useAuthStore();
   const [order, setOrder] = createSignal(null);
   const [loading, setLoading] = createSignal(false);
   const [users, setUsers] = createSignal([]);
@@ -213,8 +213,6 @@ export default function OrderDetail() {
     setEditForm({ ...editForm(), [k]: v });
   }
 
-  const role = userRole();
-
   return (
     <div>
       <div class="page-header">
@@ -287,33 +285,47 @@ export default function OrderDetail() {
       <Show when={order()?._actions && order()._actions.length > 0}>
         <div class="action-bar">
           <div class="action-bar-hint">
-            👤 当前角色：<RoleBadge role={role()} />
+            👤 当前角色：<RoleBadge role={userRole()} />
             · 您可以执行：
             {order()._actions.map(a => a.label).join(' / ')}
           </div>
-          <Show when={role() === 'meeting_registrar' && order().status === 'exception_return'}>
-            <button onClick={() => startEdit()}>进入补正</button>
-          </Show>
-          <Show when={role() === 'meeting_auditor' &&
-              (order().status === 'pending_sign' || order().status === 'exception_return')}>
-            <button onClick={() => startEdit()}>编辑详情</button>
-          </Show>
-
-          <Show when={role() === 'meeting_registrar' && editMode()}>
-            <button class="primary" onClick={correct}>补正提交</button>
-          </Show>
-          <Show when={role() === 'meeting_auditor'}>
-            <button class="primary" onClick={signOff}>签收办理</button>
-            <button class="danger" onClick={() => setReturnModal('open', true)}>退回补正</button>
-          </Show>
-          <Show when={role() === 'group_reviewer' && order().current_handler_role === 'group_reviewer'}>
-            <button onClick={review}>仅复核</button>
-            <button class="success" onClick={archive}>复核并归档</button>
-            <button class="danger" onClick={() => setReturnModal('open', true)}>退回办理</button>
-          </Show>
+          <For each={order()._actions}>
+            {a => (
+              <>
+                <Show when={a.key === 'correct'}>
+                  <Show when={!editMode()}>
+                    <button onClick={() => startEdit()}>进入补正</button>
+                  </Show>
+                  <Show when={editMode()}>
+                    <button class="primary" onClick={correct}>补正提交</button>
+                  </Show>
+                </Show>
+                <Show when={a.key === 'sign_off'}>
+                  <Show when={!editMode()}>
+                    <button onClick={() => startEdit()}>编辑详情</button>
+                  </Show>
+                  <button class="primary" onClick={signOff}>{a.label}</button>
+                </Show>
+                <Show when={a.key === 'return_for_correction'}>
+                  <button class="danger" onClick={() => setReturnModal('open', true)}>{a.label}</button>
+                </Show>
+                <Show when={a.key === 'review'}>
+                  <button onClick={review}>{a.label}</button>
+                </Show>
+                <Show when={a.key === 'archive'}>
+                  <button class="success" onClick={archive}>{a.label}</button>
+                </Show>
+                <Show when={a.key === 'edit_draft'}>
+                  <Show when={!editMode()}>
+                    <button onClick={() => startEdit()}>编辑草稿</button>
+                  </Show>
+                </Show>
+              </>
+            )}
+          </For>
           <Show when={editMode()}>
             <button onClick={() => { setEditMode(false); setEditForm({}); }}>取消编辑</button>
-            <Show when={role() !== 'meeting_registrar'}>
+            <Show when={userRole() !== 'meeting_registrar'}>
               <button class="primary" onClick={saveEdit}>保存修改</button>
             </Show>
           </Show>
@@ -686,7 +698,7 @@ export default function OrderDetail() {
 
       <Modal
         open={returnModal.open}
-        title={role() === 'group_reviewer' ? '退回办理（值班经理）' : '退回补正（客房主管）'}
+        title={userRole() === 'group_reviewer' ? '退回办理（值班经理）' : '退回补正（客房主管）'}
         onClose={() => setReturnModal('open', false)}
         footer={
           <>
@@ -695,7 +707,7 @@ export default function OrderDetail() {
           </>
         }
       >
-        {role() === 'group_reviewer' && (
+        {userRole() === 'group_reviewer' && (
           <div class="form-item" style={{ marginBottom: 16 }}>
             <label>退回到</label>
             <select
@@ -713,7 +725,7 @@ export default function OrderDetail() {
             value={returnForm.exception_type}
             onChange={e => setReturnForm('exception_type', e.target.value)}
           >
-            {role() === 'meeting_auditor' && <option value="missing_material">缺材料</option>}
+            {userRole() === 'meeting_auditor' && <option value="missing_material">缺材料</option>}
             <option value="returned">退回（不通过）</option>
           </select>
         </div>

@@ -1,6 +1,6 @@
 import {
   createSignal, createContext, useContext,
-  onMount, onCleanup, createMemo,
+  onMount, onCleanup,
   untrack,
 } from 'solid-js';
 
