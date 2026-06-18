@@ -1,5 +1,6 @@
-import type { FetchOptions } from 'ofetch'
 import { useAuthStore } from '~/stores/auth'
+
+type FetchOptions = Parameters<typeof $fetch>[1]
 
 export function useApi() {
   const config = useRuntimeConfig()
@@ -23,6 +24,9 @@ export function useApi() {
       if (error?.response?.status === 401) {
         authStore.logout()
         authStore.showLoginModal = true
+      }
+      if (error?.response?._data?.errors) {
+        error.errors = error.response._data.errors
       }
       throw error
     }

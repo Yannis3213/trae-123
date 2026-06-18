@@ -18,6 +18,7 @@
             <th class="px-4 py-3 text-left">出发日期</th>
             <th class="px-4 py-3 text-left">状态</th>
             <th class="px-4 py-3 text-left">到期</th>
+            <th class="px-4 py-3 text-left">责任人</th>
             <th class="px-4 py-3 text-left">操作</th>
           </tr>
         </thead>
@@ -47,6 +48,12 @@
               <ExpiryBadge :status="item.expiry_status" />
             </td>
             <td class="px-4 py-3">
+              <div class="flex items-center gap-2">
+                <span class="text-sm">{{ item.created_by_name || '-' }}</span>
+                <span v-if="item.expiry_status === 'overdue'" class="text-xs text-expiry-overdue bg-red-50 px-2 py-0.5 rounded">逾期</span>
+              </div>
+            </td>
+            <td class="px-4 py-3">
               <div class="flex gap-2">
                 <NuxtLink
                   :to="`/dispatch/${item.id}`"
@@ -57,20 +64,20 @@
                 <NuxtLink
                   v-if="item.status === 'pending_correction'"
                   :to="`/dispatch/${item.id}/edit`"
-                  class="text-accent hover:underline text-sm"
+                  class="px-2 py-0.5 bg-accent/10 text-accent rounded text-xs font-medium hover:bg-accent/20"
                 >
-                  编辑
+                  补正
                 </NuxtLink>
               </div>
             </td>
           </tr>
           <tr v-if="store.list.length === 0 && !store.loading">
-            <td colspan="8" class="px-4 py-12 text-center text-gray-400">
+            <td colspan="9" class="px-4 py-12 text-center text-gray-400">
               暂无数据
             </td>
           </tr>
           <tr v-if="store.loading">
-            <td colspan="8" class="px-4 py-12 text-center text-gray-400">
+            <td colspan="9" class="px-4 py-12 text-center text-gray-400">
               加载中...
             </td>
           </tr>

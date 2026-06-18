@@ -104,8 +104,11 @@ func (r *Repository) ListDispatches(q model.DispatchListQuery) ([]model.GuideDis
 		`SELECT gd.id, gd.group_no, gd.guide_name, gd.guide_phone, gd.route_name,
 		gd.departure_date, gd.return_date, gd.tourist_count, gd.status,
 		gd.expiry_status, gd.due_date, gd.current_stage, gd.created_by,
+		COALESCE(u.display_name, '') as created_by_name,
 		gd.created_at, gd.updated_at
-		FROM guide_dispatches gd %s ORDER BY gd.created_at DESC LIMIT ? OFFSET ?`,
+		FROM guide_dispatches gd
+		LEFT JOIN users u ON gd.created_by = u.id
+		%s ORDER BY gd.created_at DESC LIMIT ? OFFSET ?`,
 		whereClause,
 	)
 	queryArgs := append(args, q.PageSize, offset)
@@ -123,7 +126,7 @@ func (r *Repository) ListDispatches(q model.DispatchListQuery) ([]model.GuideDis
 			&d.ID, &d.GroupNo, &d.GuideName, &d.GuidePhone, &d.RouteName,
 			&d.DepartureDate, &d.ReturnDate, &d.TouristCount, &d.Status,
 			&d.ExpiryStatus, &d.DueDate, &d.CurrentStage, &d.CreatedBy,
-			&d.CreatedAt, &d.UpdatedAt,
+			&d.CreatedByName, &d.CreatedAt, &d.UpdatedAt,
 		); err != nil {
 			return nil, 0, err
 		}
@@ -136,15 +139,18 @@ func (r *Repository) ListDispatches(q model.DispatchListQuery) ([]model.GuideDis
 func (r *Repository) GetDispatchByID(id int64) (*model.GuideDispatch, error) {
 	d := &model.GuideDispatch{}
 	err := db.DB.QueryRow(
-		`SELECT id, group_no, guide_name, guide_phone, route_name,
-		departure_date, return_date, tourist_count, status,
-		expiry_status, due_date, current_stage, created_by,
-		created_at, updated_at
-		FROM guide_dispatches WHERE id = ?`, id,
+		`SELECT gd.id, gd.group_no, gd.guide_name, gd.guide_phone, gd.route_name,
+		gd.departure_date, gd.return_date, gd.tourist_count, gd.status,
+		gd.expiry_status, gd.due_date, gd.current_stage, gd.created_by,
+		COALESCE(u.display_name, '') as created_by_name,
+		gd.created_at, gd.updated_at
+		FROM guide_dispatches gd
+		LEFT JOIN users u ON gd.created_by = u.id
+		WHERE gd.id = ?`, id,
 	).Scan(&d.ID, &d.GroupNo, &d.GuideName, &d.GuidePhone, &d.RouteName,
 		&d.DepartureDate, &d.ReturnDate, &d.TouristCount, &d.Status,
 		&d.ExpiryStatus, &d.DueDate, &d.CurrentStage, &d.CreatedBy,
-		&d.CreatedAt, &d.UpdatedAt)
+		&d.CreatedByName, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}

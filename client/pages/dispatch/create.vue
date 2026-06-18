@@ -2,17 +2,19 @@
   <NuxtLayout>
     <div>
       <h2 class="text-lg font-bold text-gray-900 mb-4">创建派单</h2>
-      <DispatchForm @submit="handleCreate" />
+      <DispatchForm @submit="handleCreate" :field-errors="fieldErrors" />
     </div>
   </NuxtLayout>
 </template>
 
 <script setup lang="ts">
+import type { FieldError } from '~/types'
 import DispatchForm from '~/components/DispatchForm.vue'
 import { useApi } from '~/composables/useApi'
 
 const api = useApi()
 const router = useRouter()
+const fieldErrors = ref<FieldError[]>([])
 
 async function handleCreate(form: any, files: File[]) {
   try {
@@ -26,7 +28,10 @@ async function handleCreate(form: any, files: File[]) {
     }
     router.push(`/dispatch/${res.id}`)
   } catch (e: any) {
-    alert(e?.response?._data?.detail || '创建失败')
+    fieldErrors.value = e?.response?._data?.errors || []
+    if (!fieldErrors.value.length) {
+      alert(e?.response?._data?.error || '操作失败')
+    }
   }
 }
 </script>

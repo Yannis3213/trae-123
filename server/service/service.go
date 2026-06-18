@@ -2,6 +2,8 @@ package service
 
 import (
 	"errors"
+	"regexp"
+	"strings"
 	"time"
 
 	"guide-dispatch-server/model"
@@ -16,6 +18,150 @@ type Service struct {
 
 func NewService(repo *repository.Repository) *Service {
 	return &Service{repo: repo}
+}
+
+type dispatchValidationData struct {
+	GroupNo        string
+	GuideName      string
+	GuidePhone     string
+	RouteName      string
+	DepartureDate  string
+	ReturnDate     string
+	TouristCount   int
+	DueDate        string
+	GuideIDCard    string
+	GuideLicenseNo string
+}
+
+func (s *Service) validateDispatch(req interface{}, isSubmitting bool) *model.ValidationError {
+	var data dispatchValidationData
+
+	switch v := req.(type) {
+	case model.CreateDispatchRequest:
+		data = dispatchValidationData{
+			GroupNo:        v.GroupNo,
+			GuideName:      v.GuideName,
+			GuidePhone:     v.GuidePhone,
+			RouteName:      v.RouteName,
+			DepartureDate:  v.DepartureDate,
+			ReturnDate:     v.ReturnDate,
+			TouristCount:   v.TouristCount,
+			DueDate:        v.DueDate,
+			GuideIDCard:    v.GuideIDCard,
+			GuideLicenseNo: v.GuideLicenseNo,
+		}
+	case model.UpdateDispatchRequest:
+		data = dispatchValidationData{
+			GroupNo:        stringOrNil(v.GroupNo),
+			GuideName:      stringOrNil(v.GuideName),
+			GuidePhone:     stringOrNil(v.GuidePhone),
+			RouteName:      stringOrNil(v.RouteName),
+			DepartureDate:  stringOrNil(v.DepartureDate),
+			ReturnDate:     stringOrNil(v.ReturnDate),
+			TouristCount:   intOrNil(v.TouristCount),
+			DueDate:        stringOrNil(v.DueDate),
+			GuideIDCard:    stringOrNil(v.GuideIDCard),
+			GuideLicenseNo: stringOrNil(v.GuideLicenseNo),
+		}
+	case dispatchValidationData:
+		data = v
+	default:
+		return &model.ValidationError{
+			Errors: []model.FieldError{{Field: "request", Message: "invalid request type"}},
+		}
+	}
+
+	var errors []model.FieldError
+	dateRegex := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	phoneRegex := regexp.MustCompile(`^\d{11}$`)
+	idCardRegex := regexp.MustCompile(`^\d{17}[\dXx]$`)
+
+	if data.GroupNo == "" {
+		errors = append(errors, model.FieldError{Field: "group_no", Message: "required"})
+	} else if len(data.GroupNo) > 50 {
+		errors = append(errors, model.FieldError{Field: "group_no", Message: "max 50 chars"})
+	}
+
+	if data.GuideName == "" {
+		errors = append(errors, model.FieldError{Field: "guide_name", Message: "required"})
+	} else if len(data.GuideName) > 50 {
+		errors = append(errors, model.FieldError{Field: "guide_name", Message: "max 50 chars"})
+	}
+
+	if data.GuidePhone == "" {
+		errors = append(errors, model.FieldError{Field: "guide_phone", Message: "required"})
+	} else if len(data.GuidePhone) > 20 {
+		errors = append(errors, model.FieldError{Field: "guide_phone", Message: "max 20 chars"})
+	} else if !phoneRegex.MatchString(data.GuidePhone) {
+		errors = append(errors, model.FieldError{Field: "guide_phone", Message: "must be 11 digits"})
+	}
+
+	if data.RouteName == "" {
+		errors = append(errors, model.FieldError{Field: "route_name", Message: "required"})
+	} else if len(data.RouteName) > 100 {
+		errors = append(errors, model.FieldError{Field: "route_name", Message: "max 100 chars"})
+	}
+
+	if data.DepartureDate == "" {
+		errors = append(errors, model.FieldError{Field: "departure_date", Message: "required"})
+	} else if !dateRegex.MatchString(data.DepartureDate) {
+		errors = append(errors, model.FieldError{Field: "departure_date", Message: "must be YYYY-MM-DD format"})
+	}
+
+	if data.ReturnDate == "" {
+		errors = append(errors, model.FieldError{Field: "return_date", Message: "required"})
+	} else if !dateRegex.MatchString(data.ReturnDate) {
+		errors = append(errors, model.FieldError{Field: "return_date", Message: "must be YYYY-MM-DD format"})
+	} else if data.DepartureDate != "" && data.ReturnDate < data.DepartureDate {
+		errors = append(errors, model.FieldError{Field: "return_date", Message: "must be >= departure_date"})
+	}
+
+	if data.TouristCount <= 0 {
+		errors = append(errors, model.FieldError{Field: "tourist_count", Message: "must be > 0"})
+	} else if data.TouristCount > 100 {
+		errors = append(errors, model.FieldError{Field: "tourist_count", Message: "must be <= 100"})
+	}
+
+	if data.DueDate == "" {
+		errors = append(errors, model.FieldError{Field: "due_date", Message: "required"})
+	} else if !dateRegex.MatchString(data.DueDate) {
+		errors = append(errors, model.FieldError{Field: "due_date", Message: "must be YYYY-MM-DD format"})
+	} else if data.DepartureDate != "" && data.DueDate > data.DepartureDate {
+		errors = append(errors, model.FieldError{Field: "due_date", Message: "must be <= departure_date"})
+	}
+
+	if isSubmitting {
+		if data.GuideIDCard == "" {
+			errors = append(errors, model.FieldError{Field: "guide_id_card", Message: "required"})
+		} else if !idCardRegex.MatchString(data.GuideIDCard) {
+			errors = append(errors, model.FieldError{Field: "guide_id_card", Message: "must be 18 digits"})
+		}
+	}
+
+	if data.GuideLicenseNo == "" {
+		errors = append(errors, model.FieldError{Field: "guide_license_no", Message: "required"})
+	} else if len(data.GuideLicenseNo) > 50 {
+		errors = append(errors, model.FieldError{Field: "guide_license_no", Message: "max 50 chars"})
+	}
+
+	if len(errors) > 0 {
+		return &model.ValidationError{Errors: errors}
+	}
+	return nil
+}
+
+func stringOrNil(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func intOrNil(i *int) int {
+	if i == nil {
+		return 0
+	}
+	return *i
 }
 
 func (s *Service) Login(username, password string) (*model.User, error) {
@@ -118,6 +264,11 @@ func (s *Service) CreateDispatch(req model.CreateDispatchRequest, createdBy int6
 		return 0, errors.New("only ops_specialist can create dispatches")
 	}
 
+	if verr := s.validateDispatch(req, false); verr != nil {
+		s.createTrail(0, createdBy, "create_failed", "创建失败：字段校验不通过")
+		return 0, verr
+	}
+
 	d := &model.GuideDispatch{
 		GroupNo:       req.GroupNo,
 		GuideName:     req.GuideName,
@@ -188,6 +339,61 @@ func (s *Service) UpdateDispatch(id int64, req model.UpdateDispatchRequest, user
 		return err
 	}
 
+	di, err := s.repo.GetDispatchInfo(id)
+	if err != nil {
+		s.createTrail(id, userID, "update_failed", "更新失败："+err.Error())
+		return err
+	}
+
+	merged := dispatchValidationData{
+		GroupNo:        d.GroupNo,
+		GuideName:      d.GuideName,
+		GuidePhone:     d.GuidePhone,
+		RouteName:      d.RouteName,
+		DepartureDate:  d.DepartureDate,
+		ReturnDate:     d.ReturnDate,
+		TouristCount:   d.TouristCount,
+		DueDate:        d.DueDate,
+		GuideIDCard:    di.GuideIDCard,
+		GuideLicenseNo: di.GuideLicenseNo,
+	}
+
+	if req.GroupNo != nil {
+		merged.GroupNo = *req.GroupNo
+	}
+	if req.GuideName != nil {
+		merged.GuideName = *req.GuideName
+	}
+	if req.GuidePhone != nil {
+		merged.GuidePhone = *req.GuidePhone
+	}
+	if req.RouteName != nil {
+		merged.RouteName = *req.RouteName
+	}
+	if req.DepartureDate != nil {
+		merged.DepartureDate = *req.DepartureDate
+	}
+	if req.ReturnDate != nil {
+		merged.ReturnDate = *req.ReturnDate
+	}
+	if req.TouristCount != nil {
+		merged.TouristCount = *req.TouristCount
+	}
+	if req.DueDate != nil {
+		merged.DueDate = *req.DueDate
+	}
+	if req.GuideIDCard != nil {
+		merged.GuideIDCard = *req.GuideIDCard
+	}
+	if req.GuideLicenseNo != nil {
+		merged.GuideLicenseNo = *req.GuideLicenseNo
+	}
+
+	if verr := s.validateDispatch(merged, false); verr != nil {
+		s.createTrail(id, userID, "update_failed", "更新失败：字段校验不通过")
+		return verr
+	}
+
 	if req.GroupNo != nil {
 		d.GroupNo = *req.GroupNo
 	}
@@ -218,11 +424,6 @@ func (s *Service) UpdateDispatch(id int64, req model.UpdateDispatchRequest, user
 		return err
 	}
 
-	di, err := s.repo.GetDispatchInfo(id)
-	if err != nil {
-		s.createTrail(id, userID, "update_failed", "更新失败："+err.Error())
-		return err
-	}
 	if req.GuideIDCard != nil {
 		di.GuideIDCard = *req.GuideIDCard
 	}
@@ -285,40 +486,33 @@ func (s *Service) SubmitDispatch(id int64, userID int64) error {
 		return err
 	}
 
-	if d.GroupNo == "" {
-		err := errors.New("group_no is required")
-		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
-		return err
-	}
-	if d.GuideName == "" {
-		err := errors.New("guide_name is required")
-		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
-		return err
-	}
-	if d.RouteName == "" {
-		err := errors.New("route_name is required")
-		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
-		return err
-	}
-	if d.DepartureDate == "" {
-		err := errors.New("departure_date is required")
-		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
-		return err
-	}
-	if d.DueDate == "" {
-		err := errors.New("due_date is required")
-		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
-		return err
-	}
-
 	di, err := s.repo.GetDispatchInfo(id)
 	if err != nil {
 		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
 		return err
 	}
-	if di.GuideIDCard == "" {
-		err := errors.New("guide_id_card is required before submission")
-		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+
+	extractFromDB := dispatchValidationData{
+		GroupNo:        d.GroupNo,
+		GuideName:      d.GuideName,
+		GuidePhone:     d.GuidePhone,
+		RouteName:      d.RouteName,
+		DepartureDate:  d.DepartureDate,
+		ReturnDate:     d.ReturnDate,
+		TouristCount:   d.TouristCount,
+		DueDate:        d.DueDate,
+		GuideIDCard:    di.GuideIDCard,
+		GuideLicenseNo: di.GuideLicenseNo,
+	}
+
+	if verr := s.validateDispatch(extractFromDB, true); verr != nil {
+		s.createTrail(id, userID, "submit_failed", "提交失败：字段校验不通过")
+		return verr
+	}
+
+	if d.ExpiryStatus == "overdue" {
+		err := errors.New("cannot submit overdue dispatch")
+		s.createTrail(id, userID, "submit_failed", "提交失败：派单已逾期")
 		return err
 	}
 
@@ -549,7 +743,15 @@ func (s *Service) BatchSubmit(ids []int64, userID int64) []model.BatchResult {
 		result := model.BatchResult{ID: id}
 		if err != nil {
 			result.Success = false
-			result.Reason = err.Error()
+			if verr, ok := err.(*model.ValidationError); ok {
+				var fieldErrs []string
+				for _, fe := range verr.Errors {
+					fieldErrs = append(fieldErrs, fe.Field+"("+fe.Message+")")
+				}
+				result.Reason = "字段错误：" + strings.Join(fieldErrs, ", ")
+			} else {
+				result.Reason = err.Error()
+			}
 		} else {
 			result.Success = true
 		}
@@ -582,6 +784,26 @@ func (s *Service) GetStats() (*model.StatsResponse, error) {
 }
 
 func (s *Service) CreateAttachment(dispatchID int64, fileName, filePath string, fileSize int64, uploadedBy int64) (*model.Attachment, error) {
+	user, err := s.repo.GetUserByID(uploadedBy)
+	if err != nil {
+		s.createTrail(dispatchID, uploadedBy, "upload_attachment_failed", "上传附件失败：用户不存在")
+		return nil, errors.New("user not found")
+	}
+	if user.Role != "ops_specialist" {
+		s.createTrail(dispatchID, uploadedBy, "upload_attachment_failed", "上传附件失败：仅计调专员可上传附件")
+		return nil, errors.New("only ops_specialist can upload attachments")
+	}
+
+	d, err := s.repo.GetDispatchByID(dispatchID)
+	if err != nil {
+		s.createTrail(dispatchID, uploadedBy, "upload_attachment_failed", "上传附件失败：派单不存在")
+		return nil, errors.New("dispatch not found")
+	}
+	if d.Status != "pending_correction" {
+		s.createTrail(dispatchID, uploadedBy, "upload_attachment_failed", "上传附件失败：仅待补正状态可上传附件")
+		return nil, errors.New("only pending_correction dispatches can upload attachments")
+	}
+
 	a := &model.Attachment{
 		DispatchID: dispatchID,
 		FileName:   fileName,
@@ -594,7 +816,6 @@ func (s *Service) CreateAttachment(dispatchID int64, fileName, filePath string, 
 		return nil, err
 	}
 
-	user, _ := s.repo.GetUserByID(uploadedBy)
 	operatorName := ""
 	operatorRole := ""
 	if user != nil {

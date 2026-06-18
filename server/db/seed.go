@@ -214,6 +214,43 @@ func SeedData() {
 				isConfirmed        bool
 			}{now.AddDate(0, 0, -1).Format("2006-01-02"), "导游主管", "行程已确认", true},
 		},
+		{
+			groupNo: "GD-2026-006", guideName: "孙芳", guidePhone: "13400134006",
+			routeName: "九寨沟四日游", departureDate: now.AddDate(0, 0, 5).Format("2006-01-02"),
+			returnDate: now.AddDate(0, 0, 8).Format("2006-01-02"), touristCount: 24,
+			status: "pending_correction", expiryStatus: "overdue",
+			dueDate:      now.AddDate(0, 0, -2).Format("2006-01-02"),
+			currentStage: "dispatch", createdBy: jdID,
+			guideIDCard: "510104198808081234", guideLicenseNo: "GL-2022-0006",
+			dispatchDate: now.AddDate(0, 0, -5).Format("2006-01-02"), dispatchRemark: "逾期派单样例",
+			trails: []struct {
+				operator     string
+				operatorRole string
+				action       string
+				detail       string
+			}{
+				{"计调专员", "ops_specialist", "create", "创建派单"},
+				{"计调专员", "ops_specialist", "submit_failed", "提交失败：派单已逾期"},
+			},
+		},
+		{
+			groupNo: "", guideName: "周杰", guidePhone: "13300133",
+			routeName: "峨眉山三日游", departureDate: now.AddDate(0, 0, 10).Format("2006-01-02"),
+			returnDate: now.AddDate(0, 0, 12).Format("2006-01-02"), touristCount: 0,
+			status: "pending_correction", expiryStatus: "normal",
+			dueDate:      now.AddDate(0, 0, 15).Format("2006-01-02"),
+			currentStage: "dispatch", createdBy: jdID,
+			guideIDCard: "110101199001011", guideLicenseNo: "GL-2023-0007",
+			dispatchDate: now.Format("2006-01-02"), dispatchRemark: "校验冲突样例",
+			trails: []struct {
+				operator     string
+				operatorRole string
+				action       string
+				detail       string
+			}{
+				{"计调专员", "ops_specialist", "create", "创建派单"},
+			},
+		},
 	}
 
 	for _, s := range seeds {

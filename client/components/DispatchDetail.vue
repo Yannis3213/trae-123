@@ -6,6 +6,11 @@
           <h2 class="text-lg font-bold text-gray-900">{{ detail.guide_dispatch.group_no }}</h2>
           <StatusBadge :status="detail.guide_dispatch.status" />
           <ExpiryBadge :status="detail.guide_dispatch.expiry_status" />
+          <div class="flex items-center gap-2 text-sm">
+            <span class="text-gray-500">责任人：</span>
+            <span class="font-medium text-gray-900">{{ detail.guide_dispatch.created_by_name || '-' }}</span>
+            <ExpiryBadge v-if="detail.guide_dispatch.expiry_status !== 'normal'" :status="detail.guide_dispatch.expiry_status" class="ml-2" />
+          </div>
         </div>
         <div class="flex gap-2">
           <button
@@ -136,6 +141,21 @@
               </svg>
               {{ att.file_name }}
             </a>
+          </div>
+        </div>
+
+        <div v-if="detail.guide_dispatch.status === 'pending_correction'" class="mt-6 pt-4 border-t border-gray-200">
+          <div class="flex items-center justify-between">
+            <div>
+              <p class="text-sm font-medium text-gray-900">补正入口</p>
+              <p class="text-xs text-gray-500 mt-1">补充缺失的必填字段后提交复核</p>
+            </div>
+            <NuxtLink
+              :to="`/dispatch/${detail.guide_dispatch.id}/edit`"
+              class="px-4 py-2 bg-accent text-white rounded text-sm hover:opacity-90 transition-opacity"
+            >
+              去补正
+            </NuxtLink>
           </div>
         </div>
       </div>

@@ -46,8 +46,20 @@ export interface GuideDispatch {
   status: DispatchStatus
   current_stage: DispatchStage
   expiry_status: ExpiryStatus
+  created_by: number
+  created_by_name: string
   created_at: string
   updated_at: string
+}
+
+export interface FieldError {
+  field: string
+  message: string
+}
+
+export interface ValidationErrorResponse {
+  error: string
+  errors: FieldError[]
 }
 
 export interface DispatchInfo {

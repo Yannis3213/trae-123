@@ -6,6 +6,7 @@
         v-if="dispatch"
         :initial-data="dispatch"
         :is-edit="true"
+        :field-errors="fieldErrors"
         @submit="handleUpdate"
       />
       <div v-else-if="loading" class="py-20 text-center text-gray-400">
@@ -16,7 +17,7 @@
 </template>
 
 <script setup lang="ts">
-import type { DispatchDetailResponse } from '~/types'
+import type { DispatchDetailResponse, FieldError } from '~/types'
 import DispatchForm from '~/components/DispatchForm.vue'
 import { useApi } from '~/composables/useApi'
 
@@ -26,6 +27,7 @@ const router = useRouter()
 
 const dispatch = ref<any>(null)
 const loading = ref(true)
+const fieldErrors = ref<FieldError[]>([])
 
 const id = route.params.id as string
 
@@ -63,7 +65,10 @@ async function handleUpdate(form: any, files: File[]) {
     }
     router.push(`/dispatch/${id}`)
   } catch (e: any) {
-    alert(e?.response?._data?.detail || '保存失败')
+    fieldErrors.value = e?.response?._data?.errors || []
+    if (!fieldErrors.value.length) {
+      alert(e?.response?._data?.error || '操作失败')
+    }
   }
 }
 </script>

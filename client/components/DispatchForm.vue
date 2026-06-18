@@ -13,6 +13,7 @@
           @blur="validateField('group_no')"
         />
         <p v-if="errors.group_no" class="text-xs text-expiry-overdue mt-1">{{ errors.group_no }}</p>
+        <p v-if="getFieldError('group_no')" class="text-xs text-red-500 mt-1">{{ getFieldError('group_no') }}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -26,6 +27,7 @@
           @blur="validateField('guide_name')"
         />
         <p v-if="errors.guide_name" class="text-xs text-expiry-overdue mt-1">{{ errors.guide_name }}</p>
+        <p v-if="getFieldError('guide_name')" class="text-xs text-red-500 mt-1">{{ getFieldError('guide_name') }}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -39,6 +41,7 @@
           @blur="validateField('guide_phone')"
         />
         <p v-if="errors.guide_phone" class="text-xs text-expiry-overdue mt-1">{{ errors.guide_phone }}</p>
+        <p v-if="getFieldError('guide_phone')" class="text-xs text-red-500 mt-1">{{ getFieldError('guide_phone') }}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -52,6 +55,7 @@
           @blur="validateField('route_name')"
         />
         <p v-if="errors.route_name" class="text-xs text-expiry-overdue mt-1">{{ errors.route_name }}</p>
+        <p v-if="getFieldError('route_name')" class="text-xs text-red-500 mt-1">{{ getFieldError('route_name') }}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -65,6 +69,7 @@
           @blur="validateField('departure_date')"
         />
         <p v-if="errors.departure_date" class="text-xs text-expiry-overdue mt-1">{{ errors.departure_date }}</p>
+        <p v-if="getFieldError('departure_date')" class="text-xs text-red-500 mt-1">{{ getFieldError('departure_date') }}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -78,6 +83,7 @@
           @blur="validateField('return_date')"
         />
         <p v-if="errors.return_date" class="text-xs text-expiry-overdue mt-1">{{ errors.return_date }}</p>
+        <p v-if="getFieldError('return_date')" class="text-xs text-red-500 mt-1">{{ getFieldError('return_date') }}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -92,6 +98,7 @@
           @blur="validateField('tourist_count')"
         />
         <p v-if="errors.tourist_count" class="text-xs text-expiry-overdue mt-1">{{ errors.tourist_count }}</p>
+        <p v-if="getFieldError('tourist_count')" class="text-xs text-red-500 mt-1">{{ getFieldError('tourist_count') }}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -105,6 +112,7 @@
           @blur="validateField('due_date')"
         />
         <p v-if="errors.due_date" class="text-xs text-expiry-overdue mt-1">{{ errors.due_date }}</p>
+        <p v-if="getFieldError('due_date')" class="text-xs text-red-500 mt-1">{{ getFieldError('due_date') }}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -115,6 +123,7 @@
           type="text"
           class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
         />
+        <p v-if="getFieldError('guide_id_card')" class="text-xs text-red-500 mt-1">{{ getFieldError('guide_id_card') }}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -125,6 +134,7 @@
           type="text"
           class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
         />
+        <p v-if="getFieldError('guide_license_no')" class="text-xs text-red-500 mt-1">{{ getFieldError('guide_license_no') }}</p>
       </div>
       <div class="col-span-2">
         <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -135,6 +145,7 @@
           rows="3"
           class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary resize-none"
         ></textarea>
+        <p v-if="getFieldError('dispatch_remark')" class="text-xs text-red-500 mt-1">{{ getFieldError('dispatch_remark') }}</p>
       </div>
       <div class="col-span-2">
         <label class="block text-sm font-medium text-gray-700 mb-1">附件上传</label>
@@ -166,12 +177,13 @@
 </template>
 
 <script setup lang="ts">
-import type { GuideDispatch, DispatchInfo } from '~/types'
+import type { GuideDispatch, DispatchInfo, FieldError } from '~/types'
 
 type FormData = GuideDispatch & Partial<DispatchInfo> & { attachments?: any[] }
 
 const props = defineProps<{
-  initialData?: FormData | null
+  initialData?: Partial<GuideDispatch & DispatchInfo>
+  fieldErrors?: FieldError[]
   isEdit?: boolean
 }>()
 
@@ -224,6 +236,11 @@ function validateAll() {
     if (!validateField(field)) valid = false
   }
   return valid
+}
+
+function getFieldError(field: string): string {
+  const err = props.fieldErrors?.find(e => e.field === field)
+  return err?.message || ''
 }
 
 function handleFileChange(e: Event) {

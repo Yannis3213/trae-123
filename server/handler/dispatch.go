@@ -97,6 +97,15 @@ func (h *DispatchHandler) CreateDispatch(w http.ResponseWriter, r *http.Request)
 
 	id, err := h.svc.CreateDispatch(req, claims.UserID)
 	if err != nil {
+		if verr, ok := err.(*model.ValidationError); ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"error":  "validation failed",
+				"errors": verr.Errors,
+			})
+			return
+		}
 		http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
 		return
 	}
@@ -130,6 +139,15 @@ func (h *DispatchHandler) UpdateDispatch(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.svc.UpdateDispatch(id, req, claims.UserID); err != nil {
+		if verr, ok := err.(*model.ValidationError); ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"error":  "validation failed",
+				"errors": verr.Errors,
+			})
+			return
+		}
 		http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusBadRequest)
 		return
 	}
@@ -153,7 +171,16 @@ func (h *DispatchHandler) SubmitDispatch(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.svc.SubmitDispatch(id, claims.UserID); err != nil {
-		if strings.Contains(err.Error(), "only pending_correction") {
+		if verr, ok := err.(*model.ValidationError); ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"error":  "validation failed",
+				"errors": verr.Errors,
+			})
+			return
+		}
+		if strings.Contains(err.Error(), "only pending_correction") || strings.Contains(err.Error(), "overdue") {
 			http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusConflict)
 			return
 		}

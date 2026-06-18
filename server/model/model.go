@@ -2,6 +2,22 @@ package model
 
 import "time"
 
+type FieldError struct {
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+type ValidationError struct {
+	Errors []FieldError `json:"errors"`
+}
+
+func (e *ValidationError) Error() string {
+	if len(e.Errors) == 0 {
+		return "validation failed"
+	}
+	return e.Errors[0].Message
+}
+
 type User struct {
 	ID           int64  `json:"id"`
 	Username     string `json:"username"`
@@ -24,35 +40,36 @@ type GuideDispatch struct {
 	DueDate       string    `json:"due_date"`
 	CurrentStage  string    `json:"current_stage"`
 	CreatedBy     int64     `json:"created_by"`
+	CreatedByName string    `json:"created_by_name"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type DispatchInfo struct {
-	ID              int64  `json:"id"`
-	DispatchID      int64  `json:"dispatch_id"`
-	GuideIDCard     string `json:"guide_id_card"`
-	GuideLicenseNo  string `json:"guide_license_no"`
-	DispatchDate    string `json:"dispatch_date"`
-	DispatchRemark  string `json:"dispatch_remark"`
+	ID             int64  `json:"id"`
+	DispatchID     int64  `json:"dispatch_id"`
+	GuideIDCard    string `json:"guide_id_card"`
+	GuideLicenseNo string `json:"guide_license_no"`
+	DispatchDate   string `json:"dispatch_date"`
+	DispatchRemark string `json:"dispatch_remark"`
 }
 
 type ItineraryConfirmation struct {
-	ID                int64  `json:"id"`
-	DispatchID        int64  `json:"dispatch_id"`
-	ConfirmationDate  string `json:"confirmation_date"`
-	ConfirmedBy       string `json:"confirmed_by"`
+	ID                 int64  `json:"id"`
+	DispatchID         int64  `json:"dispatch_id"`
+	ConfirmationDate   string `json:"confirmation_date"`
+	ConfirmedBy        string `json:"confirmed_by"`
 	ConfirmationRemark string `json:"confirmation_remark"`
-	IsConfirmed       bool   `json:"is_confirmed"`
+	IsConfirmed        bool   `json:"is_confirmed"`
 }
 
 type PostEvaluation struct {
-	ID               int64  `json:"id"`
-	DispatchID       int64  `json:"dispatch_id"`
-	EvaluationScore  int    `json:"evaluation_score"`
+	ID                int64  `json:"id"`
+	DispatchID        int64  `json:"dispatch_id"`
+	EvaluationScore   int    `json:"evaluation_score"`
 	EvaluationContent string `json:"evaluation_content"`
-	Evaluator        string `json:"evaluator"`
-	EvaluationDate   string `json:"evaluation_date"`
+	Evaluator         string `json:"evaluator"`
+	EvaluationDate    string `json:"evaluation_date"`
 }
 
 type Attachment struct {
@@ -66,22 +83,22 @@ type Attachment struct {
 }
 
 type AuditTrail struct {
-	ID          int64     `json:"id"`
-	DispatchID  int64     `json:"dispatch_id"`
-	Operator    string    `json:"operator"`
-	OperatorRole string   `json:"operator_role"`
-	Action      string    `json:"action"`
-	Detail      string    `json:"detail"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID           int64     `json:"id"`
+	DispatchID   int64     `json:"dispatch_id"`
+	Operator     string    `json:"operator"`
+	OperatorRole string    `json:"operator_role"`
+	Action       string    `json:"action"`
+	Detail       string    `json:"detail"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type DispatchDetail struct {
-	GuideDispatch        GuideDispatch         `json:"guide_dispatch"`
-	DispatchInfo         DispatchInfo          `json:"dispatch_info"`
+	GuideDispatch         GuideDispatch          `json:"guide_dispatch"`
+	DispatchInfo          DispatchInfo           `json:"dispatch_info"`
 	ItineraryConfirmation *ItineraryConfirmation `json:"itinerary_confirmation"`
-	PostEvaluation       *PostEvaluation       `json:"post_evaluation"`
-	Attachments          []Attachment          `json:"attachments"`
-	AuditTrails          []AuditTrail          `json:"audit_trails"`
+	PostEvaluation        *PostEvaluation        `json:"post_evaluation"`
+	Attachments           []Attachment           `json:"attachments"`
+	AuditTrails           []AuditTrail           `json:"audit_trails"`
 }
 
 type DispatchListQuery struct {
@@ -96,8 +113,8 @@ type DispatchListQuery struct {
 }
 
 type BatchRequest struct {
-	IDs   []int64 `json:"ids"`
-	Reason string `json:"reason,omitempty"`
+	IDs    []int64 `json:"ids"`
+	Reason string  `json:"reason,omitempty"`
 }
 
 type BatchResult struct {
@@ -117,13 +134,13 @@ type LoginResponse struct {
 }
 
 type ReviewRequest struct {
-	Passed  bool   `json:"passed"`
-	Remark  string `json:"remark,omitempty"`
+	Passed bool   `json:"passed"`
+	Remark string `json:"remark,omitempty"`
 }
 
 type ConfirmRequest struct {
-	Passed  bool   `json:"passed"`
-	Remark  string `json:"remark,omitempty"`
+	Passed bool   `json:"passed"`
+	Remark string `json:"remark,omitempty"`
 }
 
 type ReturnRequest struct {
@@ -131,43 +148,43 @@ type ReturnRequest struct {
 }
 
 type CreateDispatchRequest struct {
-	GroupNo       string `json:"group_no"`
-	GuideName     string `json:"guide_name"`
-	GuidePhone    string `json:"guide_phone"`
-	RouteName     string `json:"route_name"`
-	DepartureDate string `json:"departure_date"`
-	ReturnDate    string `json:"return_date"`
-	TouristCount  int    `json:"tourist_count"`
-	DueDate       string `json:"due_date"`
-	GuideIDCard   string `json:"guide_id_card"`
+	GroupNo        string `json:"group_no"`
+	GuideName      string `json:"guide_name"`
+	GuidePhone     string `json:"guide_phone"`
+	RouteName      string `json:"route_name"`
+	DepartureDate  string `json:"departure_date"`
+	ReturnDate     string `json:"return_date"`
+	TouristCount   int    `json:"tourist_count"`
+	DueDate        string `json:"due_date"`
+	GuideIDCard    string `json:"guide_id_card"`
 	GuideLicenseNo string `json:"guide_license_no"`
-	DispatchDate  string `json:"dispatch_date"`
+	DispatchDate   string `json:"dispatch_date"`
 	DispatchRemark string `json:"dispatch_remark"`
 }
 
 type UpdateDispatchRequest struct {
-	GroupNo       *string `json:"group_no"`
-	GuideName     *string `json:"guide_name"`
-	GuidePhone    *string `json:"guide_phone"`
-	RouteName     *string `json:"route_name"`
-	DepartureDate *string `json:"departure_date"`
-	ReturnDate    *string `json:"return_date"`
-	TouristCount  *int    `json:"tourist_count"`
-	DueDate       *string `json:"due_date"`
-	GuideIDCard   *string `json:"guide_id_card"`
+	GroupNo        *string `json:"group_no"`
+	GuideName      *string `json:"guide_name"`
+	GuidePhone     *string `json:"guide_phone"`
+	RouteName      *string `json:"route_name"`
+	DepartureDate  *string `json:"departure_date"`
+	ReturnDate     *string `json:"return_date"`
+	TouristCount   *int    `json:"tourist_count"`
+	DueDate        *string `json:"due_date"`
+	GuideIDCard    *string `json:"guide_id_card"`
 	GuideLicenseNo *string `json:"guide_license_no"`
-	DispatchDate  *string `json:"dispatch_date"`
+	DispatchDate   *string `json:"dispatch_date"`
 	DispatchRemark *string `json:"dispatch_remark"`
 }
 
 type StatsResponse struct {
-	Total              int `json:"total"`
-	PendingCorrection  int `json:"pending_correction"`
-	UnderReview        int `json:"under_review"`
-	Completed          int `json:"completed"`
-	Normal             int `json:"normal"`
-	Approaching        int `json:"approaching"`
-	Overdue            int `json:"overdue"`
+	Total             int `json:"total"`
+	PendingCorrection int `json:"pending_correction"`
+	UnderReview       int `json:"under_review"`
+	Completed         int `json:"completed"`
+	Normal            int `json:"normal"`
+	Approaching       int `json:"approaching"`
+	Overdue           int `json:"overdue"`
 }
 
 type Claims struct {
