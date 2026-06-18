@@ -1,16 +1,20 @@
 import { getDb } from '../db.js';
 import { v4 as uuidv4 } from 'uuid';
 import {
-  RectificationOrder,
+  RectificationOrderDTO,
   RectificationOrderRow,
+  OperationLogDTO,
+  OperationLogRow,
+  AuditTrailDTO,
+  AuditTrailRow,
   OrderStatus,
-  OperationLog,
-  AuditTrail,
   DashboardStats,
   WarningItem,
   WarningLevel,
   BatchResult,
-  rowToOrder,
+  rowToOrderDTO,
+  logRowToDTO,
+  auditRowToDTO,
 } from '../types.js';
 
 export class OrderService {
@@ -42,11 +46,11 @@ export class OrderService {
 
     const countRow = db.prepare(`SELECT COUNT(*) as total FROM rectification_orders ${where}`).get(...args) as { total: number };
 
-    let rows = db.prepare(
+    const rows = db.prepare(
       `SELECT * FROM rectification_orders ${where} ORDER BY updated_at DESC LIMIT ? OFFSET ?`
     ).all(...args, params.pageSize, (params.page - 1) * params.pageSize) as RectificationOrderRow[];
 
-    let items = rows.map(rowToOrder);
+    let items = rows.map(rowToOrderDTO);
 
     if (params.warningLevel) {
       const now = new Date();
@@ -64,11 +68,11 @@ export class OrderService {
     };
   }
 
-  getOrderById(id: string): RectificationOrder | null {
+  getOrderById(id: string): RectificationOrderDTO | null {
     const db = getDb();
     const row = db.prepare('SELECT * FROM rectification_orders WHERE id = ?').get(id) as RectificationOrderRow | undefined;
     if (!row) return null;
-    return rowToOrder(row);
+    return rowToOrderDTO(row);
   }
 
   createOrder(data: {
@@ -76,7 +80,7 @@ export class OrderService {
     hazardDescription: string;
     dueDate: string;
     assigneeId: string;
-  }): RectificationOrder {
+  }): RectificationOrderDTO {
     const db = getDb();
     const id = uuidv4();
     const now = new Date().toISOString();
@@ -97,7 +101,7 @@ export class OrderService {
     correctionNote?: string;
     exceptionReason?: string;
     version: number;
-  }): { success: boolean; order?: RectificationOrder; reason?: string } {
+  }): { success: boolean; order?: RectificationOrderDTO; reason?: string } {
     const db = getDb();
     const order = this.getOrderById(orderId);
     if (!order) return { success: false, reason: '安全整改单不存在' };
@@ -115,7 +119,7 @@ export class OrderService {
     const evidence = data.evidence || order.evidence;
     const correctionNote = data.correctionNote ?? order.correctionNote;
     const exceptionReason = data.exceptionReason ?? order.exceptionReason;
-    const newStatus: OrderStatus = order.status === 'failed' ? 'pending' : 'pending';
+    const newStatus: OrderStatus = 'pending';
 
     db.prepare(
       `UPDATE rectification_orders SET evidence = ?, correction_note = ?, exception_reason = ?, version = ?, status = ?, updated_at = ? WHERE id = ?`
@@ -150,7 +154,7 @@ export class OrderService {
     approved: boolean;
     exceptionReason?: string;
     version: number;
-  }): { success: boolean; order?: RectificationOrder; reason?: string } {
+  }): { success: boolean; order?: RectificationOrderDTO; reason?: string } {
     const db = getDb();
     const order = this.getOrderById(orderId);
     if (!order) return { success: false, reason: '安全整改单不存在' };
@@ -207,7 +211,7 @@ export class OrderService {
     passed: boolean;
     exceptionReason?: string;
     version: number;
-  }): { success: boolean; order?: RectificationOrder; reason?: string } {
+  }): { success: boolean; order?: RectificationOrderDTO; reason?: string } {
     const db = getDb();
     const order = this.getOrderById(orderId);
     if (!order) return { success: false, reason: '安全整改单不存在' };
@@ -259,7 +263,7 @@ export class OrderService {
     archived: boolean;
     remark?: string;
     version: number;
-  }): { success: boolean; order?: RectificationOrder; reason?: string } {
+  }): { success: boolean; order?: RectificationOrderDTO; reason?: string } {
     const db = getDb();
     const order = this.getOrderById(orderId);
     if (!order) return { success: false, reason: '安全整改单不存在' };
@@ -277,10 +281,11 @@ export class OrderService {
     const newStatus: OrderStatus = data.archived ? 'archived' : 'inspecting';
     const action = data.archived ? '归档' : '退回';
     const remark = data.remark || '';
+    const exceptionReason = data.archived ? '' : '复核退回';
 
     db.prepare(
-      `UPDATE rectification_orders SET status = ?, version = ?, updated_at = ? WHERE id = ?`
-    ).run(newStatus, newVersion, now, orderId);
+      `UPDATE rectification_orders SET status = ?, version = ?, exception_reason = ?, updated_at = ? WHERE id = ?`
+    ).run(newStatus, newVersion, exceptionReason, now, orderId);
 
     this.addOperationLog(db, {
       orderId,
@@ -291,7 +296,7 @@ export class OrderService {
       fromStatus: order.status,
       toStatus: newStatus,
       detail: data.archived ? `复核归档：${remark}` : `复核退回：${remark}`,
-      exceptionReason: '',
+      exceptionReason,
     });
 
     this.addAuditTrail(db, {
@@ -311,7 +316,7 @@ export class OrderService {
     confirmed: boolean;
     remark?: string;
     version: number;
-  }): { success: boolean; order?: RectificationOrder; reason?: string } {
+  }): { success: boolean; order?: RectificationOrderDTO; reason?: string } {
     const db = getDb();
     const order = this.getOrderById(orderId);
     if (!order) return { success: false, reason: '安全整改单不存在' };
@@ -329,10 +334,11 @@ export class OrderService {
     const newStatus: OrderStatus = data.confirmed ? 'archived' : 'inspecting';
     const action = data.confirmed ? '业主确认归档' : '业主退回';
     const remark = data.remark || '';
+    const exceptionReason = data.confirmed ? '' : '业主退回';
 
     db.prepare(
-      `UPDATE rectification_orders SET status = ?, version = ?, updated_at = ? WHERE id = ?`
-    ).run(newStatus, newVersion, now, orderId);
+      `UPDATE rectification_orders SET status = ?, version = ?, exception_reason = ?, updated_at = ? WHERE id = ?`
+    ).run(newStatus, newVersion, exceptionReason, now, orderId);
 
     this.addOperationLog(db, {
       orderId,
@@ -343,7 +349,7 @@ export class OrderService {
       fromStatus: order.status,
       toStatus: newStatus,
       detail: data.confirmed ? `业主确认归档：${remark}` : `业主退回：${remark}`,
-      exceptionReason: '',
+      exceptionReason,
     });
 
     this.addAuditTrail(db, {
@@ -365,13 +371,15 @@ export class OrderService {
     operatorId: string,
     operatorName: string,
     operatorRole: string,
-    payload: Record<string, unknown>
+    payload: Record<string, unknown>,
+    versions?: Record<string, number>
   ): BatchResult[] {
     const results: BatchResult[] = [];
 
     for (const orderId of orderIds) {
       try {
-        let result: { success: boolean; order?: RectificationOrder; reason?: string };
+        let result: { success: boolean; order?: RectificationOrderDTO; reason?: string };
+        const version = versions?.[orderId] ?? (payload.version as number | undefined) ?? 0;
 
         switch (action) {
           case 'correct':
@@ -379,35 +387,35 @@ export class OrderService {
               evidence: payload.evidence as string[] | undefined,
               correctionNote: payload.correctionNote as string | undefined,
               exceptionReason: payload.exceptionReason as string | undefined,
-              version: payload.version as number,
+              version,
             });
             break;
           case 'process':
             result = this.processOrder(orderId, operatorId, operatorName, operatorRole, {
               approved: payload.approved as boolean,
               exceptionReason: payload.exceptionReason as string | undefined,
-              version: payload.version as number,
+              version,
             });
             break;
           case 'inspect':
             result = this.inspectOrder(orderId, operatorId, operatorName, operatorRole, {
               passed: payload.passed as boolean,
               exceptionReason: payload.exceptionReason as string | undefined,
-              version: payload.version as number,
+              version,
             });
             break;
           case 'review':
             result = this.reviewOrder(orderId, operatorId, operatorName, operatorRole, {
               archived: payload.archived as boolean,
               remark: payload.remark as string | undefined,
-              version: payload.version as number,
+              version,
             });
             break;
           case 'confirm':
             result = this.confirmOrder(orderId, operatorId, operatorName, operatorRole, {
               confirmed: payload.confirmed as boolean,
               remark: payload.remark as string | undefined,
-              version: payload.version as number,
+              version,
             });
             break;
           default:
@@ -431,25 +439,28 @@ export class OrderService {
     return results;
   }
 
-  getOperationLogs(orderId: string): OperationLog[] {
+  getOperationLogs(orderId: string): OperationLogDTO[] {
     const db = getDb();
-    return db.prepare(
+    const rows = db.prepare(
       'SELECT * FROM operation_logs WHERE order_id = ? ORDER BY created_at DESC'
-    ).all(orderId) as OperationLog[];
+    ).all(orderId) as OperationLogRow[];
+    return rows.map(logRowToDTO);
   }
 
-  getAuditTrails(orderId: string): AuditTrail[] {
+  getAuditTrails(orderId: string): AuditTrailDTO[] {
     const db = getDb();
-    return db.prepare(
+    const rows = db.prepare(
       'SELECT * FROM audit_trails WHERE order_id = ? ORDER BY created_at DESC'
-    ).all(orderId) as AuditTrail[];
+    ).all(orderId) as AuditTrailRow[];
+    return rows.map(auditRowToDTO);
   }
 
-  getRecentLogs(limit: number = 20): OperationLog[] {
+  getRecentLogs(limit: number = 20): OperationLogDTO[] {
     const db = getDb();
-    return db.prepare(
+    const rows = db.prepare(
       'SELECT * FROM operation_logs ORDER BY created_at DESC LIMIT ?'
-    ).all(limit) as OperationLog[];
+    ).all(limit) as OperationLogRow[];
+    return rows.map(logRowToDTO);
   }
 
   getDashboardStats(): DashboardStats {

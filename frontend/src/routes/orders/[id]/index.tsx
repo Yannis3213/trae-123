@@ -18,31 +18,32 @@ interface OrderDetail {
   evidence: string[];
   correctionNote: string;
   exceptionReason: string;
+}
+
+interface OperationLogDTO {
+  id: string;
+  orderId: string;
+  operatorId: string;
+  operatorName: string;
+  operatorRole: string;
+  action: string;
+  fromStatus: OrderStatus;
+  toStatus: OrderStatus;
+  detail: string;
+  exceptionReason: string;
+  createdAt: string;
+}
+
+interface AuditTrailDTO {
+  id: string;
+  orderId: string;
+  action: string;
+  actorRole: string;
+  actorName: string;
+  fromStatus: OrderStatus;
+  toStatus: OrderStatus;
   remark: string;
-}
-
-interface OperationLog {
-  id: string;
-  timestamp: string;
-  operatorName: string;
-  operatorRole: string;
-  action: string;
-  fromStatus: OrderStatus | null;
-  toStatus: OrderStatus | null;
-  detail: string;
-  exceptionReason: string | null;
-}
-
-interface AuditTrail {
-  id: string;
-  timestamp: string;
-  operatorName: string;
-  operatorRole: string;
-  action: string;
-  fromStatus: OrderStatus | null;
-  toStatus: OrderStatus | null;
-  detail: string;
-  exceptionReason: string | null;
+  createdAt: string;
 }
 
 const ROLE_BADGE_COLORS: Record<string, string> = {
@@ -72,8 +73,8 @@ export default component$(() => {
   const auth = useAuth();
 
   const order = useSignal<OrderDetail | null>(null);
-  const operationLogs = useSignal<OperationLog[]>([]);
-  const auditTrails = useSignal<AuditTrail[]>([]);
+  const operationLogs = useSignal<OperationLogDTO[]>([]);
+  const auditTrails = useSignal<AuditTrailDTO[]>([]);
   const loading = useSignal(true);
   const error = useSignal('');
   const activeTab = useSignal<TabKey>('rectification');
@@ -105,7 +106,7 @@ export default component$(() => {
 
   const loadLogs = $(async () => {
     try {
-      const res = await apiGet<{ operationLogs: OperationLog[]; auditTrails: AuditTrail[] }>(`/orders/${id}/logs`, auth.token);
+      const res = await apiGet<{ operationLogs: OperationLogDTO[]; auditTrails: AuditTrailDTO[] }>(`/orders/${id}/logs`, auth.token);
       operationLogs.value = res.data.operationLogs || [];
       auditTrails.value = res.data.auditTrails || [];
     } catch (_e) {}
@@ -290,6 +291,12 @@ export default component$(() => {
               <p class="text-xs text-slate-500 mb-1">更新时间</p>
               <p class="text-sm font-medium text-slate-800">{formatTime(order.value.updatedAt)}</p>
             </div>
+            {order.value.exceptionReason && (
+              <div>
+                <p class="text-xs text-slate-500 mb-1">异常原因</p>
+                <p class="text-sm font-medium text-red-600">{order.value.exceptionReason}</p>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -507,22 +514,20 @@ export default component$(() => {
                   <div class="absolute left-[-20px] top-1 w-3.5 h-3.5 rounded-full border-2 border-amber-600 bg-white" />
                   <div class="space-y-1">
                     <div class="flex items-center gap-2 flex-wrap">
-                      <span class="text-xs text-slate-500">{formatTime(log.timestamp)}</span>
+                      <span class="text-xs text-slate-500">{formatTime(log.createdAt)}</span>
                       <span class="text-sm font-medium text-slate-800">{log.operatorName}</span>
                       <span class={`px-2 py-0.5 rounded-full text-xs font-medium ${ROLE_BADGE_COLORS[log.operatorRole] || 'bg-gray-100 text-gray-600'}`}>
                         {ROLE_BADGE_LABELS[log.operatorRole] || log.operatorRole}
                       </span>
                       <span class="text-sm text-slate-800">{log.action}</span>
                     </div>
-                    {log.fromStatus && log.toStatus && (
-                      <div class="flex items-center gap-2 text-xs">
-                        <span class={`px-2 py-0.5 rounded ${STATUS_COLORS[log.fromStatus]}`}>{STATUS_LABELS[log.fromStatus]}</span>
-                        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-                        </svg>
-                        <span class={`px-2 py-0.5 rounded ${STATUS_COLORS[log.toStatus]}`}>{STATUS_LABELS[log.toStatus]}</span>
-                      </div>
-                    )}
+                    <div class="flex items-center gap-2 text-xs">
+                      <span class={`px-2 py-0.5 rounded ${STATUS_COLORS[log.fromStatus]}`}>{STATUS_LABELS[log.fromStatus]}</span>
+                      <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+                      </svg>
+                      <span class={`px-2 py-0.5 rounded ${STATUS_COLORS[log.toStatus]}`}>{STATUS_LABELS[log.toStatus]}</span>
+                    </div>
                     {log.detail && (
                       <p class="text-sm text-slate-500">{log.detail}</p>
                     )}
@@ -561,28 +566,24 @@ export default component$(() => {
                 <tbody>
                   {auditTrails.value.map((trail) => (
                     <tr key={trail.id} class="border-b border-slate-200 last:border-0">
-                      <td class="py-2 px-3 whitespace-nowrap text-slate-500">{formatTime(trail.timestamp)}</td>
+                      <td class="py-2 px-3 whitespace-nowrap text-slate-500">{formatTime(trail.createdAt)}</td>
                       <td class="py-2 px-3">
                         <div class="flex items-center gap-2">
-                          <span class="text-slate-800">{trail.operatorName}</span>
-                          <span class={`px-1.5 py-0.5 rounded-full text-xs ${ROLE_BADGE_COLORS[trail.operatorRole] || 'bg-gray-100 text-gray-600'}`}>
-                            {ROLE_BADGE_LABELS[trail.operatorRole] || trail.operatorRole}
+                          <span class="text-slate-800">{trail.actorName}</span>
+                          <span class={`px-1.5 py-0.5 rounded-full text-xs ${ROLE_BADGE_COLORS[trail.actorRole] || 'bg-gray-100 text-gray-600'}`}>
+                            {ROLE_BADGE_LABELS[trail.actorRole] || trail.actorRole}
                           </span>
                         </div>
                       </td>
                       <td class="py-2 px-3 text-slate-800">{trail.action}</td>
                       <td class="py-2 px-3">
-                        {trail.fromStatus && trail.toStatus ? (
-                          <div class="flex items-center gap-1.5">
-                            <span class={`px-1.5 py-0.5 rounded text-xs ${STATUS_COLORS[trail.fromStatus]}`}>{STATUS_LABELS[trail.fromStatus]}</span>
-                            <span class="text-slate-400">→</span>
-                            <span class={`px-1.5 py-0.5 rounded text-xs ${STATUS_COLORS[trail.toStatus]}`}>{STATUS_LABELS[trail.toStatus]}</span>
-                          </div>
-                        ) : (
-                          <span class="text-slate-400">-</span>
-                        )}
+                        <div class="flex items-center gap-1.5">
+                          <span class={`px-1.5 py-0.5 rounded text-xs ${STATUS_COLORS[trail.fromStatus]}`}>{STATUS_LABELS[trail.fromStatus]}</span>
+                          <span class="text-slate-400">→</span>
+                          <span class={`px-1.5 py-0.5 rounded text-xs ${STATUS_COLORS[trail.toStatus]}`}>{STATUS_LABELS[trail.toStatus]}</span>
+                        </div>
                       </td>
-                      <td class="py-2 px-3 text-slate-500 max-w-xs truncate">{trail.detail || '-'}</td>
+                      <td class="py-2 px-3 text-slate-500 max-w-xs truncate">{trail.remark || '-'}</td>
                     </tr>
                   ))}
                 </tbody>

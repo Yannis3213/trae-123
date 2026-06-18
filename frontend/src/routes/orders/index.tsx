@@ -21,7 +21,7 @@ interface Order {
   dueDate: string;
   assigneeId: string;
   assigneeName: string;
-  evidence: string;
+  evidence: string[];
   correctionNote: string;
   exceptionReason: string;
   version: number;
@@ -38,9 +38,8 @@ interface PageData {
 
 interface BatchResultItem {
   orderId: string;
-  orderNo: string;
   success: boolean;
-  message: string;
+  reason?: string;
 }
 
 function calcWarningLevel(dueDate: string): WarningLevel {
@@ -157,20 +156,28 @@ export default component$(() => {
     batchLoading.value = true;
     batchResults.value = null;
     const ids = Array.from(selectedIds.value);
+    const versions: Record<string, number> = {};
+    for (const id of ids) {
+      const order = orders.value.find((o) => o.id === id);
+      if (order) {
+        versions[id] = order.version;
+      }
+    }
     try {
-      const res = await apiPost<BatchResultItem[]>('/orders/batch', auth.token, {
+      const res = await apiPost<{ results: BatchResultItem[]; successCount: number; failCount: number }>('/orders/batch', auth.token, {
         orderIds: ids,
         action,
         payload: {},
+        versions,
       });
-      batchResults.value = res.data;
+      batchResults.value = res.data.results;
       selectedIds.value = new Set();
       selectAll.value = false;
       fetchData();
     } catch (e: any) {
       batchResults.value = ids.map((id) => {
         const order = orders.value.find((o) => o.id === id);
-        return { orderId: id, orderNo: order?.orderNo || id, success: false, message: e.message || '操作失败' };
+        return { orderId: id, success: false, reason: e.message || '操作失败' };
       });
     } finally {
       batchLoading.value = false;
@@ -460,19 +467,23 @@ export default component$(() => {
               </button>
             </div>
             <div class="space-y-2">
-              {batchResults.value.map((r, i) => (
-                <div
-                  key={i}
-                  class={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${
-                    r.success
-                      ? 'border-green-200 bg-green-50 text-green-700'
-                      : 'border-red-200 bg-red-50 text-red-700'
-                  }`}
-                >
-                  <span class="font-medium">{r.orderNo}</span>
-                  <span>{r.success ? '成功' : r.message}</span>
-                </div>
-              ))}
+              {batchResults.value.map((r, i) => {
+                const matchedOrder = orders.value.find((o) => o.id === r.orderId);
+                const displayNo = matchedOrder?.orderNo || r.orderId;
+                return (
+                  <div
+                    key={i}
+                    class={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${
+                      r.success
+                        ? 'border-green-200 bg-green-50 text-green-700'
+                        : 'border-red-200 bg-red-50 text-red-700'
+                    }`}
+                  >
+                    <span class="font-medium">{displayNo}</span>
+                    <span>{r.success ? '成功' : (r.reason || '操作失败')}</span>
+                  </div>
+                );
+              })}
             </div>
             <button
               onClick$={closeBatchResults}

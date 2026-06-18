@@ -38,7 +38,7 @@ interface WarningGrouped {
   overdue: WarningItem[];
 }
 
-interface OperationLog {
+interface OperationLogDTO {
   id: string;
   orderId: string;
   operatorName: string;
@@ -74,7 +74,7 @@ const ROLE_BADGE_LABELS: Record<string, string> = {
 export default component$(() => {
   const stats = useSignal<Stats | null>(null);
   const warnings = useSignal<WarningGrouped | null>(null);
-  const logs = useSignal<OperationLog[] | null>(null);
+  const logs = useSignal<OperationLogDTO[] | null>(null);
   const statsLoading = useSignal(true);
   const warningsLoading = useSignal(true);
   const logsLoading = useSignal(true);
@@ -100,9 +100,9 @@ export default component$(() => {
 
   useVisibleTask$(async () => {
     try {
-      const res = await apiGet<WarningGrouped>('/dashboard/warnings', auth.token);
+      const res = await apiGet<{ all: WarningItem[]; grouped: WarningGrouped }>('/dashboard/warnings', auth.token);
       if (res.success) {
-        warnings.value = res.data;
+        warnings.value = res.data.grouped;
       } else {
         warningsError.value = '获取预警信息失败';
       }
@@ -115,7 +115,7 @@ export default component$(() => {
 
   useVisibleTask$(async () => {
     try {
-      const res = await apiGet<OperationLog[]>('/dashboard/recent-logs?limit=10', auth.token);
+      const res = await apiGet<OperationLogDTO[]>('/dashboard/recent-logs?limit=10', auth.token);
       if (res.success) {
         logs.value = res.data;
       } else {

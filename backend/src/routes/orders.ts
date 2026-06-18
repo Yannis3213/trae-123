@@ -120,7 +120,8 @@ orders.post('/batch', async (c) => {
     auth.userId,
     auth.displayName,
     auth.role,
-    body.payload || {}
+    body.payload || {},
+    body.versions
   );
 
   const successCount = results.filter(r => r.success).length;

@@ -1,3 +1,5 @@
+import { getDb } from './db.js';
+
 export type OrderStatus = 'pending' | 'inspecting' | 'completed' | 'failed' | 'archived';
 export type UserRole = 'clerk' | 'supervisor' | 'manager';
 export type WarningLevel = 'normal' | 'approaching' | 'overdue';
@@ -9,23 +11,6 @@ export interface User {
   role: UserRole;
   display_name: string;
   created_at: string;
-}
-
-export interface RectificationOrder {
-  id: string;
-  order_no: string;
-  project_name: string;
-  hazard_description: string;
-  status: OrderStatus;
-  due_date: string;
-  assignee_id: string;
-  assignee_name: string;
-  evidence: string[];
-  correction_note: string;
-  exception_reason: string;
-  version: number;
-  created_at: string;
-  updated_at: string;
 }
 
 export interface RectificationOrderRow {
@@ -44,7 +29,7 @@ export interface RectificationOrderRow {
   updated_at: string;
 }
 
-export interface OperationLog {
+export interface OperationLogRow {
   id: string;
   order_id: string;
   operator_id: string;
@@ -58,7 +43,7 @@ export interface OperationLog {
   created_at: string;
 }
 
-export interface AuditTrail {
+export interface AuditTrailRow {
   id: string;
   order_id: string;
   action: string;
@@ -68,6 +53,49 @@ export interface AuditTrail {
   to_status: OrderStatus;
   remark: string;
   created_at: string;
+}
+
+export interface RectificationOrderDTO {
+  id: string;
+  orderNo: string;
+  projectName: string;
+  hazardDescription: string;
+  status: OrderStatus;
+  dueDate: string;
+  assigneeId: string;
+  assigneeName: string;
+  evidence: string[];
+  correctionNote: string;
+  exceptionReason: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OperationLogDTO {
+  id: string;
+  orderId: string;
+  operatorId: string;
+  operatorName: string;
+  operatorRole: UserRole;
+  action: string;
+  fromStatus: OrderStatus;
+  toStatus: OrderStatus;
+  detail: string;
+  exceptionReason: string;
+  createdAt: string;
+}
+
+export interface AuditTrailDTO {
+  id: string;
+  orderId: string;
+  action: string;
+  actorRole: UserRole;
+  actorName: string;
+  fromStatus: OrderStatus;
+  toStatus: OrderStatus;
+  remark: string;
+  createdAt: string;
 }
 
 export interface ApiResponse<T> {
@@ -85,8 +113,9 @@ export interface BatchResult {
 
 export interface BatchRequest {
   orderIds: string[];
-  action: 'correct' | 'process' | 'review' | 'inspect' | 'confirm';
+  action: 'correct' | 'process' | 'inspect' | 'review' | 'confirm';
   payload: Record<string, unknown>;
+  versions?: Record<string, number>;
 }
 
 export interface BatchResponse {
@@ -157,7 +186,7 @@ export const WARNING_LABELS: Record<WarningLevel, string> = {
   overdue: '逾期',
 };
 
-export function rowToOrder(row: RectificationOrderRow): RectificationOrder {
+export function rowToOrderDTO(row: RectificationOrderRow): RectificationOrderDTO {
   let evidence: string[] = [];
   try {
     evidence = JSON.parse(row.evidence || '[]');
@@ -168,10 +197,49 @@ export function rowToOrder(row: RectificationOrderRow): RectificationOrder {
   const assignee = getDb().prepare('SELECT display_name FROM users WHERE id = ?').get(row.assignee_id) as { display_name: string } | undefined;
 
   return {
-    ...row,
+    id: row.id,
+    orderNo: row.order_no,
+    projectName: row.project_name,
+    hazardDescription: row.hazard_description,
+    status: row.status,
+    dueDate: row.due_date,
+    assigneeId: row.assignee_id,
+    assigneeName: assignee?.display_name || '未知',
     evidence,
-    assignee_name: assignee?.display_name || '未知',
+    correctionNote: row.correction_note,
+    exceptionReason: row.exception_reason,
+    version: row.version,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
-import { getDb } from './db.js';
+export function logRowToDTO(row: OperationLogRow): OperationLogDTO {
+  return {
+    id: row.id,
+    orderId: row.order_id,
+    operatorId: row.operator_id,
+    operatorName: row.operator_name,
+    operatorRole: row.operator_role,
+    action: row.action,
+    fromStatus: row.from_status,
+    toStatus: row.to_status,
+    detail: row.detail,
+    exceptionReason: row.exception_reason,
+    createdAt: row.created_at,
+  };
+}
+
+export function auditRowToDTO(row: AuditTrailRow): AuditTrailDTO {
+  return {
+    id: row.id,
+    orderId: row.order_id,
+    action: row.action,
+    actorRole: row.actor_role,
+    actorName: row.actor_name,
+    fromStatus: row.from_status,
+    toStatus: row.to_status,
+    remark: row.remark,
+    createdAt: row.created_at,
+  };
+}
