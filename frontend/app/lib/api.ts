@@ -53,6 +53,14 @@ export async function getTickets(
   if (params.warning_level) searchParams.set("warning_level", params.warning_level);
   if (params.responsible_person)
     searchParams.set("responsible_person", params.responsible_person);
+  if (params.correction_type)
+    searchParams.set("correction_type", params.correction_type);
+  if (params.last_correction_operator)
+    searchParams.set("last_correction_operator", params.last_correction_operator);
+  if (params.version_min != null)
+    searchParams.set("version_min", params.version_min.toString());
+  if (params.version_max != null)
+    searchParams.set("version_max", params.version_max.toString());
   if (params.keyword) searchParams.set("keyword", params.keyword);
   if (params.page) searchParams.set("page", params.page.toString());
   if (params.page_size) searchParams.set("page_size", params.page_size.toString());
@@ -113,6 +121,14 @@ export async function exportTickets(
   if (params.warning_level) searchParams.set("warning_level", params.warning_level);
   if (params.responsible_person)
     searchParams.set("responsible_person", params.responsible_person);
+  if (params.correction_type)
+    searchParams.set("correction_type", params.correction_type);
+  if (params.last_correction_operator)
+    searchParams.set("last_correction_operator", params.last_correction_operator);
+  if (params.version_min != null)
+    searchParams.set("version_min", params.version_min.toString());
+  if (params.version_max != null)
+    searchParams.set("version_max", params.version_max.toString());
   if (params.keyword) searchParams.set("keyword", params.keyword);
 
   const queryString = searchParams.toString();

@@ -190,7 +190,11 @@ export function TicketTable({
                         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800">
                           {CorrectionTypeDisplay[ticket.last_correction_type] || ticket.last_correction_type}
                         </span>
-                        <span className="text-gray-400">v{ticket.last_correction_version}</span>
+                        <span className="text-gray-400">
+                          {ticket.last_correction_version_from != null
+                            ? `V${ticket.last_correction_version_from}→V${ticket.last_correction_version}`
+                            : `v${ticket.last_correction_version}`}
+                        </span>
                       </div>
                       <div className="text-xs text-gray-500 mt-0.5">
                         {ticket.last_correction_operator}

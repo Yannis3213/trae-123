@@ -37,6 +37,8 @@ fn row_to_ticket(row: &Row) -> Result<ProductionTicket, rusqlite::Error> {
         last_correction_type: row.get("last_correction_type")?,
         last_correction_operator: row.get("last_correction_operator")?,
         last_correction_version: row.get("last_correction_version")?,
+        last_correction_version_from: row.get("last_correction_version_from")?,
+        last_correction_audit_id: row.get("last_correction_audit_id")?,
         created_at: DateTime::parse_from_rfc3339(&created_at_str)
             .map(|dt| dt.with_timezone(&Utc))
             .unwrap_or(Utc::now()),
@@ -46,13 +48,17 @@ fn row_to_ticket(row: &Row) -> Result<ProductionTicket, rusqlite::Error> {
     })
 }
 
-#[get("/tickets?<status>&<process_module>&<warning_level>&<responsible_person>&<keyword>&<page>&<page_size>")]
+#[get("/tickets?<status>&<process_module>&<warning_level>&<responsible_person>&<correction_type>&<last_correction_operator>&<version_min>&<version_max>&<keyword>&<page>&<page_size>")]
 pub fn get_tickets(
     state: &State<DbState>,
     status: Option<String>,
     process_module: Option<String>,
     warning_level: Option<String>,
     responsible_person: Option<String>,
+    correction_type: Option<String>,
+    last_correction_operator: Option<String>,
+    version_min: Option<i32>,
+    version_max: Option<i32>,
     keyword: Option<String>,
     page: Option<u32>,
     page_size: Option<u32>,
@@ -82,8 +88,25 @@ pub fn get_tickets(
         conditions.push("responsible_person LIKE ?".to_string());
         param_values.push(format!("%{}%", r));
     }
+    if let Some(ct) = correction_type {
+        conditions.push("last_correction_type = ?".to_string());
+        param_values.push(ct);
+    }
+    if let Some(lco) = last_correction_operator {
+        conditions.push("last_correction_operator LIKE ?".to_string());
+        param_values.push(format!("%{}%", lco));
+    }
+    if let Some(vmin) = version_min {
+        conditions.push("version >= ?".to_string());
+        param_values.push(vmin.to_string());
+    }
+    if let Some(vmax) = version_max {
+        conditions.push("version <= ?".to_string());
+        param_values.push(vmax.to_string());
+    }
     if let Some(k) = keyword {
-        conditions.push("(ticket_no LIKE ? OR product_name LIKE ? OR product_model LIKE ? OR batch_no LIKE ?)".to_string());
+        conditions.push("(ticket_no LIKE ? OR product_name LIKE ? OR product_model LIKE ? OR batch_no LIKE ? OR correction_note LIKE ?)".to_string());
+        param_values.push(format!("%{}%", k));
         param_values.push(format!("%{}%", k));
         param_values.push(format!("%{}%", k));
         param_values.push(format!("%{}%", k));
@@ -137,6 +160,51 @@ pub fn get_ticket_detail(state: &State<DbState>, id: &str) -> Option<Json<Produc
     ticket.map(Json)
 }
 
+fn add_audit_log_with_id(
+    conn: &rusqlite::Connection,
+    audit_id: Uuid,
+    ticket_id: &Uuid,
+    ticket_no: &str,
+    operator: &str,
+    operator_role: &str,
+    action: &str,
+    from_status: &str,
+    to_status: &str,
+    failure_reason: Option<&str>,
+    remark: Option<&str>,
+    correction_type: Option<&str>,
+    version_from: Option<i32>,
+    version_to: Option<i32>,
+) -> Result<(), rusqlite::Error> {
+    let now = Utc::now();
+
+    conn.execute(
+        "INSERT INTO audit_logs (
+            id, ticket_id, ticket_no, operator, operator_role,
+            action, from_status, to_status, failure_reason, remark,
+            correction_type, version_from, version_to, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            audit_id.to_string(),
+            ticket_id.to_string(),
+            ticket_no,
+            operator,
+            operator_role,
+            action,
+            from_status,
+            to_status,
+            failure_reason,
+            remark,
+            correction_type,
+            version_from,
+            version_to,
+            now.to_rfc3339(),
+        ],
+    )?;
+
+    Ok(())
+}
+
 fn add_audit_log(
     conn: &rusqlite::Connection,
     ticket_id: &Uuid,
@@ -152,9 +220,10 @@ fn add_audit_log(
     version_from: Option<i32>,
     version_to: Option<i32>,
 ) -> Result<(), rusqlite::Error> {
-    add_audit_log_str(
+    add_audit_log_with_id(
         conn,
-        &ticket_id.to_string(),
+        Uuid::new_v4(),
+        ticket_id,
         ticket_no,
         operator,
         operator_role,
@@ -427,20 +496,26 @@ pub fn update_ticket(
     let now = Utc::now();
 
     let is_correction = action == "补录信息";
-    let new_correction_type = if is_correction {
-        correction_type.clone()
+    let new_correction_version_from = if is_correction {
+        Some(ticket.version)
     } else {
-        ticket.last_correction_type.clone()
+        ticket.last_correction_version_from
     };
-    let new_correction_operator = if is_correction {
-        Some(req.operator.clone())
+    let (new_correction_type, new_correction_operator, new_correction_version, new_correction_audit_id) = if is_correction {
+        let audit_id = Uuid::new_v4();
+        (
+            correction_type.clone(),
+            Some(req.operator.clone()),
+            Some(new_version),
+            Some(audit_id.to_string()),
+        )
     } else {
-        ticket.last_correction_operator.clone()
-    };
-    let new_correction_version = if is_correction {
-        Some(new_version)
-    } else {
-        ticket.last_correction_version
+        (
+            ticket.last_correction_type.clone(),
+            ticket.last_correction_operator.clone(),
+            ticket.last_correction_version,
+            ticket.last_correction_audit_id.clone(),
+        )
     };
 
     let update_result = conn.execute(
@@ -448,7 +523,8 @@ pub fn update_ticket(
             status = ?, current_handler = ?, version = ?,
             audit_remark = ?, correction_note = ?, updated_at = ?,
             last_correction_type = ?, last_correction_operator = ?,
-            last_correction_version = ?
+            last_correction_version = ?, last_correction_version_from = ?,
+            last_correction_audit_id = ?
          WHERE id = ?",
         params![
             new_status,
@@ -460,27 +536,49 @@ pub fn update_ticket(
             new_correction_type,
             new_correction_operator,
             new_correction_version,
+            new_correction_version_from,
+            new_correction_audit_id,
             id,
         ],
     );
 
     match update_result {
         Ok(_) => {
-            let _ = add_audit_log(
-                &conn,
-                &ticket.id,
-                &ticket.ticket_no,
-                &req.operator,
-                &req.operator_role,
-                &action,
-                &ticket.status,
-                &new_status,
-                None,
-                req.remark.as_deref(),
-                correction_type.as_deref(),
-                Some(ticket.version),
-                Some(new_version),
-            );
+            if is_correction {
+                let audit_id = Uuid::parse_str(new_correction_audit_id.as_deref().unwrap()).unwrap();
+                let _ = add_audit_log_with_id(
+                    &conn,
+                    audit_id,
+                    &ticket.id,
+                    &ticket.ticket_no,
+                    &req.operator,
+                    &req.operator_role,
+                    &action,
+                    &ticket.status,
+                    &new_status,
+                    None,
+                    req.remark.as_deref(),
+                    correction_type.as_deref(),
+                    Some(ticket.version),
+                    Some(new_version),
+                );
+            } else {
+                let _ = add_audit_log(
+                    &conn,
+                    &ticket.id,
+                    &ticket.ticket_no,
+                    &req.operator,
+                    &req.operator_role,
+                    &action,
+                    &ticket.status,
+                    &new_status,
+                    None,
+                    req.remark.as_deref(),
+                    correction_type.as_deref(),
+                    Some(ticket.version),
+                    Some(new_version),
+                );
+            }
 
             let updated = conn.query_row(
                 "SELECT * FROM production_tickets WHERE id = ?",
@@ -716,13 +814,17 @@ pub fn batch_update_tickets(
     })
 }
 
-#[get("/tickets/export?<status>&<process_module>&<warning_level>&<responsible_person>&<keyword>")]
+#[get("/tickets/export?<status>&<process_module>&<warning_level>&<responsible_person>&<correction_type>&<last_correction_operator>&<version_min>&<version_max>&<keyword>")]
 pub fn export_tickets(
     state: &State<DbState>,
     status: Option<String>,
     process_module: Option<String>,
     warning_level: Option<String>,
     responsible_person: Option<String>,
+    correction_type: Option<String>,
+    last_correction_operator: Option<String>,
+    version_min: Option<i32>,
+    version_max: Option<i32>,
     keyword: Option<String>,
 ) -> Result<Vec<u8>, String> {
     let conn = rusqlite::Connection::open(&state.db_path).map_err(|e| e.to_string())?;
@@ -746,8 +848,25 @@ pub fn export_tickets(
         conditions.push("responsible_person LIKE ?".to_string());
         param_values.push(format!("%{}%", r));
     }
+    if let Some(ct) = correction_type {
+        conditions.push("last_correction_type = ?".to_string());
+        param_values.push(ct);
+    }
+    if let Some(lco) = last_correction_operator {
+        conditions.push("last_correction_operator LIKE ?".to_string());
+        param_values.push(format!("%{}%", lco));
+    }
+    if let Some(vmin) = version_min {
+        conditions.push("version >= ?".to_string());
+        param_values.push(vmin.to_string());
+    }
+    if let Some(vmax) = version_max {
+        conditions.push("version <= ?".to_string());
+        param_values.push(vmax.to_string());
+    }
     if let Some(k) = keyword {
-        conditions.push("(ticket_no LIKE ? OR product_name LIKE ? OR product_model LIKE ? OR batch_no LIKE ?)".to_string());
+        conditions.push("(ticket_no LIKE ? OR product_name LIKE ? OR product_model LIKE ? OR batch_no LIKE ? OR correction_note LIKE ?)".to_string());
+        param_values.push(format!("%{}%", k));
         param_values.push(format!("%{}%", k));
         param_values.push(format!("%{}%", k));
         param_values.push(format!("%{}%", k));
@@ -788,6 +907,10 @@ pub fn export_tickets(
         "预警等级",
         "版本",
         "补正备注",
+        "最近补录类型",
+        "最近补录操作人",
+        "最近补录版本变化",
+        "补录关联审计ID",
         "创建时间",
         "更新时间",
         "数据导出时间",
@@ -796,6 +919,23 @@ pub fn export_tickets(
     let export_time = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
     for ticket in tickets {
+        let ver_change = if ticket.last_correction_version_from.is_some() && ticket.last_correction_version.is_some() {
+            format!(
+                "V{}→V{}",
+                ticket.last_correction_version_from.unwrap(),
+                ticket.last_correction_version.unwrap()
+            )
+        } else {
+            String::from("")
+        };
+        let ct_display = ticket.last_correction_type.clone().map(|t|
+            match t.as_str() {
+                "initial_correction" => "初始补正".to_string(),
+                "review_supplement" => "复核补录".to_string(),
+                "manager_remark" => "经理备注".to_string(),
+                _ => t,
+            }
+        ).unwrap_or_default();
         let _ = wtr.write_record(&[
             ticket.ticket_no,
             ticket.product_name,
@@ -808,8 +948,12 @@ pub fn export_tickets(
             ticket.responsible_person,
             ticket.deadline.format("%Y-%m-%d %H:%M:%S").to_string(),
             warning_display(&ticket.warning_level),
-            ticket.version.to_string(),
+            format!("V{}", ticket.version),
             ticket.correction_note.unwrap_or_default(),
+            ct_display,
+            ticket.last_correction_operator.unwrap_or_default(),
+            ver_change,
+            ticket.last_correction_audit_id.unwrap_or_default(),
             ticket.created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
             ticket.updated_at.format("%Y-%m-%d %H:%M:%S").to_string(),
             export_time.clone(),

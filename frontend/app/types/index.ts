@@ -39,6 +39,8 @@ export interface ProductionTicket {
   last_correction_type: string | null;
   last_correction_operator: string | null;
   last_correction_version: number | null;
+  last_correction_version_from: number | null;
+  last_correction_audit_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -91,6 +93,10 @@ export interface TicketQueryParams {
   process_module?: string;
   warning_level?: string;
   responsible_person?: string;
+  correction_type?: string;
+  last_correction_operator?: string;
+  version_min?: number;
+  version_max?: number;
   keyword?: string;
   page?: number;
   page_size?: number;

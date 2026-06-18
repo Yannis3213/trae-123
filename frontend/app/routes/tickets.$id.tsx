@@ -341,11 +341,24 @@ export default function TicketDetail() {
                     <div>
                       <dt className="text-sm text-gray-500">补录版本变化</dt>
                       <dd className="mt-1 text-sm text-gray-900">
-                        {ticket.last_correction_version
+                        {ticket.last_correction_version_from != null &&
+                        ticket.last_correction_version
+                          ? `V${ticket.last_correction_version_from} → V${ticket.last_correction_version}`
+                          : ticket.last_correction_version
                           ? `V${ticket.last_correction_version - 1} → V${ticket.last_correction_version}`
                           : "—"}
                       </dd>
                     </div>
+                    {ticket.last_correction_audit_id && (
+                      <div>
+                        <dt className="text-sm text-gray-500">关联审计编号</dt>
+                        <dd className="mt-1 text-sm text-gray-900">
+                          <code className="bg-gray-100 px-1.5 py-0.5 rounded text-xs font-mono text-gray-700 break-all">
+                            {ticket.last_correction_audit_id}
+                          </code>
+                        </dd>
+                      </div>
+                    )}
                   </>
                 )}
               </dl>

@@ -10,6 +10,7 @@ import {
   TicketStatusDisplay,
   ProcessModuleDisplay,
   WarningLevelDisplay,
+  CorrectionTypeDisplay,
   getAllowedActions,
 } from "~/types";
 import type {
@@ -25,6 +26,17 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const warning_level = url.searchParams.get("warning_level") || undefined;
   const responsible_person =
     url.searchParams.get("responsible_person") || undefined;
+  const correction_type = url.searchParams.get("correction_type") || undefined;
+  const last_correction_operator =
+    url.searchParams.get("last_correction_operator") || undefined;
+  const version_min_raw = url.searchParams.get("version_min");
+  const version_max_raw = url.searchParams.get("version_max");
+  const version_min = version_min_raw
+    ? parseInt(version_min_raw, 10)
+    : undefined;
+  const version_max = version_max_raw
+    ? parseInt(version_max_raw, 10)
+    : undefined;
   const keyword = url.searchParams.get("keyword") || undefined;
   const page = parseInt(url.searchParams.get("page") || "1", 10);
   const page_size = parseInt(url.searchParams.get("page_size") || "20", 10);
@@ -35,6 +47,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
       process_module,
       warning_level,
       responsible_person,
+      correction_type,
+      last_correction_operator,
+      version_min,
+      version_max,
       keyword,
       page,
       page_size,
@@ -211,7 +227,7 @@ export default function Index() {
               type="text"
               defaultValue={searchParams.get("keyword") || ""}
               onChange={(e) => handleSearch(e.target.value)}
-              placeholder="流转单号/产品/批次..."
+              placeholder="流转单号/产品/批次/补正备注..."
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
@@ -281,6 +297,88 @@ export default function Index() {
               placeholder="请输入责任人..."
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
+          </div>
+        </div>
+
+        <div className="mt-4 border-t border-gray-100 pt-4">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-semibold text-gray-700">
+              补录追溯筛选
+            </h3>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">
+                补录类型
+              </label>
+              <select
+                value={searchParams.get("correction_type") || ""}
+                onChange={(e) => handleFilterChange("correction_type", e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              >
+                <option value="">全部类型</option>
+                {Object.entries(CorrectionTypeDisplay).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">
+                补录操作人
+              </label>
+              <input
+                type="text"
+                defaultValue={searchParams.get("last_correction_operator") || ""}
+                onChange={(e) =>
+                  handleFilterChange("last_correction_operator", e.target.value)
+                }
+                placeholder="请输入操作人姓名..."
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">
+                版本区间（最小）
+              </label>
+              <input
+                type="number"
+                min="1"
+                defaultValue={searchParams.get("version_min") || ""}
+                onChange={(e) => handleFilterChange("version_min", e.target.value)}
+                placeholder="如 2"
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">
+                版本区间（最大）
+              </label>
+              <input
+                type="number"
+                min="1"
+                defaultValue={searchParams.get("version_max") || ""}
+                onChange={(e) => handleFilterChange("version_max", e.target.value)}
+                placeholder="如 5"
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="mt-3 flex justify-end">
+            <button
+              onClick={() => {
+                const params = new URLSearchParams();
+                setSearchParams(params);
+              }}
+              className="px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 rounded hover:bg-gray-200"
+            >
+              重置全部筛选
+            </button>
           </div>
         </div>
       </div>

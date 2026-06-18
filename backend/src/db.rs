@@ -32,6 +32,8 @@ pub fn init_db(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             last_correction_type TEXT,
             last_correction_operator TEXT,
             last_correction_version INTEGER,
+            last_correction_version_from INTEGER,
+            last_correction_audit_id TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )",
@@ -108,6 +110,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             None::<String>,
             None::<String>,
             None::<i32>,
+            None::<i32>,
         ),
         (
             "SC-202606-002",
@@ -125,6 +128,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             true,
             None::<String>,
             None::<String>,
+            None::<i32>,
             None::<i32>,
         ),
         (
@@ -144,6 +148,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             Some("review_supplement".to_string()),
             Some("王强".to_string()),
             Some(2),
+            Some(1),
         ),
         (
             "SC-202606-004",
@@ -161,6 +166,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             false,
             None::<String>,
             None::<String>,
+            None::<i32>,
             None::<i32>,
         ),
         (
@@ -180,6 +186,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             None::<String>,
             None::<String>,
             None::<i32>,
+            None::<i32>,
         ),
         (
             "SC-202606-006",
@@ -197,6 +204,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             true,
             None::<String>,
             None::<String>,
+            None::<i32>,
             None::<i32>,
         ),
         (
@@ -216,6 +224,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             Some("review_supplement".to_string()),
             Some("吴峰".to_string()),
             Some(2),
+            Some(1),
         ),
         (
             "SC-202606-008",
@@ -233,6 +242,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             false,
             None::<String>,
             None::<String>,
+            None::<i32>,
             None::<i32>,
         ),
     ];
@@ -254,6 +264,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
         last_correction_type,
         last_correction_operator,
         last_correction_version,
+        last_correction_version_from,
     ) in demo_tickets
     {
         let id = Uuid::new_v4();
@@ -262,14 +273,16 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             1
         };
+        let c_note = if correction_note.is_empty() { None } else { Some(correction_note) };
         conn.execute(
             "INSERT INTO production_tickets (
                 id, ticket_no, product_name, product_model, batch_no,
                 quantity, process_module, status, current_handler, responsible_person,
                 deadline, warning_level, version, audit_remark, correction_required,
                 correction_note, last_correction_type, last_correction_operator,
-                last_correction_version, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                last_correction_version, last_correction_version_from,
+                last_correction_audit_id, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
                 id.to_string(),
                 ticket_no,
@@ -286,10 +299,12 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
                 version,
                 None::<String>,
                 if correction_required { 1 } else { 0 },
-                if correction_note.is_empty() { None } else { Some(correction_note) },
+                c_note,
                 last_correction_type,
                 last_correction_operator,
                 last_correction_version,
+                last_correction_version_from,
+                None::<String>,
                 now.to_rfc3339(),
                 now.to_rfc3339(),
             ],
@@ -325,7 +340,7 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             let c_type = last_correction_type.as_deref().unwrap();
             let c_operator = last_correction_operator.as_deref().unwrap();
             let c_version = last_correction_version.unwrap();
-            let c_note = if correction_note.is_empty() { None } else { Some(correction_note) };
+            let c_from = last_correction_version_from.unwrap_or(1);
             conn.execute(
                 "INSERT INTO audit_logs (
                     id, ticket_id, ticket_no, operator, operator_role,
@@ -344,10 +359,15 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
                     None::<String>,
                     c_note,
                     c_type,
-                    Some(c_version - 1),
+                    Some(c_from),
                     Some(c_version),
                     now.to_rfc3339(),
                 ],
+            )?;
+
+            conn.execute(
+                "UPDATE production_tickets SET last_correction_audit_id = ?1 WHERE id = ?2",
+                params![supplement_log_id.to_string(), id.to_string()],
             )?;
         }
     }

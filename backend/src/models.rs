@@ -163,6 +163,8 @@ pub struct ProductionTicket {
     pub last_correction_type: Option<String>,
     pub last_correction_operator: Option<String>,
     pub last_correction_version: Option<i32>,
+    pub last_correction_version_from: Option<i32>,
+    pub last_correction_audit_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
