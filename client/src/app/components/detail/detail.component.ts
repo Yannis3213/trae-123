@@ -473,6 +473,11 @@ export class DetailComponent implements OnInit {
   ngOnInit() {
     this.orderId = Number(this.route.snapshot.params['id']);
     this.fetchDetail();
+    this.route.queryParams.subscribe(p => {
+      if (p['refresh']) {
+        setTimeout(() => this.fetchDetail(), 100);
+      }
+    });
   }
 
   fetchDetail() {

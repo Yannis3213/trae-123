@@ -209,9 +209,35 @@ import {
           <div class="stat-card"><div class="stat-label">成功</div><div class="stat-num text-green">{{ lastResult()!.success.length }}</div></div>
           <div class="stat-card"><div class="stat-label">失败</div><div class="stat-num text-red">{{ lastResult()!.failed.length }}</div></div>
         </div>
+        <table *ngIf="lastResult()!.success.length > 0" style="margin-bottom:16px;">
+          <thead>
+            <tr>
+              <th style="width:36px;"></th>
+              <th>单号</th>
+              <th>状态</th>
+              <th>处理</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let s of lastResult()!.success">
+              <td><span class="text-green">✅</span></td>
+              <td>
+                <a [routerLink]="['/orders', s.id]" [queryParams]="{ refresh: Date.now() }" class="text-blue">
+                  {{ s.order_no }}
+                </a>
+              </td>
+              <td><span class="tag tag-green">处理成功</span></td>
+              <td>
+                <a [routerLink]="['/orders', s.id]" [queryParams]="{ refresh: Date.now() }"
+                   class="btn-default btn-sm">查看详情</a>
+              </td>
+            </tr>
+          </tbody>
+        </table>
         <table *ngIf="lastResult()!.failed.length > 0">
           <thead>
             <tr>
+              <th style="width:36px;"></th>
               <th>单号</th>
               <th>失败原因</th>
               <th>处理</th>
@@ -219,9 +245,17 @@ import {
           </thead>
           <tbody>
             <tr *ngFor="let f of lastResult()!.failed">
-              <td><a [routerLink]="['/orders', f.id]" class="text-blue">{{ f.order_no }}</a></td>
+              <td><span class="text-red">❌</span></td>
+              <td>
+                <a [routerLink]="['/orders', f.id]" [queryParams]="{ refresh: Date.now() }" class="text-blue">
+                  {{ f.order_no }}
+                </a>
+              </td>
               <td class="text-red">{{ f.reason }}</td>
-              <td><button class="btn-default btn-sm" (click)="selectSingleFailed(f.id)">单独处理</button></td>
+              <td>
+                <a [routerLink]="['/orders', f.id]" [queryParams]="{ refresh: Date.now() }"
+                   class="btn-default btn-sm">单独处理</a>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -369,10 +403,6 @@ export class BatchComponent implements OnInit {
     });
     return arr.join(', ');
   }
-  selectSingleFailed(id: number) {
-    this.selected.clear();
-    this.selected.add(id);
-  }
 
   riskLevel() {
     const c = this.selectedOverdueCount();
@@ -406,11 +436,6 @@ export class BatchComponent implements OnInit {
       this.toast.warning('请选择至少一张单据');
       return;
     }
-    const allOverdue = this.selectedOverdueCount() === this.selected.size && this.selected.size > 1;
-    if (allOverdue) {
-      this.toast.error('所选单据全部逾期，不能整批放行，请逐条处理');
-      return;
-    }
     const target_status = this.tab === 'process' ? 'approved' : 'synced';
     const role = this.auth.role();
     if (target_status === 'approved' && role !== 'director') {
@@ -429,9 +454,13 @@ export class BatchComponent implements OnInit {
     }).subscribe({
       next: res => {
         this.submitting.set(false);
-        if (res.code === 0) {
+        if (res.code === 0 || res.code === 400) {
           this._lastResult = res.data;
-          this.toast.success(res.message || `批量处理完成：成功 ${res.data.success.length}，失败 ${res.data.failed.length}`);
+          if (res.code === 0) {
+            this.toast.success(res.message || `批量处理完成：成功 ${res.data.success.length}，失败 ${res.data.failed.length}`);
+          } else {
+            this.toast.error(res.message || '批量处理失败');
+          }
           this.selected.clear();
           this.fetchAll();
         }

@@ -1,4 +1,7 @@
 import uuid
+import ast
+import json
+from datetime import datetime
 from flask import Blueprint, request, jsonify, g
 from src.database import get_db
 from src.auth import login_required, role_required
@@ -476,14 +479,6 @@ def batch_process():
         return jsonify({'error': '部分单据不存在', 'code': 400}), 400
 
     overdue_ids = [r['id'] for r in rows if r['is_overdue']]
-    if overdue_ids and len(overdue_ids) == len(rows) and len(rows) > 1:
-        conn.close()
-        return jsonify({
-            'error': f'月底批量处理失败：所选 {len(overdue_ids)} 张单据全部逾期，不能整批放行，请逐条处理',
-            'code': 400,
-            'data': {'overdue_ids': overdue_ids}
-        }), 400
-
     role = g.current_user['role']
     success = []
     failed = []
@@ -491,11 +486,71 @@ def batch_process():
     rule_type = 'normal'
     audit_summary_items = []
 
-    # 确定规则类型说明
+    # 全部逾期拦截：仍然落 batch_records 和 audit_trails，返回可追溯的失败原因
     if overdue_ids and len(overdue_ids) == len(rows) and len(rows) > 1:
-        # 这里不会进入，因为前面已经 400 拦截
         rule_type = 'all_overdue_blocked'
-    elif overdue_ids:
+        failed = [{
+            'id': r['id'],
+            'order_no': r['order_no'],
+            'reason': f'逾期单据，月底禁止整批放行，请逐条处理（已逾期 {(datetime.now() - datetime.strptime(r["deadline"], "%Y-%m-%d")).days} 天）'
+        } for r in rows]
+        audit_summary_items.append(
+            f'所选 {len(rows)} 张单据全部逾期（{", ".join([r["order_no"] for r in rows])}），'
+            f'按月底规则禁止整批放行，已全部拦截并生成失败留痕'
+        )
+        if role == 'director':
+            audit_summary_items.append('车间主任月底批量推进（拦截）：目标=审核通过(approved)，但全部逾期，需逐单处理')
+        else:
+            audit_summary_items.append('厂务经理月底批量复核（拦截）：目标=已同步(synced)，但全部逾期，需逐单处理')
+        audit_summary_items.append(
+            f'处理结果：成功 0，失败 {len(failed)}（全部为逾期拦截）'
+        )
+
+        # 写 batch_records
+        conn.execute('''
+            INSERT INTO batch_records
+            (batch_no, order_count, success_count, fail_count, fail_details, operator_id, operator_name, rule_type, audit_summary)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            batch_no, len(rows), 0, len(failed),
+            str(failed),
+            g.current_user['id'], g.current_user['name'],
+            rule_type, ' | '.join(audit_summary_items)
+        ))
+
+        # 写每张单据的 audit_trails
+        for r in rows:
+            fail_reason = next((f['reason'] for f in failed if f['id'] == r['id']), '全部逾期拦截')
+            action_type = '检验处理' if r['business_line'] == 'inspection' else ('不良判定' if r['business_line'] == 'defect' else '登记处理')
+            conn.execute('''
+                INSERT INTO audit_trails
+                (order_id, action_type, old_status, new_status, action_user_id, action_user_name, action_user_role, comment, abnormal_reason, ip_address)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                r['id'], f'批量{action_type}失败-全部逾期',
+                r['status'], r['status'],
+                g.current_user['id'], g.current_user['name'], g.current_user['role'],
+                f'【月底批量】{fail_reason}（批次号：{batch_no}）',
+                '月底批量-全部逾期拦截，禁止整批放行',
+                request.remote_addr
+            ))
+
+        conn.commit()
+        conn.close()
+        return jsonify({
+            'code': 400,
+            'message': f'月底批量处理失败：所选 {len(overdue_ids)} 张单据全部逾期，不能整批放行，已生成失败留痕',
+            'data': {
+                'batch_no': batch_no,
+                'success': [],
+                'failed': failed,
+                'overdue_ids': overdue_ids,
+                'rule_type': rule_type
+            }
+        })
+
+    # 确定规则类型说明
+    if overdue_ids:
         rule_type = 'partial_with_overdue'
         audit_summary_items.append(f'共 {len(overdue_ids)} 张逾期单据将单独失败：{", ".join([r["order_no"] for r in rows if r["is_overdue"]])}')
 
@@ -511,7 +566,8 @@ def batch_process():
                     failed.append({'id': r['id'], 'order_no': r['order_no'], 'reason': '状态非待审核'})
                     continue
                 if r['is_overdue'] and r['id'] in overdue_ids and data.get('skip_overdue_check') != True:
-                    failed.append({'id': r['id'], 'order_no': r['order_no'], 'reason': '逾期单据，请逐条处理'})
+                    overdue_days = (datetime.now() - datetime.strptime(r['deadline'], '%Y-%m-%d')).days
+                    failed.append({'id': r['id'], 'order_no': r['order_no'], 'reason': f'逾期单据，请逐条处理（已逾期 {overdue_days} 天）'})
                     continue
                 if r['business_line'] == 'registration':
                     if not r['inspection_result'] or not r['defect_judgment']:
@@ -536,7 +592,8 @@ def batch_process():
                     failed.append({'id': r['id'], 'order_no': r['order_no'], 'reason': '状态非审核通过'})
                     continue
                 if r['is_overdue'] and r['id'] in overdue_ids and data.get('skip_overdue_check') != True:
-                    failed.append({'id': r['id'], 'order_no': r['order_no'], 'reason': '逾期单据，请逐条处理'})
+                    overdue_days = (datetime.now() - datetime.strptime(r['deadline'], '%Y-%m-%d')).days
+                    failed.append({'id': r['id'], 'order_no': r['order_no'], 'reason': f'逾期单据，请逐条处理（已逾期 {overdue_days} 天）'})
                     continue
                 conn.execute('''
                     UPDATE inspection_orders SET
@@ -621,9 +678,6 @@ def stats_overview():
     conn.close()
     return jsonify({'code': 0, 'data': dict(row)})
 
-
-import ast
-import json
 
 RULE_LABELS = {
     'all_overdue_blocked': '全部逾期拦截（月底禁止整批放行）',

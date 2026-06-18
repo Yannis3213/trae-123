@@ -60,9 +60,9 @@ import {
             </button>
             <button *ngIf="auth.hasRole('director','manager')"
                     class="btn-success"
-                    [disabled]="selectedIds().length === 0"
+                    [disabled]="selectedIds().size === 0"
                     (click)="goToBatch()">
-              📦 月底批量处理 ({{ selectedIds().length }} 选中)
+              📦 月底批量处理 ({{ selectedIds().size }} 选中)
             </button>
           </div>
         </div>

@@ -88,11 +88,11 @@ def seed_orders(cursor):
             'current_handler': 2,
             'previous_handler_id': 1,
             'previous_comment': '材料不全，请车间主任核实后补正',
-            'audit_remark': None,
+            'audit_remark': '月底批量处理失败：缺材料+逾期未处理，需补正后重新提交（批次 BATCH-DEMO-0602）',
             'is_overdue': 1,
             'is_concurrent_conflict': 0,
             'conflict_version': 1,
-            'batch_no': 'BATCH-06-A',
+            'batch_no': 'BATCH-DEMO-0602-PARTIAL',
             'production_order': 'PO-2026-06-002',
             'remark': '【演示数据-缺材料/逾期】超过截止日期 9 天，月底批量处理时不能整批放行'
         },
@@ -144,13 +144,13 @@ def seed_orders(cursor):
             'current_handler': 3,
             'previous_handler_id': 2,
             'previous_comment': '车间主任确认不良品 150 只，建议让步接收',
-            'audit_remark': '不良率 5%，在可接受范围内',
+            'audit_remark': '不良率 5%，在可接受范围内；月底批量复核失败：并发冲突版本不匹配，需刷新后手动处理（批次 BATCH-DEMO-0603）',
             'is_overdue': 0,
             'is_concurrent_conflict': 1,
             'conflict_version': 3,
-            'batch_no': 'BATCH-06-B',
+            'batch_no': 'BATCH-DEMO-0603-MANAGER-SYNC',
             'production_order': 'PO-2026-06-004',
-            'remark': '【演示数据-并发冲突】多人同时编辑，当前为最新版本'
+            'remark': '【演示数据-并发冲突】多人同时编辑，月底批量复核时版本冲突失败'
         },
         {
             'order_no': 'INSP-2026-06005',
@@ -176,9 +176,9 @@ def seed_orders(cursor):
             'is_overdue': 0,
             'is_concurrent_conflict': 0,
             'conflict_version': 1,
-            'batch_no': 'BATCH-06-C',
+            'batch_no': None,
             'production_order': 'PO-2026-06-005',
-            'remark': '【示例-已闭环】完整走完全流程'
+            'remark': '【示例-已闭环】手动完整走完全流程（非批量）'
         },
         {
             'order_no': 'INSP-2026-06006',
@@ -200,11 +200,11 @@ def seed_orders(cursor):
             'current_handler': 2,
             'previous_handler_id': None,
             'previous_comment': None,
-            'audit_remark': None,
+            'audit_remark': '月底批量处理失败：登记业务线前检验/不良判定缺项，需补正（批次 BATCH-DEMO-0602）',
             'is_overdue': 1,
             'is_concurrent_conflict': 0,
             'conflict_version': 1,
-            'batch_no': 'BATCH-06-A',
+            'batch_no': 'BATCH-DEMO-0602-PARTIAL',
             'production_order': 'PO-2026-06-006',
             'remark': '【演示数据-逾期/缺材料】已逾期 14 天，月底批量需单独处理'
         },
@@ -218,23 +218,23 @@ def seed_orders(cursor):
             'unit': '台',
             'plan_date': '2026-06-12',
             'deadline': '2026-06-16',
-            'status': 'approved',
+            'status': 'synced',
             'inspection_result': 'qualified',
             'defect_judgment': 'excluded',
             'lack_material': 0,
             'abnormal_reason': None,
             'evidence': '噪音和转速检测全合格',
             'created_by': 1,
-            'current_handler': 3,
-            'previous_handler_id': 2,
-            'previous_comment': '车间主任：风扇性能检测全部合格，800 台通过',
-            'audit_remark': None,
+            'current_handler': None,
+            'previous_handler_id': 3,
+            'previous_comment': '厂务经理：复核通过，已同步 ERP',
+            'audit_remark': '月底批量处理：车间主任→检验合格，厂务经理→同步完成（批次 BATCH-DEMO-0603）',
             'is_overdue': 0,
             'is_concurrent_conflict': 0,
-            'conflict_version': 1,
-            'batch_no': 'BATCH-06-B',
+            'conflict_version': 3,
+            'batch_no': 'BATCH-DEMO-0603-MANAGER-SYNC',
             'production_order': 'PO-2026-06-007',
-            'remark': '审核通过，等待厂务复核同步'
+            'remark': '【示例-月底批量闭环】通过月底批量处理走完全流程'
         },
         {
             'order_no': 'INSP-2026-06008',
@@ -256,13 +256,13 @@ def seed_orders(cursor):
             'current_handler': 2,
             'previous_handler_id': None,
             'previous_comment': None,
-            'audit_remark': None,
+            'audit_remark': '月底批量-全部逾期拦截：已超过截止日期 8 天，禁止整批放行',
             'is_overdue': 1,
             'is_concurrent_conflict': 1,
             'conflict_version': 2,
-            'batch_no': 'BATCH-06-A',
+            'batch_no': 'BATCH-DEMO-0601-ALL-OVERDUE',
             'production_order': 'PO-2026-06-008',
-            'remark': '【演示数据-并发冲突/逾期】多人编辑+逾期'
+            'remark': '【演示数据-并发冲突/逾期】多人编辑+逾期，月底批量全部拦截'
         }
     ]
     for o in orders:
