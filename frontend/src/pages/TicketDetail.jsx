@@ -12,6 +12,7 @@ function TicketDetail(props) {
   const { user } = useAuth()
   const [ticket, setTicket] = useState(null)
   const [audits, setAudits] = useState([])
+  const [suppDetails, setSuppDetails] = useState([])
   const [activeModule, setActiveModule] = useState('complaint')
   const [supplementing, setSupplementing] = useState(false)
   const [suppData, setSuppData] = useState({})
@@ -21,12 +22,14 @@ function TicketDetail(props) {
   const [archiveRemark, setArchiveRemark] = useState('')
   const [loading, setLoading] = useState(false)
   const [suppMsg, setSuppMsg] = useState('')
+  const [showSuppDiff, setShowSuppDiff] = useState(false)
 
   const ticketId = props.id
 
   useEffect(() => {
     loadTicket()
     loadAudits()
+    loadSuppDetails()
   }, [ticketId])
 
   const loadTicket = async () => {
@@ -48,9 +51,19 @@ function TicketDetail(props) {
     }
   }
 
+  const loadSuppDetails = async () => {
+    try {
+      const data = await ticketApi.supplementDetails(ticketId)
+      setSuppDetails(data.details)
+    } catch (err) {
+      console.error('加载补正明细失败', err)
+    }
+  }
+
   const refreshAll = async () => {
     await loadTicket()
     await loadAudits()
+    await loadSuppDetails()
   }
 
   const goBack = () => route('/tickets')
@@ -168,6 +181,11 @@ function TicketDetail(props) {
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button class="btn" onClick={refreshAll}>刷新</button>
+            {suppDetails.length > 0 && (
+              <button class="btn" onClick={() => setShowSuppDiff(!showSuppDiff)}>
+                {showSuppDiff ? '隐藏补正差异' : '查看补正差异'} ({suppDetails.length})
+              </button>
+            )}
             {canSupplement && !supplementing && (
               <button class="btn btn-primary" onClick={handleSupplement}>补正</button>
             )}
@@ -192,6 +210,55 @@ function TicketDetail(props) {
             )}
           </div>
         </div>
+
+        {ticket.warnings && ticket.warnings.length > 0 && (
+          <div style={{ marginTop: 16, padding: 12, background: ticket.warnings[0].is_overdue ? '#fff1f0' : '#fffbe6', borderRadius: 6, border: ticket.warnings[0].is_overdue ? '1px solid #ffa39e' : '1px solid #ffe58f' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+              <span style={{ fontSize: 18 }}>{ticket.warnings[0].is_overdue ? '🚨' : '⏰'}</span>
+              <div>
+                <div style={{ fontWeight: 600, color: ticket.warnings[0].is_overdue ? '#ff4d4f' : '#fa8c16', marginBottom: 4 }}>
+                  {ticket.warnings[0].is_overdue ? '时限预警 - 已逾期' : '时限预警 - 即将到期'}
+                </div>
+                <div style={{ color: '#666', fontSize: 13 }}>
+                  {ticket.warnings[0].warning_message}
+                  {ticket.warnings[0].days_overdue > 0 && <span style={{ marginLeft: 8, color: '#ff4d4f', fontWeight: 600 }}>逾期 {ticket.warnings[0].days_overdue} 天</span>}
+                </div>
+                <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                  触发时间：{ticket.warnings[0].triggered_at} | 预警等级：{ticket.warnings[0].warning_level_label}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showSuppDiff && suppDetails.length > 0 && (
+          <div style={{ marginTop: 16, padding: 16, background: '#f6ffed', borderRadius: 6, border: '1px solid #b7eb8f' }}>
+            <div style={{ fontWeight: 600, color: '#389e0d', marginBottom: 12 }}>📋 补正历史 - 字段差异对比</div>
+            <div style={{ maxHeight: 300, overflowY: 'auto' }}>
+              {suppDetails.map((sd) => (
+                <div key={sd.id} style={{ padding: 10, background: '#fff', borderRadius: 4, marginBottom: 8, border: '1px solid #e8e8e8' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <span style={{ fontWeight: 600, color: '#1890ff' }}>{sd.field_label}</span>
+                    <span style={{ color: '#999', fontSize: 12 }}>
+                      {sd.operator_role} - {sd.operator} | {sd.created_at}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 16, alignItems: 'center', fontSize: 13 }}>
+                    <div style={{ flex: 1, padding: 8, background: '#fff1f0', borderRadius: 4 }}>
+                      <div style={{ color: '#ff4d4f', fontSize: 11, marginBottom: 2 }}>变更前</div>
+                      <div style={{ color: '#666' }}>{sd.old_value || '(空)'}</div>
+                    </div>
+                    <div style={{ fontSize: 18, color: '#1890ff' }}>→</div>
+                    <div style={{ flex: 1, padding: 8, background: '#f6ffed', borderRadius: 4 }}>
+                      <div style={{ color: '#52c41a', fontSize: 11, marginBottom: 2 }}>变更后</div>
+                      <div style={{ color: '#333' }}>{sd.new_value || '(空)'}</div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {suppMsg && (
           <div style={{ marginTop: 12, padding: 10, background: '#e6f7ff', borderRadius: 6, color: '#1890ff', fontSize: 13 }}>

@@ -1,5 +1,6 @@
 import time
 import uuid
+from datetime import datetime
 from starlette.responses import JSONResponse
 from starlette.requests import Request
 
@@ -30,6 +31,17 @@ WARNING_LEVEL_MAP = {
     'urgent': '紧急',
 }
 
+FIELD_LABEL_MAP = {
+    'passenger_name': '乘客姓名', 'passenger_phone': '乘客电话',
+    'bus_line': '公交线路', 'complaint_type': '投诉类型',
+    'complaint_content': '投诉内容', 'responsible_person': '责任人',
+    'deadline': '截止时间', 'warning_level': '预警等级',
+    'responsibility_determination': '责任认定',
+    'responsibility_person': '责任人',
+    'reply_content': '回复内容',
+    'archive_remark': '归档意见',
+}
+
 def row_to_dict(row):
     d = dict(row)
     d['status_label'] = STATUS_MAP.get(d['status'], d['status'])
@@ -45,6 +57,86 @@ def add_audit(conn, ticket_id, action, operator, operator_role, old_status, new_
         VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (ticket_id, action, operator, operator_role, old_status, new_status, remark)
     )
+    return cursor.lastrowid
+
+def add_supplement_detail(conn, ticket_id, audit_id, field_name, old_value, new_value, operator, operator_role):
+    cursor = conn.cursor()
+    field_label = FIELD_LABEL_MAP.get(field_name, field_name)
+    cursor.execute(
+        """INSERT INTO supplement_details 
+        (ticket_id, audit_id, field_name, field_label, old_value, new_value, operator, operator_role)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (ticket_id, audit_id, field_name, field_label, str(old_value or ''), str(new_value or ''), operator, operator_role)
+    )
+
+def calculate_overdue(deadline_str, today=None):
+    if not deadline_str:
+        return None
+    if today is None:
+        today = datetime.now().date()
+    try:
+        deadline = datetime.strptime(deadline_str, '%Y-%m-%d').date()
+        days_diff = (today - deadline).days
+        if days_diff > 0:
+            level = 'urgent' if days_diff >= 7 else ('high' if days_diff >= 3 else 'normal')
+            return {
+                'is_overdue': True,
+                'days_overdue': days_diff,
+                'warning_level': level,
+                'warning_message': f'处理截止日期已逾期 {days_diff} 天，请尽快处理',
+            }
+        elif days_diff == 0:
+            return {
+                'is_overdue': False,
+                'days_overdue': 0,
+                'warning_level': 'high',
+                'warning_message': '今天是处理截止日期，请尽快处理',
+            }
+        elif days_diff >= -2:
+            return {
+                'is_overdue': False,
+                'days_overdue': 0,
+                'warning_level': 'normal',
+                'warning_message': f'还有 {-days_diff} 天到处理截止日期',
+            }
+        return None
+    except Exception:
+        return None
+
+def get_ticket_warnings(conn, ticket_id, ticket):
+    today = datetime.now().date()
+    overdue = calculate_overdue(ticket.get('deadline'), today)
+    warnings = []
+    
+    if overdue:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM warning_states WHERE ticket_id = ? AND warning_type = 'deadline' ORDER BY id DESC LIMIT 1",
+            (ticket_id,)
+        )
+        existing = cursor.fetchone()
+        
+        if not existing or (overdue['is_overdue'] and (not existing['is_overdue'] or existing['days_overdue'] != overdue['days_overdue'])):
+            cursor.execute(
+                """INSERT INTO warning_states 
+                (ticket_id, warning_type, warning_level, warning_message, is_overdue, days_overdue)
+                VALUES (?, ?, ?, ?, ?, ?)""",
+                (ticket_id, 'deadline', overdue['warning_level'], overdue['warning_message'],
+                 1 if overdue['is_overdue'] else 0, overdue.get('days_overdue', 0))
+            )
+            conn.commit()
+        
+        cursor.execute(
+            "SELECT * FROM warning_states WHERE ticket_id = ? ORDER BY id DESC",
+            (ticket_id,)
+        )
+        rows = cursor.fetchall()
+        for r in rows:
+            d = dict(r)
+            d['warning_level_label'] = WARNING_LEVEL_MAP.get(d['warning_level'], d['warning_level'])
+            warnings.append(d)
+    
+    return warnings
 
 async def list_tickets(request: Request):
     user = get_current_user(request)
@@ -123,6 +215,9 @@ async def get_ticket(request: Request):
     ticket = row_to_dict(row)
     ticket['allowed_actions'] = get_allowed_actions(ticket['status'], user['role'])
     ticket['supplement_fields'] = get_supplement_fields(ticket['status'], user['role'])
+
+    with get_db() as conn:
+        ticket['warnings'] = get_ticket_warnings(conn, ticket_id, ticket)
 
     return JSONResponse({'ticket': ticket})
 
@@ -300,6 +395,7 @@ async def supplement_ticket(request: Request):
         update_fields = []
         update_values = []
         changed_desc = []
+        changed_details = []
         
         for field in supplement_fields:
             if field in body:
@@ -308,17 +404,14 @@ async def supplement_ticket(request: Request):
                 if old_val != new_val:
                     update_fields.append(f'{field} = ?')
                     update_values.append(body[field])
-                    field_label = {
-                        'responsibility_determination': '责任认定',
-                        'responsibility_person': '责任人',
-                        'reply_content': '回复内容',
-                        'archive_remark': '归档意见',
-                        'passenger_name': '乘客姓名', 'passenger_phone': '乘客电话',
-                        'bus_line': '公交线路', 'complaint_type': '投诉类型',
-                        'complaint_content': '投诉内容', 'responsible_person': '责任人',
-                        'deadline': '截止时间', 'warning_level': '预警等级',
-                    }.get(field, field)
+                    field_label = FIELD_LABEL_MAP.get(field, field)
                     changed_desc.append(field_label)
+                    changed_details.append({
+                        'field_name': field,
+                        'field_label': field_label,
+                        'old_value': old_val,
+                        'new_value': new_val,
+                    })
         
         if not update_fields:
             return JSONResponse({'error': '没有需要补正的字段'}, status_code=400)
@@ -332,14 +425,22 @@ async def supplement_ticket(request: Request):
         )
         
         desc = '、'.join(changed_desc)
-        add_audit(conn, ticket_id, 'supplement', user['username'], user['role_label'],
+        audit_id = add_audit(conn, ticket_id, 'supplement', user['username'], user['role_label'],
                   ticket['status'], ticket['status'], f'补正投诉工单（{desc}），状态停在原队列')
+        
+        for detail in changed_details:
+            add_supplement_detail(
+                conn, ticket_id, audit_id,
+                detail['field_name'], detail['old_value'], detail['new_value'],
+                user['username'], user['role_label']
+            )
 
     return JSONResponse({
         'message': '补正成功，投诉工单状态停在原队列',
         'status': ticket['status'],
         'status_label': STATUS_MAP.get(ticket['status'], ticket['status']),
         'changed_fields': changed_desc,
+        'changed_details': changed_details,
     })
 
 async def submit_ticket(request: Request):
@@ -836,6 +937,134 @@ async def get_ticket_audits(request: Request):
         audits.append(d)
 
     return JSONResponse({'audits': audits})
+
+async def get_supplement_details(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM supplement_details WHERE ticket_id = ? ORDER BY id DESC",
+            (ticket_id,)
+        )
+        rows = cursor.fetchall()
+
+    details = []
+    for r in rows:
+        d = dict(r)
+        details.append(d)
+
+    return JSONResponse({'details': details})
+
+async def get_ticket_warnings_api(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    with get_db() as conn:
+        warnings = get_ticket_warnings(conn, ticket_id, dict(ticket))
+
+    return JSONResponse({'warnings': warnings})
+
+async def get_batch_audit(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    batch_id = request.query_params.get('batch_id', '')
+    if not batch_id:
+        return JSONResponse({'error': '缺少 batch_id'}, status_code=400)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM batch_operations WHERE batch_id = ? ORDER BY id",
+            (batch_id,)
+        )
+        rows = cursor.fetchall()
+
+    if not rows:
+        return JSONResponse({'error': '批次不存在'}, status_code=404)
+
+    details = []
+    success_count = 0
+    failed_count = 0
+    operator = ''
+    operator_role = ''
+    operation_type = ''
+    created_at = ''
+
+    for r in rows:
+        d = dict(r)
+        d['old_status_label'] = STATUS_MAP.get(d['old_status'], d['old_status'])
+        d['new_status_label'] = STATUS_MAP.get(d['new_status'], d['new_status'])
+        
+        cursor = None
+        with get_db() as conn2:
+            cursor = conn2.cursor()
+            cursor.execute(
+                "SELECT sd.* FROM supplement_details sd "
+                "JOIN audit_trails a ON sd.audit_id = a.id "
+                "WHERE a.ticket_id = ? AND a.action IN ('supplement', 'update', 'process') "
+                "ORDER BY sd.id DESC",
+                (d['ticket_id'],)
+            )
+            supp_rows = cursor.fetchall()
+            d['supplement_details'] = [dict(s) for s in supp_rows]
+            
+            cursor.execute(
+                "SELECT * FROM warning_states WHERE ticket_id = ? ORDER BY id DESC LIMIT 1",
+                (d['ticket_id'],)
+            )
+            warn_row = cursor.fetchone()
+            if warn_row:
+                d['latest_warning'] = dict(warn_row)
+            else:
+                d['latest_warning'] = None
+        
+        details.append(d)
+        
+        if d['success']:
+            success_count += 1
+        else:
+            failed_count += 1
+        
+        if not operator:
+            operator = d['operator']
+            operator_role = d['operator_role']
+            operation_type = d['operation_type']
+            created_at = d['created_at']
+
+    audit_stats = {
+        'batch_id': batch_id,
+        'operation_type': operation_type,
+        'operation_type_label': '批量提交' if operation_type == 'submit' else '批量退回',
+        'operator': operator,
+        'operator_role': operator_role,
+        'created_at': created_at,
+        'total_count': len(details),
+        'success_count': success_count,
+        'failed_count': failed_count,
+    }
+
+    return JSONResponse({
+        'audit': audit_stats,
+        'details': details,
+    })
 
 async def get_statistics(request: Request):
     user = get_current_user(request)

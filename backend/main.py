@@ -23,6 +23,9 @@ from routes.tickets import (
     batch_submit,
     batch_return,
     get_batch_detail,
+    get_supplement_details,
+    get_ticket_warnings_api,
+    get_batch_audit,
     get_ticket_audits,
     get_statistics,
 )
@@ -49,6 +52,10 @@ routes = [
     Route('/api/tickets/batch/submit', batch_submit, methods=['POST']),
     Route('/api/tickets/batch/return', batch_return, methods=['POST']),
     Route('/api/tickets/batch/detail', get_batch_detail, methods=['GET']),
+    Route('/api/tickets/batch/audit', get_batch_audit, methods=['GET']),
+    Route('/api/tickets/{ticket_id:int}/supplement', supplement_ticket, methods=['POST']),
+    Route('/api/tickets/{ticket_id:int}/supplement-details', get_supplement_details, methods=['GET']),
+    Route('/api/tickets/{ticket_id:int}/warnings', get_ticket_warnings_api, methods=['GET']),
     Route('/api/tickets/{ticket_id:int}/audits', get_ticket_audits, methods=['GET']),
     Route('/api/statistics', get_statistics, methods=['GET']),
 ]

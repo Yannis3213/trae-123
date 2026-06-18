@@ -87,7 +87,11 @@ export const ticketApi = {
     }),
   batchDetail: (batchId) =>
     request(`/tickets/batch/detail?batch_id=${batchId}`),
+  batchAudit: (batchId) =>
+    request(`/tickets/batch/audit?batch_id=${batchId}`),
   audits: (id) => request(`/tickets/${id}/audits`),
+  supplementDetails: (id) => request(`/tickets/${id}/supplement-details`),
+  ticketWarnings: (id) => request(`/tickets/${id}/warnings`),
 }
 
 export const statisticsApi = {
