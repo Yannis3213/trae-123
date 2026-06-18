@@ -1,0 +1,490 @@
+import { useState, useEffect } from 'react'
+import { 
+  Table, Tag, Space, Button, Select, Input, Card, Typography, 
+  message, Modal, Form, Alert, Row, Col, Statistic, Checkbox, Divider
+} from 'antd'
+import { 
+  SearchOutlined, CheckOutlined, CloseOutlined, 
+  ExclamationCircleOutlined, FileTextOutlined
+} from '@ant-design/icons'
+import { useNavigate } from 'react-router-dom'
+import dayjs from 'dayjs'
+import { useAuth } from '../hooks/useAuth'
+import { getEvents, batchProcess } from '../api'
+import { BaggageEvent, BatchProcessResponse, QUEUE_TYPE_MAP, STATUS_OPTIONS } from '../types'
+
+const { Title, Text } = Typography
+const { Option } = Select
+const { TextArea } = Input
+
+const priorityColorMap: Record<string, string> = {
+  '紧急': 'red',
+  '高': 'orange',
+  '普通': 'blue'
+}
+
+const statusColorMap: Record<string, string> = {
+  '待核验': 'orange',
+  '核验失败': 'red',
+  '核验完成': 'green'
+}
+
+const BatchProcess = () => {
+  const [events, setEvents] = useState<BaggageEvent[]>([])
+  const [loading, setLoading] = useState(false)
+  const [selectedRows, setSelectedRows] = useState<BaggageEvent[]>([])
+  const [resultModalVisible, setResultModalVisible] = useState(false)
+  const [confirmModalVisible, setConfirmModalVisible] = useState(false)
+  const [batchAction, setBatchAction] = useState<string>('')
+  const [batchResult, setBatchResult] = useState<BatchProcessResponse | null>(null)
+  const [filters, setFilters] = useState({
+    status: '待核验' as string | undefined,
+    keyword: ''
+  })
+  const [form] = Form.useForm()
+  const { user } = useAuth()
+  const navigate = useNavigate()
+
+  const loadData = async () => {
+    if (!user) return
+    setLoading(true)
+    try {
+      const queueType = QUEUE_TYPE_MAP[user.role]
+      const data = await getEvents({
+        queue_type: queueType,
+        status: filters.status
+      })
+      
+      const filtered = filters.keyword 
+        ? data.filter(e => 
+            e.event_no.includes(filters.keyword) ||
+            e.passenger_name.includes(filters.keyword) ||
+            e.flight_no.includes(filters.keyword)
+          )
+        : data
+      
+      setEvents(filtered)
+    } catch (error: any) {
+      message.error(error.response?.data?.detail || '加载数据失败')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [user, filters])
+
+  const handleBatchAction = (action: string) => {
+    if (selectedRows.length === 0) {
+      message.warning('请先选择要处理的事件单')
+      return
+    }
+
+    const hasOverdue = selectedRows.some(e => e.is_overdue)
+    if (hasOverdue && action === '核验完成') {
+      Modal.error({
+        title: '无法批量核验完成',
+        content: '选中的单据中包含逾期单据，逾期单据不能整批放行，请先单独处理逾期单据。',
+      })
+      return
+    }
+
+    setBatchAction(action)
+    form.resetFields()
+    setConfirmModalVisible(true)
+  }
+
+  const handleConfirmBatch = async (values: any) => {
+    try {
+      const result = await batchProcess({
+        items: selectedRows.map(e => ({ event_id: e.id, version: e.version })),
+        action: batchAction,
+        remark: values.remark
+      })
+      
+      setBatchResult(result)
+      setResultModalVisible(true)
+      setConfirmModalVisible(false)
+      setSelectedRows([])
+      loadData()
+    } catch (error: any) {
+      message.error(error.response?.data?.detail || '批量处理失败')
+    }
+  }
+
+  const columns = [
+    {
+      title: '事件单号',
+      dataIndex: 'event_no',
+      key: 'event_no',
+      width: 130,
+      render: (text: string, record: BaggageEvent) => (
+        <Space>
+          {record.is_overdue && <Text type="danger" strong>⚠️</Text>}
+          <a onClick={() => navigate(`/events/${record.id}`)}>{text}</a>
+        </Space>
+      )
+    },
+    {
+      title: '事件类型',
+      dataIndex: 'event_type',
+      key: 'event_type',
+      width: 100
+    },
+    {
+      title: '旅客姓名',
+      dataIndex: 'passenger_name',
+      key: 'passenger_name',
+      width: 100
+    },
+    {
+      title: '航班号',
+      dataIndex: 'flight_no',
+      key: 'flight_no',
+      width: 90
+    },
+    {
+      title: '责任人',
+      dataIndex: 'responsible_person',
+      key: 'responsible_person',
+      width: 90
+    },
+    {
+      title: '优先级',
+      dataIndex: 'priority',
+      key: 'priority',
+      width: 80,
+      render: (text: string) => <Tag color={priorityColorMap[text]}>{text}</Tag>
+    },
+    {
+      title: '截止时间',
+      dataIndex: 'deadline',
+      key: 'deadline',
+      width: 150,
+      render: (text: string, record: BaggageEvent) => (
+        <Space>
+          <span style={{ color: record.is_overdue ? 'red' : undefined }}>
+            {text ? dayjs(text).format('YYYY-MM-DD HH:mm') : '-'}
+          </span>
+          {record.is_overdue && <Tag color="red">逾期</Tag>}
+        </Space>
+      )
+    },
+    {
+      title: '当前处理人',
+      dataIndex: 'current_handler',
+      key: 'current_handler',
+      width: 90
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 100,
+      render: (text: string) => <Tag color={statusColorMap[text]}>{text}</Tag>
+    },
+    {
+      title: '版本',
+      dataIndex: 'version',
+      key: 'version',
+      width: 70,
+      render: (v: number) => `v${v}`
+    },
+    {
+      title: '附件',
+      dataIndex: 'attachments',
+      key: 'attachments',
+      width: 80,
+      render: (text: string) => text ? <FileTextOutlined /> : <Text type="secondary">无</Text>
+    },
+    {
+      title: '异常标签',
+      dataIndex: 'abnormal_tags',
+      key: 'abnormal_tags',
+      width: 150,
+      render: (text: string) => (
+        text ? text.split(',').map(tag => <Tag key={tag} color="gold" style={{ marginBottom: 4 }}>{tag}</Tag>) : '-'
+      )
+    }
+  ]
+
+  const rowSelection = {
+    selectedRowKeys: selectedRows.map(e => e.id),
+    onChange: (_: React.Key[], selectedRows: BaggageEvent[]) => {
+      setSelectedRows(selectedRows)
+    },
+    getCheckboxProps: (record: BaggageEvent) => ({
+      disabled: record.status === '核验完成'
+    })
+  }
+
+  const failReasonColorMap: Record<string, string> = {
+    '缺证据': 'orange',
+    '越权': 'red',
+    '旧版本': 'purple',
+    '状态冲突': 'magenta'
+  }
+
+  return (
+    <div>
+      <Title level={3} style={{ marginTop: 0 }}>
+        批量处理 - {QUEUE_TYPE_MAP[user?.role || '']}
+      </Title>
+
+      <Alert
+        message="月底集中处理提示"
+        description="批量处理时系统会保留部分成功结果，失败项将区分缺证据、越权、旧版本和状态冲突等原因。逾期单据不能整批放行，请先单独处理。"
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+      />
+
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={6}>
+          <Card size="small">
+            <Statistic title="已选择" value={selectedRows.length} />
+          </Card>
+        </Col>
+        <Col span={18}>
+          <Card size="small">
+            <Space wrap>
+              {user?.role !== '站点经理' && (
+                <Button 
+                  type="primary" 
+                  icon={<CheckOutlined />}
+                  onClick={() => handleBatchAction('待核验')}
+                  disabled={selectedRows.length === 0}
+                >
+                  批量提交核验
+                </Button>
+              )}
+              {user?.role === '站点经理' && (
+                <Button 
+                  type="primary" 
+                  icon={<CheckOutlined />}
+                  onClick={() => handleBatchAction('核验完成')}
+                  disabled={selectedRows.length === 0}
+                >
+                  批量核验通过
+                </Button>
+              )}
+              {user?.role !== '值机员' && (
+                <Button 
+                  danger 
+                  icon={<CloseOutlined />}
+                  onClick={() => handleBatchAction('核验失败')}
+                  disabled={selectedRows.length === 0}
+                >
+                  批量核验驳回
+                </Button>
+              )}
+            </Space>
+          </Card>
+        </Col>
+      </Row>
+
+      <Card style={{ marginBottom: 16 }}>
+        <Space wrap>
+          <Input
+            placeholder="搜索单号/旅客/航班"
+            prefix={<SearchOutlined />}
+            style={{ width: 200 }}
+            value={filters.keyword}
+            onChange={e => setFilters({ ...filters, keyword: e.target.value })}
+            allowClear
+          />
+          <Select
+            placeholder="状态筛选"
+            style={{ width: 150 }}
+            value={filters.status}
+            onChange={value => setFilters({ ...filters, status: value })}
+            allowClear
+          >
+            {STATUS_OPTIONS.map(opt => (
+              <Option key={opt.value} value={opt.value}>{opt.label}</Option>
+            ))}
+          </Select>
+          <Button onClick={() => setFilters({ status: '待核验', keyword: '' })}>
+            重置筛选
+          </Button>
+          <Button type="primary" onClick={loadData}>
+            刷新
+          </Button>
+          <Checkbox
+            checked={selectedRows.length > 0 && selectedRows.length === events.filter(e => e.status !== '核验完成').length}
+            onChange={e => {
+              if (e.target.checked) {
+                setSelectedRows(events.filter(e => e.status !== '核验完成'))
+              } else {
+                setSelectedRows([])
+              }
+            }}
+          >
+            全选当前页
+          </Checkbox>
+        </Space>
+      </Card>
+
+      <Table
+        columns={columns}
+        dataSource={events}
+        rowKey="id"
+        loading={loading}
+        rowSelection={rowSelection}
+        pagination={{
+          pageSize: 10,
+          showSizeChanger: true,
+          showQuickJumper: true,
+          showTotal: (total) => `共 ${total} 条`
+        }}
+        scroll={{ x: 1300 }}
+      />
+
+      <Modal
+        title={
+          batchAction === '核验完成' ? '批量核验通过' :
+          batchAction === '核验失败' ? '批量核验驳回' : '批量提交核验'
+        }
+        open={confirmModalVisible}
+        onCancel={() => setConfirmModalVisible(false)}
+        footer={null}
+        width={500}
+      >
+        <Alert
+          message={`确认对 ${selectedRows.length} 条事件单执行「${batchAction}」操作？`}
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+        />
+        <Form form={form} layout="vertical" onFinish={handleConfirmBatch}>
+          {batchAction === '核验失败' && (
+            <Form.Item 
+              name="remark" 
+              label="退回原因说明"
+              rules={[{ required: true, message: '请输入退回原因' }]}
+            >
+              <TextArea rows={3} placeholder="请说明批量驳回的原因" />
+            </Form.Item>
+          )}
+          {batchAction !== '核验失败' && (
+            <Form.Item name="remark" label="审计备注">
+              <TextArea rows={2} placeholder="请输入审计备注（可选）" />
+            </Form.Item>
+          )}
+          <Form.Item>
+            <Space>
+              <Button 
+                type="primary" 
+                htmlType="submit"
+                danger={batchAction === '核验失败'}
+              >
+                确认执行
+              </Button>
+              <Button onClick={() => setConfirmModalVisible(false)}>取消</Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="批量处理结果"
+        open={resultModalVisible}
+        width={700}
+        footer={[
+          <Button key="close" type="primary" onClick={() => setResultModalVisible(false)}>
+            关闭
+          </Button>
+        ]}
+      >
+        {batchResult && (
+          <div>
+            <Row gutter={16} style={{ marginBottom: 16 }}>
+              <Col span={8}>
+                <Card size="small">
+                  <Statistic title="批次号" value={batchResult.batch_no} />
+                </Card>
+              </Col>
+              <Col span={5}>
+                <Card size="small">
+                  <Statistic title="总数" value={batchResult.total_count} />
+                </Card>
+              </Col>
+              <Col span={5}>
+                <Card size="small">
+                  <Statistic 
+                    title="成功" 
+                    value={batchResult.success_count} 
+                    valueStyle={{ color: '#52c41a' }}
+                  />
+                </Card>
+              </Col>
+              <Col span={6}>
+                <Card size="small">
+                  <Statistic 
+                    title="失败" 
+                    value={batchResult.fail_count} 
+                    valueStyle={{ color: '#ff4d4f' }}
+                  />
+                </Card>
+              </Col>
+            </Row>
+
+            <Divider />
+
+            <Table
+              size="small"
+              dataSource={batchResult.results}
+              rowKey="event_id"
+              pagination={false}
+              columns={[
+                {
+                  title: '事件单号',
+                  dataIndex: 'event_no',
+                  key: 'event_no',
+                  width: 130
+                },
+                {
+                  title: '处理结果',
+                  dataIndex: 'success',
+                  key: 'success',
+                  width: 100,
+                  render: (success: boolean) => success 
+                    ? <Tag color="green">成功</Tag> 
+                    : <Tag color="red">失败</Tag>
+                },
+                {
+                  title: '失败原因',
+                  dataIndex: 'fail_reason',
+                  key: 'fail_reason',
+                  width: 120,
+                  render: (reason: string) => reason 
+                    ? <Tag color={failReasonColorMap[reason] || 'default'}>{reason}</Tag> 
+                    : '-'
+                },
+                {
+                  title: '详细说明',
+                  dataIndex: 'fail_detail',
+                  key: 'fail_detail',
+                  render: (detail: string) => detail || '-'
+                }
+              ]}
+            />
+
+            {batchResult.fail_count > 0 && (
+              <Alert
+                message="部分处理失败"
+                description="失败的事件单不会回滚已成功的操作，请根据失败原因分别处理后再次提交。"
+                type="warning"
+                showIcon
+                style={{ marginTop: 16 }}
+              />
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  )
+}
+
+export default BatchProcess
