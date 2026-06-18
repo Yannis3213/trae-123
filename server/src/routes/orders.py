@@ -1,5 +1,4 @@
 import uuid
-import ast
 import json
 from datetime import datetime
 from flask import Blueprint, request, jsonify, g
@@ -513,8 +512,8 @@ def batch_process():
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             batch_no, len(rows), 0, len(failed),
-            '[]',
-            str(failed),
+            json.dumps([], ensure_ascii=False),
+            json.dumps(failed, ensure_ascii=False),
             g.current_user['id'], g.current_user['name'],
             rule_type, ' | '.join(audit_summary_items)
         ))
@@ -627,8 +626,8 @@ def batch_process():
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', (
         batch_no, len(rows), len(success), len(failed),
-        str(success) if success else '[]',
-        str(failed) if failed else None,
+        json.dumps(success, ensure_ascii=False) if success else json.dumps([], ensure_ascii=False),
+        json.dumps(failed, ensure_ascii=False) if failed else json.dumps([], ensure_ascii=False),
         g.current_user['id'], g.current_user['name'],
         rule_type, ' | '.join(audit_summary_items)
     ))
@@ -745,17 +744,11 @@ def list_batch_records():
         d = dict(r)
         d['rule_type_label'] = RULE_LABELS.get(d.get('rule_type', ''), d.get('rule_type', '-'))
         try:
-            fd = d.get('fail_details') or '[]'
-            d['fail_details_parsed'] = json.loads(fd) if fd.startswith('[') else (
-                ast.literal_eval(fd) if fd else []
-            )
+            d['fail_details_parsed'] = json.loads(d.get('fail_details') or '[]')
         except Exception:
             d['fail_details_parsed'] = []
         try:
-            sd = d.get('success_details') or '[]'
-            d['success_details_parsed'] = json.loads(sd) if sd.startswith('[') else (
-                ast.literal_eval(sd) if sd else []
-            )
+            d['success_details_parsed'] = json.loads(d.get('success_details') or '[]')
         except Exception:
             d['success_details_parsed'] = []
         d['fail_count_total'] = len(d['fail_details_parsed'])
@@ -810,19 +803,13 @@ def batch_record_detail(record_id):
         return jsonify({'error': '批量记录不存在', 'code': 404}), 404
     d = dict(row)
     d['rule_type_label'] = RULE_LABELS.get(d.get('rule_type', ''), d.get('rule_type', '-'))
-    # 解析成功/失败明细
+    # 解析成功/失败明细（JSON 格式，与写入一致）
     try:
-        fd = d.get('fail_details') or '[]'
-        d['fail_details_parsed'] = json.loads(fd) if fd.startswith('[') else (
-            ast.literal_eval(fd) if fd else []
-        )
+        d['fail_details_parsed'] = json.loads(d.get('fail_details') or '[]')
     except Exception:
         d['fail_details_parsed'] = []
     try:
-        sd = d.get('success_details') or '[]'
-        d['success_details_parsed'] = json.loads(sd) if sd.startswith('[') else (
-            ast.literal_eval(sd) if sd else []
-        )
+        d['success_details_parsed'] = json.loads(d.get('success_details') or '[]')
     except Exception:
         d['success_details_parsed'] = []
 

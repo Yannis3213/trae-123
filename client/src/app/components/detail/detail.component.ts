@@ -34,32 +34,47 @@ type ActionMode = 'correct' | 'process' | 'review' | 'return' | 'upload' | null;
       <div *ngIf="!order() && !loading()" style="padding:60px;text-align:center;color:#909399;">加载中...</div>
 
       <ng-container *ngIf="order()">
-        <div *ngIf="relatedBatch()" class="card mb-16" style="border-left:4px solid {{ batchItemStatus() === 'success' ? '#67c23a' : '#f56c6c' }};">
-          <h3 style="font-size:15px;margin-bottom:12px;">
+        <div *ngIf="relatedBatch()" class="card mb-16"
+             style="border-left:4px solid {{ batchItemStatus() === 'success' ? '#67c23a' : '#f56c6c' }};background:{{ batchItemStatus() === 'success' ? '#f0f9eb' : '#fef0f0' }};">
+          <h3 style="font-size:16px;margin-bottom:12px;">
             📦 本次批量处理结果
             <span class="tag tag-blue" style="margin-left:8px;">{{ relatedBatch()!.batch_no }}</span>
           </h3>
-          <div style="display:flex;gap:24px;align-items:center;margin-bottom:12px;">
-            <div>
-              <span class="text-muted">本单据结果：</span>
-              <span *ngIf="batchItemStatus() === 'success'" class="tag tag-green">✅ 处理成功</span>
-              <span *ngIf="batchItemStatus() === 'failed'" class="tag tag-red">❌ 处理失败</span>
+
+          <div style="display:flex;align-items:center;gap:24px;margin-bottom:16px;">
+            <div style="font-size:18px;font-weight:600;">
+              <ng-container *ngIf="batchItemStatus() === 'success'">
+                <span class="text-green">✅ 本单据：批量处理成功</span>
+              </ng-container>
+              <ng-container *ngIf="batchItemStatus() === 'failed'">
+                <span class="text-red">❌ 本单据：批量处理失败</span>
+              </ng-container>
             </div>
-            <div><span class="text-muted">总数：</span>{{ relatedBatch()!.order_count }}</div>
-            <div><span class="text-muted">成功：</span><span class="text-green">{{ relatedBatch()!.success_count }}</span></div>
-            <div><span class="text-muted">失败：</span><span class="text-red">{{ relatedBatch()!.fail_count }}</span></div>
+          </div>
+
+          <div *ngIf="batchItemStatus() === 'failed' && batchItemReason()"
+               style="background:#fff;padding:10px 14px;border-radius:6px;border-left:3px solid #f56c6c;margin-bottom:14px;">
+            <div class="text-red" style="font-weight:500;margin-bottom:4px;">失败原因（来自批次明细）</div>
+            <div class="text-red">{{ batchItemReason() }}</div>
+          </div>
+
+          <div style="display:flex;gap:28px;flex-wrap:wrap;margin-bottom:12px;">
+            <div><span class="text-muted">批次总数：</span>{{ relatedBatch()!.order_count }} 张</div>
+            <div><span class="text-muted">成功：</span><span class="text-green" style="font-weight:500;">{{ relatedBatch()!.success_count }} 张</span></div>
+            <div><span class="text-muted">失败：</span><span class="text-red" style="font-weight:500;">{{ relatedBatch()!.fail_count }} 张</span></div>
             <div><span class="text-muted">操作人：</span>{{ relatedBatch()!.operator_name }}</div>
+            <div><span class="text-muted">批次规则：</span>{{ relatedBatch()!.rule_type_label || relatedBatch()!.rule_type }}</div>
           </div>
-          <div *ngIf="batchItemStatus() === 'failed' && batchItemReason()" class="text-red" style="background:#fef0f0;padding:8px 12px;border-radius:4px;margin-bottom:12px;">
-            失败原因：{{ batchItemReason() }}
-          </div>
-          <div *ngIf="relatedBatch()?.overdue_block_note" class="text-orange" style="background:#fdf6ec;padding:8px 12px;border-radius:4px;margin-bottom:12px;">
+
+          <div *ngIf="relatedBatch()?.overdue_block_note" class="text-orange"
+               style="background:#fdf6ec;padding:10px 14px;border-radius:6px;border-left:3px solid #e6a23c;margin-bottom:12px;">
             ⚠️ {{ relatedBatch()!.overdue_block_note }}
           </div>
+
           <div class="text-sm text-muted">
-            批次规则：{{ relatedBatch()!.rule_type_label || relatedBatch()!.rule_type }}
-            &nbsp;|&nbsp;
             处理时间：{{ relatedBatch()!.created_at | slice:0:16 }}
+            &nbsp;|&nbsp;
+            数据来源：batch_records 批量记录明细
           </div>
         </div>
 

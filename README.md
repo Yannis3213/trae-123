@@ -259,13 +259,13 @@ python src/seed.py
    └─ 已闭环参考    ← INSP-2026-06005（已走完全流程，状态=synced）
 
 ④ 写入 25 条审计轨迹（每条单据 2~3 条：创建 / 补正 / 处理 / 复核 / 退回 / 批量留痕，其中 10 条为批量留痕，覆盖 3 个演示批次）
-⑤ 写入 12 条附件元数据记录 + **真实可下载文件（pdf/jpg/png/xlsx/zip/txt 6 种格式）
-⑥ 写入 3 条批量处理记录（3 类场景：全部逾期拦截 / 部分逾期失败 / 并发冲突失败，均含 success_details + fail_details 持久化快照）
+⑤ 写入 18 条附件元数据记录 + **真实可下载文件（pdf/jpg/png/xlsx/zip/txt/docx 7 种格式，覆盖创建/处理/复核/补正 4 个阶段）
+⑥ 写入 3 条批量处理记录（3 类场景：全部逾期拦截 / 部分逾期失败 / 并发冲突失败，均含 success_details + fail_details JSON 持久化快照）
 ```
 
 初始化完成后终端会输出：
 ```
-✅ 数据库初始化完成：3 用户 / 8 单据 / 25 审计轨迹 / 3 批量记录 / 12 附件
+✅ 数据库初始化完成：3 用户 / 8 单据 / 25 审计轨迹 / 3 批量记录 / 18 附件
 ```
 
 ### 5.3 四大异常 + 批量演示的体验入口
@@ -281,13 +281,20 @@ python src/seed.py
 
 ### 5.4 批量处理记录演示入口
 
-| 场景 | 批次号 | 包含单据 | 查看路径与页面字段 |
-|------|--------|---------|-------------------|
-| 🛑 **全部逾期拦截** | `BATCH-DEMO-0601-ALL-OVERDUE` | INSP-06002(❌) / 06006(❌) / 06008(❌) | 批量页勾选 3 张逾期 → 提交 → 结果面板展示失败详情；同时写入 `batch_records`（rule_type=all_overdue_blocked）和每张单据 `audit_trails`（带「批量*失败-全部逾期」标记） |
-| ⚠️ **部分逾期失败** | `BATCH-DEMO-0602-PARTIAL` | INSP-06001(✅) / 06007(✅) / 06002(❌) / 06006(❌) | 接口 `GET /api/orders/batch-records?batch_no=BATCH-DEMO-0602-PARTIAL` 返回 `success_details_parsed` + `fail_details_parsed` + `overdue_block_note` + `rule_type_label` |
-| 💥 **并发冲突失败** | `BATCH-DEMO-0603-MANAGER-SYNC` | INSP-06001(✅) / 06007(✅) / 06004(❌) | 从批量结果页点击任一单据跳转详情页，**详情页顶部自动展示「📦 本次批量处理结果」卡片**，含批次号、本单状态（成功/失败）、失败原因、批次统计、操作人 |
+| 场景 | 批次号 | 包含单据与状态 | 查看路径与页面字段 |
+|------|--------|---------------|-------------------|
+| 🛑 **全部逾期拦截** | `BATCH-DEMO-0601-ALL-OVERDUE` | INSP-06002(❌逾期9天) / 06006(❌逾期14天) / 06008(❌逾期8天) | 批量页勾选 3 张逾期 → 提交 → 结果面板展示失败详情；同时写入 `batch_records`（rule_type=all_overdue_blocked）和每张单据 `audit_trails`（带「批量*失败-全部逾期」标记） |
+| ⚠️ **部分逾期失败** | `BATCH-DEMO-0602-PARTIAL` | INSP-06001(✅检验合格) / 06007(✅检验合格) / 06002(❌缺材料+逾期9天) / 06006(❌前置条件不满足+逾期14天) | 接口 `GET /api/orders/batch-records?batch_no=BATCH-DEMO-0602-PARTIAL` 返回 `success_details_parsed` + `fail_details_parsed`（每条含原因+逾期天数）+ `overdue_block_note` + `rule_type_label` |
+| 💥 **并发冲突失败** | `BATCH-DEMO-0603-MANAGER-SYNC` | INSP-06001(✅同步闭环) / 06007(✅同步闭环) / 06004(❌并发冲突v3) | 从批量结果页点击任一单据跳转详情页，**详情页顶部自动展示「📦 本次批量处理结果」卡片**，含批次号、本单状态（成功/失败）、失败原因、批次统计、操作人、数据来源说明 |
 
-> 💡 批量记录核心字段与页面展示一一对应：`batch_no`（批次号）、`rule_type_label`（规则中文名）、`success_count` / `fail_count`（统计数）、`success_details_parsed` / `fail_details_parsed`（解析后的成功/失败明细数组）、`overdue_block_note`（逾期拦截说明）、`success_orders` / `failed_orders`（关联单据详情）。
+> 💡 **批量记录核心字段与页面展示一一对应**：
+> - `batch_no` → 批次号标签
+> - `rule_type_label` → 规则中文名（部分逾期单据 / 厂务复核遇并发冲突 等）
+> - `success_count` / `fail_count` → 批次统计数
+> - `success_details_parsed` / `fail_details_parsed` → 解析后的成功/失败明细数组（每条含 id/order_no/reason）
+> - `overdue_block_note` → 逾期拦截说明（橙色提示）
+> - `success_orders` / `failed_orders` → 关联单据详情（从明细快照+订单表合并）
+> - `success_details` / `fail_details` → JSON 持久化原始数据（批量写入时快照）
 
 ### 5.5 重置演示数据
 
@@ -320,9 +327,9 @@ python src/seed.py
 | PUT  | `/api/orders/:id/process` | 车间主任处理→审核通过（registration 需检验+判定齐备；并发冲突版本校验） | 车间主任 |
 | PUT  | `/api/orders/:id/return` | 厂务经理→退回重处理（状态 approved → returned → pending） | 厂务经理 |
 | PUT  | `/api/orders/:id/review` | 厂务经理复核→已同步闭环（approved → synced） | 厂务经理 |
-| POST | `/api/orders/batch-process` | 月底批量处理（全部逾期拦截落库留痕；单条失败不影响其他，逐条写轨迹） | 车间主任/厂务经理 |
-| GET  | `/api/orders/batch-records` | 批量记录列表（分页+rule_type筛选+batch_no筛选+成功/失败明细解析+规则标签+逾期拦截说明+角色规则） | 已登录 |
-| GET  | `/api/orders/batch-records/:id` | 批量记录详情（success_orders/failed_orders 关联单据 + success_details/fail_details 持久化快照 + overdue_block_note 逾期拦截说明） | 已登录 |
+| POST | `/api/orders/batch-process` | 月底批量处理（全部逾期拦截落库留痕；成功/失败均以 JSON 写入 success_details/fail_details；单条失败不影响其他，逐条写轨迹） | 车间主任/厂务经理 |
+| GET  | `/api/orders/batch-records` | 批量记录列表（分页+rule_type筛选+batch_no筛选+success_details/fail_details JSON解析+规则标签+逾期拦截说明+角色规则） | 已登录 |
+| GET  | `/api/orders/batch-records/:id` | 批量记录详情（success_orders/failed_orders 关联单据 + success_details/fail_details JSON 持久化快照 + overdue_block_note 逾期拦截说明） | 已登录 |
 | GET  | `/api/orders/stats/overview` | 全局统计（9 项聚合） | 已登录 |
 | POST | `/api/attachments/upload/:oid` | 上传附件（UUID 文件名 + 入库留痕 audit） | 已登录 |
 | GET  | `/api/attachments/download/:id` | 下载附件（Content-Disposition 响应头） | 已登录 |
@@ -345,9 +352,10 @@ python src/seed.py
    - 失败单据：❌ 状态标记 + 红色失败原因，点击「单独处理」跳转详情页（带 `refresh` + `batch_no` 参数）
 7. 跳转详情页后，**顶部自动展示「📦 本次批量处理结果」卡片**，包含：
    - 批次号、本单据在本次批量中的状态（成功/失败）
-   - 失败原因（红色高亮，如失败）
+   - 失败原因（红色高亮，标注「来自批次明细」，与 `fail_details_parsed` 完全一致）
    - 批次整体统计（总数/成功/失败）、操作人、处理时间、规则标签
    - 逾期拦截说明（橙色提示，如适用）
+   - 数据来源：`batch_records` 批量记录明细（JSON 持久化快照）
 8. 点击「🔄 返回列表查看最新状态」，列表页会自动刷新
 
 > 💡 **批量处理全部可追溯**：无论成功或失败（包括全部逾期拦截），都会写入 `batch_records` 批量记录表和每张单据的 `audit_trails` 审计轨迹，可通过 `GET /api/orders/batch-records` 接口查询历史记录。

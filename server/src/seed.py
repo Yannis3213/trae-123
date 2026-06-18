@@ -88,7 +88,7 @@ def seed_orders(cursor):
             'current_handler': 2,
             'previous_handler_id': 1,
             'previous_comment': '材料不全，请车间主任核实后补正',
-            'audit_remark': '月底批量处理失败：缺材料+逾期未处理，需补正后重新提交（批次 BATCH-DEMO-0602）',
+            'audit_remark': '月底批量-0602批次失败：已逾期 9 天，且缺材料未处理，需补正后重新提交（批次 BATCH-DEMO-0602-PARTIAL）',
             'is_overdue': 1,
             'is_concurrent_conflict': 0,
             'conflict_version': 1,
@@ -200,7 +200,7 @@ def seed_orders(cursor):
             'current_handler': 2,
             'previous_handler_id': None,
             'previous_comment': None,
-            'audit_remark': '月底批量处理失败：登记业务线前检验/不良判定缺项，需补正（批次 BATCH-DEMO-0602）',
+            'audit_remark': '月底批量-0602批次失败：已逾期 14 天，且登记业务线前检验/不良判定缺项，需先补正（批次 BATCH-DEMO-0602-PARTIAL）',
             'is_overdue': 1,
             'is_concurrent_conflict': 0,
             'conflict_version': 1,
@@ -289,18 +289,18 @@ def seed_audit_trails(cursor):
         (6, '创建', None, 'pending', 1, '张计划', 'planner', '创建电机配件来料检验单', None, None, '192.168.1.10'),
         (1, '创建', None, 'pending', 1, '张计划', 'planner', '创建触摸屏来料检验单', None, None, '192.168.1.10'),
         # === 批次 0601：全部逾期拦截 ===
-        (2, '批量检验处理失败-全部逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0601】逾期单据禁止整批放行，请逐条处理', '缺材料+逾期未处理', '批次 BATCH-DEMO-0601', '192.168.1.11'),
-        (6, '批量检验处理失败-全部逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0601】逾期单据禁止整批放行，请逐条处理', '登记前未完成检验/不良判定', '批次 BATCH-DEMO-0601', '192.168.1.11'),
-        (8, '批量检验处理失败-全部逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0601】逾期单据禁止整批放行，请逐条处理', '外壳划痕超标+逾期', '批次 BATCH-DEMO-0601', '192.168.1.11'),
+        (2, '批量检验处理失败-全部逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0601】逾期单据禁止整批放行，请逐条处理', '缺材料+逾期未处理', '批次 BATCH-DEMO-0601-ALL-OVERDUE', '192.168.1.11'),
+        (6, '批量检验处理失败-全部逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0601】逾期单据禁止整批放行，请逐条处理', '登记前未完成检验/不良判定', '批次 BATCH-DEMO-0601-ALL-OVERDUE', '192.168.1.11'),
+        (8, '批量检验处理失败-全部逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0601】逾期单据禁止整批放行，请逐条处理', '外壳划痕超标+逾期', '批次 BATCH-DEMO-0601-ALL-OVERDUE', '192.168.1.11'),
         # === 批次 0602：部分失败（主任处理）===
-        (1, '批量检验处理成功', 'pending', 'approved', 2, '李主任', 'director', '【月底批量-0602】车间主任批量检验：合格通过', None, '批次 BATCH-DEMO-0602', '192.168.1.11'),
-        (7, '批量检验处理成功', 'pending', 'approved', 2, '李主任', 'director', '【月底批量-0602】车间主任批量检验：合格通过', None, '批次 BATCH-DEMO-0602', '192.168.1.11'),
-        (2, '批量检验处理失败-缺材料', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0602】缺材料未处理，请补正后再提交', '缺材料+逾期', '批次 BATCH-DEMO-0602', '192.168.1.11'),
-        (6, '批量检验处理失败-前置条件不满足', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0602】登记前未完成检验/不良判定', 'registration 业务线前置条件不满足', '批次 BATCH-DEMO-0602', '192.168.1.11'),
+        (1, '批量检验处理成功', 'pending', 'approved', 2, '李主任', 'director', '【月底批量-0602】车间主任批量检验：合格通过', None, '批次 BATCH-DEMO-0602-PARTIAL', '192.168.1.11'),
+        (7, '批量检验处理成功', 'pending', 'approved', 2, '李主任', 'director', '【月底批量-0602】车间主任批量检验：合格通过', None, '批次 BATCH-DEMO-0602-PARTIAL', '192.168.1.11'),
+        (2, '批量检验处理失败-缺材料+逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0602】已逾期 9 天，且缺材料未处理，请补正后再提交', '缺材料+逾期，批量失败', '批次 BATCH-DEMO-0602-PARTIAL', '192.168.1.11'),
+        (6, '批量检验处理失败-前置条件不满足+逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0602】已逾期 14 天，且登记前未完成检验/不良判定', 'registration 前置条件不满足+逾期，批量失败', '批次 BATCH-DEMO-0602-PARTIAL', '192.168.1.11'),
         # === 批次 0603：并发冲突（经理同步）===
-        (1, '批量复核同步成功', 'approved', 'synced', 3, '王经理', 'manager', '【月底批量-0603】厂务经理批量同步 ERP 完成', None, '批次 BATCH-DEMO-0603', '192.168.1.12'),
-        (7, '批量复核同步成功', 'approved', 'synced', 3, '王经理', 'manager', '【月底批量-0603】厂务经理批量同步 ERP 完成', None, '批次 BATCH-DEMO-0603', '192.168.1.12'),
-        (4, '批量复核同步失败-并发冲突', 'approved', 'approved', 3, '王经理', 'manager', '【月底批量-0603】并发冲突版本不匹配，请刷新后重试', '冲突版本 v3，多人同时编辑', '批次 BATCH-DEMO-0603', '192.168.1.12'),
+        (1, '批量复核同步成功', 'approved', 'synced', 3, '王经理', 'manager', '【月底批量-0603】厂务经理批量同步 ERP 完成', None, '批次 BATCH-DEMO-0603-MANAGER-SYNC', '192.168.1.12'),
+        (7, '批量复核同步成功', 'approved', 'synced', 3, '王经理', 'manager', '【月底批量-0603】厂务经理批量同步 ERP 完成', None, '批次 BATCH-DEMO-0603-MANAGER-SYNC', '192.168.1.12'),
+        (4, '批量复核同步失败-并发冲突', 'approved', 'approved', 3, '王经理', 'manager', '【月底批量-0603】并发冲突版本不匹配，请刷新后重试', '冲突版本 v3，多人同时编辑', '批次 BATCH-DEMO-0603-MANAGER-SYNC', '192.168.1.12'),
     ]
     cursor.executemany('''
         INSERT OR IGNORE INTO audit_trails
@@ -324,11 +324,11 @@ def seed_batch_records(cursor):
         (
             'BATCH-DEMO-0602-PARTIAL',
             4, 2, 2,
-            '[{"id":1,"order_no":"INSP-2026-06001"},{"id":7,"order_no":"INSP-2026-06007"}]',
-            '[{"id":6,"order_no":"INSP-2026-06006","reason":"登记业务线前未完成检验/不良判定，需先补正"},{"id":2,"order_no":"INSP-2026-06002","reason":"缺材料未处理，请补正后再提交"}]',
+            '[{"id":1,"order_no":"INSP-2026-06001","status":"approved","remark":"检验合格，批量通过"},{"id":7,"order_no":"INSP-2026-06007","status":"approved","remark":"检验合格，批量通过"}]',
+            '[{"id":6,"order_no":"INSP-2026-06006","reason":"已逾期 14 天，且登记业务线前未完成检验/不良判定，需先补正（批量失败）"},{"id":2,"order_no":"INSP-2026-06002","reason":"已逾期 9 天，且缺材料未处理，请补正后再提交（批量失败）"}]',
             2, '李主任',
             'partial_with_overdue',
-            '4 张单据混合批量（含部分逾期）：INSP-06001/06007 处理成功；INSP-06006 因 registration 前置条件不满足失败；INSP-06002 因缺材料+逾期未处理失败'
+            '4 张单据混合批量（含部分逾期）：INSP-06001/06007 检验合格批量通过；INSP-06006 因登记业务线前置条件不满足+逾期失败；INSP-06002 因缺材料+逾期失败；逾期单据共 2 张，单独失败留痕'
         ),
         (
             'BATCH-DEMO-0603-MANAGER-SYNC',
@@ -362,6 +362,12 @@ def seed_attachments(cursor):
         (8, '划痕检测表.xlsx', '/uploads/scratch_wk008.xlsx', 'application/vnd.ms-excel', 2, '李主任', 'process'),
         (6, '开箱验收视频说明.txt', '/uploads/unboxing_yf006.txt', 'text/plain', 1, '张计划', 'create'),
         (1, '送货单.pdf', '/uploads/delivery_bm001.pdf', 'application/pdf', 1, '张计划', 'create'),
+        (1, '来料检验记录表.xlsx', '/uploads/inspection_bm001.xlsx', 'application/vnd.ms-excel', 2, '李主任', 'process'),
+        (1, 'ERP同步凭证.pdf', '/uploads/erp_sync_001.pdf', 'application/pdf', 3, '王经理', 'review'),
+        (7, '噪音检测报告.pdf', '/uploads/noise_fs007.pdf', 'application/pdf', 2, '李主任', 'process'),
+        (7, '合格标签样张.png', '/uploads/label_fs007.png', 'image/png', 2, '李主任', 'process'),
+        (6, '供应商质量承诺函.pdf', '/uploads/supplier_yf006.pdf', 'application/pdf', 1, '张计划', 'create'),
+        (2, '材料补正说明.docx', '/uploads/correction_dl002.docx', 'application/msword', 1, '张计划', 'correction'),
     ]
     for att in attachments:
         order_id, file_name, file_path, file_type, upload_user_id, upload_user_name, stage = att
