@@ -1,0 +1,20 @@
+{
+  "name": "gov-complaint-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vinxi dev --port 3005",
+    "build": "vinxi build",
+    "start": "vinxi start --port 3005"
+  },
+  "dependencies": {
+    "@solidjs/router": "^0.14.1",
+    "@solidjs/start": "^1.0.2",
+    "solid-js": "^1.8.17",
+    "vinxi": "^0.4.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5"
+  }
+}
