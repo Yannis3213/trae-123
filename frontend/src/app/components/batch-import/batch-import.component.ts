@@ -16,6 +16,7 @@ interface ImportRow {
   loadingDetail: string;
   signDetail: string;
   differenceNote: string;
+  auditRemark: string;
 }
 
 @Component({
@@ -58,6 +59,10 @@ interface ImportRow {
                 <th>优先级</th>
                 <th>截止时间</th>
                 <th>当前处理人</th>
+                <th>配送装车</th>
+                <th>门店签收</th>
+                <th>差异反馈</th>
+                <th>审计备注</th>
                 <th style="width: 60px;">操作</th>
               </tr>
             </thead>
@@ -78,13 +83,17 @@ interface ImportRow {
                 </td>
                 <td><input type="date" [(ngModel)]="row.deadline" style="width: 140px;"></td>
                 <td><input [(ngModel)]="row.currentHandler" style="width: 100px;" placeholder="处理人"></td>
+                <td><input [(ngModel)]="row.loadingDetail" style="width: 160px;" placeholder="装车信息"></td>
+                <td><input [(ngModel)]="row.signDetail" style="width: 160px;" placeholder="签收信息"></td>
+                <td><input [(ngModel)]="row.differenceNote" style="width: 160px;" placeholder="差异说明"></td>
+                <td><input [(ngModel)]="row.auditRemark" style="width: 140px;" placeholder="审计备注"></td>
                 <td>
                   <button class="btn-danger" style="padding: 4px 10px; font-size: 12px;"
                           (click)="removeRow(i)">删除</button>
                 </td>
               </tr>
               <tr *ngIf="rows.length === 0">
-                <td colspan="10">
+                <td colspan="14">
                   <div class="empty-state">暂无数据，点击下方「添加一行」或「加载示例数据」</div>
                 </td>
               </tr>
@@ -187,7 +196,8 @@ export class BatchImportComponent {
       currentHandler: this.authService.currentUser?.realName || '',
       loadingDetail: '',
       signDetail: '',
-      differenceNote: ''
+      differenceNote: '',
+      auditRemark: ''
     });
   }
 
@@ -214,8 +224,9 @@ export class BatchImportComponent {
         deadline: fmt(new Date(today.getTime() + 86400000)),
         currentHandler: '李娜',
         loadingDetail: '冷链配送车辆：京E·11111，装车时间：06:00',
-        signDetail: '',
-        differenceNote: ''
+        signDetail: '门店签收人：王主管，签收时间：08:30',
+        differenceNote: '',
+        auditRemark: '首次导入，正常流程'
       },
       {
         orderNo: 'PS20260619001',
@@ -228,7 +239,8 @@ export class BatchImportComponent {
         currentHandler: '李娜',
         loadingDetail: '冷链配送车辆：京A·88888，装车时间：06:30（已更新）',
         signDetail: '',
-        differenceNote: ''
+        differenceNote: '金额调整+800.50',
+        auditRemark: '覆盖更新：配送路线优化'
       },
       {
         orderNo: 'PS20260619003',
@@ -241,7 +253,8 @@ export class BatchImportComponent {
         currentHandler: '',
         loadingDetail: '',
         signDetail: '',
-        differenceNote: ''
+        differenceNote: '',
+        auditRemark: '预期失败：已归档单据不允许覆盖'
       },
       {
         orderNo: '',
@@ -254,7 +267,8 @@ export class BatchImportComponent {
         currentHandler: '',
         loadingDetail: '',
         signDetail: '',
-        differenceNote: ''
+        differenceNote: '',
+        auditRemark: ''
       }
     ];
   }

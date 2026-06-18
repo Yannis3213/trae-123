@@ -99,8 +99,8 @@ export class DeliveryService {
     return this.http.get<ImportDetailResponse>(`/api/import-records/${id}`);
   }
 
-  retryImport(id: string): Observable<ImportDetailResponse> {
-    return this.http.post<ImportDetailResponse>(`/api/import-records/${id}/retry`, {});
+  retryImport(id: string, corrections?: any[]): Observable<ImportDetailResponse> {
+    return this.http.post<ImportDetailResponse>(`/api/import-records/${id}/retry`, { corrections });
   }
 
   getUsers(): Observable<User[]> {

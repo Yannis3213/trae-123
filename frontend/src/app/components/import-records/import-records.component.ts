@@ -4,6 +4,20 @@ import { ImportRecord, ImportDetail } from '../../models';
 import { DeliveryService, ImportDetailResponse } from '../../services/delivery.service';
 import { HttpErrorResponse } from '@angular/common/http';
 
+interface Correction {
+  detailId: string;
+  storeName: string;
+  totalAmount: number;
+  responsiblePerson: string;
+  priority: string;
+  deadline: string;
+  currentHandler: string;
+  loadingDetail: string;
+  signDetail: string;
+  differenceNote: string;
+  auditRemark: string;
+}
+
 @Component({
   selector: 'app-import-records',
   template: `
@@ -60,7 +74,7 @@ import { HttpErrorResponse } from '@angular/common/http';
           <button class="btn-secondary" (click)="backToList()" style="padding: 6px 12px;">&larr; 返回列表</button>
           <h2 class="page-title" style="margin: 0;">导入记录详情：{{ detailRecord.record.batchNo }}</h2>
         </div>
-        <button *ngIf="detailRecord.record.failureCount > 0" class="btn-warning"
+        <button *ngIf="failedDetails.length > 0" class="btn-warning"
                 (click)="doRetry(detailRecord.record.id)">重试失败项</button>
       </div>
 
@@ -104,6 +118,65 @@ import { HttpErrorResponse } from '@angular/common/http';
         </div>
       </div>
 
+      <div *ngIf="failedDetails.length > 0" class="card">
+        <h3 class="section-title">失败项补正（共 {{ failedDetails.length }} 条）</h3>
+        <div class="alert-info alert" style="margin-bottom: 16px;">
+          <p style="margin: 0; font-weight: 600;">补正说明：</p>
+          <p style="margin: 4px 0 0 0; font-size: 13px; color: #4b5563;">
+            下方表格中可直接编辑失败项的字段（配送装车、门店签收、差异反馈、审计备注等），点击「重试失败项」按钮后，系统将合并原始行数据和您的补正内容重新处理。
+          </p>
+        </div>
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>行号</th>
+                <th>订单号</th>
+                <th>失败原因</th>
+                <th>门店</th>
+                <th>配送装车</th>
+                <th>门店签收</th>
+                <th>差异反馈</th>
+                <th>审计备注</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let d of failedDetails">
+                <td>{{ d.rowIndex }}</td>
+                <td><strong>{{ d.orderNo }}</strong></td>
+                <td style="color: #dc2626; max-width: 200px;">{{ d.errorMessage }}</td>
+                <td>
+                  <input [(ngModel)]="correctionsMap[d.id].storeName" 
+                         style="width: 120px;" placeholder="门店名称">
+                </td>
+                <td>
+                  <input [(ngModel)]="correctionsMap[d.id].loadingDetail" 
+                         style="width: 160px;" placeholder="装车信息">
+                </td>
+                <td>
+                  <input [(ngModel)]="correctionsMap[d.id].signDetail" 
+                         style="width: 160px;" placeholder="签收信息">
+                </td>
+                <td>
+                  <input [(ngModel)]="correctionsMap[d.id].differenceNote" 
+                         style="width: 160px;" placeholder="差异说明">
+                </td>
+                <td>
+                  <input [(ngModel)]="correctionsMap[d.id].auditRemark" 
+                         style="width: 140px;" placeholder="审计备注">
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="mt-4 flex gap-2" style="margin-top: 16px;">
+          <button class="btn-secondary" (click)="clearCorrections()">清空补正</button>
+          <button class="btn-primary" (click)="doRetry(detailRecord.record.id)">
+            {{ retrying ? '重试中...' : '重试失败项（带补正）' }}
+          </button>
+        </div>
+      </div>
+
       <div class="card">
         <h3 class="section-title">导入明细（{{ detailRecord.details.length }} 条）</h3>
         <div style="overflow-x: auto;">
@@ -121,7 +194,8 @@ import { HttpErrorResponse } from '@angular/common/http';
               </tr>
             </thead>
             <tbody>
-              <tr *ngFor="let d of detailRecord.details">
+              <tr *ngFor="let d of detailRecord.details" 
+                  [style.background]="!d.success ? '#fef2f2' : ''">
                 <td>{{ d.rowIndex }}</td>
                 <td>
                   <a *ngIf="d.deliveryId" [routerLink]="['/delivery', d.deliveryId]">{{ d.orderNo }}</a>
@@ -171,6 +245,12 @@ export class ImportRecordsComponent implements OnInit {
   retryResult: ImportDetailResponse | null = null;
   message = '';
   messageType = '';
+  retrying = false;
+  correctionsMap: { [key: string]: Correction } = {};
+
+  get failedDetails(): ImportDetail[] {
+    return this.detailRecord?.details?.filter(d => !d.success) || [];
+  }
 
   constructor(
     private deliveryService: DeliveryService,
@@ -186,6 +266,7 @@ export class ImportRecordsComponent implements OnInit {
       } else {
         this.detailRecord = null;
         this.retryResult = null;
+        this.correctionsMap = {};
         this.loadList();
       }
     });
@@ -199,29 +280,79 @@ export class ImportRecordsComponent implements OnInit {
 
   loadDetail(id: string): void {
     this.deliveryService.getImportRecordDetails(id).subscribe({
-      next: (res) => this.detailRecord = res,
+      next: (res) => {
+        this.detailRecord = res;
+        this.initCorrections(res.details);
+      },
       error: () => {
         this.showMessage('加载详情失败', 'alert-error');
       }
     });
   }
 
+  initCorrections(details: ImportDetail[]): void {
+    this.correctionsMap = {};
+    details.filter(d => !d.success).forEach(d => {
+      this.correctionsMap[d.id] = {
+        detailId: d.id,
+        storeName: '',
+        totalAmount: 0,
+        responsiblePerson: '',
+        priority: '',
+        deadline: '',
+        currentHandler: '',
+        loadingDetail: '',
+        signDetail: '',
+        differenceNote: '',
+        auditRemark: ''
+      };
+    });
+  }
+
+  clearCorrections(): void {
+    this.failedDetails.forEach(d => {
+      this.correctionsMap[d.id] = {
+        detailId: d.id,
+        storeName: '',
+        totalAmount: 0,
+        responsiblePerson: '',
+        priority: '',
+        deadline: '',
+        currentHandler: '',
+        loadingDetail: '',
+        signDetail: '',
+        differenceNote: '',
+        auditRemark: ''
+      };
+    });
+  }
+
   backToList(): void {
     this.detailRecord = null;
     this.retryResult = null;
+    this.correctionsMap = {};
     this.router.navigate(['/import-records']);
     this.loadList();
   }
 
   doRetry(id: string): void {
-    if (!confirm('确定要重试该批次中所有失败的导入项吗？重试会保留原记录，并创建新的重试批次。')) return;
+    if (!confirm('确定要重试该批次中所有失败的导入项吗？重试会保留原记录，并创建新的重试批次。您填写的补正内容会被一同提交。')) return;
 
-    this.deliveryService.retryImport(id).subscribe({
+    this.retrying = true;
+    const corrections = Object.values(this.correctionsMap).filter(c =>
+      c.storeName || c.totalAmount > 0 || c.responsiblePerson || c.priority ||
+      c.deadline || c.currentHandler || c.loadingDetail || c.signDetail ||
+      c.differenceNote || c.auditRemark
+    );
+
+    this.deliveryService.retryImport(id, corrections).subscribe({
       next: (result) => {
+        this.retrying = false;
         this.retryResult = result;
         this.showMessage(`重试完成：成功 ${result.record.successCount} 条，失败 ${result.record.failureCount} 条`, 'alert-success');
       },
       error: (err: HttpErrorResponse) => {
+        this.retrying = false;
         this.showMessage(err.error?.error || '重试失败', 'alert-error');
       }
     });

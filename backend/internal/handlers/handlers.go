@@ -414,6 +414,7 @@ type ImportRow struct {
 	LoadingDetail     string  `json:"loadingDetail"`
 	SignDetail        string  `json:"signDetail"`
 	DifferenceNote    string  `json:"differenceNote"`
+	AuditRemark       string  `json:"auditRemark"`
 }
 
 func BatchImport(w http.ResponseWriter, r *http.Request) {
@@ -485,6 +486,9 @@ func BatchImport(w http.ResponseWriter, r *http.Request) {
 			if row.DifferenceNote != "" {
 				existing.DifferenceNote = row.DifferenceNote
 			}
+			if row.AuditRemark != "" {
+				existing.AuditRemark = row.AuditRemark
+			}
 			if t, err := time.Parse("2006-01-02", row.DeliveryDate); err == nil {
 				existing.DeliveryDate = t
 			}
@@ -531,6 +535,7 @@ func BatchImport(w http.ResponseWriter, r *http.Request) {
 			LoadingDetail:     row.LoadingDetail,
 			SignDetail:        row.SignDetail,
 			DifferenceNote:    row.DifferenceNote,
+			AuditRemark:       row.AuditRemark,
 			ExceptionTags:     []string{},
 		}
 		if row.Priority != "" {
@@ -695,6 +700,9 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 			if corr.DifferenceNote != "" {
 				row.DifferenceNote = corr.DifferenceNote
 			}
+			if corr.AuditRemark != "" {
+				row.AuditRemark = corr.AuditRemark
+			}
 		}
 
 		rawRowJSON, _ := json.Marshal(row)
@@ -731,6 +739,7 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 				LoadingDetail:     row.LoadingDetail,
 				SignDetail:        row.SignDetail,
 				DifferenceNote:    row.DifferenceNote,
+				AuditRemark:       row.AuditRemark,
 				ExceptionTags:     []string{},
 			}
 			if row.Priority != "" {
@@ -741,9 +750,6 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 			}
 			if newOrder.ResponsiblePerson == "" {
 				newOrder.ResponsiblePerson = user.RealName
-			}
-			if corr, ok := correctionMap[od.ID]; ok && corr.AuditRemark != "" {
-				newOrder.AuditRemark = corr.AuditRemark
 			}
 			if err := database.CreateDeliveryOrder(newOrder); err != nil {
 				detail.Success = false
@@ -797,11 +803,11 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 			if row.DifferenceNote != "" {
 				existing.DifferenceNote = row.DifferenceNote
 			}
+			if row.AuditRemark != "" {
+				existing.AuditRemark = row.AuditRemark
+			}
 			if t, err := time.Parse("2006-01-02", row.Deadline); err == nil {
 				existing.Deadline = t
-			}
-			if corr, ok := correctionMap[od.ID]; ok && corr.AuditRemark != "" {
-				existing.AuditRemark = corr.AuditRemark
 			}
 			existing.Version++
 

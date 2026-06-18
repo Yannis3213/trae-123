@@ -402,13 +402,14 @@ func SeedData() error {
 		success    bool
 		errMsg     string
 		rowIdx     int
+		rawRowData string
 	}{
-		{deliveryOrders[0].OrderNo, models.ImportNew, true, "", 1},
-		{deliveryOrders[1].OrderNo, models.ImportNew, true, "", 2},
-		{deliveryOrders[2].OrderNo, models.ImportOverwrite, true, "", 3},
-		{deliveryOrders[3].OrderNo, models.ImportNew, true, "", 4},
-		{"PS20260619005", models.ImportConflict, false, "订单号与已归档单据冲突，状态为核验完成不允许覆盖", 5},
-		{"PS20260619006", models.ImportNew, false, "门店名称格式错误", 6},
+		{deliveryOrders[0].OrderNo, models.ImportNew, true, "", 1, `{"orderNo":"PS20260619001","storeName":"朝阳门店","deliveryDate":"2026-06-19","totalAmount":15800,"responsiblePerson":"李娜","priority":"高","deadline":"2026-06-20","currentHandler":"李娜","loadingDetail":"冷链车京A·88888装车06:30","signDetail":"","differenceNote":"","auditRemark":"首次导入"}`},
+		{deliveryOrders[1].OrderNo, models.ImportNew, true, "", 2, `{"orderNo":"PS20260619002","storeName":"海淀中关村店","deliveryDate":"2026-06-19","totalAmount":8900,"responsiblePerson":"王强","priority":"中","deadline":"2026-06-20","currentHandler":"李娜","loadingDetail":"冷链车京B·66666装车05:45","signDetail":"","differenceNote":"","auditRemark":"首次导入"}`},
+		{deliveryOrders[2].OrderNo, models.ImportOverwrite, true, "", 3, `{"orderNo":"PS20260619003","storeName":"西城金融街店","deliveryDate":"2026-06-19","totalAmount":12500,"responsiblePerson":"张伟","priority":"高","deadline":"2026-06-20","currentHandler":"张伟","loadingDetail":"冷链车京C·99999装车06:15","signDetail":"门店签收：刘经理08:00","differenceNote":"","auditRemark":"覆盖更新：补充签收信息"}`},
+		{deliveryOrders[3].OrderNo, models.ImportNew, true, "", 4, `{"orderNo":"PS20260619004","storeName":"东城王府井店","deliveryDate":"2026-06-19","totalAmount":23000,"responsiblePerson":"李娜","priority":"高","deadline":"2026-06-20","currentHandler":"李娜","loadingDetail":"冷链车京D·33333装车05:30","signDetail":"","differenceNote":"","auditRemark":"首次导入：大额订单"}`},
+		{"PS20260619005", models.ImportConflict, false, "订单号与已归档单据冲突，状态为核验完成不允许覆盖", 5, `{"orderNo":"PS20260619005","storeName":"朝阳门店","deliveryDate":"2026-06-18","totalAmount":18500,"responsiblePerson":"张伟","priority":"高","deadline":"2026-06-19","currentHandler":"","loadingDetail":"冷链车京A·88888装车06:00","signDetail":"","differenceNote":"","auditRemark":"预期冲突测试"}`},
+		{"PS20260619006", models.ImportNew, false, "门店名称格式错误", 6, `{"orderNo":"PS20260619006","storeName":"","deliveryDate":"2026-06-19","totalAmount":0,"responsiblePerson":"","priority":"中","deadline":"","currentHandler":"","loadingDetail":"","signDetail":"","differenceNote":"","auditRemark":"空门店名测试"}`},
 	}
 
 	for idx, detail := range importDetails {
@@ -423,11 +424,15 @@ func SeedData() error {
 		if idx == 5 {
 			failedDetailID2 = detailID
 		}
+		var rawData *string
+		if detail.rawRowData != "" {
+			rawData = &detail.rawRowData
+		}
 		_, err := tx.Exec(
-			`INSERT INTO import_details (id, import_record_id, delivery_id, order_no, result_type, success, error_message, row_index, processed_at, is_retry)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+			`INSERT INTO import_details (id, import_record_id, delivery_id, order_no, result_type, success, error_message, row_index, processed_at, is_retry, raw_row_data)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
 			detailID, batchID, did, detail.orderNo, string(detail.resultType),
-			map[bool]int{true: 1, false: 0}[detail.success], detail.errMsg, detail.rowIdx, now.AddDate(0, 0, -3),
+			map[bool]int{true: 1, false: 0}[detail.success], detail.errMsg, detail.rowIdx, now.AddDate(0, 0, -3), rawData,
 		)
 		if err != nil {
 			return err
@@ -445,20 +450,53 @@ func SeedData() error {
 	}
 
 	_, err = tx.Exec(
-		`INSERT INTO import_details (id, import_record_id, delivery_id, order_no, result_type, success, error_message, row_index, processed_at, is_retry, original_detail_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+		`INSERT INTO import_details (id, import_record_id, delivery_id, order_no, result_type, success, error_message, row_index, processed_at, is_retry, original_detail_id, raw_row_data)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
 		uuid.NewString(), retryBatchID, nil, "PS20260619005", string(models.ImportConflict),
 		0, "仍然冲突：订单已归档", 5, now.AddDate(0, 0, -2), failedDetailID1,
+		`{"orderNo":"PS20260619005","storeName":"朝阳门店","deliveryDate":"2026-06-18","totalAmount":18500,"responsiblePerson":"张伟","priority":"高","deadline":"2026-06-19","currentHandler":"","loadingDetail":"冷链车京A·88888装车06:00","signDetail":"","differenceNote":"","auditRemark":"补正后重试：已归档无法覆盖"}`,
+	)
+	if err != nil {
+		return err
+	}
+
+	retryOrder6ID := uuid.NewString()
+	noException6, _ := json.Marshal([]string{})
+	_, err = tx.Exec(
+		`INSERT INTO delivery_orders (id, order_no, store_name, delivery_date, total_amount, status, responsible_person, priority, deadline, current_handler, exception_tags, loading_detail, sign_detail, difference_note, audit_remark, version, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		retryOrder6ID, "PS20260619006", "石景山游乐园店", now.AddDate(0, 0, -2), 6800.00,
+		string(models.StatusPending), "王强", string(models.PriorityMedium), now.AddDate(0, 0, -1),
+		"王强", string(noException6),
+		"冷链车京E·55555装车06:00",
+		"门店签收：赵主管08:45",
+		"补正门店名从空改为石景山游乐园店",
+		"重试补正：原门店名空，补正后成功",
+		now.AddDate(0, 0, -2), now.AddDate(0, 0, -2),
+	)
+	if err != nil {
+		return err
+	}
+
+	retryDetail6ID := uuid.NewString()
+	_, err = tx.Exec(
+		`INSERT INTO import_details (id, import_record_id, delivery_id, order_no, result_type, success, error_message, row_index, processed_at, is_retry, original_detail_id, raw_row_data)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		retryDetail6ID, retryBatchID, retryOrder6ID, "PS20260619006", string(models.ImportNew),
+		1, "", 6, now.AddDate(0, 0, -2), failedDetailID2,
+		`{"orderNo":"PS20260619006","storeName":"石景山游乐园店","deliveryDate":"2026-06-19","totalAmount":6800,"responsiblePerson":"王强","priority":"中","deadline":"2026-06-20","currentHandler":"王强","loadingDetail":"冷链车京E·55555装车06:00","signDetail":"门店签收：赵主管08:45","differenceNote":"补正门店名从空改为石景山游乐园店","auditRemark":"重试补正：原门店名空，补正后成功"}`,
 	)
 	if err != nil {
 		return err
 	}
 
 	_, err = tx.Exec(
-		`INSERT INTO import_details (id, import_record_id, delivery_id, order_no, result_type, success, error_message, row_index, processed_at, is_retry, original_detail_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-		uuid.NewString(), retryBatchID, nil, "PS20260619006", string(models.ImportNew),
-		1, "", 6, now.AddDate(0, 0, -2), failedDetailID2,
+		`INSERT INTO audit_trails (id, delivery_id, action, old_status, new_status, operator_id, operator_name, operator_role, remark, created_at)
+		VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
+		uuid.NewString(), retryOrder6ID, "重试导入新增", string(models.StatusPending),
+		users[2].ID, users[2].RealName, string(users[2].Role),
+		"重试导入新增（含补正数据）：原门店名空，补正为石景山游乐园店，补正配送装车和签收信息",
+		now.AddDate(0, 0, -2),
 	)
 	if err != nil {
 		return err
