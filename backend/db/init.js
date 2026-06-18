@@ -143,6 +143,8 @@ function seedData(db) {
   const orderId6 = uuidv4();
   const orderId7 = uuidv4();
   const orderId8 = uuidv4();
+  const orderId9 = uuidv4();
+  const orderId10 = uuidv4();
 
   insertOrder.run(orderId1, '1号站逆变器备件更换', '华东1号光伏站', inspectorId, null, null, '草稿', '站点巡检员', inspectorId, 1, 0, 0, null, deadline3Days, null, null);
   insertOrder.run(orderId2, '3号站汇流箱熔丝更换', '华东3号光伏站', inspectorId, engineerId, null, '待复核', '运维工程师', engineerId, 1, 0, 0, null, deadline1Day, null, null);
@@ -152,6 +154,8 @@ function seedData(db) {
   insertOrder.run(orderId6, '11号站交流接触器更换', '华东11号光伏站', inspectorId, engineerId, null, '待复核', '运维工程师', engineerId, 2, 0, 0, null, deadline1Day, 'STATUS_CONFLICT', '状态冲突：区域负责人不具备复核权限');
   insertOrder.run(orderId7, '华南2号站防雷模块更换', '华南2号光伏站', inspectorSouthId, engineerSouthId, null, '待复核', '运维工程师', engineerSouthId, 1, 0, 0, null, deadline3Days, 'STATUS_CONFLICT', '状态冲突：越权退回被拒绝');
   insertOrder.run(orderId8, '13号站温度传感器更换', '华东13号光伏站', inspectorId, engineerId, null, '待复核', '运维工程师', engineerId, 3, 0, 0, null, deadline1Day, null, null);
+  insertOrder.run(orderId9, '15号站通信模块更换', '华东15号光伏站', inspectorId, engineerId, null, '待复核', '运维工程师', engineerId, 1, 0, 0, null, deadline3Days, null, null);
+  insertOrder.run(orderId10, '17号站组串监控单元更换', '华东17号光伏站', inspectorId, engineerId, null, '待复核', '运维工程师', engineerId, 2, 1, 1, null, deadline1Day, null, null);
 
   const insertAudit = db.prepare(
     `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
@@ -189,6 +193,13 @@ function seedData(db) {
   insertAudit.run(uuidv4(), orderId8, 'submit_after_correct', '草稿', '待复核', inspectorId, '站点巡检员', '纠正后重新提交（证据齐全）');
   insertAudit.run(uuidv4(), orderId8, 'review', '待复核', '待复核', engineerId, '运维工程师', '已复核');
 
+  insertAudit.run(uuidv4(), orderId9, 'create', null, '草稿', inspectorId, '站点巡检员', '创建工单');
+  insertAudit.run(uuidv4(), orderId9, 'submit', '草稿', '待复核', inspectorId, '站点巡检员', '提交复核（等待工程师处理）');
+
+  insertAudit.run(uuidv4(), orderId10, 'create', null, '草稿', inspectorId, '站点巡检员', '创建工单');
+  insertAudit.run(uuidv4(), orderId10, 'submit', '草稿', '待复核', inspectorId, '站点巡检员', '提交复核');
+  insertAudit.run(uuidv4(), orderId10, 'review', '待复核', '待复核', engineerId, '运维工程师', '已复核：证据齐全，流程合规');
+
   const insertEvidence = db.prepare(
     `INSERT INTO order_evidence (id, order_id, type, description, file_name, status) VALUES (?, ?, ?, ?, ?, ?)`
   );
@@ -205,6 +216,9 @@ function seedData(db) {
   insertEvidence.run(uuidv4(), orderId7, 'photo', '防雷模块检测报告', 'site2_spd_report.jpg', 'verified');
   insertEvidence.run(uuidv4(), orderId8, 'photo', '温度传感器更换后（补正）', 'site13_sensor_1.jpg', 'verified');
   insertEvidence.run(uuidv4(), orderId8, 'photo', '温度传感器安装位置', 'site13_sensor_2.jpg', 'verified');
+  insertEvidence.run(uuidv4(), orderId9, 'photo', '通信模块外观', 'site15_module_1.jpg', 'submitted');
+  insertEvidence.run(uuidv4(), orderId10, 'photo', '组串监控单元安装前', 'site17_scu_1.jpg', 'verified');
+  insertEvidence.run(uuidv4(), orderId10, 'photo', '组串监控单元接线完成', 'site17_scu_2.jpg', 'verified');
 
   const insertMaterial = db.prepare(
     `INSERT INTO material_requisitions (id, order_id, material_name, quantity, unit, status) VALUES (?, ?, ?, ?, ?, ?)`
@@ -218,6 +232,8 @@ function seedData(db) {
   insertMaterial.run(uuidv4(), orderId6, '交流接触器', 1, '个', '已领用');
   insertMaterial.run(uuidv4(), orderId7, '防雷模块', 4, '个', '已领用');
   insertMaterial.run(uuidv4(), orderId8, 'PT100温度传感器', 3, '个', '已领用');
+  insertMaterial.run(uuidv4(), orderId9, 'DTU通信模块', 1, '台', '已领用');
+  insertMaterial.run(uuidv4(), orderId10, '组串监控单元SCU', 2, '台', '已领用');
 
   const insertInventory = db.prepare(
     `INSERT INTO inventory_writes (id, order_id, material_name, quantity, written_back) VALUES (?, ?, ?, ?, ?)`
@@ -228,6 +244,7 @@ function seedData(db) {
   insertInventory.run(uuidv4(), orderId5, '配电柜开关', 2, 0);
   insertInventory.run(uuidv4(), orderId6, '交流接触器', 1, 1);
   insertInventory.run(uuidv4(), orderId8, 'PT100温度传感器', 3, 0);
+  insertInventory.run(uuidv4(), orderId10, '组串监控单元SCU', 2, 1);
 }
 
 module.exports = { initDB };

@@ -17,6 +17,7 @@ module.exports = async function (fastify, opts) {
     const evidenceCount = db.prepare('SELECT COUNT(*) as count FROM order_evidence WHERE order_id = ?').get(order.id).count;
     const materialCount = db.prepare('SELECT COUNT(*) as count FROM material_requisitions WHERE order_id = ?').get(order.id).count;
     const inventoryCount = db.prepare('SELECT COUNT(*) as count FROM inventory_writes WHERE order_id = ?').get(order.id).count;
+    const reviewCount = db.prepare(`SELECT COUNT(*) as count FROM order_audits WHERE order_id = ? AND handler_role = '运维工程师' AND action = 'review'`).get(order.id).count;
 
     const handler = db.prepare('SELECT name, role FROM users WHERE id = ?').get(order.current_handler_id);
     const creator = db.prepare('SELECT name FROM users WHERE id = ?').get(order.inspector_id);
@@ -27,6 +28,7 @@ module.exports = async function (fastify, opts) {
       evidence_count: evidenceCount,
       material_count: materialCount,
       inventory_count: inventoryCount,
+      has_engineer_review: reviewCount > 0,
       current_handler_name: handler ? handler.name : '',
       creator_name: creator ? creator.name : '',
     };
@@ -242,12 +244,39 @@ module.exports = async function (fastify, opts) {
       return reply.code(404).send({ success: false, message: '工单不存在' });
     }
     if (order.status !== '待复核') {
-      return reply.code(400).send({ success: false, message: '仅待复核状态工单可审批' });
+      return reply.code(400).send({
+        success: false,
+        message: '仅待复核状态工单可审批',
+        order: enrichOrder(order)
+      });
     }
 
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
     if (!user || user.role !== '区域负责人') {
-      return reply.code(403).send({ success: false, message: '仅区域负责人可审批工单' });
+      return reply.code(403).send({
+        success: false,
+        message: '仅区域负责人可审批工单',
+        order: enrichOrder(order)
+      });
+    }
+
+    const hasEngineerReview = db.prepare(
+      `SELECT COUNT(*) as count FROM order_audits WHERE order_id = ? AND handler_role = '运维工程师' AND action = 'review'`
+    ).get(id).count;
+
+    if (hasEngineerReview === 0) {
+      const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      db.prepare(
+        `UPDATE orders SET exception_type = 'STATUS_CONFLICT', exception_reason = '运维工程师尚未复核处理，无法归档', updated_at = ? WHERE id = ?`
+      ).run(now, id);
+      db.prepare(
+        `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'approve_reject', '待复核', '待复核', ?, '区域负责人', '拒绝归档：运维工程师尚未复核处理', ?)`
+      ).run(uuidv4(), id, userId, now);
+      return reply.code(400).send({
+        success: false,
+        message: '运维工程师尚未复核处理，请先完成工程师复核再归档',
+        order: enrichOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id))
+      });
     }
 
     const sitePrefix = order.site_name ? order.site_name.substring(0, 2) : '';

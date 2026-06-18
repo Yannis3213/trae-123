@@ -130,8 +130,15 @@
           <button class="btn btn-danger" @click="showReturnModal = true">退回</button>
         </template>
         <template v-if="order.status === '待复核' && isManager">
-          <button class="btn btn-success" @click="handleArchive">归档</button>
-          <button class="btn btn-danger" @click="showReturnModal = true">退回</button>
+          <button class="btn btn-success" @click="handleArchive" :disabled="!order.has_engineer_review">
+            归档
+          </button>
+          <button class="btn btn-danger" @click="showReturnModal = true" :disabled="!order.has_engineer_review">
+            退回
+          </button>
+          <div v-if="!order.has_engineer_review" class="review-tip">
+            ⚠ 此工单尚未完成工程师复核，需先由运维工程师审核后方可归档或退回
+          </div>
         </template>
       </div>
 
@@ -360,6 +367,7 @@ interface OrderDetail {
   return_reason?: string
   is_evidence_missing?: number
   is_overdue?: number
+  has_engineer_review?: boolean
   [key: string]: any
 }
 
@@ -889,5 +897,21 @@ onMounted(async () => {
 @media (max-width: 768px) {
   .grid-3 { grid-template-columns: 1fr; }
   .correction-stats { grid-template-columns: 1fr; }
+}
+
+.review-tip {
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 14px;
+  background: #fef3c7;
+  border: 1px solid #fbbf24;
+  color: #92400e;
+  border-radius: 6px;
+  font-size: 0.9rem;
+}
+
+.btn[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 </style>
