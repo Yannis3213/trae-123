@@ -105,6 +105,27 @@ pub struct StatusTransitionRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct UpdateEvidenceRequest {
+    pub after_sale_arbitration: Option<String>,
+    pub evidence_collection: Option<String>,
+    pub compensation_confirm: Option<String>,
+    pub operator_id: String,
+    pub remark: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ApproveRequest {
+    pub operator_id: String,
+    pub remark: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ArchiveRequest {
+    pub operator_id: String,
+    pub remark: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BatchImportItem {
     pub order_no: String,
     pub merchant_name: String,

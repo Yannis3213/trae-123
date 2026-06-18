@@ -3,6 +3,9 @@ import {
   getWorkOrder,
   transitionStatus,
   addAuditNote,
+  updateEvidence,
+  approveWorkOrder,
+  archiveWorkOrder,
   statusLabelMap,
   stageLabelMap,
   roleLabelMap,
@@ -53,6 +56,14 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
     next_handler_name: string;
     next_handler_role: string;
   } | null>(null);
+  const [evidenceEditing, setEvidenceEditing] = useState(false);
+  const [editForm, setEditForm] = useState({
+    after_sale_arbitration: '',
+    evidence_collection: '',
+    compensation_confirm: '',
+  });
+  const [editRemark, setEditRemark] = useState('');
+  const [saveSuccess, setSaveSuccess] = useState(false);
 
   const currentUser = getStoredUser();
 
@@ -117,6 +128,92 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
     }
   }
 
+  function handleStartEdit() {
+    if (!detail) return;
+    setEditForm({
+      after_sale_arbitration: detail.order.after_sale_arbitration || '',
+      evidence_collection: detail.order.evidence_collection || '',
+      compensation_confirm: detail.order.compensation_confirm || '',
+    });
+    setEditRemark('');
+    setEvidenceEditing(true);
+    setSaveSuccess(false);
+  }
+
+  function handleCancelEdit() {
+    setEvidenceEditing(false);
+    setEditRemark('');
+    setSaveSuccess(false);
+  }
+
+  async function handleSaveEvidence() {
+    if (!currentUser) {
+      alert('请先登录');
+      return;
+    }
+
+    try {
+      setActionLoading(true);
+      const result = await updateEvidence(workOrderId, {
+        after_sale_arbitration: editForm.after_sale_arbitration || undefined,
+        evidence_collection: editForm.evidence_collection || undefined,
+        compensation_confirm: editForm.compensation_confirm || undefined,
+        operator_id: currentUser.id,
+        remark: editRemark || undefined,
+      });
+      setSaveSuccess(true);
+      setEvidenceEditing(false);
+      setEditRemark('');
+      await loadDetail();
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : '保存失败');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleApprove() {
+    if (!currentUser) {
+      alert('请先登录');
+      return;
+    }
+    if (!confirm('确认审核通过？通过后工单将进入归档阶段，由复核负责人处理。')) return;
+
+    try {
+      setActionLoading(true);
+      const result = await approveWorkOrder(workOrderId, currentUser.id, transitionRemark || undefined);
+      setTransitionResult({
+        next_handler_name: result.next_handler_name,
+        next_handler_role: result.next_handler_role,
+      });
+      setTransitionRemark('');
+      await loadDetail();
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : '审核通过失败');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleArchive() {
+    if (!currentUser) {
+      alert('请先登录');
+      return;
+    }
+    if (!confirm('确认归档？归档后工单流程结束，不可再修改。')) return;
+
+    try {
+      setActionLoading(true);
+      await archiveWorkOrder(workOrderId, currentUser.id, transitionRemark || undefined);
+      setTransitionRemark('');
+      await loadDetail();
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : '归档失败');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
   if (loading) {
     return <div style={{ textAlign: 'center', padding: '60px', color: 'var(--color-gray-400)' }}>加载中...</div>;
   }
@@ -151,11 +248,19 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
         transitions.push({ to: 'returned', label: '退回工单', variant: 'btn-danger' });
       }
     }
+    if (order.status === 'approved') {
+      if (role === 'reviewer') {
+        transitions.push({ to: 'returned', label: '复核退回', variant: 'btn-danger' });
+      }
+    }
     return transitions;
   }
 
   const transitions = getAvailableTransitions();
   const canAddCorrection = currentUser?.role === 'registrar' && order.status === 'returned';
+  const canEditEvidence = currentUser?.role === 'registrar' && order.status !== 'archived';
+  const canApprove = currentUser?.role === 'supervisor' && (order.status === 'pending_submit' || order.status === 'resubmitted');
+  const canArchive = currentUser?.role === 'reviewer' && order.status === 'approved';
 
   function ConflictBlock({ conflicts, type, title, icon }: {
     conflicts: StatusConflict[];
@@ -374,49 +479,125 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
         </div>
 
         <div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {(['after_sale_arbitration', 'evidence_collection', 'compensation_confirm'] as const).map((key) => {
-              const rawValue = order[key];
-              const isExpanded = expandedCard === key;
-              const isMissing = order.missing_evidence && !rawValue;
-              return (
-                <div
-                  key={key}
-                  className="card"
-                  style={{
-                    cursor: 'pointer',
-                    transition: 'var(--transition)',
-                    borderColor: isMissing ? 'var(--color-warning-light)' : undefined,
-                  }}
-                  onClick={() => setExpandedCard(isExpanded ? null : key)}
-                >
-                  <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>
-                      {evidenceCardLabels[key]}
-                      {isMissing && (
-                        <span className="badge badge-pending_submit" style={{ marginLeft: '8px', fontSize: '11px' }}>待补正</span>
-                      )}
-                    </span>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                      {rawValue ? (
-                        <span className="badge badge-resubmitted" style={{ fontSize: '11px' }}>已填写</span>
-                      ) : (
-                        <span className="badge badge-returned" style={{ fontSize: '11px' }}>未填写</span>
-                      )}
-                      <span style={{ fontSize: '12px', color: 'var(--color-gray-400)' }}>
-                        {isExpanded ? '▲' : '▼'}
-                      </span>
-                    </div>
-                  </div>
-                  {isExpanded && (
-                    <div className="card-body" style={{ fontSize: '14px', color: 'var(--color-gray-600)', whiteSpace: 'pre-wrap', maxHeight: '200px', overflow: 'auto' }}>
-                      {rawValue || '暂无内容'}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <span style={{ fontWeight: 600, color: 'var(--color-gray-800)' }}>证据材料</span>
+            {canEditEvidence && !evidenceEditing && (
+              <button className="btn btn-sm btn-outline" onClick={handleStartEdit}>
+                ✏️ 编辑补正
+              </button>
+            )}
           </div>
+
+          {evidenceEditing ? (
+            <div className="card" style={{ borderColor: 'var(--color-secondary-light)' }}>
+              <div className="card-header" style={{ background: 'var(--color-secondary-light)', color: 'var(--color-secondary)' }}>
+                📝 补正材料编辑
+              </div>
+              <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div>
+                  <label className="form-label">售后仲裁</label>
+                  <textarea
+                    className="form-input"
+                    rows={3}
+                    value={editForm.after_sale_arbitration}
+                    onChange={(e) => setEditForm({ ...editForm, after_sale_arbitration: e.target.value })}
+                    placeholder="请填写售后仲裁内容"
+                  />
+                </div>
+                <div>
+                  <label className="form-label">证据收集 <span style={{ color: 'var(--color-danger)' }}>*</span></label>
+                  <textarea
+                    className="form-input"
+                    rows={3}
+                    value={editForm.evidence_collection}
+                    onChange={(e) => setEditForm({ ...editForm, evidence_collection: e.target.value })}
+                    placeholder="请填写证据收集内容（必填）"
+                    style={{ borderColor: !editForm.evidence_collection ? 'var(--color-danger-light)' : undefined }}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">赔付确认</label>
+                  <textarea
+                    className="form-input"
+                    rows={3}
+                    value={editForm.compensation_confirm}
+                    onChange={(e) => setEditForm({ ...editForm, compensation_confirm: e.target.value })}
+                    placeholder="请填写赔付确认内容"
+                  />
+                </div>
+                <div>
+                  <label className="form-label">补正备注</label>
+                  <textarea
+                    className="form-input"
+                    rows={2}
+                    value={editRemark}
+                    onChange={(e) => setEditRemark(e.target.value)}
+                    placeholder="输入补正备注（可选）"
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                  <button
+                    className="btn btn-outline"
+                    onClick={handleCancelEdit}
+                    disabled={actionLoading}
+                  >
+                    取消
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    onClick={handleSaveEvidence}
+                    disabled={actionLoading}
+                  >
+                    {actionLoading ? '保存中...' : '保存补正'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {(['after_sale_arbitration', 'evidence_collection', 'compensation_confirm'] as const).map((key) => {
+                const rawValue = order[key];
+                const isExpanded = expandedCard === key;
+                const isMissing = order.missing_evidence && !rawValue;
+                return (
+                  <div
+                    key={key}
+                    className="card"
+                    style={{
+                      cursor: 'pointer',
+                      transition: 'var(--transition)',
+                      borderColor: isMissing ? 'var(--color-warning-light)' : undefined,
+                    }}
+                    onClick={() => setExpandedCard(isExpanded ? null : key)}
+                  >
+                    <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span>
+                        {evidenceCardLabels[key]}
+                        {isMissing && (
+                          <span className="badge badge-pending_submit" style={{ marginLeft: '8px', fontSize: '11px' }}>待补正</span>
+                        )}
+                      </span>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        {rawValue ? (
+                          <span className="badge badge-resubmitted" style={{ fontSize: '11px' }}>已填写</span>
+                        ) : (
+                          <span className="badge badge-returned" style={{ fontSize: '11px' }}>未填写</span>
+                        )}
+                        <span style={{ fontSize: '12px', color: 'var(--color-gray-400)' }}>
+                          {isExpanded ? '▲' : '▼'}
+                        </span>
+                      </div>
+                    </div>
+                    {isExpanded && (
+                      <div className="card-body" style={{ fontSize: '14px', color: 'var(--color-gray-600)', whiteSpace: 'pre-wrap', maxHeight: '200px', overflow: 'auto' }}>
+                        {rawValue || '暂无内容'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -562,9 +743,36 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
             )}
           </div>
           <div className="card-body">
+            {saveSuccess && (
+              <div style={{
+                padding: '10px 14px',
+                marginBottom: '16px',
+                background: 'var(--color-success-light)',
+                color: 'var(--color-success)',
+                borderRadius: '6px',
+                fontSize: '13px',
+              }}>
+                ✅ 补正材料保存成功
+              </div>
+            )}
+
+            {transitionResult && (
+              <div style={{
+                padding: '10px 14px',
+                marginBottom: '16px',
+                background: 'var(--color-success-light)',
+                color: 'var(--color-success)',
+                borderRadius: '6px',
+                fontSize: '13px',
+              }}>
+                ✅ 操作成功！下一处理人：{transitionResult.next_handler_name}
+                （{roleLabelMap[transitionResult.next_handler_role] || transitionResult.next_handler_role}）
+              </div>
+            )}
+
             {!currentUser ? (
               <p style={{ color: 'var(--color-gray-400)', textAlign: 'center' }}>请先登录后再操作</p>
-            ) : transitions.length === 0 ? (
+            ) : (transitions.length === 0 && !canApprove && !canArchive) ? (
               <p style={{ color: 'var(--color-gray-400)', textAlign: 'center' }}>
                 当前状态「{statusLabelMap[order.status] || order.status}」下，
                 您的角色「{roleLabelMap[currentUser.role] || currentUser.role}」无可用操作
@@ -591,6 +799,24 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
                       {t.label}
                     </button>
                   ))}
+                  {canApprove && (
+                    <button
+                      className="btn btn-success"
+                      disabled={actionLoading}
+                      onClick={handleApprove}
+                    >
+                      ✅ 审核通过
+                    </button>
+                  )}
+                  {canArchive && (
+                    <button
+                      className="btn btn-primary"
+                      disabled={actionLoading}
+                      onClick={handleArchive}
+                    >
+                      📦 归档确认
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -601,26 +827,21 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
                   ✏️ 补正入口
                 </div>
                 <p style={{ fontSize: '12px', color: 'var(--color-gray-500)', marginBottom: '12px' }}>
-                  您是仲裁登记员，当前状态为「已退回」，您可以：
+                  您是仲裁登记员，当前状态为「已退回」，您可以补正证据材料后重新提交。
                 </p>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <button
-                    className="btn btn-outline"
-                    onClick={() => setExpandedCard('evidence_collection')}
+                    className="btn btn-secondary"
+                    onClick={handleStartEdit}
                   >
-                    补充证据收集
+                    📝 编辑补正材料
                   </button>
                   <button
-                    className="btn btn-outline"
-                    onClick={() => setExpandedCard('after_sale_arbitration')}
+                    className="btn btn-success"
+                    onClick={() => handleTransition('resubmitted')}
+                    disabled={actionLoading}
                   >
-                    补充售后仲裁
-                  </button>
-                  <button
-                    className="btn btn-outline"
-                    onClick={() => setExpandedCard('compensation_confirm')}
-                  >
-                    补充赔付确认
+                    ✅ 补正提交
                   </button>
                 </div>
               </div>

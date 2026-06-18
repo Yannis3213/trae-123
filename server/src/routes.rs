@@ -694,18 +694,398 @@ fn add_audit_note(
     Json(serde_json::json!({ "success": true, "data": { "id": note_id } }))
 }
 
+#[post("/work-orders/<id>/update-evidence", data = "<req>")]
+fn update_evidence(
+    db: &State<Db>,
+    id: &str,
+    req: Json<UpdateEvidenceRequest>,
+) -> Json<serde_json::Value> {
+    let conn = db.lock().unwrap();
+
+    let current: Result<(String, String, String, String, bool), _> = conn.query_row(
+        "SELECT status, stage, current_handler_id, current_handler_role, missing_evidence FROM arbitration_work_orders WHERE id = ?1",
+        &[id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i32>(4)? != 0)),
+    );
+
+    let (current_status, _current_stage, _handler_id, _handler_role, was_missing) = match current {
+        Ok(s) => s,
+        Err(_) => return Json(serde_json::json!({ "success": false, "error": "工单不存在" })),
+    };
+
+    if current_status == "archived" {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": "工单已归档，不可编辑证据材料"
+        }));
+    }
+
+    let operator_name: String = conn
+        .query_row(
+            "SELECT display_name FROM users WHERE id = ?1",
+            &[&req.operator_id],
+            |row| row.get(0),
+        )
+        .unwrap_or_default();
+    let operator_role: String = conn
+        .query_row(
+            "SELECT role FROM users WHERE id = ?1",
+            &[&req.operator_id],
+            |row| row.get(0),
+        )
+        .unwrap_or_default();
+
+    if operator_role.is_empty() {
+        return Json(serde_json::json!({ "success": false, "error": "操作人不存在" }));
+    }
+
+    if operator_role != "registrar" && current_status == "returned" {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": "仅仲裁登记员可在退回状态下补正证据材料"
+        }));
+    }
+
+    let evidence_collection = req.evidence_collection.clone().unwrap_or_default();
+    let missing_evidence = evidence_collection.is_empty();
+
+    let now = Utc::now().to_rfc3339();
+
+    conn.execute(
+        "UPDATE arbitration_work_orders SET after_sale_arbitration = ?1, evidence_collection = ?2, compensation_confirm = ?3, missing_evidence = ?4, updated_at = ?5 WHERE id = ?6",
+        rusqlite::params![
+            req.after_sale_arbitration,
+            req.evidence_collection,
+            req.compensation_confirm,
+            missing_evidence as i32,
+            now,
+            id
+        ],
+    ).unwrap();
+
+    let note_id = Uuid::new_v4().to_string();
+    let note_content = if was_missing && !missing_evidence {
+        "补正证据材料：证据已补充完整，缺证标记已清除".to_string()
+    } else {
+        let mut changes: Vec<String> = Vec::new();
+        if req.after_sale_arbitration.is_some() { changes.push("售后仲裁已更新".to_string()); }
+        if req.evidence_collection.is_some() { changes.push("证据收集已更新".to_string()); }
+        if req.compensation_confirm.is_some() { changes.push("赔付确认已更新".to_string()); }
+        format!("补正材料更新：{}", changes.join("、"))
+    };
+    conn.execute(
+        "INSERT INTO audit_notes (id, work_order_id, note_type, content, operator_id, operator_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![note_id, id, "correction", note_content, req.operator_id, operator_name, now],
+    ).unwrap();
+
+    let max_version: i32 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM version_control WHERE work_order_id = ?1",
+            &[id],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    let new_version = max_version + 1;
+    let vc_id = Uuid::new_v4().to_string();
+    let snapshot = serde_json::json!({
+        "action": "update_evidence",
+        "status": current_status,
+        "after_sale_arbitration": req.after_sale_arbitration,
+        "evidence_collection": req.evidence_collection,
+        "compensation_confirm": req.compensation_confirm,
+        "missing_evidence": missing_evidence,
+        "was_missing_evidence": was_missing,
+        "remark": req.remark
+    })
+    .to_string();
+    conn.execute(
+        "INSERT INTO version_control (id, work_order_id, version, snapshot, operator_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![vc_id, id, new_version, snapshot, req.operator_id, now],
+    ).unwrap();
+
+    Json(serde_json::json!({
+        "success": true,
+        "data": {
+            "missing_evidence": missing_evidence,
+            "version": new_version,
+            "note_id": note_id
+        }
+    }))
+}
+
+#[post("/work-orders/<id>/approve", data = "<req>")]
+fn approve_work_order(
+    db: &State<Db>,
+    id: &str,
+    req: Json<ApproveRequest>,
+) -> Json<serde_json::Value> {
+    let conn = db.lock().unwrap();
+
+    let current: Result<(String, String), _> = conn.query_row(
+        "SELECT status, stage FROM arbitration_work_orders WHERE id = ?1",
+        &[id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    );
+
+    let (current_status, _current_stage) = match current {
+        Ok(s) => s,
+        Err(_) => return Json(serde_json::json!({ "success": false, "error": "工单不存在" })),
+    };
+
+    let operator_name: String = conn
+        .query_row(
+            "SELECT display_name FROM users WHERE id = ?1",
+            &[&req.operator_id],
+            |row| row.get(0),
+        )
+        .unwrap_or_default();
+    let operator_role: String = conn
+        .query_row(
+            "SELECT role FROM users WHERE id = ?1",
+            &[&req.operator_id],
+            |row| row.get(0),
+        )
+        .unwrap_or_default();
+
+    if operator_role.is_empty() {
+        return Json(serde_json::json!({ "success": false, "error": "操作人不存在" }));
+    }
+
+    if operator_role != "supervisor" {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": "仅仲裁审核主管可办理通过"
+        }));
+    }
+
+    if current_status != "pending_submit" && current_status != "resubmitted" {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": format!("当前状态「{}」不可办理通过，仅待提交或重新提交状态可操作", status_label(&current_status))
+        }));
+    }
+
+    let to_status = "approved";
+    let (next_role, next_stage) = determine_next_handler(to_status);
+
+    let next_handler = match find_user_by_role(&conn, &next_role) {
+        Some(u) => u,
+        None => return Json(serde_json::json!({
+            "success": false,
+            "error": format!("未找到{}角色的用户", role_label(&next_role))
+        })),
+    };
+
+    let now = Utc::now().to_rfc3339();
+    let log_id = Uuid::new_v4().to_string();
+
+    conn.execute(
+        "INSERT INTO status_flow_log (id, work_order_id, from_status, to_status, operator_id, operator_name, operator_role, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![log_id, id, current_status, to_status, req.operator_id, operator_name, operator_role, req.remark, now],
+    ).unwrap();
+
+    let note_id = Uuid::new_v4().to_string();
+    let note_content = format!(
+        "办理通过：状态由「{}」变更为「审核通过」，下一处理人：{}（{}）",
+        status_label(&current_status),
+        next_handler.1,
+        role_label(&next_role)
+    );
+    conn.execute(
+        "INSERT INTO audit_notes (id, work_order_id, note_type, content, operator_id, operator_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![note_id, id, "approve_note", note_content, req.operator_id, operator_name, now],
+    ).unwrap();
+
+    let stage_note_id = Uuid::new_v4().to_string();
+    let stage_note = format!("阶段变更：办理 -> 归档（审核通过）");
+    conn.execute(
+        "INSERT INTO audit_notes (id, work_order_id, note_type, content, operator_id, operator_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![stage_note_id, id, "stage_change", stage_note, req.operator_id, operator_name, now],
+    ).unwrap();
+
+    let max_version: i32 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM version_control WHERE work_order_id = ?1",
+            &[id],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    let new_version = max_version + 1;
+    let vc_id = Uuid::new_v4().to_string();
+    let snapshot = serde_json::json!({
+        "action": "approve",
+        "from_status": current_status,
+        "to_status": to_status,
+        "stage": next_stage,
+        "handler_id": next_handler.0,
+        "handler_name": next_handler.1,
+        "handler_role": next_role,
+        "operator_id": req.operator_id,
+        "operator_name": operator_name,
+        "operator_role": operator_role,
+        "remark": req.remark
+    })
+    .to_string();
+    conn.execute(
+        "INSERT INTO version_control (id, work_order_id, version, snapshot, operator_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![vc_id, id, new_version, snapshot, req.operator_id, now],
+    ).unwrap();
+
+    conn.execute(
+        "UPDATE arbitration_work_orders SET status = ?1, stage = ?2, current_handler_id = ?3, current_handler_role = ?4, updated_at = ?5 WHERE id = ?6",
+        rusqlite::params![to_status, next_stage, next_handler.0, next_role, now, id],
+    ).unwrap();
+
+    Json(serde_json::json!({
+        "success": true,
+        "data": {
+            "new_status": to_status,
+            "new_stage": next_stage,
+            "next_handler_id": next_handler.0,
+            "next_handler_name": next_handler.1,
+            "next_handler_role": next_role
+        }
+    }))
+}
+
+#[post("/work-orders/<id>/archive", data = "<req>")]
+fn archive_work_order(
+    db: &State<Db>,
+    id: &str,
+    req: Json<ArchiveRequest>,
+) -> Json<serde_json::Value> {
+    let conn = db.lock().unwrap();
+
+    let current: Result<(String, String), _> = conn.query_row(
+        "SELECT status, stage FROM arbitration_work_orders WHERE id = ?1",
+        &[id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    );
+
+    let (current_status, _current_stage) = match current {
+        Ok(s) => s,
+        Err(_) => return Json(serde_json::json!({ "success": false, "error": "工单不存在" })),
+    };
+
+    let operator_name: String = conn
+        .query_row(
+            "SELECT display_name FROM users WHERE id = ?1",
+            &[&req.operator_id],
+            |row| row.get(0),
+        )
+        .unwrap_or_default();
+    let operator_role: String = conn
+        .query_row(
+            "SELECT role FROM users WHERE id = ?1",
+            &[&req.operator_id],
+            |row| row.get(0),
+        )
+        .unwrap_or_default();
+
+    if operator_role.is_empty() {
+        return Json(serde_json::json!({ "success": false, "error": "操作人不存在" }));
+    }
+
+    if operator_role != "reviewer" {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": "仅B2B复核负责人可执行归档操作"
+        }));
+    }
+
+    if current_status != "approved" {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": format!("当前状态「{}」不可归档，仅审核通过状态可执行归档", status_label(&current_status))
+        }));
+    }
+
+    let to_status = "archived";
+    let (_next_role, next_stage) = determine_next_handler(to_status);
+
+    let now = Utc::now().to_rfc3339();
+    let log_id = Uuid::new_v4().to_string();
+
+    conn.execute(
+        "INSERT INTO status_flow_log (id, work_order_id, from_status, to_status, operator_id, operator_name, operator_role, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![log_id, id, current_status, to_status, req.operator_id, operator_name, operator_role, req.remark, now],
+    ).unwrap();
+
+    let note_id = Uuid::new_v4().to_string();
+    let note_content = format!(
+        "归档确认：工单由「{}」变更为「已归档」，流程完成",
+        status_label(&current_status)
+    );
+    conn.execute(
+        "INSERT INTO audit_notes (id, work_order_id, note_type, content, operator_id, operator_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![note_id, id, "archive_note", note_content, req.operator_id, operator_name, now],
+    ).unwrap();
+
+    let stage_note_id = Uuid::new_v4().to_string();
+    let stage_note = "阶段确认：归档阶段完成，工单流程结束".to_string();
+    conn.execute(
+        "INSERT INTO audit_notes (id, work_order_id, note_type, content, operator_id, operator_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![stage_note_id, id, "stage_change", stage_note, req.operator_id, operator_name, now],
+    ).unwrap();
+
+    let max_version: i32 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM version_control WHERE work_order_id = ?1",
+            &[id],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    let new_version = max_version + 1;
+    let vc_id = Uuid::new_v4().to_string();
+    let snapshot = serde_json::json!({
+        "action": "archive",
+        "from_status": current_status,
+        "to_status": to_status,
+        "stage": next_stage,
+        "archived_by": req.operator_id,
+        "archived_by_name": operator_name,
+        "archived_by_role": operator_role,
+        "remark": req.remark
+    })
+    .to_string();
+    conn.execute(
+        "INSERT INTO version_control (id, work_order_id, version, snapshot, operator_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![vc_id, id, new_version, snapshot, req.operator_id, now],
+    ).unwrap();
+
+    conn.execute(
+        "UPDATE arbitration_work_orders SET status = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4",
+        rusqlite::params![to_status, next_stage, now, id],
+    ).unwrap();
+
+    Json(serde_json::json!({
+        "success": true,
+        "data": {
+            "new_status": to_status,
+            "new_stage": next_stage,
+            "archived": true,
+            "version": new_version
+        }
+    }))
+}
+
 fn validate_transition(from: &str, to: &str, role: &str) -> (bool, String) {
     match (from, to, role) {
         ("pending_submit", "returned", "supervisor") => (true, String::new()),
         ("pending_submit", "returned", "reviewer") => (true, String::new()),
-        ("pending_submit", "returned", _) => (false, format!("角色「{}」无权限将工单从「待提交」退回", role_label(role))),
+        ("pending_submit", "approved", "supervisor") => (true, String::new()),
 
         ("returned", "resubmitted", "registrar") => (true, String::new()),
         ("returned", "resubmitted", _) => (false, format!("角色「{}」无权限提交补正，仅仲裁登记员可操作", role_label(role))),
 
         ("resubmitted", "returned", "supervisor") => (true, String::new()),
         ("resubmitted", "returned", "reviewer") => (true, String::new()),
-        ("resubmitted", "returned", _) => (false, format!("角色「{}」无权限将工单从「重新提交」退回", role_label(role))),
+        ("resubmitted", "approved", "supervisor") => (true, String::new()),
+
+        ("approved", "returned", "reviewer") => (true, String::new()),
+        ("approved", "archived", "reviewer") => (true, String::new()),
+
+        ("archived", _, _) => (false, "工单已归档，不可变更状态".to_string()),
 
         _ => (false, format!("不允许的状态流转：{} -> {}", status_label(from), status_label(to))),
     }
@@ -715,6 +1095,8 @@ fn determine_next_handler(to_status: &str) -> (String, String) {
     match to_status {
         "returned" => ("registrar".to_string(), "correction".to_string()),
         "resubmitted" => ("supervisor".to_string(), "processing".to_string()),
+        "approved" => ("reviewer".to_string(), "archiving".to_string()),
+        "archived" => ("reviewer".to_string(), "archiving".to_string()),
         _ => ("registrar".to_string(), "correction".to_string()),
     }
 }
@@ -811,6 +1193,8 @@ fn status_label(s: &str) -> &str {
         "pending_submit" => "待提交",
         "returned" => "已退回",
         "resubmitted" => "重新提交",
+        "approved" => "审核通过",
+        "archived" => "已归档",
         _ => s,
     }
 }
@@ -926,5 +1310,8 @@ pub fn routes() -> Vec<rocket::Route> {
         get_audit_notes_api,
         get_versions_api,
         add_audit_note,
+        update_evidence,
+        approve_work_order,
+        archive_work_order,
     ]
 }

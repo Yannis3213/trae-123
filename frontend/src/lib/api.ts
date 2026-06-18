@@ -210,6 +210,70 @@ export async function getVersions(id: string) {
   return request<VersionControl[]>(`/work-orders/${id}/versions`);
 }
 
+export async function updateEvidence(
+  id: string,
+  data: {
+    after_sale_arbitration?: string;
+    evidence_collection?: string;
+    compensation_confirm?: string;
+    operator_id: string;
+    remark?: string;
+  }
+) {
+  return request<{
+    missing_evidence: boolean;
+    version: number;
+    note_id: string;
+  }>(`/work-orders/${id}/update-evidence`, {
+    method: 'POST',
+    body: JSON.stringify({
+      work_order_id: id,
+      ...data,
+    }),
+  });
+}
+
+export async function approveWorkOrder(
+  id: string,
+  operatorId: string,
+  remark?: string
+) {
+  return request<{
+    new_status: string;
+    new_stage: string;
+    next_handler_id: string;
+    next_handler_name: string;
+    next_handler_role: string;
+  }>(`/work-orders/${id}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({
+      work_order_id: id,
+      operator_id: operatorId,
+      remark,
+    }),
+  });
+}
+
+export async function archiveWorkOrder(
+  id: string,
+  operatorId: string,
+  remark?: string
+) {
+  return request<{
+    new_status: string;
+    new_stage: string;
+    archived: boolean;
+    version: number;
+  }>(`/work-orders/${id}/archive`, {
+    method: 'POST',
+    body: JSON.stringify({
+      work_order_id: id,
+      operator_id: operatorId,
+      remark,
+    }),
+  });
+}
+
 export function getStoredUser(): UserInfo | null {
   if (typeof window === 'undefined') return null;
   const raw = localStorage.getItem('b2b_user');
@@ -233,6 +297,8 @@ export const statusLabelMap: Record<string, string> = {
   pending_submit: '待提交',
   returned: '已退回',
   resubmitted: '重新提交',
+  approved: '审核通过',
+  archived: '已归档',
 };
 
 export const stageLabelMap: Record<string, string> = {
