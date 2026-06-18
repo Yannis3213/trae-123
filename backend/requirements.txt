@@ -1,0 +1,9 @@
+litestar>=2.0
+uvicorn>=0.23
+sqlalchemy>=2.0
+aiosqlite>=0.19
+python-multipart>=0.0.6
+pydantic>=2.0
+pydantic-settings>=2.0
+passlib>=1.7
+python-jose[cryptography]>=3.3
