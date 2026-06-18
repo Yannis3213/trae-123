@@ -128,12 +128,85 @@ export default function OrderDetail({ orderId, user, onBack }: OrderDetailProps)
                     <StatusBadge status={order.status} />
                   ) : label === '优先级' ? (
                     <PriorityBadge priority={order.priority} />
+                  ) : label === '异常原因' ? (
+                    value && value !== '-' ? (
+                      <span
+                        style={{
+                          fontSize: 13,
+                          color: '#e6a23c',
+                          padding: '2px 6px',
+                          backgroundColor: '#fdf6ec',
+                          borderRadius: 3,
+                        }}
+                      >
+                        {value}
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: 13, color: '#909399' }}>-</span>
+                    )
                   ) : (
                     <span style={{ fontSize: 13, color: '#303133' }}>{value}</span>
                   )}
                 </div>
               ))}
             </div>
+          </div>
+
+          <div style={{ ...cardStyle, marginBottom: 20 }}>
+            <h3 style={{ fontSize: 15, fontWeight: 600, color: '#303133', marginBottom: 16 }}>
+              证据材料
+            </h3>
+            {(() => {
+              try {
+                const files = JSON.parse(order.evidence_files || '[]');
+                if (!Array.isArray(files) || files.length === 0) {
+                  return (
+                    <div
+                      style={{
+                        padding: 16,
+                        backgroundColor: '#fef0f0',
+                        borderRadius: 4,
+                        fontSize: 13,
+                        color: '#f56c6c',
+                      }}
+                    >
+                      尚未上传证据材料 — 验收通过前必须补充
+                    </div>
+                  );
+                }
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {files.map((f: any, i: number) => (
+                      <div
+                        key={i}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '8px 12px',
+                          backgroundColor: '#f5f7fa',
+                          borderRadius: 4,
+                          fontSize: 13,
+                          color: '#606266',
+                        }}
+                      >
+                        <span>📄</span>
+                        <span>{f.name || f}</span>
+                        {f.upload_time && (
+                          <span style={{ color: '#909399', fontSize: 12, marginLeft: 8 }}>
+                            上传: {String(f.upload_time).substring(0, 19).replace('T', ' ')}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              } catch {
+                return (
+                  <div style={{ color: '#909399', fontSize: 13 }}>{order.evidence_files}</div>
+                );
+              }
+            })()}
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -144,6 +217,8 @@ export default function OrderDetail({ orderId, user, onBack }: OrderDetailProps)
                 orderId={order.id}
                 version={order.version}
                 requireReason={false}
+                currentEvidence={order.evidence_files}
+                currentExceptionReason={order.exception_reason}
                 onSuccess={fetchDetail}
               />
             )}
@@ -154,6 +229,8 @@ export default function OrderDetail({ orderId, user, onBack }: OrderDetailProps)
                 orderId={order.id}
                 version={order.version}
                 requireReason={false}
+                currentEvidence={order.evidence_files}
+                currentExceptionReason={order.exception_reason}
                 onSuccess={fetchDetail}
               />
             )}
@@ -164,6 +241,8 @@ export default function OrderDetail({ orderId, user, onBack }: OrderDetailProps)
                 orderId={order.id}
                 version={order.version}
                 requireReason={true}
+                currentEvidence={order.evidence_files}
+                currentExceptionReason={order.exception_reason}
                 onSuccess={fetchDetail}
               />
             )}
@@ -306,6 +385,8 @@ function TransitionButton({
   orderId,
   version,
   requireReason,
+  currentEvidence,
+  currentExceptionReason,
   onSuccess,
 }: {
   label: string;
@@ -313,6 +394,8 @@ function TransitionButton({
   orderId: number;
   version: number;
   requireReason: boolean;
+  currentEvidence?: string;
+  currentExceptionReason?: string;
   onSuccess: () => void;
 }) {
   const [showModal, setShowModal] = useState(false);
@@ -320,15 +403,45 @@ function TransitionButton({
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const [evidenceList, setEvidenceList] = useState<any[]>(() => {
+    try {
+      return JSON.parse(currentEvidence || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [newEvidence, setNewEvidence] = useState('');
+
+  const addEvidence = (name: string) => {
+    if (!name.trim()) return;
+    setEvidenceList([...evidenceList, { name: name.trim(), upload_time: new Date().toISOString() }]);
+    setNewEvidence('');
+  };
+  const removeEvidence = (idx: number) => {
+    setEvidenceList(evidenceList.filter((_, i) => i !== idx));
+  };
+
+  const requireEvidence = targetStatus === '验收通过';
+
   const handleSubmit = async () => {
     if (requireReason && !reason) {
       setError('请填写原因');
       return;
     }
+    if (requireEvidence && evidenceList.length === 0) {
+      setError('缺证据：验收通过必须上传证据材料');
+      return;
+    }
     setError('');
     setLoading(true);
     try {
-      await orderApi.transitionStatus(orderId, targetStatus, reason, version);
+      await orderApi.transitionStatus(
+        orderId,
+        targetStatus,
+        reason,
+        version,
+        JSON.stringify(evidenceList)
+      );
       setShowModal(false);
       setReason('');
       onSuccess();
@@ -354,26 +467,111 @@ function TransitionButton({
           setReason('');
           setError('');
         }}
+        width={640}
       >
         <div>
           <p style={{ fontSize: 14, color: '#606266', marginBottom: 16 }}>
             确认将企业服务单状态变更为「{targetStatus}」？
           </p>
-          <div>
-            <label style={labelStyle}>{requireReason ? '原因 *' : '原因（选填）'}</label>
+
+          {currentExceptionReason && (
+            <div
+              style={{
+                padding: '10px 14px',
+                backgroundColor: '#fdf6ec',
+                borderRadius: 4,
+                marginBottom: 16,
+                fontSize: 13,
+              }}
+            >
+              <span style={{ color: '#e6a23c', fontWeight: 600 }}>当前异常原因：</span>
+              <span style={{ color: '#606266' }}>{currentExceptionReason}</span>
+            </div>
+          )}
+
+          <div style={{ marginBottom: 14 }}>
+            <label style={labelStyle}>
+              证据材料{requireEvidence ? ' *（验收通过必须上传）' : '（选填）'}
+            </label>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <input
+                style={{ ...inputStyle, flex: 1 }}
+                value={newEvidence}
+                onChange={(e) => setNewEvidence(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addEvidence(newEvidence);
+                  }
+                }}
+                placeholder="输入文件名后按回车添加，如：入驻协议扫描件.pdf"
+              />
+              <button style={buttonStyle('default')} onClick={() => addEvidence(newEvidence)}>
+                添加
+              </button>
+            </div>
+            <div
+              style={{
+                padding: 12,
+                backgroundColor: '#f5f7fa',
+                borderRadius: 4,
+                minHeight: 40,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              {evidenceList.length === 0 ? (
+                <span style={{ fontSize: 12, color: '#909399' }}>暂无证据材料</span>
+              ) : (
+                evidenceList.map((ev: any, idx: number) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontSize: 13,
+                      color: '#606266',
+                    }}
+                  >
+                    <span>📄 {ev.name || ev}</span>
+                    <button
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#f56c6c',
+                        cursor: 'pointer',
+                        fontSize: 12,
+                      }}
+                      onClick={() => removeEvidence(idx)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 8 }}>
+            <label style={labelStyle}>
+              {requireReason ? '原因 *' : targetStatus === '验收通过' ? '复核意见（选填）' : '原因（选填）'}
+            </label>
             <textarea
               style={{ ...inputStyle, height: 80, resize: 'vertical' }}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder={
                 targetStatus === '验收通过'
-                  ? '如证据材料不足，请说明原因'
+                  ? '请填写复核意见或补充说明（如证据材料不足请说明）'
                   : targetStatus === '已退回'
                   ? '请填写退回原因'
                   : '请填写原因（选填）'
               }
             />
           </div>
+
           {error && (
             <div
               style={{
@@ -417,10 +615,31 @@ function CorrectButton({
     service_type: order.service_type,
     description: order.description,
     priority: order.priority,
+    evidence_files: order.evidence_files || '[]',
     reason: '',
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const evidenceList = (() => {
+    try {
+      return JSON.parse(form.evidence_files || '[]');
+    } catch {
+      return [];
+    }
+  })();
+  const [newEvidence, setNewEvidence] = useState('');
+
+  const addEvidence = (name: string) => {
+    if (!name.trim()) return;
+    const list = [...evidenceList, { name: name.trim(), upload_time: new Date().toISOString() }];
+    setForm({ ...form, evidence_files: JSON.stringify(list) });
+    setNewEvidence('');
+  };
+  const removeEvidence = (idx: number) => {
+    const list = evidenceList.filter((_: any, i: number) => i !== idx);
+    setForm({ ...form, evidence_files: JSON.stringify(list) });
+  };
 
   useEffect(() => {
     setForm({
@@ -428,6 +647,7 @@ function CorrectButton({
       service_type: order.service_type,
       description: order.description,
       priority: order.priority,
+      evidence_files: order.evidence_files || '[]',
       reason: '',
     });
   }, [order]);
@@ -462,9 +682,23 @@ function CorrectButton({
           setShowModal(false);
           setError('');
         }}
-        width={640}
+        width={720}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {order.exception_reason && (
+            <div
+              style={{
+                padding: '10px 14px',
+                backgroundColor: '#fef0f0',
+                borderRadius: 4,
+                fontSize: 13,
+              }}
+            >
+              <span style={{ color: '#f56c6c', fontWeight: 600 }}>退回原因（需补正）：</span>
+              <span style={{ color: '#606266' }}>{order.exception_reason}</span>
+            </div>
+          )}
+
           <div>
             <label style={labelStyle}>企业名称</label>
             <input
@@ -502,12 +736,74 @@ function CorrectButton({
             </select>
           </div>
           <div>
+            <label style={labelStyle}>证据材料</label>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <input
+                style={{ ...inputStyle, flex: 1 }}
+                value={newEvidence}
+                onChange={(e) => setNewEvidence(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addEvidence(newEvidence);
+                  }
+                }}
+                placeholder="输入文件名后按回车添加，如：补充材料.pdf"
+              />
+              <button style={buttonStyle('default')} onClick={() => addEvidence(newEvidence)}>
+                添加
+              </button>
+            </div>
+            <div
+              style={{
+                padding: 12,
+                backgroundColor: '#f5f7fa',
+                borderRadius: 4,
+                minHeight: 40,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              {evidenceList.length === 0 ? (
+                <span style={{ fontSize: 12, color: '#909399' }}>暂无证据材料</span>
+              ) : (
+                evidenceList.map((ev: any, idx: number) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontSize: 13,
+                      color: '#606266',
+                    }}
+                  >
+                    <span>📄 {ev.name || ev}</span>
+                    <button
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#f56c6c',
+                        cursor: 'pointer',
+                        fontSize: 12,
+                      }}
+                      onClick={() => removeEvidence(idx)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+          <div>
             <label style={labelStyle}>补正原因 *</label>
             <textarea
               style={{ ...inputStyle, height: 60, resize: 'vertical' }}
               value={form.reason}
               onChange={(e) => setForm({ ...form, reason: e.target.value })}
-              placeholder="请说明补正原因"
+              placeholder="请说明补正原因（对照退回原因逐条回复）"
             />
           </div>
           {error && (

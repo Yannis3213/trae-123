@@ -248,9 +248,25 @@ function CreateOrderModal({
     service_type: '',
     description: '',
     priority: '普通',
+    evidence_files: '' as string,
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const evidenceList = form.evidence_files
+    ? JSON.parse(form.evidence_files || '[]')
+    : [];
+
+  const addEvidence = (name: string) => {
+    if (!name.trim()) return;
+    const list = [...evidenceList, { name: name.trim(), upload_time: new Date().toISOString() }];
+    setForm({ ...form, evidence_files: JSON.stringify(list) });
+  };
+
+  const removeEvidence = (idx: number) => {
+    const list = evidenceList.filter((_: any, i: number) => i !== idx);
+    setForm({ ...form, evidence_files: JSON.stringify(list) });
+  };
 
   const handleSubmit = async () => {
     if (!form.enterprise_name || !form.service_type) {
@@ -260,8 +276,12 @@ function CreateOrderModal({
     setError('');
     setLoading(true);
     try {
-      await orderApi.create(form);
-      setForm({ enterprise_name: '', service_type: '', description: '', priority: '普通' });
+      const payload = { ...form };
+      if (!payload.evidence_files || payload.evidence_files === '') {
+        payload.evidence_files = '[]';
+      }
+      await orderApi.create(payload);
+      setForm({ enterprise_name: '', service_type: '', description: '', priority: '普通', evidence_files: '' });
       onCreated();
     } catch (err: any) {
       setError(err.message);
@@ -270,8 +290,10 @@ function CreateOrderModal({
     }
   };
 
+  const [newEvidence, setNewEvidence] = useState('');
+
   return (
-    <Modal visible={visible} title="新增企业服务单" onClose={onClose}>
+    <Modal visible={visible} title="新增企业服务单" onClose={onClose} width={680}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div>
           <label style={labelStyle}>企业名称 *</label>
@@ -311,6 +333,78 @@ function CreateOrderModal({
             <option value="紧急">紧急</option>
             <option value="特急">特急</option>
           </select>
+        </div>
+        <div>
+          <label style={labelStyle}>证据材料</label>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+            <input
+              style={{ ...inputStyle, flex: 1 }}
+              value={newEvidence}
+              onChange={(e) => setNewEvidence(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addEvidence(newEvidence);
+                  setNewEvidence('');
+                }
+              }}
+              placeholder="输入文件名后按回车添加，如：营业执照扫描件.pdf"
+            />
+            <button
+              style={buttonStyle('default')}
+              onClick={() => {
+                addEvidence(newEvidence);
+                setNewEvidence('');
+              }}
+            >
+              添加
+            </button>
+          </div>
+          <div
+            style={{
+              padding: 12,
+              backgroundColor: '#f5f7fa',
+              borderRadius: 4,
+              minHeight: 40,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+            }}
+          >
+            {evidenceList.length === 0 ? (
+              <span style={{ fontSize: 12, color: '#909399' }}>暂无证据材料</span>
+            ) : (
+              evidenceList.map((ev: any, idx: number) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    color: '#606266',
+                  }}
+                >
+                  <span>📄 {ev.name}</span>
+                  <button
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#f56c6c',
+                      cursor: 'pointer',
+                      fontSize: 12,
+                    }}
+                    onClick={() => removeEvidence(idx)}
+                  >
+                    删除
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+          <div style={{ fontSize: 12, color: '#909399', marginTop: 4 }}>
+            登记时可暂不上传，验收通过前必须补充证据
+          </div>
         </div>
         {error && (
           <div style={{ color: '#f56c6c', fontSize: 13, padding: '8px 12px', backgroundColor: '#fef0f0', borderRadius: 4 }}>

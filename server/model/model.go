@@ -101,7 +101,8 @@ type BatchImportRecord struct {
 }
 
 type StatusTransitionRequest struct {
-	TargetStatus string `json:"target_status"`
-	Reason       string `json:"reason"`
-	Version      int    `json:"version"`
+	TargetStatus  string `json:"target_status"`
+	Reason        string `json:"reason"`
+	Version       int    `json:"version"`
+	EvidenceFiles string `json:"evidence_files"`
 }

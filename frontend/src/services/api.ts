@@ -60,12 +60,19 @@ export const orderApi = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  transitionStatus: (id: number, targetStatus: string, reason: string, version: number) =>
+  transitionStatus: (
+    id: number,
+    targetStatus: string,
+    reason: string,
+    version: number,
+    evidenceFiles?: string
+  ) =>
     request<{ id: string; from_status: string; to_status: string; action: string }>(
       `/orders/${id}/status`,
       {
         method: 'PUT',
-        body: JSON.stringify({ target_status: targetStatus, reason, version }),
+        body: JSON.stringify({
+          target_status: targetStatus, reason, version, evidence_files: evidenceFiles }),
       }
     ),
   correct: (

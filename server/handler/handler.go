@@ -2,9 +2,11 @@ package handler
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"park-investment-center/database"
@@ -270,15 +272,22 @@ func TransitionOrderStatus(c echo.Context) error {
 
 	var currentStatus string
 	var currentVersion int
-	err = tx.QueryRow("SELECT status, version FROM enterprise_service_orders WHERE id = ?", id).Scan(&currentStatus, &currentVersion)
+	var currentEnterpriseName string
+	var currentServiceType string
+	var currentEvidence string
+	err = tx.QueryRow(
+		"SELECT status, version, enterprise_name, service_type, evidence_files FROM enterprise_service_orders WHERE id = ?",
+		id,
+	).Scan(&currentStatus, &currentVersion, &currentEnterpriseName, &currentServiceType, &currentEvidence)
 	if err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "企业服务单不存在"})
 	}
 
 	if req.Version != 0 && req.Version != currentVersion {
 		return c.JSON(http.StatusConflict, map[string]interface{}{
-			"error":            "状态冲突：该企业服务单已被其他操作修改，请刷新后重试",
-			"current_version":  currentVersion,
+			"error":           "状态冲突：该企业服务单已被其他操作修改（旧版本号 " + strconv.Itoa(req.Version) + "，当前版本号 " + strconv.Itoa(currentVersion) + "），请刷新后重试",
+			"current_version": currentVersion,
+			"fail_reason":     "状态版本冲突",
 		})
 	}
 
@@ -289,13 +298,25 @@ func TransitionOrderStatus(c echo.Context) error {
 	}
 
 	role := middleware.NormalizeRole(userRole)
+	if role == "" {
+		return c.JSON(http.StatusForbidden, map[string]string{
+			"error":       "越权操作：缺少角色标识",
+			"fail_reason": "越权",
+		})
+	}
 	transitions, ok := allowed[role]
 	if !ok {
-		return c.JSON(http.StatusForbidden, map[string]string{"error": "越权操作：当前角色无此权限"})
+		return c.JSON(http.StatusForbidden, map[string]string{
+			"error":       "越权操作：当前角色「" + role + "」无此权限",
+			"fail_reason": "越权",
+		})
 	}
 	allowedTargets, ok := transitions[currentStatus]
 	if !ok {
-		return c.JSON(http.StatusForbidden, map[string]string{"error": fmt.Sprintf("越权操作：当前状态「%s」不允许此角色操作", currentStatus)})
+		return c.JSON(http.StatusForbidden, map[string]string{
+			"error":       "越权操作：当前角色不允许在状态「" + currentStatus + "」下执行任何流转",
+			"fail_reason": "越权",
+		})
 	}
 
 	found := false
@@ -307,23 +328,40 @@ func TransitionOrderStatus(c echo.Context) error {
 	}
 	if !found {
 		return c.JSON(http.StatusBadRequest, map[string]string{
-			"error": fmt.Sprintf("状态流转不合法：不允许从「%s」变更为「%s」", currentStatus, req.TargetStatus),
+			"error":       "状态流转不合法：角色「" + role + "」不允许从「" + currentStatus + "」变更为「" + req.TargetStatus + "」",
+			"fail_reason": "越权",
 		})
 	}
 
-	evidenceRequired := map[string]bool{"已接单": false, "验收通过": true, "已退回": false}
-	if evidenceRequired[req.TargetStatus] {
-		var evidence string
-		err = tx.QueryRow("SELECT evidence_files FROM enterprise_service_orders WHERE id = ?", id).Scan(&evidence)
-		if err != nil || evidence == "[]" || evidence == "" {
-			if req.Reason == "" {
-				return c.JSON(http.StatusBadRequest, map[string]string{"error": "缺证据：验收通过需要上传证据材料"})
+	finalEvidence := req.EvidenceFiles
+	if finalEvidence == "" {
+		finalEvidence = currentEvidence
+	}
+	if finalEvidence == "" {
+		finalEvidence = "[]"
+	}
+
+	if req.TargetStatus == "验收通过" {
+		var evidenceList []interface{}
+		hasEvidence := false
+		if finalEvidence != "[]" && finalEvidence != "" {
+			if err := json.Unmarshal([]byte(finalEvidence), &evidenceList); err == nil && len(evidenceList) > 0 {
+				hasEvidence = true
 			}
+		}
+		if !hasEvidence {
+			return c.JSON(http.StatusBadRequest, map[string]string{
+				"error":       "缺证据：验收通过必须上传证据材料，请在「证据材料」中补充文件后再提交",
+				"fail_reason": "缺证据",
+			})
 		}
 	}
 
 	if req.TargetStatus == "已退回" && req.Reason == "" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "退回时必须填写原因"})
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error":       "退回时必须填写原因",
+			"fail_reason": "缺原因",
+		})
 	}
 
 	actionMap := map[string]string{
@@ -333,17 +371,35 @@ func TransitionOrderStatus(c echo.Context) error {
 	}
 	action := actionMap[req.TargetStatus]
 
-	_, err = tx.Exec(`
-		UPDATE enterprise_service_orders
-		SET status = ?, exception_reason = ?, version = version + 1, updated_at = ?
-		WHERE id = ?
-	`, req.TargetStatus, req.Reason, time.Now(), id)
-	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "状态更新失败"})
+	diffDesc := ""
+	if finalEvidence != currentEvidence {
+		diffDesc += "证据材料已更新；"
+	}
+	if req.Reason != "" {
+		diffDesc += action + "原因：" + req.Reason
 	}
 
+	newAssigneeID := interface{}(nil)
 	if req.TargetStatus == "已接单" {
-		_, _ = tx.Exec("UPDATE enterprise_service_orders SET assignee_id = ? WHERE id = ?", userID, id)
+		newAssigneeID = userID
+	}
+
+	var updateErr error
+	if newAssigneeID != nil {
+		_, updateErr = tx.Exec(`
+			UPDATE enterprise_service_orders
+			SET status = ?, exception_reason = ?, evidence_files = ?, version = version + 1, updated_at = ?, assignee_id = ?
+			WHERE id = ?
+		`, req.TargetStatus, req.Reason, finalEvidence, time.Now(), newAssigneeID, id)
+	} else {
+		_, updateErr = tx.Exec(`
+			UPDATE enterprise_service_orders
+			SET status = ?, exception_reason = ?, evidence_files = ?, version = version + 1, updated_at = ?
+			WHERE id = ?
+		`, req.TargetStatus, req.Reason, finalEvidence, time.Now(), id)
+	}
+	if updateErr != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "状态更新失败：" + updateErr.Error()})
 	}
 
 	_, err = tx.Exec(`
@@ -351,11 +407,22 @@ func TransitionOrderStatus(c echo.Context) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 	`, id, action, currentStatus, req.TargetStatus, userID, userName, req.Reason)
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "审计记录写入失败"})
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "审计轨迹写入失败：" + err.Error()})
+	}
+
+	_, err = tx.Exec(`
+		INSERT INTO offline_ledger (order_id, batch_no, source, original_content, diff_description, is_duplicate)
+		VALUES (?, ?, ?, ?, ?, 0)
+	`, id, "", "手动状态流转",
+		fmt.Sprintf("%s|%s|原状态=%s|新状态=%s|原证据=%s",
+			currentEnterpriseName, currentServiceType, currentStatus, req.TargetStatus, currentEvidence),
+		diffDesc)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "线下台账写入失败：" + err.Error()})
 	}
 
 	if err = tx.Commit(); err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "事务提交失败"})
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "事务提交失败：" + err.Error()})
 	}
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
@@ -392,7 +459,11 @@ func CorrectOrder(c echo.Context) error {
 	}
 
 	var currentStatus string
-	err := database.DB.QueryRow("SELECT status FROM enterprise_service_orders WHERE id = ?", id).Scan(&currentStatus)
+	var curEnterpriseName, curServiceType, curDescription, curPriority, curEvidence, curExceptionReason string
+	err := database.DB.QueryRow(
+		"SELECT status, enterprise_name, service_type, description, priority, evidence_files, COALESCE(exception_reason,'') FROM enterprise_service_orders WHERE id = ?",
+		id,
+	).Scan(&currentStatus, &curEnterpriseName, &curServiceType, &curDescription, &curPriority, &curEvidence, &curExceptionReason)
 	if err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "企业服务单不存在"})
 	}
@@ -403,45 +474,20 @@ func CorrectOrder(c echo.Context) error {
 	tx, _ := database.DB.Begin()
 	defer tx.Rollback()
 
-	updates := []string{}
-	args := []interface{}{}
-	if req.EnterpriseName != "" {
-		updates = append(updates, "enterprise_name = ?")
-		args = append(args, req.EnterpriseName)
-	}
-	if req.ServiceType != "" {
-		updates = append(updates, "service_type = ?")
-		args = append(args, req.ServiceType)
-	}
-	if req.Description != "" {
-		updates = append(updates, "description = ?")
-		args = append(args, req.Description)
-	}
-	if req.Priority != "" {
-		updates = append(updates, "priority = ?")
-		args = append(args, req.Priority)
-	}
-	if req.EvidenceFiles != "" {
-		updates = append(updates, "evidence_files = ?")
-		args = append(args, req.EvidenceFiles)
-	}
+	newEnterpriseName := firstNonEmpty(req.EnterpriseName, curEnterpriseName)
+	newServiceType := firstNonEmpty(req.ServiceType, curServiceType)
+	newDescription := firstNonEmpty(req.Description, curDescription)
+	newPriority := firstNonEmpty(req.Priority, curPriority)
+	newEvidence := firstNonEmpty(req.EvidenceFiles, curEvidence)
 
-	if len(updates) == 0 {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "无更新内容"})
-	}
+	updates := []string{"enterprise_name = ?", "service_type = ?", "description = ?", "priority = ?", "evidence_files = ?", "exception_reason = ?", "version = version + 1", "updated_at = ?"}
+	args := []interface{}{newEnterpriseName, newServiceType, newDescription, newPriority, newEvidence, req.Reason, time.Now(), id}
 
-	updates = append(updates, "exception_reason = ?", "version = version + 1", "updated_at = ?")
-	args = append(args, req.Reason, time.Now(), id)
-
-	query := "UPDATE enterprise_service_orders SET " + updates[0]
-	for i := 1; i < len(updates); i++ {
-		query += ", " + updates[i]
-	}
-	query += " WHERE id = ?"
+	query := "UPDATE enterprise_service_orders SET " + strings.Join(updates, ", ") + " WHERE id = ?"
 
 	_, err = tx.Exec(query, args...)
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "补正失败"})
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "补正失败：" + err.Error()})
 	}
 
 	_, err = tx.Exec(`
@@ -449,11 +495,52 @@ func CorrectOrder(c echo.Context) error {
 		VALUES (?, '补正', ?, ?, ?, ?, ?)
 	`, id, currentStatus, currentStatus, userID, userName, req.Reason)
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "审计记录写入失败"})
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "审计轨迹写入失败：" + err.Error()})
+	}
+
+	diffParts := []string{}
+	if newEnterpriseName != curEnterpriseName {
+		diffParts = append(diffParts, fmt.Sprintf("企业名称 %s → %s", curEnterpriseName, newEnterpriseName))
+	}
+	if newServiceType != curServiceType {
+		diffParts = append(diffParts, fmt.Sprintf("服务类型 %s → %s", curServiceType, newServiceType))
+	}
+	if newDescription != curDescription {
+		diffParts = append(diffParts, "描述已更新")
+	}
+	if newPriority != curPriority {
+		diffParts = append(diffParts, fmt.Sprintf("优先级 %s → %s", curPriority, newPriority))
+	}
+	if newEvidence != curEvidence {
+		diffParts = append(diffParts, "证据材料已更新")
+	}
+	diffParts = append(diffParts, "补正原因："+req.Reason)
+	if curExceptionReason != "" {
+		diffParts = append(diffParts, "原异常原因："+curExceptionReason)
+	}
+
+	_, err = tx.Exec(`
+		INSERT INTO offline_ledger (order_id, batch_no, source, original_content, diff_description, is_duplicate)
+		VALUES (?, ?, ?, ?, ?, 0)
+	`, id, "", "手动补正",
+		fmt.Sprintf("%s|%s|%s|%s|%s|%s",
+			curEnterpriseName, curServiceType, curDescription, curPriority, curEvidence, curExceptionReason),
+		strings.Join(diffParts, "；"))
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "线下台账写入失败：" + err.Error()})
 	}
 
 	_ = tx.Commit()
 	return c.JSON(http.StatusOK, map[string]string{"message": "补正成功"})
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func GetOrderAuditTrail(c echo.Context) error {
@@ -526,6 +613,8 @@ func BatchImport(c echo.Context) error {
 			ServiceType:    record.ServiceType,
 		}
 
+		originalContent := fmt.Sprintf("%s|%s|%s|%s", record.EnterpriseName, record.ServiceType, record.Description, record.Priority)
+
 		if record.EnterpriseName == "" || record.ServiceType == "" {
 			detail.Result = "失败"
 			detail.FailReason = "缺证据：企业名称和服务类型不能为空"
@@ -539,13 +628,14 @@ func BatchImport(c echo.Context) error {
 		}
 
 		var existingID int
+		var existingOrderNo string
 		err := tx.QueryRow(
-			"SELECT id FROM enterprise_service_orders WHERE enterprise_name = ? AND service_type = ? AND status IN ('待接单','已接单')",
+			"SELECT id, order_no FROM enterprise_service_orders WHERE enterprise_name = ? AND service_type = ? AND status IN ('待接单','已接单')",
 			record.EnterpriseName, record.ServiceType,
-		).Scan(&existingID)
+		).Scan(&existingID, &existingOrderNo)
 		if err == nil {
 			detail.Result = "失败"
-			detail.FailReason = "重复回填拦截：已存在相同企业名称和服务类型的待处理企业服务单"
+			detail.FailReason = "重复回填拦截：已存在相同企业名称和服务类型的待处理企业服务单（单号：" + existingOrderNo + "）"
 			detail.OrderID = &existingID
 			failCount++
 			details = append(details, detail)
@@ -553,6 +643,13 @@ func BatchImport(c echo.Context) error {
 				INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, fail_reason, order_id)
 				VALUES (?, ?, ?, ?, ?, ?, ?)
 			`, batchID, i+1, record.EnterpriseName, record.ServiceType, "失败", detail.FailReason, existingID)
+
+			_, _ = tx.Exec(`
+				INSERT INTO offline_ledger (order_id, batch_no, source, original_content, diff_description, is_duplicate, duplicate_order_id)
+				VALUES (?, ?, ?, ?, ?, 1, ?)
+			`, existingID, batchNo, req.Source, originalContent,
+				fmt.Sprintf("重复回填拦截：与已有企业服务单 %s 冲突，企业名称=%s，服务类型=%s",
+					existingOrderNo, record.EnterpriseName, record.ServiceType), existingID)
 			continue
 		}
 
@@ -591,10 +688,20 @@ func BatchImport(c echo.Context) error {
 			VALUES (?, '批量导入创建', '', '待接单', ?, ?, ?)
 		`, insertedID, userID, userName, "批次"+batchNo)
 
+		diffDesc := ""
+		if record.Priority == "" {
+			diffDesc = "来源：批量导入（优先级未指定，已补默认值「普通」）"
+		} else {
+			diffDesc = "来源：批量导入（字段完整，无需补正）"
+		}
+		if record.Description == "" {
+			diffDesc += "；描述为空"
+		}
+
 		_, _ = tx.Exec(`
 			INSERT INTO offline_ledger (order_id, batch_no, source, original_content, diff_description, is_duplicate)
-			VALUES (?, ?, ?, ?, '', 0)
-		`, insertedID, batchNo, req.Source, fmt.Sprintf("%s|%s|%s", record.EnterpriseName, record.ServiceType, record.Description))
+			VALUES (?, ?, ?, ?, ?, 0)
+		`, insertedID, batchNo, req.Source, originalContent, diffDesc)
 
 		_, _ = tx.Exec(`
 			INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, order_id)

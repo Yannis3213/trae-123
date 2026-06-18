@@ -167,6 +167,11 @@ export default function BatchImportPage({ user }: BatchImportPageProps) {
         <div style={{ ...cardStyle, marginTop: 20 }}>
           <h3 style={{ fontSize: 16, fontWeight: 600, color: '#303133', marginBottom: 16 }}>
             批量导入结果 - {result.batch_no}
+            {source && (
+              <span style={{ fontSize: 13, fontWeight: 400, color: '#909399', marginLeft: 12 }}>
+                来源：{source}
+              </span>
+            )}
           </h3>
           <div
             style={{
@@ -213,7 +218,7 @@ export default function BatchImportPage({ user }: BatchImportPageProps) {
             >
               <thead>
                 <tr style={{ backgroundColor: '#f5f7fa' }}>
-                  {['行号', '企业名称', '服务类型', '结果', '失败原因'].map((h) => (
+                  {['行号', '企业名称', '服务类型', '结果', '差异', '重复单号', '失败原因'].map((h) => (
                     <th
                       key={h}
                       style={{
@@ -230,28 +235,51 @@ export default function BatchImportPage({ user }: BatchImportPageProps) {
                 </tr>
               </thead>
               <tbody>
-                {result.details.map((d) => (
-                  <tr key={d.row_index} style={{ borderBottom: '1px solid #ebeef5' }}>
-                    <td style={{ padding: '8px 10px', color: '#606266' }}>{d.row_index}</td>
-                    <td style={{ padding: '8px 10px', color: '#303133' }}>
-                      {d.enterprise_name}
-                    </td>
-                    <td style={{ padding: '8px 10px', color: '#606266' }}>{d.service_type}</td>
-                    <td style={{ padding: '8px 10px' }}>
-                      <span
-                        style={{
-                          color: d.result === '成功' ? '#67c23a' : '#f56c6c',
-                          fontWeight: 500,
-                        }}
-                      >
-                        {d.result}
-                      </span>
-                    </td>
-                    <td style={{ padding: '8px 10px', color: '#f56c6c', fontSize: 12 }}>
-                      {d.fail_reason || '-'}
-                    </td>
-                  </tr>
-                ))}
+                {result.details.map((d) => {
+                  const isDuplicate = d.fail_reason && d.fail_reason.includes('重复回填拦截');
+                  const hasMissing = d.fail_reason && d.fail_reason.includes('缺证据');
+                  const diff = d.result === '成功'
+                    ? (records[d.row_index - 1]?.priority === '' && records[d.row_index - 1]?.description === ''
+                        ? '优先级补默认值「普通」，描述为空'
+                        : records[d.row_index - 1]?.priority === ''
+                          ? '优先级补默认值「普通」'
+                          : records[d.row_index - 1]?.description === ''
+                            ? '描述为空'
+                            : '无差异')
+                    : '-';
+                  return (
+                    <tr key={d.row_index} style={{ borderBottom: '1px solid #ebeef5' }}>
+                      <td style={{ padding: '8px 10px', color: '#606266' }}>{d.row_index}</td>
+                      <td style={{ padding: '8px 10px', color: '#303133' }}>
+                        {d.enterprise_name}
+                      </td>
+                      <td style={{ padding: '8px 10px', color: '#606266' }}>{d.service_type}</td>
+                      <td style={{ padding: '8px 10px' }}>
+                        <span
+                          style={{
+                            color: d.result === '成功' ? '#67c23a' : '#f56c6c',
+                            fontWeight: 500,
+                          }}
+                        >
+                          {d.result}
+                        </span>
+                      </td>
+                      <td style={{ padding: '8px 10px', color: '#606266', fontSize: 12 }}>
+                        {hasMissing
+                          ? <span style={{ color: '#e6a23c' }}>必填字段缺失</span>
+                          : diff}
+                      </td>
+                      <td style={{ padding: '8px 10px', color: '#606266', fontSize: 12 }}>
+                        {isDuplicate && d.order_id ? (
+                          <span style={{ color: '#f56c6c', fontWeight: 500 }}>#{d.order_id}</span>
+                        ) : '-'}
+                      </td>
+                      <td style={{ padding: '8px 10px', color: '#f56c6c', fontSize: 12 }}>
+                        {d.fail_reason || '-'}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
