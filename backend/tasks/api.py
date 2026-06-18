@@ -288,22 +288,46 @@ def verify_tasks(request, payload: VerifySchema):
         task = FishingTask.objects.filter(id=tid).first()
         if not task:
             continue
+        if task.status != 'pending_verify':
+            continue
         old_status = task.status
+        old_stage = task.stage
         if payload.passed:
             task.status = 'verify_completed' if task.stage == 'sales' and user.role == 'base_manager' else 'pending_verify'
         else:
             task.status = 'verify_failed'
         task.save()
 
+        verify_detail = f'{STAGE_LABELS.get(old_stage)}阶段核验{"通过" if payload.passed else "失败"}'
+        if payload.remark:
+            verify_detail += f'；意见：{payload.remark}'
+
         _create_processing_record(
             task,
             'verify_pass' if payload.passed else 'verify_fail',
             user,
-            remark=payload.remark,
+            remark=verify_detail,
             from_status=old_status,
             to_status=task.status,
+            from_stage=old_stage,
             to_stage=task.stage,
         )
+
+        AuditNote.objects.create(
+            task=task,
+            content=f'核验{"通过" if payload.passed else "失败"}：{verify_detail}',
+            operator=user,
+        )
+
+        if not payload.passed:
+            ExceptionReason.objects.create(
+                task=task,
+                reason_type='核验失败',
+                description=f'{STAGE_LABELS.get(old_stage)}阶段核验失败',
+                return_opinion=payload.remark or '',
+                operator=user,
+            )
+
         _, _, base_managers = _get_related_users(task)
         pond_admins, _, _ = _get_related_users(task)
         if payload.passed:
@@ -321,23 +345,32 @@ def return_task(request, payload: ReturnSchema):
         raise HttpError(403, '无权退回任务')
     task = get_object_or_404(FishingTask, id=payload.task_id)
     old_status = task.status
+    old_stage = task.stage
     task.status = 'verify_failed'
     task.save()
 
+    return_detail = f'{STAGE_LABELS.get(old_stage)}阶段退回；退回意见：{payload.return_opinion}；上一处理人结果：{payload.previous_handler_result}'
+
     _create_processing_record(
         task, 'return', user,
-        remark=payload.return_opinion,
+        remark=return_detail,
         prev_handler_result=payload.previous_handler_result,
         from_status=old_status, to_status='verify_failed',
-        to_stage=task.stage,
+        from_stage=old_stage, to_stage=task.stage,
     )
 
     ExceptionReason.objects.create(
         task=task,
         reason_type='退回',
-        description='任务被退回',
+        description=f'{STAGE_LABELS.get(old_stage)}阶段任务被退回',
         return_opinion=payload.return_opinion,
         previous_handler_result=payload.previous_handler_result,
+        operator=user,
+    )
+
+    AuditNote.objects.create(
+        task=task,
+        content=f'任务退回：{return_detail}',
         operator=user,
     )
 
@@ -357,24 +390,38 @@ def correct_task(request, payload: CorrectSchema):
         raise HttpError(400, '只有核验失败状态的任务可以补正')
 
     data = payload.task_data.model_dump(exclude_unset=True)
+    changed_fields = []
     for k, v in data.items():
+        old_val = getattr(task, k, None)
         setattr(task, k, v)
+        if str(old_val) != str(v):
+            changed_fields.append(f'{k}：{old_val}→{v}')
     task.save()
+
+    correct_detail = f'补正原因：{payload.correct_reason}；上一处理人结果：{payload.previous_handler_result}'
+    if changed_fields:
+        correct_detail += f'；修改字段：{"，".join(changed_fields)}'
 
     _create_processing_record(
         task, 'correct', user,
-        remark=payload.correct_reason,
+        remark=correct_detail,
         prev_handler_result=payload.previous_handler_result,
         from_status='verify_failed', to_status='verify_failed',
-        to_stage=task.stage,
+        from_stage=task.stage, to_stage=task.stage,
     )
 
     ExceptionReason.objects.create(
         task=task,
         reason_type='补正',
-        description='任务补正',
+        description=f'{STAGE_LABELS.get(task.stage)}阶段任务补正，修改字段：{"，".join(changed_fields) if changed_fields else "无"}',
         correct_reason=payload.correct_reason,
         previous_handler_result=payload.previous_handler_result,
+        operator=user,
+    )
+
+    AuditNote.objects.create(
+        task=task,
+        content=f'任务补正：{correct_detail}',
         operator=user,
     )
 
@@ -395,15 +442,34 @@ def resubmit_task(request, payload: ResubmitSchema):
         raise HttpError(400, '重新提交必须包含补正原因、退回意见和上一处理人结果')
 
     old_status = task.status
+    old_stage = task.stage
     task.status = 'pending_verify'
     task.save()
 
+    resubmit_detail = f'补正原因：{payload.correct_reason}；退回意见：{payload.return_opinion}；上一处理人结果：{payload.previous_handler_result}'
+
     _create_processing_record(
         task, 'resubmit', user,
-        remark=f'补正原因：{payload.correct_reason}；退回意见：{payload.return_opinion}',
+        remark=resubmit_detail,
         prev_handler_result=payload.previous_handler_result,
         from_status=old_status, to_status='pending_verify',
-        to_stage=task.stage,
+        from_stage=old_stage, to_stage=task.stage,
+    )
+
+    ExceptionReason.objects.create(
+        task=task,
+        reason_type='重新提交',
+        description=f'{STAGE_LABELS.get(old_stage)}阶段重新提交',
+        correct_reason=payload.correct_reason,
+        return_opinion=payload.return_opinion,
+        previous_handler_result=payload.previous_handler_result,
+        operator=user,
+    )
+
+    AuditNote.objects.create(
+        task=task,
+        content=f'任务重新提交：{resubmit_detail}',
+        operator=user,
     )
 
     _, water_engineers, _ = _get_related_users(task)
@@ -417,15 +483,41 @@ def confirm_task(request, payload: ConfirmSchema):
     if user.role != 'base_manager':
         raise HttpError(403, '只有基地负责人可以确认')
     task = get_object_or_404(FishingTask, id=payload.task_id)
+
+    if task.stage != 'sales':
+        raise HttpError(400, '只有销售交接阶段可以确认完成')
+    if task.status != 'pending_verify':
+        raise HttpError(400, '只有待核验状态可以确认')
+
+    missing_evidence = []
+    if not task.sales_weight:
+        missing_evidence.append('销售交接量')
+    if not task.sales_date:
+        missing_evidence.append('销售日期')
+    if not task.sales_operator:
+        missing_evidence.append('销售交接人')
+    if not task.buyer_name:
+        missing_evidence.append('收购方')
+    if missing_evidence:
+        raise HttpError(400, f'销售交接证据不完整，缺少：{"、".join(missing_evidence)}')
+
     old_status = task.status
     task.status = 'verify_completed'
     task.save()
 
+    confirm_detail = f'销售交接确认：销售量{task.sales_weight}kg，收购方{task.buyer_name}，交接人{task.sales_operator}'
+
     _create_processing_record(
         task, 'confirm', user,
-        remark=payload.remark,
+        remark=payload.remark or confirm_detail,
         from_status=old_status, to_status='verify_completed',
         to_stage=task.stage,
+    )
+
+    AuditNote.objects.create(
+        task=task,
+        content=f'基地负责人确认完成：{confirm_detail}' + (f'；备注：{payload.remark}' if payload.remark else ''),
+        operator=user,
     )
 
     pond_admins, water_engineers, _ = _get_related_users(task)
@@ -437,17 +529,28 @@ def confirm_task(request, payload: ConfirmSchema):
 @api.post('/tasks/stage', response=FishingTaskSchema)
 def update_task_stage(request, payload: StageUpdateSchema):
     user = _require_user(request)
-    task = get_object_or_404(FishingTask, id=payload.task_id)
-    old_stage = task.stage
+    if user.role != 'pond_admin':
+        raise HttpError(403, '只有塘口管理员可以推进阶段')
 
+    task = get_object_or_404(FishingTask, id=payload.task_id)
+
+    if task.status == 'verify_failed':
+        raise HttpError(400, '核验失败状态只能补正、退回或重新提交，不能推进阶段')
+
+    if task.status != 'pending_verify':
+        raise HttpError(400, '只有待核验状态的任务可以推进阶段')
+
+    old_stage = task.stage
     valid_stages = ['booking', 'sorting', 'sales']
     if payload.stage not in valid_stages:
         raise HttpError(400, '无效的阶段')
 
     current_idx = valid_stages.index(old_stage)
     target_idx = valid_stages.index(payload.stage)
-    if target_idx < current_idx:
-        raise HttpError(400, '不能倒退阶段，请通过补正或退回接口处理异常')
+    if target_idx <= current_idx:
+        raise HttpError(400, '只能推进到下一阶段，不能倒退或停留在当前阶段')
+    if target_idx > current_idx + 1:
+        raise HttpError(400, '只能逐阶段推进，不能跨阶段')
 
     if payload.stage == 'sorting':
         if payload.sorting_weight is not None:
@@ -473,15 +576,37 @@ def update_task_stage(request, payload: StageUpdateSchema):
     if payload.operator is not None:
         task.operator = payload.operator
 
+    old_status = task.status
     task.stage = payload.stage
     task.status = 'pending_verify'
     task.save()
 
+    stage_detail_parts = [f'从{STAGE_LABELS.get(old_stage)}推进至{STAGE_LABELS.get(payload.stage)}']
+    if payload.actual_weight is not None:
+        stage_detail_parts.append(f'实际捕捞量：{payload.actual_weight}kg')
+    if payload.stage == 'sorting' and payload.sorting_weight is not None:
+        stage_detail_parts.append(f'分拣入库量：{payload.sorting_weight}kg')
+        if payload.sorting_operator:
+            stage_detail_parts.append(f'分拣操作人：{payload.sorting_operator}')
+    if payload.stage == 'sales' and payload.sales_weight is not None:
+        stage_detail_parts.append(f'销售交接量：{payload.sales_weight}kg')
+        if payload.buyer_name:
+            stage_detail_parts.append(f'收购方：{payload.buyer_name}')
+        if payload.sales_operator:
+            stage_detail_parts.append(f'销售交接人：{payload.sales_operator}')
+    stage_remark = '；'.join(stage_detail_parts)
+
     _create_processing_record(
         task, 'submit', user,
-        remark=f'推进至{STAGE_LABELS.get(payload.stage)}阶段',
+        remark=stage_remark,
+        from_status=old_status, to_status='pending_verify',
         from_stage=old_stage, to_stage=payload.stage,
-        to_status='pending_verify',
+    )
+
+    AuditNote.objects.create(
+        task=task,
+        content=f'阶段推进：{stage_remark}',
+        operator=user,
     )
 
     _, water_engineers, base_managers = _get_related_users(task)

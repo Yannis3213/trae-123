@@ -138,7 +138,11 @@ function TaskDetail() {
   const canConfirm =
     userRole === 'base_manager' &&
     taskStage === 'sales' &&
-    taskStatus === 'pending_verify'
+    taskStatus === 'pending_verify' &&
+    !!task?.sales_weight &&
+    !!task?.sales_date &&
+    !!task?.sales_operator &&
+    !!task?.buyer_name
   const canAdvance = userRole === 'pond_admin' && taskStatus === 'pending_verify'
 
   const diffFields = task?.diff_fields || []
@@ -520,6 +524,9 @@ function TaskDetail() {
                 >
                   确认完成
                 </Button>
+              )}
+              {userRole === 'base_manager' && taskStage === 'sales' && taskStatus === 'pending_verify' && !canConfirm && (
+                <Tag color="error">销售交接证据不完整，无法确认（需填写销售量、销售日期、销售交接人、收购方）</Tag>
               )}
             </Space>
           </Card>
