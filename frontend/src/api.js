@@ -1,5 +1,20 @@
 const BASE = '/api';
 
+function buildQueryString(params) {
+  if (!params) return '';
+  const usp = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') continue;
+    if (Array.isArray(value)) {
+      usp.set(key, value.join(','));
+    } else {
+      usp.set(key, String(value));
+    }
+  }
+  const str = usp.toString();
+  return str ? `?${str}` : '';
+}
+
 async function request(path, options = {}) {
   const { method = 'GET', body, raw = false } = options;
   const headers = {};
@@ -29,22 +44,21 @@ export const auth = {
 };
 
 export const activities = {
-  list: (params) => request(`/volunteer-activities?${new URLSearchParams(params)}`),
+  list: (params) => request(`/volunteer-activities${buildQueryString(params)}`),
   get: (id) => request(`/volunteer-activities/${id}`),
   create: (data) => request('/volunteer-activities', { method: 'POST', body: data }),
 };
 
 export const registrations = {
-  list: (params) => request(`/registration-reviews?${new URLSearchParams(params)}`),
+  list: (params) => request(`/registration-reviews${buildQueryString(params)}`),
   create: (data) => request('/registration-reviews', { method: 'POST', body: data }),
   review: (id, data) => request(`/registration-reviews/${id}/review`, { method: 'PUT', body: data }),
 };
 
 export const vouchers = {
-  list: (params) => request(`/service-vouchers?${new URLSearchParams(params)}`),
+  list: (params) => request(`/service-vouchers${buildQueryString(params)}`),
   get: (id) => request(`/service-vouchers/${id}`),
   create: (data) => request('/service-vouchers', { method: 'POST', body: data }),
-  updateStatus: (id, data) => request(`/service-vouchers/${id}/status`, { method: 'PUT', body: data }),
   correct: (id, data) => request(`/service-vouchers/${id}/correct`, { method: 'PUT', body: data }),
   process: (id, data) => request(`/service-vouchers/${id}/process`, { method: 'PUT', body: data }),
   review: (id, data) => request(`/service-vouchers/${id}/review`, { method: 'PUT', body: data }),
@@ -55,7 +69,7 @@ export const vouchers = {
 };
 
 export const auditTrail = {
-  list: (params) => request(`/audit-trail?${new URLSearchParams(params)}`),
+  list: (params) => request(`/audit-trail${buildQueryString(params)}`),
 };
 
 export const attachments = {
@@ -70,5 +84,5 @@ export const attachments = {
 };
 
 export const stats = {
-  get: (params) => request(`/stats?${new URLSearchParams(params)}`),
+  get: (params) => request(`/stats${buildQueryString(params)}`),
 };

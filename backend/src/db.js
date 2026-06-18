@@ -100,7 +100,8 @@ function initTables() {
 
     CREATE TABLE IF NOT EXISTS voucher_audit_trail (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      voucher_id INTEGER NOT NULL,
+      voucher_id INTEGER,
+      batch_id TEXT,
       action TEXT NOT NULL,
       old_status TEXT,
       new_status TEXT,
@@ -110,6 +111,7 @@ function initTables() {
       remark TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (voucher_id) REFERENCES volunteer_service_vouchers(id),
+      FOREIGN KEY (batch_id) REFERENCES batch_import_records(batch_id),
       FOREIGN KEY (operator_id) REFERENCES users(id)
     );
 

@@ -261,14 +261,49 @@ async function batchImportRoutes(fastify) {
       `).run(newStatus, newFailureReason, importType, now, now, detail.id);
     }
 
-    const totalFail = db.prepare("SELECT COUNT(*) as count FROM batch_import_details WHERE batch_id = ? AND status = '失败'").get(batchId);
-    const newBatchStatus = totalFail.count === 0 ? '已完成' : '部分成功';
-    db.prepare('UPDATE batch_import_records SET status = ?, updated_at = ? WHERE batch_id = ?').run(newBatchStatus, now, batchId);
+    const counts = db.prepare(`
+      SELECT
+        status, import_type, COUNT(*) as cnt
+      FROM batch_import_details
+      WHERE batch_id = ?
+      GROUP BY status, import_type
+    `).all(batchId);
+
+    let totalCount = 0, successCount = 0, failCount = 0, conflictCount = 0, overwriteCount = 0, newCount = 0;
+    for (const c of counts) {
+      totalCount += c.cnt;
+      if (c.status === '成功') {
+        successCount += c.cnt;
+        if (c.import_type === '覆盖') overwriteCount += c.cnt;
+        if (c.import_type === '新增') newCount += c.cnt;
+      } else if (c.status === '失败') {
+        failCount += c.cnt;
+        if (c.import_type === '冲突') conflictCount += c.cnt;
+      }
+    }
+
+    const newBatchStatus = failCount === 0 ? '已完成' : (successCount === 0 ? '失败' : '部分成功');
+    db.prepare(`
+      UPDATE batch_import_records
+      SET status = ?, total_count = ?, success_count = ?, fail_count = ?, conflict_count = ?, overwrite_count = ?, new_count = ?, updated_at = ?
+      WHERE batch_id = ?
+    `).run(newBatchStatus, totalCount, successCount, failCount, conflictCount, overwriteCount, newCount, now, batchId);
+
+    db.prepare(`
+      INSERT INTO voucher_audit_trail (batch_id, action, old_status, new_status, operator_id, operator_name, operator_role, remark, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(batchId, '批量重试', null, null, operator.id, operator.display_name, operator.role, `重试${retriedCount}项，成功${reSuccessCount}项`, now);
 
     return {
       retried: retriedCount,
       success: reSuccessCount,
       batch_status: newBatchStatus,
+      total_count: totalCount,
+      success_count: successCount,
+      fail_count: failCount,
+      conflict_count: conflictCount,
+      overwrite_count: overwriteCount,
+      new_count: newCount,
     };
   });
 }

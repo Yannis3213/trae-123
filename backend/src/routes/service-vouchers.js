@@ -12,7 +12,7 @@ function createAuditEntry(voucherId, action, oldStatus, newStatus, operatorId, o
   db.prepare(`
     INSERT INTO voucher_audit_trail (voucher_id, action, old_status, new_status, operator_id, operator_name, operator_role, remark, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(voucherId, action, oldStatus, newStatus, operatorId, operatorName, operatorRole, remark, now);
+  `).run(voucherId || null, action, oldStatus, newStatus, operatorId, operatorName, operatorRole, remark, now);
 }
 
 function checkPermission(operatorId, allowedRoles) {
@@ -49,8 +49,17 @@ async function voucherRoutes(fastify) {
     `;
     const params = [];
     if (status) {
-      sql += ' AND v.status = ?';
-      params.push(status);
+      let statusArr;
+      if (Array.isArray(status)) {
+        statusArr = status;
+      } else if (typeof status === 'string' && status.includes(',')) {
+        statusArr = status.split(',').map(s => s.trim()).filter(Boolean);
+      } else {
+        statusArr = [status];
+      }
+      const placeholders = statusArr.map(() => '?').join(',');
+      sql += ` AND v.status IN (${placeholders})`;
+      params.push(...statusArr);
     }
     if (activity_id) {
       sql += ' AND v.activity_id = ?';
@@ -121,7 +130,7 @@ async function voucherRoutes(fastify) {
     if (!activity_id || !volunteer_name || !volunteer_id_number || !service_hours || !service_date) {
       return reply.status(400).send({ error: '缺少必要字段' });
     }
-    const perm = checkPermission(created_by, ['社区专干', '街道科员', '分管领导']);
+    const perm = checkPermission(created_by, ['社区专干']);
     if (!perm.ok) {
       return reply.status(403).send({ error: perm.error });
     }
@@ -137,30 +146,7 @@ async function voucherRoutes(fastify) {
   });
 
   fastify.put('/api/service-vouchers/:id/status', async (request, reply) => {
-    const { id } = request.params;
-    const { status, exception_reason, operator_id, remark } = request.body || {};
-    if (!status) {
-      return reply.status(400).send({ error: '状态不能为空' });
-    }
-    if (!operator_id) {
-      return reply.status(400).send({ error: '操作人不能为空' });
-    }
-    const existing = db.prepare('SELECT * FROM volunteer_service_vouchers WHERE id = ?').get(id);
-    if (!existing) {
-      return reply.status(404).send({ error: '服务单不存在' });
-    }
-    const perm = checkPermission(operator_id, ['社区专干', '街道科员', '分管领导']);
-    if (!perm.ok) {
-      return reply.status(403).send({ error: perm.error });
-    }
-    const now = new Date().toISOString();
-    const oldStatus = existing.status;
-    db.prepare(`
-      UPDATE volunteer_service_vouchers SET status = ?, exception_reason = ?, updated_at = ? WHERE id = ?
-    `).run(status, exception_reason || null, now, id);
-
-    createAuditEntry(id, '状态变更', oldStatus, status, operator_id, perm.operator.display_name, perm.operator.role, remark || `状态从${oldStatus}变更为${status}`);
-    return { message: '状态更新成功' };
+    return reply.status(403).send({ error: '请使用 /correct, /process, /review 专用接口进行状态变更' });
   });
 
   fastify.put('/api/service-vouchers/:id/correct', async (request, reply) => {

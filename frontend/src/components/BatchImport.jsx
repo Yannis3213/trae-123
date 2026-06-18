@@ -169,17 +169,17 @@ export default function BatchImport({ currentUser, onClose, onImported }) {
     setImporting(true);
     setParseError('');
     try {
-      await voucherApi.retryBatch(result.batch_id, { retried_by: currentUser?.id });
+      const retryRes = await voucherApi.retryBatch(result.batch_id, { retried_by: currentUser?.id });
       const batchRes = await voucherApi.getBatch(result.batch_id);
       setResult({
         batch_id: result.batch_id,
-        total_count: batchRes.record.total_count,
-        success_count: batchRes.record.success_count,
-        fail_count: batchRes.record.fail_count,
-        conflict_count: batchRes.record.conflict_count,
-        overwrite_count: batchRes.record.overwrite_count,
-        new_count: batchRes.record.new_count,
-        status: batchRes.record.status,
+        total_count: retryRes.total_count ?? batchRes.record.total_count,
+        success_count: retryRes.success_count ?? batchRes.record.success_count,
+        fail_count: retryRes.fail_count ?? batchRes.record.fail_count,
+        conflict_count: retryRes.conflict_count ?? batchRes.record.conflict_count,
+        overwrite_count: retryRes.overwrite_count ?? batchRes.record.overwrite_count,
+        new_count: retryRes.new_count ?? batchRes.record.new_count,
+        status: retryRes.batch_status ?? batchRes.record.status,
         details: batchRes.details,
       });
       onImported && onImported();

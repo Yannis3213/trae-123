@@ -94,6 +94,8 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
   const [selectedId, setSelectedId] = useState(null);
   const [showBatchImport, setShowBatchImport] = useState(false);
   const [toast, setToast] = useState(null);
+  const [detailRefreshKey, setDetailRefreshKey] = useState(0);
+  const [batchRefreshKey, setBatchRefreshKey] = useState(0);
   const pageSize = 20;
 
   const isZhuanGan = currentUser?.role === '社区专干';
@@ -101,8 +103,11 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
   const isLingDao = currentUser?.role === '分管领导';
 
   useEffect(() => {
-    if (statusFilter) setFilterStatus(statusFilter);
+    if (statusFilter !== undefined) setFilterStatus(statusFilter);
   }, [statusFilter]);
+
+  const isFilterArray = Array.isArray(filterStatus) && filterStatus.length > 0;
+  const filterLabel = isFilterArray ? filterStatus.join('、') : (filterStatus || '');
 
   const showToast = (message, type) => {
     setToast({ message, type });
@@ -113,7 +118,9 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
     setLoading(true);
     try {
       const params = {};
-      if (filterStatus) params.status = filterStatus;
+      if (filterStatus && (Array.isArray(filterStatus) ? filterStatus.length > 0 : filterStatus !== '')) {
+        params.status = filterStatus;
+      }
       const data = await voucherApi.list(params);
       const vouchers = data.vouchers || data.items || data || [];
       setList(vouchers);
@@ -133,6 +140,8 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
   const syncAll = () => {
     loadList();
     onRefreshStats && onRefreshStats();
+    setDetailRefreshKey((k) => k + 1);
+    setBatchRefreshKey((k) => k + 1);
   };
 
   const handleProcess = async (id) => {
@@ -192,16 +201,21 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
       </div>
 
       <div style={styles.filterTabs}>
-        {STATUS_TABS.map((tab) => (
-          <button key={tab.key} style={styles.filterTab(filterStatus === tab.key)} onClick={() => handleFilterChange(tab.key)}>
-            {tab.label}
-          </button>
-        ))}
+        {STATUS_TABS.map((tab) => {
+          const active = Array.isArray(filterStatus)
+            ? (tab.key === '' ? !filterStatus.length : filterStatus.includes(tab.key))
+            : filterStatus === tab.key;
+          return (
+            <button key={tab.key} style={styles.filterTab(active)} onClick={() => handleFilterChange(tab.key)}>
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {statusFilter && (
+      {filterLabel && (
         <div style={styles.filterNotice} onClick={onClearFilter}>
-          当前筛选：{statusFilter} × 点击清除
+          当前筛选：{filterLabel} × 点击清除
         </div>
       )}
 
@@ -271,6 +285,7 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
 
       {selectedId && (
         <ServiceVoucherDetail
+          key={`${selectedId}-${detailRefreshKey}`}
           voucherId={selectedId}
           currentUser={currentUser}
           onClose={() => { setSelectedId(null); syncAll(); }}
@@ -280,6 +295,7 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
 
       {showBatchImport && (
         <BatchImport
+          key={batchRefreshKey}
           currentUser={currentUser}
           onClose={() => setShowBatchImport(false)}
           onImported={syncAll}

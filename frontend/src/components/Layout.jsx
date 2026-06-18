@@ -107,11 +107,8 @@ export default function Layout({ currentUser, onLogout }) {
 
   const handleStatClick = (statuses) => {
     setActiveTab('vouchers');
-    if (statuses.length === 1) {
-      setStatusFilter(statuses[0]);
-    } else {
-      setStatusFilter('');
-    }
+    setStatusFilter(statuses);
+    setRefreshKey((k) => k + 1);
   };
 
   const handleRefreshStats = useCallback(() => {
