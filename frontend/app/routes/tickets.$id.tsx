@@ -103,8 +103,13 @@ export default function TicketDetail() {
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
+      const targetStatus =
+        ticket.status === "pending_correction"
+          ? "under_review"
+          : ticket.status;
+
       await updateTicket(ticket.id, {
-        status: "under_review",
+        status: targetStatus,
         correction_note: correctionNote,
         remark,
         operator: user.username,

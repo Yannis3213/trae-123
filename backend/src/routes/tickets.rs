@@ -274,49 +274,73 @@ pub fn update_ticket(
 
         let to_status = s.clone();
 
-        let valid_transition = match (from_status.as_str(), to_status.as_str()) {
-            ("pending_correction", "under_review") => true,
-            ("under_review", "completed") => true,
-            ("under_review", "pending_correction") => true,
-            ("completed", "under_review") => true,
-            _ => false,
-        };
+        if from_status == to_status {
+            if ticket.current_handler != req.operator_role {
+                let reason = format!(
+                    "权限不足：只有当前处理人才能补录信息，当前处理人是{}",
+                    role_display(&ticket.current_handler)
+                );
+                let _ = add_audit_log(
+                    &conn,
+                    &ticket.id,
+                    &ticket.ticket_no,
+                    &req.operator,
+                    &req.operator_role,
+                    "更新失败",
+                    &from_status,
+                    &from_status,
+                    Some(&reason),
+                    req.remark.as_deref(),
+                );
+                return Err(Json(reason));
+            }
+            action = "补录信息".to_string();
+            new_status = to_status;
+        } else {
+            let valid_transition = match (from_status.as_str(), to_status.as_str()) {
+                ("pending_correction", "under_review") => true,
+                ("under_review", "completed") => true,
+                ("under_review", "pending_correction") => true,
+                ("completed", "under_review") => true,
+                _ => false,
+            };
 
-        if !valid_transition {
-            let reason = format!("无效的状态流转: {} -> {}", from_status, to_status);
-            let _ = add_audit_log(
-                &conn,
-                &ticket.id,
-                &ticket.ticket_no,
-                &req.operator,
-                &req.operator_role,
-                "更新失败",
-                &from_status,
-                &from_status,
-                Some(&reason),
-                req.remark.as_deref(),
-            );
-            return Err(Json(reason));
+            if !valid_transition {
+                let reason = format!("无效的状态流转: {} -> {}", from_status, to_status);
+                let _ = add_audit_log(
+                    &conn,
+                    &ticket.id,
+                    &ticket.ticket_no,
+                    &req.operator,
+                    &req.operator_role,
+                    "更新失败",
+                    &from_status,
+                    &from_status,
+                    Some(&reason),
+                    req.remark.as_deref(),
+                );
+                return Err(Json(reason));
+            }
+
+            if let Err(reason) = validate_role_permission(&from_status, &to_status, &req.operator_role) {
+                let _ = add_audit_log(
+                    &conn,
+                    &ticket.id,
+                    &ticket.ticket_no,
+                    &req.operator,
+                    &req.operator_role,
+                    "更新失败",
+                    &from_status,
+                    &from_status,
+                    Some(&reason),
+                    req.remark.as_deref(),
+                );
+                return Err(Json(reason));
+            }
+
+            action = format!("状态变更: {} -> {}", from_status, to_status);
+            new_status = to_status;
         }
-
-        if let Err(reason) = validate_role_permission(&from_status, &to_status, &req.operator_role) {
-            let _ = add_audit_log(
-                &conn,
-                &ticket.id,
-                &ticket.ticket_no,
-                &req.operator,
-                &req.operator_role,
-                "更新失败",
-                &from_status,
-                &from_status,
-                Some(&reason),
-                req.remark.as_deref(),
-            );
-            return Err(Json(reason));
-        }
-
-        action = format!("状态变更: {} -> {}", from_status, to_status);
-        new_status = to_status;
     }
 
     if let Some(note) = &req.correction_note {
@@ -328,6 +352,28 @@ pub fn update_ticket(
 
     if let Some(remark) = &req.remark {
         new_remark = Some(remark.clone());
+    }
+
+    if new_status == from_status && (req.correction_note.is_some() || req.remark.is_some()) {
+        if ticket.current_handler != req.operator_role {
+            let reason = format!(
+                "权限不足：只有当前处理人才能补录信息，当前处理人是{}",
+                role_display(&ticket.current_handler)
+            );
+            let _ = add_audit_log(
+                &conn,
+                &ticket.id,
+                &ticket.ticket_no,
+                &req.operator,
+                &req.operator_role,
+                "更新失败",
+                &from_status,
+                &from_status,
+                Some(&reason),
+                req.remark.as_deref(),
+            );
+            return Err(Json(reason));
+        }
     }
 
     let new_handler = get_next_handler(&new_status).to_string();

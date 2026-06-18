@@ -98,8 +98,13 @@ export default function Index() {
     setErrorMessage(null);
 
     try {
+      const targetStatus =
+        currentTicket.status === "pending_correction"
+          ? "under_review"
+          : currentTicket.status;
+
       await updateTicket(currentTicket.id, {
-        status: "under_review",
+        status: targetStatus,
         correction_note: correctionNote,
         remark,
         operator: user.username,
