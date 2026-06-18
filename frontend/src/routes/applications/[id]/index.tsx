@@ -690,14 +690,56 @@ export default component$(() => {
           {logs.length === 0 ? (
             <div style={{ padding: '20px', color: '#8c8c8c', textAlign: 'center' }}>暂无操作记录</div>
           ) : (
-            logs.map(log => (
-              <div class="log-item" key={log.id}>
-                <div class="log-time">{new Date(log.createdAt).toLocaleString('zh-CN')}</div>
-                <div class="log-action">{log.action}</div>
-                <div class="log-desc">{log.description || '—'}</div>
-                <div class="log-user">{log.operator?.realName || '—'}</div>
-              </div>
-            ))
+            logs.map(log => {
+              const isCloseFail = log.action.includes('关闭失败');
+              const isBatch = !!log.batchNo;
+              return (
+                <div
+                  class="log-item"
+                  key={log.id}
+                  style={{
+                    background: isCloseFail ? '#fff1f0' : undefined,
+                    borderLeft: isCloseFail ? '3px solid #f5222d' : undefined,
+                  }}
+                >
+                  <div class="log-time">{new Date(log.createdAt).toLocaleString('zh-CN')}</div>
+                  <div class="log-action">
+                    {log.action}
+                    {isBatch && (
+                      <span
+                        style={{
+                          marginLeft: '8px',
+                          fontSize: '11px',
+                          fontFamily: 'monospace',
+                          color: '#1890ff',
+                          cursor: 'pointer',
+                          padding: '2px 6px',
+                          background: '#e6f7ff',
+                          borderRadius: '3px',
+                        }}
+                        onClick$={() => window.location.href = `/batch/${log.batchOperation?.id || ''}`}
+                      >
+                        批次 {log.batchNo} →
+                      </span>
+                    )}
+                    {isCloseFail && (
+                      <span
+                        style={{
+                          marginLeft: '6px',
+                          fontSize: '11px',
+                          color: '#f5222d',
+                          fontWeight: 600,
+                        }}
+                      >
+                        ⚠ 失败
+                      </span>
+                    )}
+                  </div>
+                  <div class="log-desc">{log.description || '—'}</div>
+                  <div class="log-user">{log.operator?.realName || '—'}</div>
+                </div>
+              );
+            })
           )}
         </div>
       </div>

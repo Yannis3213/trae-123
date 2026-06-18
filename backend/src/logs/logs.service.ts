@@ -17,6 +17,7 @@ export class LogsService {
     newValue?: any;
     operatorId: number;
     applicationId?: number;
+    batchNo?: string;
   }) {
     const log = this.logRepository.create({
       action: params.action,
@@ -25,6 +26,7 @@ export class LogsService {
       newValue: params.newValue !== undefined ? JSON.stringify(params.newValue) : null,
       operatorId: params.operatorId,
       applicationId: params.applicationId,
+      batchNo: params.batchNo,
     });
     return this.logRepository.save(log);
   }
@@ -32,14 +34,14 @@ export class LogsService {
   findByApplication(applicationId: number): Promise<OperationLog[]> {
     return this.logRepository.find({
       where: { applicationId },
-      relations: ['operator'],
+      relations: ['operator', 'batchOperation'],
       order: { createdAt: 'DESC' },
     });
   }
 
   findAll(): Promise<OperationLog[]> {
     return this.logRepository.find({
-      relations: ['operator', 'application'],
+      relations: ['operator', 'application', 'batchOperation'],
       order: { createdAt: 'DESC' },
       take: 200,
     });

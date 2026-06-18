@@ -1,6 +1,7 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, ManyToOne, JoinColumn } from 'typeorm';
 import { User } from './user.entity';
 import { RentReturnApplication } from './rent-return-application.entity';
+import { BatchOperation } from './batch-operation.entity';
 
 @Entity('operation_logs')
 export class OperationLog {
@@ -32,6 +33,13 @@ export class OperationLog {
 
   @Column({ nullable: true })
   applicationId: number;
+
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  batchNo: string;
+
+  @ManyToOne(() => BatchOperation, { nullable: true })
+  @JoinColumn({ name: 'batchNo', referencedColumnName: 'batchNo' })
+  batchOperation: BatchOperation;
 
   @CreateDateColumn()
   createdAt: Date;

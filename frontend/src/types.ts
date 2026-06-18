@@ -48,7 +48,46 @@ export interface OperationLog {
   newValue: string | null;
   operatorId: number;
   applicationId: number | null;
+  batchNo: string | null;
+  batchOperation: BatchOperation | null;
   operator: User;
+  application: RentReturnApplication | null;
+  createdAt: string;
+}
+
+export type BatchOperationType = 'batch_close';
+export type BatchItemResult = 'success' | 'failed' | 'skipped';
+export type BatchRuleVersion = 'v1';
+
+export interface BatchOperation {
+  id: number;
+  batchNo: string;
+  operationType: BatchOperationType;
+  operatorId: number;
+  operator: User;
+  totalCount: number;
+  successCount: number;
+  failedCount: number;
+  skippedCount: number;
+  ruleVersion: BatchRuleVersion;
+  ruleSnapshotDate: string | null;
+  summary: string | null;
+  items?: BatchOperationItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BatchOperationItem {
+  id: number;
+  batchId: number;
+  batchNo: string;
+  applicationId: number;
+  applicationNo: string | null;
+  result: BatchItemResult;
+  reason: string | null;
+  deadline: string | null;
+  exceptionType: string | null;
+  statusBefore: string | null;
   application: RentReturnApplication | null;
   createdAt: string;
 }

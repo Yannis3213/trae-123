@@ -108,4 +108,14 @@ export const api = {
     const qs = applicationId ? `?applicationId=${applicationId}` : '';
     return apiRequest<any[]>(`/logs${qs}`, { authToken: token });
   },
+  getBatches: (token: string) =>
+    apiRequest<any[]>('/batch', { authToken: token }),
+  getBatch: (token: string, id: number) =>
+    apiRequest<any>(`/batch/${id}`, { authToken: token }),
+  getBatchByNo: (token: string, batchNo: string) =>
+    apiRequest<any>(`/batch/no/${batchNo}`, { authToken: token }),
+  getBatchItems: (token: string, id: number) =>
+    apiRequest<any[]>(`/batch/${id}/items`, { authToken: token }),
+  getBatchItemsByResult: (token: string, id: number, result: 'success' | 'failed' | 'skipped') =>
+    apiRequest<any[]>(`/batch/${id}/items/${result}`, { authToken: token }),
 };

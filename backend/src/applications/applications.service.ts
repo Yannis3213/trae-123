@@ -9,6 +9,7 @@ import {
 } from '../entities/rent-return-application.entity';
 import { User, UserRole } from '../entities/user.entity';
 import { LogsService } from '../logs/logs.service';
+import { BatchService, BatchItemInput } from '../batch/batch.service';
 
 export interface CreateApplicationDto {
   tenantName: string;
@@ -111,6 +112,7 @@ export class ApplicationsService {
     @InjectRepository(User)
     private userRepository: Repository<User>,
     private logsService: LogsService,
+    private batchService: BatchService,
   ) {}
 
   private generateAppNo(): string {
@@ -416,7 +418,7 @@ export class ApplicationsService {
     return this.findOne(id);
   }
 
-  async close(id: number, user: User): Promise<RentReturnApplication> {
+  async close(id: number, user: User, batchNo?: string): Promise<RentReturnApplication> {
     if (user.role !== 'store_manager') {
       throw new ForbiddenException('只有门店经理可以关闭申请');
     }
@@ -453,7 +455,7 @@ export class ApplicationsService {
 
     if (failReasons.length > 0) {
       await this.logsService.create({
-        action: '复核关闭失败',
+        action: batchNo ? '批量关闭失败' : '复核关闭失败',
         description: `关闭失败原因：${failReasons.join('；')}`,
         oldValue: {
           id: app.id,
@@ -463,10 +465,12 @@ export class ApplicationsService {
           deadline: app.deadline,
           overdueByDeadline,
           today,
+          batchNo,
         },
         newValue: null,
         operatorId: user.id,
         applicationId: id,
+        batchNo,
       });
       throw new BadRequestException(failReasons.join('；'));
     }
@@ -479,12 +483,15 @@ export class ApplicationsService {
     }
     const saved = await this.appRepository.save(app);
     await this.logsService.create({
-      action: '复核关闭',
-      description: `门店经理复核通过，关闭申请。实退押金：¥${saved.actualRefundAmount}`,
+      action: batchNo ? '批量复核关闭' : '复核关闭',
+      description: batchNo
+        ? `批次 ${batchNo} 关闭，实退押金：¥${saved.actualRefundAmount}`
+        : `门店经理复核通过，关闭申请。实退押金：¥${saved.actualRefundAmount}`,
       oldValue,
       newValue: saved,
       operatorId: user.id,
       applicationId: id,
+      batchNo,
     });
     return this.findOne(id);
   }
@@ -494,6 +501,8 @@ export class ApplicationsService {
     success: number[];
     failed: { id: number; applicationNo?: string; reason: string }[];
     skipped: { id: number; applicationNo?: string; reason: string }[];
+    batchNo: string;
+    batchId: number;
   }> {
     if (user.role !== 'store_manager') {
       throw new ForbiddenException('只有门店经理可以批量关闭');
@@ -502,6 +511,8 @@ export class ApplicationsService {
     const failed: { id: number; applicationNo?: string; reason: string }[] = [];
     const skipped: { id: number; applicationNo?: string; reason: string }[] = [];
     const today = new Date().toISOString().split('T')[0];
+    const batchNo = this.batchService.generateBatchNo('batch_close');
+    const batchItems: BatchItemInput[] = [];
 
     const apps = await this.appRepository.findByIds(ids);
     const appMap = new Map(apps.map(a => [a.id, a]));
@@ -509,7 +520,15 @@ export class ApplicationsService {
     for (const id of ids) {
       const app = appMap.get(id);
       if (!app) {
-        failed.push({ id, reason: '申请不存在' });
+        const reason = '申请不存在';
+        failed.push({ id, reason });
+        batchItems.push({
+          applicationId: id,
+          applicationNo: '',
+          result: 'failed',
+          reason,
+          statusBefore: 'unknown',
+        });
         continue;
       }
 
@@ -518,52 +537,90 @@ export class ApplicationsService {
       if (overdueByDeadline) {
         const reason = `逾期（截止日 ${app.deadline}，今日 ${today}），已自动排除，不能批量关闭`;
         skipped.push({ id, applicationNo: app.applicationNo, reason });
+        batchItems.push({
+          applicationId: id,
+          applicationNo: app.applicationNo,
+          result: 'skipped',
+          reason,
+          deadline: app.deadline,
+          exceptionType: app.exceptionType,
+          statusBefore: app.status,
+        });
         await this.logsService.create({
           action: '批量跳过-逾期',
           description: reason,
-          oldValue: { applicationNo: app.applicationNo, deadline: app.deadline, status: app.status, today },
+          oldValue: { applicationNo: app.applicationNo, deadline: app.deadline, status: app.status, today, batchNo },
           newValue: null,
           operatorId: user.id,
           applicationId: id,
+          batchNo,
         });
         continue;
       }
       if (app.status === 'closed') {
         const reason = '已关闭的申请自动跳过';
         skipped.push({ id, applicationNo: app.applicationNo, reason });
+        batchItems.push({
+          applicationId: id,
+          applicationNo: app.applicationNo,
+          result: 'skipped',
+          reason,
+          deadline: app.deadline,
+          exceptionType: app.exceptionType,
+          statusBefore: app.status,
+        });
         continue;
       }
 
       try {
-        await this.close(id, user);
+        await this.close(id, user, batchNo);
         success.push(id);
+        batchItems.push({
+          applicationId: id,
+          applicationNo: app.applicationNo,
+          result: 'success',
+          deadline: app.deadline,
+          exceptionType: app.exceptionType,
+          statusBefore: app.status,
+        });
       } catch (e: any) {
         const reason = e.message || '未知错误';
         failed.push({ id, applicationNo: app.applicationNo, reason });
-        await this.logsService.create({
-          action: '批量关闭失败',
-          description: reason,
-          oldValue: { applicationNo: app.applicationNo, status: app.status, exceptionType: app.exceptionType },
-          newValue: null,
-          operatorId: user.id,
+        batchItems.push({
           applicationId: id,
+          applicationNo: app.applicationNo,
+          result: 'failed',
+          reason,
+          deadline: app.deadline,
+          exceptionType: app.exceptionType,
+          statusBefore: app.status,
         });
       }
     }
 
+    const batch = await this.batchService.createBatch({
+      operationType: 'batch_close',
+      operatorId: user.id,
+      items: batchItems,
+      ruleVersion: 'v1',
+      ruleSnapshotDate: today,
+      summary: `共 ${ids.length} 笔，成功 ${success.length} 笔，失败 ${failed.length} 笔，跳过 ${skipped.length} 笔（其中逾期自动排除 ${skipped.filter(s => s.reason.includes('逾期')).length} 笔）`,
+    });
+
     await this.logsService.create({
       action: '批量复核关闭',
-      description: `共 ${ids.length} 笔，成功 ${success.length} 笔，失败 ${failed.length} 笔，跳过 ${skipped.length} 笔（其中逾期自动排除 ${skipped.filter(s => s.reason.includes('逾期')).length} 笔）`,
-      oldValue: { ids, total: ids.length, today },
+      description: `批次 ${batchNo}：共 ${ids.length} 笔，成功 ${success.length} 笔，失败 ${failed.length} 笔，跳过 ${skipped.length} 笔`,
+      oldValue: { ids, total: ids.length, today, batchNo, batchId: batch.id },
       newValue: {
         success,
         failed: failed.map(f => ({ id: f.id, applicationNo: f.applicationNo, reason: f.reason })),
         skipped: skipped.map(s => ({ id: s.id, applicationNo: s.applicationNo, reason: s.reason })),
       },
       operatorId: user.id,
+      batchNo,
     });
 
-    return { total: ids.length, success, failed, skipped };
+    return { total: ids.length, success, failed, skipped, batchNo, batchId: batch.id };
   }
 
   async getStats(user: User) {

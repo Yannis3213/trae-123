@@ -62,6 +62,14 @@ export default component$(() => {
             }}>
               新建申请
             </Link>
+            <Link href="/batch" style={{
+              padding: '16px 20px',
+              color: isActive('/batch') ? '#fff' : 'rgba(255,255,255,0.65)',
+              background: isActive('/batch') ? '#1890ff' : 'transparent',
+              display: 'inline-block',
+            }}>
+              批次台账
+            </Link>
             <Link href="/logs" style={{
               padding: '16px 20px',
               color: isActive('/logs') ? '#fff' : 'rgba(255,255,255,0.65)',

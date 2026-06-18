@@ -247,7 +247,18 @@ export default component$(() => {
         {batchAction.value?.success && (
           <div class="alert alert-success">
             <div style={{ fontWeight: 600, marginBottom: '6px' }}>
-              批量关闭完成（共 {batchAction.value.result.total} 笔）
+              批量关闭完成（批次号：
+              <span style={{ fontFamily: 'monospace', color: '#1890ff' }}>
+                {batchAction.value.result.batchNo}
+              </span>
+              ，共 {batchAction.value.result.total} 笔）
+              <button
+                class="btn btn-sm btn-link"
+                style={{ marginLeft: '12px' }}
+                onClick$={() => window.location.href = `/batch/${batchAction.value.result.batchId}`}
+              >
+                查看批次详情 →
+              </button>
             </div>
             <div>✅ 成功：{batchAction.value.result.success.length} 项</div>
             {batchAction.value.result.skipped?.length > 0 && (
@@ -274,7 +285,7 @@ export default component$(() => {
               </div>
             )}
             <div style={{ fontSize: '12px', marginTop: '8px', color: '#8c8c8c' }}>
-              注：逾期单据不会被批量关闭，需逐条处理异常后再关闭。所有操作已写入日志。
+              注：逾期单据不会被批量关闭，需逐条处理异常后再关闭。所有操作已写入日志，可在批次台账中追溯。
             </div>
           </div>
         )}
