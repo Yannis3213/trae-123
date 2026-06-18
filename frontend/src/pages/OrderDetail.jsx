@@ -77,7 +77,7 @@ export default function OrderDetail() {
   async function correct() {
     try {
       setLoading(true);
-      const payload = { ...editForm(), remark: remark() || '前厅接待补正完成' };
+      const payload = { ...editForm(), remark: remark() || '前厅接待补正完成', _version: order().version };
       const o = await api.correctOrder(id(), payload);
       setOrder(o);
       setEditMode(false);

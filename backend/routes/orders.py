@@ -7,19 +7,36 @@ from routes.auth import token_required
 orders_bp = Blueprint('orders', __name__)
 
 
-def _add_log(order, action, action_label, from_status, to_status, remark=None):
+def _add_log(order, action, action_label, from_status, to_status, remark=None,
+             from_handler_role=None, to_handler_role=None,
+             version_before=None, version_after=None,
+             exception_reason=None, exception_type=None):
     log = MeetingOrderLog(
         meeting_order_id=order.id,
         action=action,
         action_label=action_label,
         from_status=from_status,
         to_status=to_status,
+        from_handler_role=from_handler_role,
+        to_handler_role=to_handler_role,
         handler_role=g.current_user.role,
         handler_id=g.current_user.id,
         handler_name=g.current_user.full_name,
+        version_before=version_before,
+        version_after=version_after,
+        exception_reason=exception_reason,
+        exception_type=exception_type,
         remark=remark
     )
     db.session.add(log)
+
+
+def _detail_response(order):
+    order.update_warning_level()
+    data = order.to_dict(include_details=True)
+    data['current_user_role'] = g.current_user.role
+    data['_actions'] = _compute_available_actions(order, g.current_user)
+    return data
 
 
 def _generate_order_no():
@@ -118,11 +135,7 @@ def list_orders():
 @token_required()
 def get_order(order_id):
     order = MeetingOrder.query.get_or_404(order_id)
-    order.update_warning_level()
-    data = order.to_dict(include_details=True)
-    data['current_user_role'] = g.current_user.role
-    data['_actions'] = _compute_available_actions(order, g.current_user)
-    return jsonify(data)
+    return jsonify(_detail_response(order))
 
 
 def _compute_available_actions(order, user):
@@ -199,11 +212,13 @@ def create_order():
     _add_log(
         order, 'create', '创建会议订单',
         None, 'pending_sign',
-        '前厅接待创建会议订单，提交客房主管签收办理'
+        '前厅接待创建会议订单，提交客房主管签收办理',
+        from_handler_role=None, to_handler_role='meeting_auditor',
+        version_before=None, version_after=1,
+        exception_reason=None, exception_type=None
     )
     db.session.commit()
-    order.update_warning_level()
-    return jsonify(order.to_dict(include_details=True)), 201
+    return jsonify(_detail_response(order)), 201
 
 
 @orders_bp.route('/<int:order_id>', methods=['PUT'])
@@ -252,16 +267,19 @@ def update_order(order_id):
     if 'deadline' in data and data['deadline']:
         order.deadline = datetime.fromisoformat(data['deadline'].replace('Z', '+00:00'))
 
-    order.version = (order.version or 1) + 1
+    old_version = order.version or 1
+    order.version = old_version + 1
     order.updated_at = datetime.utcnow()
     _add_log(
         order, 'update', '修改订单信息',
         order.status, order.status,
-        '用户修改了订单字段信息'
+        '用户修改了订单字段信息',
+        from_handler_role=order.current_handler_role, to_handler_role=order.current_handler_role,
+        version_before=old_version, version_after=order.version,
+        exception_reason=order.exception_reason, exception_type=order.exception_type
     )
     db.session.commit()
-    order.update_warning_level()
-    return jsonify(order.to_dict(include_details=True))
+    return jsonify(_detail_response(order))
 
 
 @orders_bp.route('/<int:order_id>/correct', methods=['POST'])
@@ -270,6 +288,14 @@ def correct_order(order_id):
     order = MeetingOrder.query.get_or_404(order_id)
     user = g.current_user
     data = request.get_json() or {}
+    expected_version = data.pop('_version', None)
+    if _check_concurrency(order, expected_version):
+        return jsonify({
+            'error': 'ConcurrencyConflict',
+            'message': '检测到并发冲突：该订单已被其他用户更新，请刷新后重试。',
+            'current_version': order.version,
+            'your_version': expected_version
+        }), 409
 
     if order.status != 'exception_return' or order.current_handler_role != 'meeting_registrar':
         return jsonify({'error': 'Bad Request', 'message': '当前订单不处于前厅接待补正状态'}), 400
@@ -287,18 +313,27 @@ def correct_order(order_id):
         order.meeting_date = datetime.strptime(data['meeting_date'], '%Y-%m-%d').date()
 
     from_status = order.status
+    from_role = order.current_handler_role
+    old_exception_reason = order.exception_reason
+    old_exception_type = order.exception_type
+    old_version = order.version or 1
     order.status = 'pending_sign'
     order.current_handler_role = 'meeting_auditor'
     order.exception_reason = None
     order.exception_type = None
-    order.version = (order.version or 1) + 1
+    order.version = old_version + 1
     order.updated_at = datetime.utcnow()
 
     remark = data.get('remark') or '前厅接待补正完成，重新提交客房主管签收办理'
-    _add_log(order, 'correct', '前厅接待补正提交', from_status, 'pending_sign', remark)
+    _add_log(
+        order, 'correct', '前厅接待补正提交',
+        from_status, 'pending_sign', remark,
+        from_handler_role=from_role, to_handler_role='meeting_auditor',
+        version_before=old_version, version_after=order.version,
+        exception_reason=old_exception_reason, exception_type=old_exception_type
+    )
     db.session.commit()
-    order.update_warning_level()
-    return jsonify(order.to_dict(include_details=True))
+    return jsonify(_detail_response(order))
 
 
 @orders_bp.route('/<int:order_id>/sign_off', methods=['POST'])
@@ -329,19 +364,28 @@ def sign_off_order(order_id):
                 setattr(order, field, data[field])
 
     from_status = order.status
+    from_role = order.current_handler_role
+    old_exception_reason = order.exception_reason
+    old_exception_type = order.exception_type
+    old_version = order.version or 1
     order.status = 'pending_sign'
     order.current_handler_role = 'group_reviewer'
     order.exception_reason = None
     order.exception_type = None
     order.assigned_to = None
-    order.version = (order.version or 1) + 1
+    order.version = old_version + 1
     order.updated_at = datetime.utcnow()
 
     remark = data.get('remark') or '客房主管签收办理完成（场地布置+费用确认），提交值班经理复核归档'
-    _add_log(order, 'sign_off', '客房主管签收办理', from_status, 'pending_sign', remark)
+    _add_log(
+        order, 'sign_off', '客房主管签收办理',
+        from_status, 'pending_sign', remark,
+        from_handler_role=from_role, to_handler_role='group_reviewer',
+        version_before=old_version, version_after=order.version,
+        exception_reason=old_exception_reason, exception_type=old_exception_type
+    )
     db.session.commit()
-    order.update_warning_level()
-    return jsonify(order.to_dict(include_details=True))
+    return jsonify(_detail_response(order))
 
 
 @orders_bp.route('/<int:order_id>/review', methods=['POST'])
@@ -364,12 +408,18 @@ def review_order(order_id):
 
     remark = data.get('remark') or '值班经理复核通过（未归档）'
     from_status = order.status
-    order.version = (order.version or 1) + 1
+    old_version = order.version or 1
+    order.version = old_version + 1
     order.updated_at = datetime.utcnow()
-    _add_log(order, 'review', '值班经理复核', from_status, from_status, remark)
+    _add_log(
+        order, 'review', '值班经理复核',
+        from_status, from_status, remark,
+        from_handler_role=order.current_handler_role, to_handler_role=order.current_handler_role,
+        version_before=old_version, version_after=order.version,
+        exception_reason=order.exception_reason, exception_type=order.exception_type
+    )
     db.session.commit()
-    order.update_warning_level()
-    return jsonify(order.to_dict(include_details=True))
+    return jsonify(_detail_response(order))
 
 
 @orders_bp.route('/<int:order_id>/archive', methods=['POST'])
@@ -391,18 +441,27 @@ def archive_order(order_id):
         return jsonify({'error': 'Bad Request', 'message': '当前订单无法完成签收归档'}), 400
 
     from_status = order.status
+    from_role = order.current_handler_role
+    old_exception_reason = order.exception_reason
+    old_exception_type = order.exception_type
+    old_version = order.version or 1
     order.status = 'signed_completed'
     order.current_handler_role = 'group_reviewer'
     order.exception_reason = None
     order.exception_type = None
-    order.version = (order.version or 1) + 1
+    order.version = old_version + 1
     order.updated_at = datetime.utcnow()
 
     remark = data.get('remark') or '值班经理完成复核，签收完成归档'
-    _add_log(order, 'archive', '集团归档完成', from_status, 'signed_completed', remark)
+    _add_log(
+        order, 'archive', '集团归档完成',
+        from_status, 'signed_completed', remark,
+        from_handler_role=from_role, to_handler_role='group_reviewer',
+        version_before=old_version, version_after=order.version,
+        exception_reason=old_exception_reason, exception_type=old_exception_type
+    )
     db.session.commit()
-    order.update_warning_level()
-    return jsonify(order.to_dict(include_details=True))
+    return jsonify(_detail_response(order))
 
 
 @orders_bp.route('/<int:order_id>/return_for_correction', methods=['POST'])
@@ -424,6 +483,7 @@ def return_for_correction(order_id):
     reason_type = data.get('exception_type') or 'returned'
     from_status = order.status
     from_role = order.current_handler_role
+    old_version = order.version or 1
 
     if user.role == 'meeting_auditor':
         if order.current_handler_role != 'meeting_auditor':
@@ -431,6 +491,7 @@ def return_for_correction(order_id):
         order.current_handler_role = 'meeting_registrar'
         order.exception_type = reason_type if reason_type in ('missing_material', 'returned') else 'missing_material'
         handler_label = '客房主管退回前厅接待补正'
+        to_role = 'meeting_registrar'
     elif user.role == 'group_reviewer':
         if order.current_handler_role != 'group_reviewer':
             return jsonify({'error': 'Bad Request', 'message': '当前订单不在集团复核环节'}), 400
@@ -438,19 +499,25 @@ def return_for_correction(order_id):
         order.current_handler_role = back_to
         order.exception_type = reason_type
         handler_label = '值班经理退回至' + ('客房主管重新办理' if back_to == 'meeting_auditor' else '前厅接待补正')
+        to_role = back_to
     else:
         return jsonify({'error': 'Forbidden', 'message': '您无权退回此订单'}), 403
 
     order.status = 'exception_return'
     order.exception_reason = reason
-    order.version = (order.version or 1) + 1
+    order.version = old_version + 1
     order.updated_at = datetime.utcnow()
 
     remark = f'{handler_label}，原因：{reason}'
-    _add_log(order, 'return_for_correction', handler_label, from_status, 'exception_return', remark)
+    _add_log(
+        order, 'return_for_correction', handler_label,
+        from_status, 'exception_return', remark,
+        from_handler_role=from_role, to_handler_role=to_role,
+        version_before=old_version, version_after=order.version,
+        exception_reason=reason, exception_type=order.exception_type
+    )
     db.session.commit()
-    order.update_warning_level()
-    return jsonify(order.to_dict(include_details=True))
+    return jsonify(_detail_response(order))
 
 
 @orders_bp.route('/batch', methods=['POST'])
@@ -488,28 +555,62 @@ def batch_action():
                 if order.current_handler_role != 'meeting_auditor':
                     raise Exception('非客房主管办理环节')
                 from_status = order.status
+                from_role = order.current_handler_role
+                old_exception_reason = order.exception_reason
+                old_exception_type = order.exception_type
+                old_version = order.version or 1
                 order.status = 'pending_sign'
                 order.current_handler_role = 'group_reviewer'
                 order.exception_reason = None
                 order.exception_type = None
-                order.version = (order.version or 1) + 1
+                order.version = old_version + 1
                 order.updated_at = datetime.utcnow()
-                _add_log(order, 'sign_off', '客房主管批量签收办理',
-                         from_status, 'pending_sign', remark or '批量办理')
+                _add_log(
+                    order, 'sign_off', '客房主管批量签收办理',
+                    from_status, 'pending_sign', remark or '批量办理',
+                    from_handler_role=from_role, to_handler_role='group_reviewer',
+                    version_before=old_version, version_after=order.version,
+                    exception_reason=old_exception_reason, exception_type=old_exception_type
+                )
                 success_count += 1
 
             elif action == 'archive' and user.role == 'group_reviewer':
                 if order.current_handler_role != 'group_reviewer' or order.status != 'pending_sign':
                     raise Exception('非集团复核归档环节')
                 from_status = order.status
+                from_role = order.current_handler_role
+                old_exception_reason = order.exception_reason
+                old_exception_type = order.exception_type
+                old_version = order.version or 1
                 order.status = 'signed_completed'
                 order.current_handler_role = 'group_reviewer'
                 order.exception_reason = None
                 order.exception_type = None
-                order.version = (order.version or 1) + 1
+                order.version = old_version + 1
                 order.updated_at = datetime.utcnow()
-                _add_log(order, 'archive', '集团批量归档完成',
-                         from_status, 'signed_completed', remark or '批量归档')
+                _add_log(
+                    order, 'archive', '集团批量归档完成',
+                    from_status, 'signed_completed', remark or '批量归档',
+                    from_handler_role=from_role, to_handler_role='group_reviewer',
+                    version_before=old_version, version_after=order.version,
+                    exception_reason=old_exception_reason, exception_type=old_exception_type
+                )
+                success_count += 1
+
+            elif action == 'review' and user.role == 'group_reviewer':
+                if order.current_handler_role != 'group_reviewer':
+                    raise Exception('非集团复核环节')
+                from_status = order.status
+                old_version = order.version or 1
+                order.version = old_version + 1
+                order.updated_at = datetime.utcnow()
+                _add_log(
+                    order, 'review', '值班经理批量复核',
+                    from_status, from_status, remark or '批量复核',
+                    from_handler_role=order.current_handler_role, to_handler_role=order.current_handler_role,
+                    version_before=old_version, version_after=order.version,
+                    exception_reason=order.exception_reason, exception_type=order.exception_type
+                )
                 success_count += 1
 
             elif action == 'return_for_correction':
@@ -517,6 +618,7 @@ def batch_action():
                 reason_type = data.get('exception_type') or 'returned'
                 from_status = order.status
                 from_role = order.current_handler_role
+                old_version = order.version or 1
 
                 if user.role == 'meeting_auditor':
                     if order.current_handler_role != 'meeting_auditor':
@@ -524,6 +626,7 @@ def batch_action():
                     order.current_handler_role = 'meeting_registrar'
                     order.exception_type = reason_type if reason_type in ('missing_material', 'returned') else 'missing_material'
                     handler_label = '客房主管批量退回前厅补正'
+                    to_role = 'meeting_registrar'
                 elif user.role == 'group_reviewer':
                     if order.current_handler_role != 'group_reviewer':
                         raise Exception('非集团复核环节')
@@ -531,24 +634,60 @@ def batch_action():
                     order.current_handler_role = back_to
                     order.exception_type = reason_type
                     handler_label = '值班经理批量退回至' + ('客房主管' if back_to == 'meeting_auditor' else '前厅接待')
+                    to_role = back_to
                 else:
                     raise Exception('您无权退回')
 
                 order.status = 'exception_return'
                 order.exception_reason = reason
-                order.version = (order.version or 1) + 1
+                order.version = old_version + 1
                 order.updated_at = datetime.utcnow()
-                _add_log(order, 'return_for_correction', handler_label,
-                         from_status, 'exception_return', f'{handler_label}，原因：{reason}')
+                _add_log(
+                    order, 'return_for_correction', handler_label,
+                    from_status, 'exception_return', f'{handler_label}，原因：{reason}',
+                    from_handler_role=from_role, to_handler_role=to_role,
+                    version_before=old_version, version_after=order.version,
+                    exception_reason=reason, exception_type=order.exception_type
+                )
+                success_count += 1
+
+            elif action == 'correct' and user.role == 'meeting_registrar':
+                if order.status != 'exception_return' or order.current_handler_role != 'meeting_registrar':
+                    raise Exception('非前厅接待补正状态')
+                from_status = order.status
+                from_role = order.current_handler_role
+                old_exception_reason = order.exception_reason
+                old_exception_type = order.exception_type
+                old_version = order.version or 1
+                order.status = 'pending_sign'
+                order.current_handler_role = 'meeting_auditor'
+                order.exception_reason = None
+                order.exception_type = None
+                order.version = old_version + 1
+                order.updated_at = datetime.utcnow()
+                _add_log(
+                    order, 'correct', '前厅接待批量补正提交',
+                    from_status, 'pending_sign', remark or '批量补正',
+                    from_handler_role=from_role, to_handler_role='meeting_auditor',
+                    version_before=old_version, version_after=order.version,
+                    exception_reason=old_exception_reason, exception_type=old_exception_type
+                )
                 success_count += 1
 
             elif action == 'set_deadline':
                 dl = data.get('deadline')
                 if dl:
                     order.deadline = datetime.fromisoformat(dl.replace('Z', '+00:00'))
+                    old_version = order.version or 1
+                    order.version = old_version + 1
                     order.updated_at = datetime.utcnow()
-                    _add_log(order, 'set_deadline', '设置截止时间',
-                             order.status, order.status, remark or f'设置截止时间：{dl}')
+                    _add_log(
+                        order, 'set_deadline', '设置截止时间',
+                        order.status, order.status, remark or f'设置截止时间：{dl}',
+                        from_handler_role=order.current_handler_role, to_handler_role=order.current_handler_role,
+                        version_before=old_version, version_after=order.version,
+                        exception_reason=order.exception_reason, exception_type=order.exception_type
+                    )
                     success_count += 1
                 else:
                     raise Exception('缺少 deadline')

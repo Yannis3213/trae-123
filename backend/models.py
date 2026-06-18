@@ -181,9 +181,15 @@ class MeetingOrderLog(db.Model):
     action_label = db.Column(db.String(64))
     from_status = db.Column(db.String(32))
     to_status = db.Column(db.String(32))
+    from_handler_role = db.Column(db.String(32))
+    to_handler_role = db.Column(db.String(32))
     handler_role = db.Column(db.String(32))
     handler_id = db.Column(db.Integer, db.ForeignKey('users.id'))
     handler_name = db.Column(db.String(64))
+    version_before = db.Column(db.Integer)
+    version_after = db.Column(db.Integer)
+    exception_reason = db.Column(db.String(512))
+    exception_type = db.Column(db.String(32))
     remark = db.Column(db.String(512))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -197,9 +203,15 @@ class MeetingOrderLog(db.Model):
             'action_label': self.action_label,
             'from_status': self.from_status,
             'to_status': self.to_status,
+            'from_handler_role': self.from_handler_role,
+            'to_handler_role': self.to_handler_role,
             'handler_role': self.handler_role,
             'handler_id': self.handler_id,
             'handler_name': self.handler_name,
+            'version_before': self.version_before,
+            'version_after': self.version_after,
+            'exception_reason': self.exception_reason,
+            'exception_type': self.exception_type,
             'remark': self.remark,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }

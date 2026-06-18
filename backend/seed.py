@@ -95,6 +95,7 @@ def seed_data():
                 'current_handler_role': 'meeting_auditor',
                 'exception_reason': None,
                 'exception_type': None,
+                'version': 1,
                 'deadline': now + timedelta(hours=36),
                 'warning_level': 'normal',
                 'created_by': reception_user.id,
@@ -105,9 +106,15 @@ def seed_data():
                         'action_label': '创建会议订单',
                         'from_status': None,
                         'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
                         'handler_role': 'meeting_registrar',
                         'handler_id': reception_user.id,
                         'handler_name': '王接待',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '前厅接待完成会议预订登记，提交至客房主管待签收办理'
                     }
                 ]
@@ -135,6 +142,7 @@ def seed_data():
                 'current_handler_role': 'meeting_registrar',
                 'exception_reason': '1. 发票信息缺失，请补全发票抬头、税号；2. 缺少签到台布置方案；3. 茶歇标准未明确（如：人均标准）。',
                 'exception_type': 'missing_material',
+                'version': 2,
                 'deadline': now + timedelta(hours=8),
                 'warning_level': 'warn',
                 'created_by': reception2_user.id,
@@ -145,9 +153,15 @@ def seed_data():
                         'action_label': '创建会议订单',
                         'from_status': None,
                         'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
                         'handler_role': 'meeting_registrar',
                         'handler_id': reception2_user.id,
                         'handler_name': '赵前台',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '前厅接待完成会议预订登记'
                     },
                     {
@@ -155,9 +169,15 @@ def seed_data():
                         'action_label': '退回补正（缺材料）',
                         'from_status': 'pending_sign',
                         'to_status': 'exception_return',
+                        'from_handler_role': 'meeting_auditor',
+                        'to_handler_role': 'meeting_registrar',
                         'handler_role': 'meeting_auditor',
                         'handler_id': housemaster2_user.id,
                         'handler_name': '刘主管',
+                        'version_before': 1,
+                        'version_after': 2,
+                        'exception_reason': '1. 发票信息缺失，请补全发票抬头、税号；2. 缺少签到台布置方案；3. 茶歇标准未明确（如：人均标准）。',
+                        'exception_type': 'missing_material',
                         'remark': '签收时发现材料缺失：发票信息、签到台方案、茶歇标准，退回前厅接待补正'
                     }
                 ]
@@ -185,6 +205,7 @@ def seed_data():
                 'current_handler_role': 'meeting_auditor',
                 'exception_reason': '办理截止时间已逾期，请客房主管立即处理',
                 'exception_type': 'overdue',
+                'version': 1,
                 'deadline': now - timedelta(hours=6),
                 'warning_level': 'danger',
                 'created_by': reception_user.id,
@@ -195,9 +216,15 @@ def seed_data():
                         'action_label': '创建会议订单',
                         'from_status': None,
                         'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
                         'handler_role': 'meeting_registrar',
                         'handler_id': reception_user.id,
                         'handler_name': '王接待',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '前厅接待提交供应商大会订单，原计划15日前完成签收办理，现已逾期'
                     }
                 ]
@@ -225,6 +252,7 @@ def seed_data():
                 'current_handler_role': 'meeting_auditor',
                 'exception_reason': '1. 费用与预算偏差超过8%需补充说明；2. 签到表扫描件缺失；3. 场地布置验收单未上传。值班经理退回至客房主管重新办理。',
                 'exception_type': 'returned',
+                'version': 3,
                 'deadline': now + timedelta(hours=14),
                 'warning_level': 'warn',
                 'created_by': reception2_user.id,
@@ -235,9 +263,15 @@ def seed_data():
                         'action_label': '创建会议订单',
                         'from_status': None,
                         'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
                         'handler_role': 'meeting_registrar',
                         'handler_id': reception2_user.id,
                         'handler_name': '赵前台',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '前厅接待创建协调会订单'
                     },
                     {
@@ -245,9 +279,15 @@ def seed_data():
                         'action_label': '客房主管签收办理',
                         'from_status': 'pending_sign',
                         'to_status': 'pending_sign',
+                        'from_handler_role': 'meeting_auditor',
+                        'to_handler_role': 'group_reviewer',
                         'handler_role': 'meeting_auditor',
                         'handler_id': housemaster_user.id,
                         'handler_name': '李主管',
+                        'version_before': 1,
+                        'version_after': 2,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '完成场地布置、费用核对，提交至值班经理复核'
                     },
                     {
@@ -255,9 +295,15 @@ def seed_data():
                         'action_label': '值班经理退回（复核不通过）',
                         'from_status': 'pending_sign',
                         'to_status': 'exception_return',
+                        'from_handler_role': 'group_reviewer',
+                        'to_handler_role': 'meeting_auditor',
                         'handler_role': 'group_reviewer',
                         'handler_id': dutymanager_user.id,
                         'handler_name': '张经理',
+                        'version_before': 2,
+                        'version_after': 3,
+                        'exception_reason': '1. 费用与预算偏差超过8%需补充说明；2. 签到表扫描件缺失；3. 场地布置验收单未上传。',
+                        'exception_type': 'returned',
                         'remark': '复核发现费用偏差、签到表、验收单问题，退回客房主管补充完善'
                     }
                 ]
@@ -285,6 +331,7 @@ def seed_data():
                 'current_handler_role': 'group_reviewer',
                 'exception_reason': '处理过程曾出现并发冲突（两位值班经理同时复核），已由张经理锁定并完成归档。',
                 'exception_type': 'concurrency_conflict',
+                'version': 4,
                 'deadline': now + timedelta(days=5),
                 'warning_level': 'normal',
                 'created_by': reception_user.id,
@@ -295,9 +342,15 @@ def seed_data():
                         'action_label': '创建会议订单',
                         'from_status': None,
                         'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
                         'handler_role': 'meeting_registrar',
                         'handler_id': reception_user.id,
                         'handler_name': '王接待',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '前厅接待创建技术评审会订单'
                     },
                     {
@@ -305,9 +358,15 @@ def seed_data():
                         'action_label': '客房主管签收办理',
                         'from_status': 'pending_sign',
                         'to_status': 'pending_sign',
+                        'from_handler_role': 'meeting_auditor',
+                        'to_handler_role': 'group_reviewer',
                         'handler_role': 'meeting_auditor',
                         'handler_id': housemaster_user.id,
                         'handler_name': '李主管',
+                        'version_before': 1,
+                        'version_after': 2,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '完成场地布置、设备调试、费用结算确认'
                     },
                     {
@@ -315,9 +374,15 @@ def seed_data():
                         'action_label': '值班经理锁定并复核',
                         'from_status': 'pending_sign',
                         'to_status': 'pending_sign',
+                        'from_handler_role': 'group_reviewer',
+                        'to_handler_role': 'group_reviewer',
                         'handler_role': 'group_reviewer',
                         'handler_id': dutymanager_user.id,
                         'handler_name': '张经理',
+                        'version_before': 2,
+                        'version_after': 3,
+                        'exception_reason': None,
+                        'exception_type': 'concurrency_conflict',
                         'remark': '检测到并发操作请求，已锁定当前订单并完成复核'
                     },
                     {
@@ -325,9 +390,15 @@ def seed_data():
                         'action_label': '集团归档完成',
                         'from_status': 'pending_sign',
                         'to_status': 'signed_completed',
+                        'from_handler_role': 'group_reviewer',
+                        'to_handler_role': 'group_reviewer',
                         'handler_role': 'group_reviewer',
                         'handler_id': dutymanager_user.id,
                         'handler_name': '张经理',
+                        'version_before': 3,
+                        'version_after': 4,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '会议订单全部资料齐全，费用已结算，签收完成归档'
                     }
                 ]
@@ -355,6 +426,7 @@ def seed_data():
                 'current_handler_role': 'group_reviewer',
                 'exception_reason': None,
                 'exception_type': None,
+                'version': 3,
                 'deadline': now + timedelta(days=10),
                 'warning_level': 'normal',
                 'created_by': reception_user.id,
@@ -365,9 +437,15 @@ def seed_data():
                         'action_label': '创建会议订单',
                         'from_status': None,
                         'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
                         'handler_role': 'meeting_registrar',
                         'handler_id': reception_user.id,
                         'handler_name': '王接待',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '前厅接待创建战略规划会议订单'
                     },
                     {
@@ -375,9 +453,15 @@ def seed_data():
                         'action_label': '客房主管签收办理',
                         'from_status': 'pending_sign',
                         'to_status': 'pending_sign',
+                        'from_handler_role': 'meeting_auditor',
+                        'to_handler_role': 'group_reviewer',
                         'handler_role': 'meeting_auditor',
                         'handler_id': housemaster_user.id,
                         'handler_name': '李主管',
+                        'version_before': 1,
+                        'version_after': 2,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '完成场地布置、设备、餐饮确认，费用已结算'
                     },
                     {
@@ -385,9 +469,15 @@ def seed_data():
                         'action_label': '集团复核归档',
                         'from_status': 'pending_sign',
                         'to_status': 'signed_completed',
+                        'from_handler_role': 'group_reviewer',
+                        'to_handler_role': 'group_reviewer',
                         'handler_role': 'group_reviewer',
                         'handler_id': dutymanager_user.id,
                         'handler_name': '张经理',
+                        'version_before': 2,
+                        'version_after': 3,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '复核通过，完成签收归档'
                     }
                 ]
@@ -415,6 +505,7 @@ def seed_data():
                 'current_handler_role': 'group_reviewer',
                 'exception_reason': None,
                 'exception_type': None,
+                'version': 2,
                 'deadline': now + timedelta(days=3),
                 'warning_level': 'normal',
                 'created_by': reception2_user.id,
@@ -425,9 +516,15 @@ def seed_data():
                         'action_label': '创建会议订单',
                         'from_status': None,
                         'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
                         'handler_role': 'meeting_registrar',
                         'handler_id': reception2_user.id,
                         'handler_name': '赵前台',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '前厅接待创建客户答谢晚宴筹备会订单'
                     },
                     {
@@ -435,9 +532,15 @@ def seed_data():
                         'action_label': '客房主管签收办理',
                         'from_status': 'pending_sign',
                         'to_status': 'pending_sign',
+                        'from_handler_role': 'meeting_auditor',
+                        'to_handler_role': 'group_reviewer',
                         'handler_role': 'meeting_auditor',
                         'handler_id': housemaster2_user.id,
                         'handler_name': '刘主管',
+                        'version_before': 1,
+                        'version_after': 2,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '场地布置完成，已确认餐饮与设备，提交复核'
                     }
                 ]
@@ -463,9 +566,7 @@ def seed_data():
                 'settlement_status': '已对账',
                 'status': 'pending_sign',
                 'current_handler_role': 'group_reviewer',
-                'exception_reason': None,
-                'exception_type': None,
-                'deadline': now + timedelta(hours=20),
+                'version': 4,
                 'warning_level': 'warn',
                 'created_by': reception_user.id,
                 'assigned_to': dutymanager_user.id,
@@ -475,20 +576,190 @@ def seed_data():
                         'action_label': '创建会议订单',
                         'from_status': None,
                         'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
                         'handler_role': 'meeting_registrar',
                         'handler_id': reception_user.id,
                         'handler_name': '王接待',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '前厅接待创建市场部月度推进会订单'
+                    },
+                    {
+                        'action': 'return_for_correction',
+                        'action_label': '客房主管退回补正',
+                        'from_status': 'pending_sign',
+                        'to_status': 'exception_return',
+                        'from_handler_role': 'meeting_auditor',
+                        'to_handler_role': 'meeting_registrar',
+                        'handler_role': 'meeting_auditor',
+                        'handler_id': housemaster_user.id,
+                        'handler_name': '李主管',
+                        'version_before': 1,
+                        'version_after': 2,
+                        'exception_reason': '1. 茶歇菜单未确认；2. 投影仪规格与实际需求不符。',
+                        'exception_type': 'missing_material',
+                        'remark': '签收时发现茶歇菜单和投影仪规格问题，退回前厅接待补正'
+                    },
+                    {
+                        'action': 'correct',
+                        'action_label': '前厅接待补正提交',
+                        'from_status': 'exception_return',
+                        'to_status': 'pending_sign',
+                        'from_handler_role': 'meeting_registrar',
+                        'to_handler_role': 'meeting_auditor',
+                        'handler_role': 'meeting_registrar',
+                        'handler_id': reception_user.id,
+                        'handler_name': '王接待',
+                        'version_before': 2,
+                        'version_after': 3,
+                        'exception_reason': None,
+                        'exception_type': None,
+                        'remark': '已确认茶歇菜单（西式），已更换1080P投影仪，重新提交签收办理'
                     },
                     {
                         'action': 'sign_off',
                         'action_label': '客房主管签收办理',
                         'from_status': 'pending_sign',
                         'to_status': 'pending_sign',
+                        'from_handler_role': 'meeting_auditor',
+                        'to_handler_role': 'group_reviewer',
                         'handler_role': 'meeting_auditor',
                         'handler_id': housemaster_user.id,
                         'handler_name': '李主管',
+                        'version_before': 3,
+                        'version_after': 4,
+                        'exception_reason': None,
+                        'exception_type': None,
                         'remark': '完成场地布置与费用核对，提交值班经理复核'
+                    }
+                ]
+            },
+            {
+                'order_no': 'MT20260622009',
+                'title': '月底集中：季度销售总结会',
+                'meeting_type': '季度会议',
+                'host_department': '销售中心',
+                'host_contact': '马总',
+                'host_phone': '13100131000',
+                'meeting_date': date(2026, 6, 30),
+                'start_time': '09:00',
+                'end_time': '18:00',
+                'venue': '一号宴会厅全厅',
+                'expected_attendees': 80,
+                'layout_requirement': '分组课桌式（8组）',
+                'equipment': 'LED屏、6只无线麦、视频会议、直播推流',
+                'catering': '自助午餐+全天茶歇',
+                'budget_amount': 45000.0,
+                'actual_amount': 0,
+                'invoice_info': '销售中心增值税专票',
+                'settlement_status': '未结算',
+                'status': 'pending_sign',
+                'current_handler_role': 'group_reviewer',
+                'exception_reason': '值班经理已复核通过（未归档），月底集中归档队列待处理',
+                'exception_type': None,
+                'version': 3,
+                'deadline': now + timedelta(days=2),
+                'warning_level': 'warn',
+                'created_by': reception_user.id,
+                'assigned_to': dutymanager_user.id,
+                'logs': [
+                    {
+                        'action': 'create',
+                        'action_label': '创建会议订单',
+                        'from_status': None,
+                        'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
+                        'handler_role': 'meeting_registrar',
+                        'handler_id': reception_user.id,
+                        'handler_name': '王接待',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
+                        'remark': '前厅接待创建季度销售总结会订单，月底集中归档'
+                    },
+                    {
+                        'action': 'sign_off',
+                        'action_label': '客房主管签收办理',
+                        'from_status': 'pending_sign',
+                        'to_status': 'pending_sign',
+                        'from_handler_role': 'meeting_auditor',
+                        'to_handler_role': 'group_reviewer',
+                        'handler_role': 'meeting_auditor',
+                        'handler_id': housemaster_user.id,
+                        'handler_name': '李主管',
+                        'version_before': 1,
+                        'version_after': 2,
+                        'exception_reason': None,
+                        'exception_type': None,
+                        'remark': '完成场地布置方案、餐饮确认、设备调试，提交复核'
+                    },
+                    {
+                        'action': 'review',
+                        'action_label': '值班经理复核通过（待归档）',
+                        'from_status': 'pending_sign',
+                        'to_status': 'pending_sign',
+                        'from_handler_role': 'group_reviewer',
+                        'to_handler_role': 'group_reviewer',
+                        'handler_role': 'group_reviewer',
+                        'handler_id': dutymanager_user.id,
+                        'handler_name': '张经理',
+                        'version_before': 2,
+                        'version_after': 3,
+                        'exception_reason': None,
+                        'exception_type': None,
+                        'remark': '复核通过，加入月底集中归档队列，月底统一归档'
+                    }
+                ]
+            },
+            {
+                'order_no': 'MT20260625010',
+                'title': '月底集中：集团董事会特别会议',
+                'meeting_type': '董事会',
+                'host_department': '董事会办公室',
+                'host_contact': '何秘',
+                'host_phone': '13000130000',
+                'meeting_date': date(2026, 7, 2),
+                'start_time': '09:00',
+                'end_time': '12:00',
+                'venue': '董事会会议厅',
+                'expected_attendees': 9,
+                'layout_requirement': '董事会议桌，名牌+鲜花',
+                'equipment': '投影仪、白板、视频会议、录音笔',
+                'catering': '高规格茶歇',
+                'budget_amount': 28000.0,
+                'actual_amount': 0,
+                'invoice_info': '董事会办公室专票',
+                'settlement_status': '未结算',
+                'status': 'pending_sign',
+                'current_handler_role': 'meeting_auditor',
+                'exception_reason': '月底集中办理队列，客房主管批量签收办理待处理',
+                'exception_type': None,
+                'version': 1,
+                'deadline': now + timedelta(days=5),
+                'warning_level': 'normal',
+                'created_by': reception2_user.id,
+                'assigned_to': housemaster_user.id,
+                'logs': [
+                    {
+                        'action': 'create',
+                        'action_label': '创建会议订单',
+                        'from_status': None,
+                        'to_status': 'pending_sign',
+                        'from_handler_role': None,
+                        'to_handler_role': 'meeting_auditor',
+                        'handler_role': 'meeting_registrar',
+                        'handler_id': reception2_user.id,
+                        'handler_name': '赵前台',
+                        'version_before': None,
+                        'version_after': 1,
+                        'exception_reason': None,
+                        'exception_type': None,
+                        'remark': '前厅接待创建董事会特别会议订单，月底集中办理队列'
                     }
                 ]
             }
@@ -512,11 +783,14 @@ def seed_data():
         print("客房主管（会议审核主管）：housemaster / 123456（李主管）")
         print("                 或：housemaster2 / 123456（刘主管）")
         print("值班经理（集团复核负责人）：dutymanager / 123456（张经理）")
-        print("\n=== 四类演示数据 ===")
-        print("缺材料  -> MT20260618002 (华东区域销售复盘会，状态：异常回传，待前厅接待补正)")
-        print("逾期    -> MT20260615003 (集团供应商年度大会，状态：待签收，预警：紧急-已逾期)")
-        print("退回    -> MT20260610004 (新品发布会场地协调会，状态：异常回传，值班经理退回客房主管)")
-        print("并发冲突-> MT20260605005 (新产品技术评审会，状态：签收完成，曾出现并发冲突已解决)")
+        print("\n=== 演示路径覆盖 ===")
+        print("1. 待签收办理    -> MT20260619001 / MT20260615003（客房主管可签收办理/退回）")
+        print("2. 前厅接待补正  -> MT20260618002（前厅接待可补正提交）")
+        print("3. 退回再办理    -> MT20260610004（客房主管被退回后可重新办理/再退回）")
+        print("4. 复核→再归档   -> MT20260622009（值班经理已复核，月底集中归档）")
+        print("5. 复核后退回    -> MT20260620007 / MT20260612008（值班经理可复核/归档/退回）")
+        print("6. 已归档完成    -> MT20260601006 / MT20260605005（含并发冲突记录）")
+        print("7. 补正→签收→复核→归档完整链路 -> MT20260612008（日志完整记录版本流转）")
         print("\nSeed 数据完成！")
 
 
