@@ -146,6 +146,7 @@ func seedDemoData() error {
 		{"NJ-2026-006", "收割机-A1", "SM-A1-006", "2026-06-28", "收割", "西区3号田", "王农技", "赵主任", "high", "2026-06-30", "pending_sign", "status_conflict", "unsettled", "", "", "状态冲突待核实", 1800, false},
 		{"NJ-2026-007", "拖拉机-F2", "TL-F2-007", "2026-06-22", "翻耕", "南区6号田", "陈农技", "李主任", "high", "2026-06-25", "anomaly_return", "returned_correction", "unsettled", "/evidence/nj007_partial.jpg", "证据不完整需补正", "田间管理员补齐材料中", 900, false},
 		{"NJ-2026-008", "植保机-G1", "ZB-G1-008", "2026-06-15", "植保", "北区8号田", "刘农技", "赵主任", "normal", "2026-06-18", "sign_completed", "normal", "settled", "/evidence/nj008.jpg", "", "正常签收归档", 500, true},
+		{"NJ-2026-011", "插秧机-H1", "CY-H1-011", "2026-07-01", "插秧", "西区5号田", "吴农技", "郑主任", "high", "2026-07-05", "pending_sign", "normal", "unsettled", "", "", "", 1800, false},
 	}
 
 	for _, o := range demoOrders {
@@ -157,6 +158,41 @@ func seedDemoData() error {
 			(order_no, machine_name, machine_no, reserve_date, work_type, work_area, operator_name, responsible_name, priority, deadline, status, scene, fee_amount, fee_status, work_confirmed, evidence_path, anomaly_reason, audit_remark)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			o.orderNo, o.machineName, o.machineNo, o.reserveDate, o.workType, o.workArea, o.operatorName, o.responsibleName, o.priority, o.deadline, o.status, o.scene, o.feeAmount, o.feeStatus, confirmed, o.evidencePath, o.anomalyReason, o.auditRemark)
+		if err != nil {
+			return err
+		}
+	}
+
+	demoLogs := []struct {
+		orderNo, operator, role, action, fromStatus, toStatus, remark string
+	}{
+		{"NJ-2026-001", "system", "system", "import_create", "", "pending_sign", "批量导入新增"},
+		{"NJ-2026-002", "system", "system", "import_create", "", "anomaly_return", "批量导入新增(缺证据)"},
+		{"NJ-2026-002", "田间管理员", "田间管理员", "verify", "", "", "补齐证据路径: /evidence/nj002.jpg"},
+		{"NJ-2026-003", "system", "system", "import_create", "", "pending_sign", "批量导入新增"},
+		{"NJ-2026-003", "农技员", "农技员", "confirm_work", "", "", "作业确认完成"},
+		{"NJ-2026-003", "合作社主任", "合作社主任", "transition_sign", "pending_sign", "sign_completed", "逾期签收归档"},
+		{"NJ-2026-004", "system", "system", "import_create", "", "pending_sign", "批量导入新增"},
+		{"NJ-2026-005", "system", "system", "import_create", "", "pending_sign", "批量导入新增"},
+		{"NJ-2026-005", "合作社主任", "合作社主任", "transition", "pending_sign", "anomaly_return", "费用异议退回补正"},
+		{"NJ-2026-006", "system", "system", "import_create", "", "pending_sign", "批量导入新增(状态冲突标记)"},
+		{"NJ-2026-007", "system", "system", "import_create", "", "pending_sign", "批量导入新增"},
+		{"NJ-2026-007", "合作社主任", "合作社主任", "transition", "pending_sign", "anomaly_return", "证据不完整退回补正"},
+		{"NJ-2026-007", "田间管理员", "田间管理员", "verify", "", "", "补齐部分证据待复核"},
+		{"NJ-2026-008", "system", "system", "import_create", "", "pending_sign", "批量导入新增"},
+		{"NJ-2026-008", "农技员", "农技员", "confirm_work", "", "", "作业确认完成"},
+		{"NJ-2026-008", "合作社主任", "合作社主任", "transition_sign", "pending_sign", "sign_completed", "正常签收归档"},
+		{"NJ-2026-011", "system", "system", "import_retry_create", "", "pending_sign", "重试导入新增成功(原失败已修复数据后重试)"},
+	}
+
+	for _, l := range demoLogs {
+		var orderID int64
+		err := DB.QueryRow("SELECT id FROM service_orders WHERE order_no=?", l.orderNo).Scan(&orderID)
+		if err != nil {
+			continue
+		}
+		_, err = DB.Exec(`INSERT INTO operation_logs (order_id, order_no, operator, role, action, from_status, to_status, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			orderID, l.orderNo, l.operator, l.role, l.action, l.fromStatus, l.toStatus, l.remark)
 		if err != nil {
 			return err
 		}

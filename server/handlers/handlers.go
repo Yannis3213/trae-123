@@ -549,7 +549,8 @@ func RetryImport(c *fiber.Ctx) error {
 		} else if err == nil {
 			if item.Action == "add" {
 				failCount++
-				database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='failed', result='conflict', audit_remark='重试仍冲突: 单号已存在,需人工处理' WHERE id=?`, item.RecordID)
+				database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='pending_manual', result='conflict', audit_remark='重试仍冲突: 单号已存在,需人工处理' WHERE id=?`, item.RecordID)
+				logOperation(existingID, orderInput.OrderNo, "system", "system", "import_retry_conflict", "", "", "重试仍冲突,需人工处理")
 				retryResults = append(retryResults, fiber.Map{"order_no": orderInput.OrderNo, "result": "conflict", "detail": "重试仍冲突: 单号已存在,需人工处理"})
 				continue
 			}

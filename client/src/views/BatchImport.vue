@@ -85,13 +85,17 @@
           <div class="stat-value">{{ retryResult.retried }}</div>
           <div class="stat-label">重试数</div>
         </div>
-        <div class="stat-card">
+        <div class="stat-card success">
           <div class="stat-value">{{ retryResult.success_count }}</div>
-          <div class="stat-label">成功</div>
+          <div class="stat-label">重试成功</div>
         </div>
         <div class="stat-card danger">
           <div class="stat-value">{{ retryResult.fail_count }}</div>
           <div class="stat-label">仍失败</div>
+        </div>
+        <div class="stat-card warning">
+          <div class="stat-value">{{ retryResultConflictCount }}</div>
+          <div class="stat-label">需人工处理</div>
         </div>
       </div>
       <div class="import-result">
@@ -104,6 +108,24 @@
 
     <div class="card">
       <div class="card-title">历史导入记录</div>
+      <div class="stats-grid" style="margin-bottom:12px;">
+        <div class="stat-card success">
+          <div class="stat-value">{{ importRecordStats.success }}</div>
+          <div class="stat-label">已成功</div>
+        </div>
+        <div class="stat-card warning">
+          <div class="stat-value">{{ importRecordStats.pending }}</div>
+          <div class="stat-label">待重试</div>
+        </div>
+        <div class="stat-card danger">
+          <div class="stat-value">{{ importRecordStats.failed }}</div>
+          <div class="stat-label">重试失败</div>
+        </div>
+        <div class="stat-card manual">
+          <div class="stat-value">{{ importRecordStats.pending_manual }}</div>
+          <div class="stat-label">需人工处理</div>
+        </div>
+      </div>
       <div style="display:flex;gap:8px;margin-bottom:12px;">
         <button class="btn btn-outline btn-sm" @click="loadRecords">刷新记录</button>
         <span style="font-size:13px;color:#666;line-height:32px;">
@@ -139,7 +161,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useOrderStore } from '../stores/orders'
 
 const store = useOrderStore()
@@ -148,6 +170,22 @@ const jsonInput = ref('')
 const importing = ref(false)
 const retrying = ref(false)
 const retryResult = ref(null)
+
+const importRecordStats = computed(() => {
+  const records = store.importRecords || []
+  return {
+    total: records.length,
+    success: records.filter(r => r.result === 'created' || r.result === 'overwritten').length,
+    pending: records.filter(r => r.retry_status === 'pending').length,
+    failed: records.filter(r => r.retry_status === 'failed').length,
+    pending_manual: records.filter(r => r.retry_status === 'pending_manual').length,
+  }
+})
+
+const retryResultConflictCount = computed(() => {
+  if (!retryResult.value || !retryResult.value.results) return 0
+  return retryResult.value.results.filter(r => r.result === 'conflict').length
+})
 
 onMounted(() => {
   loadRecords()
@@ -260,5 +298,15 @@ function retryStatusScene(s) {
 .result-overwritten {
   background: #cce5ff;
   color: #004085;
+}
+.stat-card.success {
+  border-left: 4px solid #28a745;
+}
+.stat-card.warning {
+  border-left: 4px solid #ffc107;
+}
+.stat-card.manual {
+  border-left: 4px solid #fd7e14;
+  background: #fff4e6;
 }
 </style>
