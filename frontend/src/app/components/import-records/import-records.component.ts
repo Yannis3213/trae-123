@@ -179,12 +179,16 @@ export class ImportRecordsComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    const id = this.route.snapshot.params['id'];
-    if (id) {
-      this.loadDetail(id);
-    } else {
-      this.loadList();
-    }
+    this.route.params.subscribe(params => {
+      const id = params['id'];
+      if (id) {
+        this.loadDetail(id);
+      } else {
+        this.detailRecord = null;
+        this.retryResult = null;
+        this.loadList();
+      }
+    });
   }
 
   loadList(): void {

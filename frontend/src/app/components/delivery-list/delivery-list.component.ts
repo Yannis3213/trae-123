@@ -158,7 +158,7 @@ import { HttpErrorResponse } from '@angular/common/http';
         <div class="modal-footer">
           <button class="btn-secondary" (click)="showBatchDialog = false; batchResult = null">取消</button>
           <button *ngIf="!batchResult" class="btn-primary" (click)="executeBatch()" [disabled]="batchProcessing">
-            {{ batchProcessing ? '处理中...' : '确认提交'
+            {{ batchProcessing ? '处理中...' : '确认提交' }}
           </button>
           <button *ngIf="batchResult" class="btn-primary" (click)="showBatchDialog = false; batchResult = null; loadOrders();">关闭</button>
         </div>

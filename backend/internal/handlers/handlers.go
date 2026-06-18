@@ -344,6 +344,13 @@ func BatchProcess(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.TargetStatus == models.StatusCompleted {
 			order.CurrentHandler = ""
+		} else if req.TargetStatus == models.StatusFailed {
+			prodManager, _ := database.GetUserByUsername("prodmanager")
+			if prodManager != nil {
+				order.CurrentHandler = prodManager.RealName
+			}
+		} else if req.TargetStatus == models.StatusPending {
+			order.CurrentHandler = order.ResponsiblePerson
 		}
 		order.Version++
 
@@ -406,7 +413,7 @@ type ImportRow struct {
 	CurrentHandler    string  `json:"currentHandler"`
 	LoadingDetail     string  `json:"loadingDetail"`
 	SignDetail        string  `json:"signDetail"`
-	DifferenceNote    string  `json:"signDetail"`
+	DifferenceNote    string  `json:"differenceNote"`
 }
 
 func BatchImport(w http.ResponseWriter, r *http.Request) {
@@ -656,9 +663,20 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 				detail.ResultType = models.ImportNew
 				detail.DeliveryID = newOrder.ID
 				successCount++
+				database.CreateAuditTrail(&models.AuditTrail{
+					DeliveryID:   newOrder.ID,
+					Action:       "重试导入新增",
+					OldStatus:    "",
+					NewStatus:    string(models.StatusPending),
+					OperatorID:   user.ID,
+					OperatorName: user.RealName,
+					OperatorRole: user.Role,
+					Remark:       fmt.Sprintf("重试导入：原详情ID %s，创建新单据", od.ID),
+				})
 			}
 		} else {
 			existing.Version++
+			existing.CurrentHandler = user.RealName
 			if err := database.UpdateDeliveryOrder(existing); err != nil {
 				detail.Success = false
 				detail.ResultType = models.ImportOverwrite
@@ -670,6 +688,16 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 				detail.ResultType = models.ImportOverwrite
 				detail.DeliveryID = existing.ID
 				successCount++
+				database.CreateAuditTrail(&models.AuditTrail{
+					DeliveryID:   existing.ID,
+					Action:       "重试导入覆盖",
+					OldStatus:    string(existing.Status),
+					NewStatus:    string(existing.Status),
+					OperatorID:   user.ID,
+					OperatorName: user.RealName,
+					OperatorRole: user.Role,
+					Remark:       fmt.Sprintf("重试导入：原详情ID %s，覆盖更新为v%d", od.ID, existing.Version),
+				})
 			}
 		}
 		newDetails = append(newDetails, detail)

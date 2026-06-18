@@ -169,7 +169,6 @@ func SeedData() error {
 	}
 
 	now := time.Now()
-	exceptionTags, _ := json.Marshal([]string{"数量差异", "签收异常"})
 	noException, _ := json.Marshal([]string{})
 
 	deliveryOrders := []models.DeliveryOrder{
@@ -243,7 +242,6 @@ func SeedData() error {
 		deliveryIDMap[d.OrderNo] = d.ID
 
 		if i == 0 {
-			_ = exceptionTags
 			attachments := []models.Attachment{
 				{ID: uuid.NewString(), DeliveryID: d.ID, FileName: "装车单扫描件.pdf", FileType: "pdf",
 					FileURL: "/uploads/loading-001.pdf", UploadedBy: users[2].RealName, UploadedAt: now, Category: "装车凭证"},
@@ -258,19 +256,118 @@ func SeedData() error {
 					return err
 				}
 			}
-		}
-
-		if i == 2 {
 			trails := []models.AuditTrail{
 				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "创建单据", OldStatus: "", NewStatus: string(models.StatusPending),
 					OperatorID: users[2].ID, OperatorName: users[2].RealName, OperatorRole: users[2].Role,
 					Remark: "排产文员创建配送出库单", CreatedAt: d.CreatedAt},
+				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "上传附件", OldStatus: string(models.StatusPending), NewStatus: string(models.StatusPending),
+					OperatorID: users[2].ID, OperatorName: users[2].RealName, OperatorRole: users[2].Role,
+					Remark: "上传附件：装车单扫描件.pdf", CreatedAt: d.CreatedAt.Add(time.Minute * 30)},
+			}
+			for _, t := range trails {
+				_, err := tx.Exec(
+					`INSERT INTO audit_trails (id, delivery_id, action, old_status, new_status, operator_id, operator_name, operator_role, remark, created_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					t.ID, t.DeliveryID, t.Action, t.OldStatus, t.NewStatus, t.OperatorID, t.OperatorName,
+					string(t.OperatorRole), t.Remark, t.CreatedAt,
+				)
+				if err != nil {
+					return err
+				}
+			}
+		}
+
+		if i == 1 {
+			attachments := []models.Attachment{
+				{ID: uuid.NewString(), DeliveryID: d.ID, FileName: "装车凭证.jpg", FileType: "jpg",
+					FileURL: "/uploads/loading-002.jpg", UploadedBy: users[2].RealName, UploadedAt: d.CreatedAt.Add(time.Hour), Category: "装车凭证"},
+			}
+			for _, a := range attachments {
+				_, err := tx.Exec(
+					`INSERT INTO attachments (id, delivery_id, file_name, file_type, file_url, uploaded_by, uploaded_at, category)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+					a.ID, a.DeliveryID, a.FileName, a.FileType, a.FileURL, a.UploadedBy, a.UploadedAt, a.Category,
+				)
+				if err != nil {
+					return err
+				}
+			}
+			trails := []models.AuditTrail{
+				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "创建单据", OldStatus: "", NewStatus: string(models.StatusPending),
+					OperatorID: users[2].ID, OperatorName: users[2].RealName, OperatorRole: users[2].Role,
+					Remark: "排产文员创建配送出库单", CreatedAt: d.CreatedAt},
+				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "上传附件", OldStatus: string(models.StatusPending), NewStatus: string(models.StatusPending),
+					OperatorID: users[2].ID, OperatorName: users[2].RealName, OperatorRole: users[2].Role,
+					Remark: "上传附件：装车凭证.jpg", CreatedAt: d.CreatedAt.Add(time.Hour)},
+				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "状态变更", OldStatus: string(models.StatusPending), NewStatus: string(models.StatusFailed),
+					OperatorID: users[1].ID, OperatorName: users[1].RealName, OperatorRole: users[1].Role,
+					Remark: "品控主管核验发现数量差异，缺少签收凭证照片，标记核验失败", CreatedAt: d.UpdatedAt},
+			}
+			for _, t := range trails {
+				_, err := tx.Exec(
+					`INSERT INTO audit_trails (id, delivery_id, action, old_status, new_status, operator_id, operator_name, operator_role, remark, created_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					t.ID, t.DeliveryID, t.Action, t.OldStatus, t.NewStatus, t.OperatorID, t.OperatorName,
+					string(t.OperatorRole), t.Remark, t.CreatedAt,
+				)
+				if err != nil {
+					return err
+				}
+			}
+		}
+
+		if i == 2 {
+			attachments := []models.Attachment{
+				{ID: uuid.NewString(), DeliveryID: d.ID, FileName: "签收凭证.pdf", FileType: "pdf",
+					FileURL: "/uploads/sign-003.pdf", UploadedBy: users[1].RealName, UploadedAt: d.CreatedAt.Add(2 * time.Hour), Category: "签收凭证"},
+				{ID: uuid.NewString(), DeliveryID: d.ID, FileName: "装车单.jpg", FileType: "jpg",
+					FileURL: "/uploads/loading-003.jpg", UploadedBy: users[2].RealName, UploadedAt: d.CreatedAt.Add(time.Hour), Category: "装车凭证"},
+			}
+			for _, a := range attachments {
+				_, err := tx.Exec(
+					`INSERT INTO attachments (id, delivery_id, file_name, file_type, file_url, uploaded_by, uploaded_at, category)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+					a.ID, a.DeliveryID, a.FileName, a.FileType, a.FileURL, a.UploadedBy, a.UploadedAt, a.Category,
+				)
+				if err != nil {
+					return err
+				}
+			}
+			trails := []models.AuditTrail{
+				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "创建单据", OldStatus: "", NewStatus: string(models.StatusPending),
+					OperatorID: users[2].ID, OperatorName: users[2].RealName, OperatorRole: users[2].Role,
+					Remark: "排产文员创建配送出库单", CreatedAt: d.CreatedAt},
+				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "上传附件", OldStatus: string(models.StatusPending), NewStatus: string(models.StatusPending),
+					OperatorID: users[2].ID, OperatorName: users[2].RealName, OperatorRole: users[2].Role,
+					Remark: "上传附件：装车单.jpg", CreatedAt: d.CreatedAt.Add(time.Hour)},
 				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "品控核验", OldStatus: string(models.StatusPending), NewStatus: string(models.StatusPending),
 					OperatorID: users[1].ID, OperatorName: users[1].RealName, OperatorRole: users[1].Role,
 					Remark: "品控主管核验通过，提交生产经理复核", CreatedAt: now.AddDate(0, 0, -2).Add(time.Hour * 2)},
+				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "上传附件", OldStatus: string(models.StatusPending), NewStatus: string(models.StatusPending),
+					OperatorID: users[1].ID, OperatorName: users[1].RealName, OperatorRole: users[1].Role,
+					Remark: "上传附件：签收凭证.pdf", CreatedAt: now.AddDate(0, 0, -2).Add(time.Hour * 3)},
 				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "状态变更", OldStatus: string(models.StatusPending), NewStatus: string(models.StatusCompleted),
 					OperatorID: users[0].ID, OperatorName: users[0].RealName, OperatorRole: users[0].Role,
 					Remark: "生产经理复核通过并归档", CreatedAt: now.AddDate(0, 0, -2)},
+			}
+			for _, t := range trails {
+				_, err := tx.Exec(
+					`INSERT INTO audit_trails (id, delivery_id, action, old_status, new_status, operator_id, operator_name, operator_role, remark, created_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					t.ID, t.DeliveryID, t.Action, t.OldStatus, t.NewStatus, t.OperatorID, t.OperatorName,
+					string(t.OperatorRole), t.Remark, t.CreatedAt,
+				)
+				if err != nil {
+					return err
+				}
+			}
+		}
+
+		if i == 3 {
+			trails := []models.AuditTrail{
+				{ID: uuid.NewString(), DeliveryID: d.ID, Action: "创建单据", OldStatus: "", NewStatus: string(models.StatusPending),
+					OperatorID: users[2].ID, OperatorName: users[2].RealName, OperatorRole: users[2].Role,
+					Remark: "排产文员创建配送出库单，发现温度异常和签收异常标签", CreatedAt: d.CreatedAt},
 			}
 			for _, t := range trails {
 				_, err := tx.Exec(
@@ -290,12 +387,14 @@ func SeedData() error {
 	_, err = tx.Exec(
 		`INSERT INTO import_records (id, batch_no, imported_at, imported_by, total_count, success_count, failure_count, retry_count, file_name)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		batchID, "BATCH20260619001", now.AddDate(0, 0, -3), users[2].RealName, 6, 4, 2, 0, "配送出库单_20260616.xlsx",
+		batchID, "BATCH20260619001", now.AddDate(0, 0, -3), users[2].RealName, 6, 4, 2, 1, "配送出库单_20260616.xlsx",
 	)
 	if err != nil {
 		return err
 	}
 
+	var failedDetailID1 string
+	var failedDetailID2 string
 	importDetails := []struct {
 		orderNo    string
 		resultType models.ImportResultType
@@ -311,20 +410,57 @@ func SeedData() error {
 		{"PS20260619006", models.ImportNew, false, "门店名称格式错误", 6},
 	}
 
-	for _, detail := range importDetails {
+	for idx, detail := range importDetails {
 		var did *string
 		if didVal, ok := deliveryIDMap[detail.orderNo]; ok {
 			did = &didVal
 		}
+		detailID := uuid.NewString()
+		if idx == 4 {
+			failedDetailID1 = detailID
+		}
+		if idx == 5 {
+			failedDetailID2 = detailID
+		}
 		_, err := tx.Exec(
 			`INSERT INTO import_details (id, import_record_id, delivery_id, order_no, result_type, success, error_message, row_index, processed_at, is_retry)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-			uuid.NewString(), batchID, did, detail.orderNo, string(detail.resultType),
+			detailID, batchID, did, detail.orderNo, string(detail.resultType),
 			map[bool]int{true: 1, false: 0}[detail.success], detail.errMsg, detail.rowIdx, now.AddDate(0, 0, -3),
 		)
 		if err != nil {
 			return err
 		}
+	}
+
+	retryBatchID := uuid.NewString()
+	_, err = tx.Exec(
+		`INSERT INTO import_records (id, batch_no, imported_at, imported_by, total_count, success_count, failure_count, retry_count, file_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		retryBatchID, "BATCH20260617001_R1", now.AddDate(0, 0, -2), users[2].RealName, 2, 1, 1, 1, "配送出库单_20260616.xlsx (重试)",
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.Exec(
+		`INSERT INTO import_details (id, import_record_id, delivery_id, order_no, result_type, success, error_message, row_index, processed_at, is_retry, original_detail_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+		uuid.NewString(), retryBatchID, nil, "PS20260619005", string(models.ImportConflict),
+		0, "仍然冲突：订单已归档", 5, now.AddDate(0, 0, -2), failedDetailID1,
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.Exec(
+		`INSERT INTO import_details (id, import_record_id, delivery_id, order_no, result_type, success, error_message, row_index, processed_at, is_retry, original_detail_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+		uuid.NewString(), retryBatchID, nil, "PS20260619006", string(models.ImportNew),
+		1, "", 6, now.AddDate(0, 0, -2), failedDetailID2,
+	)
+	if err != nil {
+		return err
 	}
 
 	if err = tx.Commit(); err != nil {
