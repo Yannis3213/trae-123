@@ -51,23 +51,30 @@ export interface GuideDispatch {
 }
 
 export interface DispatchInfo {
-  guide_name: string
-  guide_phone: string
+  id: number
+  dispatch_id: number
   guide_id_card: string
   guide_license_no: string
+  dispatch_date: string
   dispatch_remark: string
 }
 
 export interface ItineraryConfirmation {
-  route_name: string
-  departure_date: string
-  return_date: string
-  tourist_count: number
+  id: number
+  dispatch_id: number
+  confirmation_date: string
+  confirmed_by: string
+  confirmation_remark: string
+  is_confirmed: boolean
 }
 
 export interface PostEvaluation {
-  evaluation_remark: string
-  evaluation_score: number | null
+  id: number
+  dispatch_id: number
+  evaluation_score: number
+  evaluation_content: string
+  evaluator: string
+  evaluation_date: string
 }
 
 export interface DispatchDetailResponse {

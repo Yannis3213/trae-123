@@ -91,7 +91,33 @@ func (s *Service) GetDispatchDetail(id int64) (*model.DispatchDetail, error) {
 	}, nil
 }
 
+func (s *Service) createTrail(dispatchID int64, userID int64, action, detail string) {
+	user, _ := s.repo.GetUserByID(userID)
+	operatorName := ""
+	operatorRole := ""
+	if user != nil {
+		operatorName = user.DisplayName
+		operatorRole = user.Role
+	}
+	trail := &model.AuditTrail{
+		DispatchID:   dispatchID,
+		Operator:     operatorName,
+		OperatorRole: operatorRole,
+		Action:       action,
+		Detail:       detail,
+	}
+	s.repo.CreateAuditTrail(trail)
+}
+
 func (s *Service) CreateDispatch(req model.CreateDispatchRequest, createdBy int64) (int64, error) {
+	user, err := s.repo.GetUserByID(createdBy)
+	if err != nil {
+		return 0, errors.New("user not found")
+	}
+	if user.Role != "ops_specialist" {
+		return 0, errors.New("only ops_specialist can create dispatches")
+	}
+
 	d := &model.GuideDispatch{
 		GroupNo:       req.GroupNo,
 		GuideName:     req.GuideName,
@@ -119,7 +145,6 @@ func (s *Service) CreateDispatch(req model.CreateDispatchRequest, createdBy int6
 		return 0, err
 	}
 
-	user, _ := s.repo.GetUserByID(createdBy)
 	operatorName := ""
 	operatorRole := ""
 	if user != nil {
@@ -146,7 +171,21 @@ func (s *Service) UpdateDispatch(id int64, req model.UpdateDispatchRequest, user
 	}
 
 	if d.Status != "pending_correction" {
-		return errors.New("only pending_correction dispatches can be updated")
+		err := errors.New("only pending_correction dispatches can be updated")
+		s.createTrail(id, userID, "update_failed", "更新失败："+err.Error())
+		return err
+	}
+
+	user, err := s.repo.GetUserByID(userID)
+	if err != nil {
+		err := errors.New("user not found")
+		s.createTrail(id, userID, "update_failed", "更新失败："+err.Error())
+		return err
+	}
+	if user.Role != "ops_specialist" {
+		err := errors.New("only ops_specialist can update dispatches")
+		s.createTrail(id, userID, "update_failed", "更新失败："+err.Error())
+		return err
 	}
 
 	if req.GroupNo != nil {
@@ -175,11 +214,13 @@ func (s *Service) UpdateDispatch(id int64, req model.UpdateDispatchRequest, user
 	}
 
 	if err := s.repo.UpdateDispatch(d); err != nil {
+		s.createTrail(id, userID, "update_failed", "更新失败："+err.Error())
 		return err
 	}
 
 	di, err := s.repo.GetDispatchInfo(id)
 	if err != nil {
+		s.createTrail(id, userID, "update_failed", "更新失败："+err.Error())
 		return err
 	}
 	if req.GuideIDCard != nil {
@@ -196,10 +237,10 @@ func (s *Service) UpdateDispatch(id int64, req model.UpdateDispatchRequest, user
 	}
 
 	if err := s.repo.UpdateDispatchInfo(di); err != nil {
+		s.createTrail(id, userID, "update_failed", "更新失败："+err.Error())
 		return err
 	}
 
-	user, _ := s.repo.GetUserByID(userID)
 	operatorName := ""
 	operatorRole := ""
 	if user != nil {
@@ -220,46 +261,74 @@ func (s *Service) UpdateDispatch(id int64, req model.UpdateDispatchRequest, user
 }
 
 func (s *Service) SubmitDispatch(id int64, userID int64) error {
+	user, err := s.repo.GetUserByID(userID)
+	if err != nil {
+		err := errors.New("user not found")
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+		return err
+	}
+	if user.Role != "ops_specialist" {
+		err := errors.New("only ops_specialist can submit dispatches")
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+		return err
+	}
+
 	d, err := s.repo.GetDispatchByID(id)
 	if err != nil {
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
 		return err
 	}
 
 	if d.Status != "pending_correction" {
-		return errors.New("only pending_correction dispatches can be submitted")
+		err := errors.New("only pending_correction dispatches can be submitted")
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+		return err
 	}
 
 	if d.GroupNo == "" {
-		return errors.New("group_no is required")
+		err := errors.New("group_no is required")
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+		return err
 	}
 	if d.GuideName == "" {
-		return errors.New("guide_name is required")
+		err := errors.New("guide_name is required")
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+		return err
 	}
 	if d.RouteName == "" {
-		return errors.New("route_name is required")
+		err := errors.New("route_name is required")
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+		return err
 	}
 	if d.DepartureDate == "" {
-		return errors.New("departure_date is required")
+		err := errors.New("departure_date is required")
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+		return err
 	}
 	if d.DueDate == "" {
-		return errors.New("due_date is required")
+		err := errors.New("due_date is required")
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+		return err
 	}
 
 	di, err := s.repo.GetDispatchInfo(id)
 	if err != nil {
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
 		return err
 	}
 	if di.GuideIDCard == "" {
-		return errors.New("guide_id_card is required before submission")
+		err := errors.New("guide_id_card is required before submission")
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
+		return err
 	}
 
 	d.Status = "under_review"
 	d.CurrentStage = "confirmation"
 	if err := s.repo.UpdateDispatch(d); err != nil {
+		s.createTrail(id, userID, "submit_failed", "提交失败："+err.Error())
 		return err
 	}
 
-	user, _ := s.repo.GetUserByID(userID)
 	operatorName := ""
 	operatorRole := ""
 	if user != nil {
@@ -282,25 +351,34 @@ func (s *Service) SubmitDispatch(id int64, userID int64) error {
 func (s *Service) ReviewDispatch(id int64, req model.ReviewRequest, userID int64) error {
 	user, err := s.repo.GetUserByID(userID)
 	if err != nil {
-		return errors.New("user not found")
+		err := errors.New("user not found")
+		s.createTrail(id, userID, "review_failed", "复核失败："+err.Error())
+		return err
 	}
 
 	if user.Role != "guide_supervisor" {
-		return errors.New("only guide_supervisor can review dispatches")
+		err := errors.New("only guide_supervisor can review dispatches")
+		s.createTrail(id, userID, "review_failed", "复核失败："+err.Error())
+		return err
 	}
 
 	d, err := s.repo.GetDispatchByID(id)
 	if err != nil {
+		s.createTrail(id, userID, "review_failed", "复核失败："+err.Error())
 		return err
 	}
 
 	if d.Status != "under_review" {
-		return errors.New("only under_review dispatches can be reviewed")
+		err := errors.New("only under_review dispatches can be reviewed")
+		s.createTrail(id, userID, "review_failed", "复核失败："+err.Error())
+		return err
 	}
 
 	ic, _ := s.repo.GetItineraryConfirmation(id)
 	if ic != nil {
-		return errors.New("this dispatch has already been reviewed")
+		err := errors.New("this dispatch has already been reviewed")
+		s.createTrail(id, userID, "review_failed", "复核失败："+err.Error())
+		return err
 	}
 
 	now := time.Now().Format("2006-01-02")
@@ -312,16 +390,19 @@ func (s *Service) ReviewDispatch(id int64, req model.ReviewRequest, userID int64
 		IsConfirmed:        req.Passed,
 	}
 	if err := s.repo.CreateItineraryConfirmation(confirmation); err != nil {
+		s.createTrail(id, userID, "review_failed", "复核失败："+err.Error())
 		return err
 	}
 
 	if req.Passed {
 		d.CurrentStage = "evaluation"
 	} else {
-		d.CurrentStage = "evaluation"
+		d.Status = "pending_correction"
+		d.CurrentStage = "dispatch"
 	}
 
 	if err := s.repo.UpdateDispatch(d); err != nil {
+		s.createTrail(id, userID, "review_failed", "复核失败："+err.Error())
 		return err
 	}
 
@@ -350,28 +431,38 @@ func (s *Service) ReviewDispatch(id int64, req model.ReviewRequest, userID int64
 func (s *Service) ConfirmDispatch(id int64, req model.ConfirmRequest, userID int64) error {
 	user, err := s.repo.GetUserByID(userID)
 	if err != nil {
-		return errors.New("user not found")
+		err := errors.New("user not found")
+		s.createTrail(id, userID, "confirm_failed", "确认失败："+err.Error())
+		return err
 	}
 
 	if user.Role != "ops_manager" {
-		return errors.New("only ops_manager can confirm dispatches")
+		err := errors.New("only ops_manager can confirm dispatches")
+		s.createTrail(id, userID, "confirm_failed", "确认失败："+err.Error())
+		return err
 	}
 
 	d, err := s.repo.GetDispatchByID(id)
 	if err != nil {
+		s.createTrail(id, userID, "confirm_failed", "确认失败："+err.Error())
 		return err
 	}
 
 	if d.Status != "under_review" {
-		return errors.New("only under_review dispatches can be confirmed")
+		err := errors.New("only under_review dispatches can be confirmed")
+		s.createTrail(id, userID, "confirm_failed", "确认失败："+err.Error())
+		return err
 	}
 
 	if d.CurrentStage != "evaluation" {
-		return errors.New("dispatch must be in evaluation stage before confirmation")
+		err := errors.New("dispatch must be in evaluation stage before confirmation")
+		s.createTrail(id, userID, "confirm_failed", "确认失败："+err.Error())
+		return err
 	}
 
 	d.Status = "completed"
 	if err := s.repo.UpdateDispatch(d); err != nil {
+		s.createTrail(id, userID, "confirm_failed", "确认失败："+err.Error())
 		return err
 	}
 
@@ -384,6 +475,7 @@ func (s *Service) ConfirmDispatch(id int64, req model.ConfirmRequest, userID int
 		EvaluationDate:    now,
 	}
 	if err := s.repo.CreatePostEvaluation(evaluation); err != nil {
+		s.createTrail(id, userID, "confirm_failed", "确认失败："+err.Error())
 		return err
 	}
 
@@ -408,21 +500,33 @@ func (s *Service) ConfirmDispatch(id int64, req model.ConfirmRequest, userID int
 func (s *Service) ReturnDispatch(id int64, reason string, userID int64) error {
 	user, err := s.repo.GetUserByID(userID)
 	if err != nil {
-		return errors.New("user not found")
+		err := errors.New("user not found")
+		s.createTrail(id, userID, "return_failed", "退回失败："+err.Error())
+		return err
+	}
+
+	if user.Role != "guide_supervisor" && user.Role != "ops_manager" {
+		err := errors.New("only guide_supervisor or ops_manager can return dispatches")
+		s.createTrail(id, userID, "return_failed", "退回失败："+err.Error())
+		return err
 	}
 
 	d, err := s.repo.GetDispatchByID(id)
 	if err != nil {
+		s.createTrail(id, userID, "return_failed", "退回失败："+err.Error())
 		return err
 	}
 
 	if d.Status != "under_review" {
-		return errors.New("only under_review dispatches can be returned")
+		err := errors.New("only under_review dispatches can be returned")
+		s.createTrail(id, userID, "return_failed", "退回失败："+err.Error())
+		return err
 	}
 
 	d.Status = "pending_correction"
 	d.CurrentStage = "dispatch"
 	if err := s.repo.UpdateDispatch(d); err != nil {
+		s.createTrail(id, userID, "return_failed", "退回失败："+err.Error())
 		return err
 	}
 

@@ -8,6 +8,7 @@ export const useDispatchStore = defineStore('dispatch', {
     currentPage: 1,
     pageSize: 20,
     loading: false,
+    needRefresh: false,
     filters: {
       status: undefined as DispatchStatus | undefined,
       expiry_status: undefined as ExpiryStatus | undefined,
@@ -41,6 +42,21 @@ export const useDispatchStore = defineStore('dispatch', {
   },
 
   actions: {
+    async loadDispatches() {
+      await this.fetchList()
+    },
+
+    async refreshIfNeeded() {
+      if (this.needRefresh || this.list.length === 0) {
+        this.needRefresh = false
+        await this.fetchList()
+      }
+    },
+
+    markNeedRefresh() {
+      this.needRefresh = true
+    },
+
     async fetchList() {
       this.loading = true
       try {

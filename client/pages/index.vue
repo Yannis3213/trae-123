@@ -42,10 +42,19 @@ const stats = ref<StatsData>({
   overdue: 0
 })
 
-onMounted(async () => {
+async function fetchStats() {
   try {
     const res = await api.get<StatsData>('/dispatches/stats')
     stats.value = res
   } catch {}
+}
+
+onMounted(() => {
+  fetchStats()
+  window.addEventListener('auth:logged-in', fetchStats)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('auth:logged-in', fetchStats)
 })
 </script>

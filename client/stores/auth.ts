@@ -47,6 +47,7 @@ export const useAuthStore = defineStore('auth', {
       localStorage.setItem('token', res.token)
       localStorage.setItem('user', JSON.stringify(res.user))
       this.showLoginModal = false
+      window.dispatchEvent(new CustomEvent('auth:logged-in'))
     },
 
     logout() {

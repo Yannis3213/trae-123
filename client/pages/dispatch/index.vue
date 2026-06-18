@@ -25,7 +25,16 @@ import BatchResultModal from '~/components/BatchResultModal.vue'
 
 const store = useDispatchStore()
 
+function loadDispatches() {
+  store.loadDispatches()
+}
+
 onMounted(() => {
-  store.fetchList()
+  loadDispatches()
+  window.addEventListener('auth:logged-in', loadDispatches)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('auth:logged-in', loadDispatches)
 })
 </script>

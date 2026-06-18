@@ -188,6 +188,32 @@ func SeedData() {
 				{"导游主管", "guide_supervisor", "return", "退回补正：行程信息不完整"},
 			},
 		},
+		{
+			groupNo: "GD-2026-005", guideName: "陈磊", guidePhone: "13500135005",
+			routeName: "黄山二日游", departureDate: now.AddDate(0, 0, 2).Format("2006-01-02"),
+			returnDate: now.AddDate(0, 0, 3).Format("2006-01-02"), touristCount: 22,
+			status: "under_review", expiryStatus: "approaching",
+			dueDate:      now.AddDate(0, 0, 1).Format("2006-01-02"),
+			currentStage: "confirmation", createdBy: jdID,
+			guideIDCard: "340102199002021234", guideLicenseNo: "GL-2021-0005",
+			dispatchDate: now.AddDate(0, 0, -2).Format("2006-01-02"), dispatchRemark: "状态冲突演示数据",
+			trails: []struct {
+				operator     string
+				operatorRole string
+				action       string
+				detail       string
+			}{
+				{"计调专员", "ops_specialist", "create", "创建派单"},
+				{"计调专员", "ops_specialist", "submit", "提交派单待复核"},
+				{"导游主管", "guide_supervisor", "review_pass", "复核通过"},
+			},
+			confirmation: &struct {
+				confirmationDate   string
+				confirmedBy        string
+				confirmationRemark string
+				isConfirmed        bool
+			}{now.AddDate(0, 0, -1).Format("2006-01-02"), "导游主管", "行程已确认", true},
+		},
 	}
 
 	for _, s := range seeds {

@@ -63,14 +63,15 @@
       </div>
 
       <div v-if="activeTab === 'dispatch'" class="space-y-4">
+        <h3 class="text-sm font-bold text-gray-800">导游信息</h3>
         <div class="grid grid-cols-2 gap-4">
           <div>
             <p class="text-xs text-gray-500">导游姓名</p>
-            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.dispatch_info?.guide_name || '-' }}</p>
+            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.guide_dispatch.guide_name || '-' }}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500">导游电话</p>
-            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.dispatch_info?.guide_phone || '-' }}</p>
+            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.guide_dispatch.guide_phone || '-' }}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500">导游身份证号</p>
@@ -80,12 +81,47 @@
             <p class="text-xs text-gray-500">导游证号</p>
             <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.dispatch_info?.guide_license_no || '-' }}</p>
           </div>
+          <div>
+            <p class="text-xs text-gray-500">派遣日期</p>
+            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.dispatch_info?.dispatch_date || '-' }}</p>
+          </div>
         </div>
         <div>
           <p class="text-xs text-gray-500">派单备注</p>
           <p class="text-sm text-gray-900 mt-1">{{ detail.dispatch_info?.dispatch_remark || '-' }}</p>
         </div>
-        <div v-if="detail.attachments.length > 0">
+
+        <div class="border-t border-gray-200 pt-4 mt-4">
+          <h3 class="text-sm font-bold text-gray-800 mb-3">派单信息</h3>
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <p class="text-xs text-gray-500">团号</p>
+              <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.guide_dispatch.group_no || '-' }}</p>
+            </div>
+            <div>
+              <p class="text-xs text-gray-500">路线名称</p>
+              <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.guide_dispatch.route_name || '-' }}</p>
+            </div>
+            <div>
+              <p class="text-xs text-gray-500">出发日期</p>
+              <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.guide_dispatch.departure_date || '-' }}</p>
+            </div>
+            <div>
+              <p class="text-xs text-gray-500">返回日期</p>
+              <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.guide_dispatch.return_date || '-' }}</p>
+            </div>
+            <div>
+              <p class="text-xs text-gray-500">游客人数</p>
+              <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.guide_dispatch.tourist_count || '-' }}</p>
+            </div>
+            <div>
+              <p class="text-xs text-gray-500">截止日期</p>
+              <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.guide_dispatch.due_date || '-' }}</p>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="detail.attachments.length > 0" class="border-t border-gray-200 pt-4 mt-4">
           <p class="text-xs text-gray-500 mb-2">附件</p>
           <div class="flex flex-wrap gap-2">
             <a
@@ -105,46 +141,72 @@
       </div>
 
       <div v-if="activeTab === 'confirmation'" class="space-y-4">
-        <div class="grid grid-cols-2 gap-4">
+        <div v-if="!detail.itinerary_confirmation" class="py-12 text-center">
+          <svg class="w-12 h-12 mx-auto text-gray-300 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <p class="text-gray-500 text-sm">暂未确认</p>
+        </div>
+        <div v-else class="grid grid-cols-2 gap-4">
           <div>
-            <p class="text-xs text-gray-500">路线名称</p>
-            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.itinerary_confirmation?.route_name || detail.guide_dispatch.route_name }}</p>
+            <p class="text-xs text-gray-500">确认日期</p>
+            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.itinerary_confirmation.confirmation_date || '-' }}</p>
           </div>
           <div>
-            <p class="text-xs text-gray-500">游客人数</p>
-            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.itinerary_confirmation?.tourist_count || detail.guide_dispatch.tourist_count }}</p>
+            <p class="text-xs text-gray-500">确认人</p>
+            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.itinerary_confirmation.confirmed_by || '-' }}</p>
           </div>
           <div>
-            <p class="text-xs text-gray-500">出发日期</p>
-            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.itinerary_confirmation?.departure_date || detail.guide_dispatch.departure_date }}</p>
+            <p class="text-xs text-gray-500">是否确认</p>
+            <p class="text-sm font-medium mt-1" :class="detail.itinerary_confirmation.is_confirmed ? 'text-green-600' : 'text-gray-500'">
+              {{ detail.itinerary_confirmation.is_confirmed ? '已确认' : '未确认' }}
+            </p>
           </div>
-          <div>
-            <p class="text-xs text-gray-500">返回日期</p>
-            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.itinerary_confirmation?.return_date || detail.guide_dispatch.return_date }}</p>
-          </div>
+        </div>
+        <div v-if="detail.itinerary_confirmation">
+          <p class="text-xs text-gray-500">确认备注</p>
+          <p class="text-sm text-gray-900 mt-1">{{ detail.itinerary_confirmation.confirmation_remark || '-' }}</p>
         </div>
       </div>
 
       <div v-if="activeTab === 'evaluation'" class="space-y-4">
-        <div class="grid grid-cols-2 gap-4">
+        <div v-if="!detail.post_evaluation" class="py-12 text-center">
+          <svg class="w-12 h-12 mx-auto text-gray-300 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+          </svg>
+          <p class="text-gray-500 text-sm">暂未评价</p>
+        </div>
+        <div v-else class="grid grid-cols-2 gap-4">
           <div>
-            <p class="text-xs text-gray-500">当前阶段</p>
-            <p class="text-sm font-medium text-gray-900 mt-1">{{ stageLabel }}</p>
+            <p class="text-xs text-gray-500">评价日期</p>
+            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.post_evaluation.evaluation_date || '-' }}</p>
           </div>
           <div>
-            <p class="text-xs text-gray-500">截止日期</p>
-            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.guide_dispatch.due_date }}</p>
+            <p class="text-xs text-gray-500">评价人</p>
+            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.post_evaluation.evaluator || '-' }}</p>
+          </div>
+          <div class="col-span-2">
+            <p class="text-xs text-gray-500">评价分数</p>
+            <div class="flex items-center gap-2 mt-1">
+              <div class="flex">
+                <svg
+                  v-for="i in 5"
+                  :key="i"
+                  class="w-5 h-5"
+                  :class="i <= detail.post_evaluation.evaluation_score ? 'text-yellow-400' : 'text-gray-300'"
+                  fill="currentColor"
+                  viewBox="0 0 20 20"
+                >
+                  <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                </svg>
+              </div>
+              <span class="text-sm font-medium text-gray-900">{{ detail.post_evaluation.evaluation_score }} 分</span>
+            </div>
           </div>
         </div>
         <div v-if="detail.post_evaluation">
-          <div>
-            <p class="text-xs text-gray-500">评价备注</p>
-            <p class="text-sm text-gray-900 mt-1">{{ detail.post_evaluation.evaluation_remark || '-' }}</p>
-          </div>
-          <div v-if="detail.post_evaluation.evaluation_score !== null" class="mt-2">
-            <p class="text-xs text-gray-500">评分</p>
-            <p class="text-sm font-medium text-gray-900 mt-1">{{ detail.post_evaluation.evaluation_score }}</p>
-          </div>
+          <p class="text-xs text-gray-500">评价内容</p>
+          <p class="text-sm text-gray-900 mt-1">{{ detail.post_evaluation.evaluation_content || '-' }}</p>
         </div>
       </div>
     </div>
