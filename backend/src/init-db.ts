@@ -106,10 +106,18 @@ INSERT OR IGNORE INTO audit_trails (id, order_id, action, actor_role, actor_name
 export function initDatabase(): void {
   const db = getDb();
   db.exec(SCHEMA);
+
+  const auditCols = db.prepare("PRAGMA table_info(audit_trails)").all() as { name: string }[];
+  if (!auditCols.some(c => c.name === 'exception_reason')) {
+    db.exec("ALTER TABLE audit_trails ADD COLUMN exception_reason TEXT DEFAULT ''");
+    console.log('迁移完成：audit_trails 新增 exception_reason 列');
+  }
+
   db.exec(SEED_USERS);
   db.exec(SEED_ORDERS);
   db.exec(SEED_LOGS);
   db.exec(SEED_AUDIT);
+
   console.log('数据库初始化完成');
 }
 

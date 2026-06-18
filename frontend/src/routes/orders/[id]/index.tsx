@@ -43,7 +43,7 @@ interface AuditTrailDTO {
   fromStatus: OrderStatus;
   toStatus: OrderStatus;
   remark: string;
-  exceptionReason: string;
+  exceptionReason?: string;
   createdAt: string;
 }
 
