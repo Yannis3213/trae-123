@@ -1198,6 +1198,55 @@ table.data-table tbody tr:hover {
   margin: 0 0 14px;
 }
 
+.action-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s;
+}
+.action-btn:hover {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  transform: translateX(2px);
+}
+.action-btn-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+.action-btn-text {
+  flex: 1;
+  font-size: 13px;
+  color: #1e293b;
+}
+.action-btn-text strong {
+  font-weight: 600;
+}
+.action-btn-arrow {
+  font-size: 18px;
+  color: #94a3b8;
+  font-weight: bold;
+}
+
+.selected-action {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.selected-action strong {
+  color: #0369a1;
+}
+
 .form-group {
   margin-bottom: 14px;
 }

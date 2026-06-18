@@ -156,3 +156,21 @@ export interface ImportBatch {
   remark?: string;
   created_at: string;
 }
+
+export interface Transition {
+  from_status: ComplaintStatus;
+  to_status: ComplaintStatus;
+  action: string;
+  description: string;
+  is_key_track: boolean;
+  needs_exception_type: boolean;
+}
+
+export interface TransitionsResponse {
+  complaint_id: number;
+  complaint_no: string;
+  current_status: ComplaintStatus;
+  role: UserRole;
+  role_name: string;
+  transitions: Transition[];
+}

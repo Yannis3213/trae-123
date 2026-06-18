@@ -6,6 +6,7 @@ import type {
   ImportRecord,
   ImportResult,
   ImportBatch,
+  TransitionsResponse,
 } from "./types";
 
 const API_BASE = import.meta.env.DEV

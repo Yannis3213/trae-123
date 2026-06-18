@@ -10,6 +10,7 @@ import type {
   ExceptionReason,
   ComplaintStatus,
   ExceptionType,
+  Transition,
 } from "../../types";
 
 type TabKey = "evidence" | "process" | "audit" | "exception";
@@ -29,20 +30,12 @@ export default function ComplaintDetail() {
   const [activeTab, setActiveTab] = createSignal<TabKey>("process");
   const [toast, setToast] = createSignal<{ type: "success" | "error" | "info"; title: string; msg: string } | null>(null);
 
-  const [targetStatus, setTargetStatus] = createSignal<string>("");
-  const [actionText, setActionText] = createSignal("");
+  const [transitions, setTransitions] = createSignal<Transition[]>([]);
+  const [selectedTransition, setSelectedTransition] = createSignal<Transition | null>(null);
+  const [exceptionType, setExceptionType] = createSignal<ExceptionType>("缺证据");
+  const [exceptionDesc, setExceptionDesc] = createSignal("");
   const [remarkText, setRemarkText] = createSignal("");
   const [submitting, setSubmitting] = createSignal(false);
-
-  const availableStatuses: { status: ComplaintStatus; action: string; desc: string; roles: string[] }[] = [
-    { status: "待确认", action: "退回待确认", desc: "返回窗口受理员核验补充", roles: ["window_clerk", "approval_clerk", "hall_leader"] },
-    { status: "办理中", action: "受理并办理", desc: "窗口受理员确认材料完整", roles: ["window_clerk", "approval_clerk"] },
-    { status: "已转办", action: "转至承办科室", desc: "审批科员指派部门办理", roles: ["approval_clerk", "hall_leader"] },
-    { status: "已回复", action: "提交回复意见", desc: "承办部门反馈办理结果", roles: ["approval_clerk", "hall_leader"] },
-    { status: "异常", action: "标记异常", desc: "发现缺证据/逾期/冲突等", roles: ["window_clerk", "approval_clerk", "hall_leader"] },
-    { status: "已复查", action: "复查通过", desc: "大厅负责人复核整改结果", roles: ["hall_leader"] },
-    { status: "已销项", action: "审核收口销项", desc: "办理闭环归档", roles: ["hall_leader"] },
-  ];
 
   const flowSteps = [
     { key: "待确认", label: "待确认", role: "窗口受理员" },
@@ -65,6 +58,20 @@ export default function ComplaintDetail() {
       setProcessRecords(d.process_records);
       setAuditRemarks(d.audit_remarks);
       setExceptionReasons(d.exception_reasons);
+      setSelectedTransition(null);
+      setRemarkText("");
+      setExceptionDesc("");
+      const user = currentUser();
+      if (user && d.complaint) {
+        try {
+          const t = await api.getAvailableTransitions(id(), user.role);
+          setTransitions(t.transitions);
+        } catch {
+          setTransitions([]);
+        }
+      } else {
+        setTransitions([]);
+      }
     } catch (e: any) {
       showToast("error", "加载失败", e.message);
     } finally {
@@ -120,8 +127,9 @@ export default function ComplaintDetail() {
   }
 
   async function handleSubmit() {
-    if (!targetStatus()) {
-      showToast("error", "参数不完整", "请选择目标状态");
+    const trans = selectedTransition();
+    if (!trans) {
+      showToast("error", "参数不完整", "请选择要执行的动作");
       return;
     }
     const user = currentUser();
@@ -129,19 +137,26 @@ export default function ComplaintDetail() {
       showToast("error", "未登录", "请重新登录");
       return;
     }
+    if (trans.needs_exception_type && !exceptionDesc()) {
+      showToast("error", "参数不完整", "请填写异常原因描述");
+      return;
+    }
     setSubmitting(true);
     try {
       await api.updateComplaintStatus(id(), {
-        target_status: targetStatus(),
-        action: actionText() || undefined,
+        from_status: trans.from_status,
+        target_status: trans.to_status,
+        action: trans.action,
         remark: remarkText() || undefined,
         operator: user.real_name,
         operator_role: user.role,
+        exception_type: trans.needs_exception_type ? exceptionType() : undefined,
+        exception_desc: trans.needs_exception_type ? exceptionDesc() : undefined,
       });
-      showToast("success", "状态流转成功", `投诉单已流转至「${targetStatus()}」`);
-      setTargetStatus("");
-      setActionText("");
+      showToast("success", "状态流转成功", `投诉单已通过「${trans.action}」流转至「${trans.to_status}」`);
+      setSelectedTransition(null);
       setRemarkText("");
+      setExceptionDesc("");
       await loadDetail();
     } catch (e: any) {
       showToast("error", "操作失败", e.message);
@@ -442,51 +457,95 @@ export default function ComplaintDetail() {
                   <div class="action-form">
                     <h3 class="action-form-title">🎯 推进办理</h3>
 
-                    <div class="form-group">
-                      <label>目标状态</label>
-                      <select value={targetStatus()} onChange={(e) => setTargetStatus(e.currentTarget.value)}>
-                        <option value="">-- 选择要流转到的状态 --</option>
-                        <For each={availableStatuses}>
-                          {(opt) => {
-                            const user = currentUser();
-                            const allowed = !user || opt.roles.includes(user.role);
-                            return (
-                              <option value={opt.status} disabled={!allowed}>
-                                {opt.action}（{allowed ? "有权限" : "需" + opt.roles.map(r => r === "window_clerk" ? "窗口" : r === "approval_clerk" ? "审批" : "负责人").join("/") + "角色"}）
-                              </option>
-                            );
-                          }}
+                    {transitions().length === 0 && (
+                      <div class="empty-state" style="padding: 20px 0;">
+                        <div style="font-size: 13px; color: #64748b;">当前角色无可用操作</div>
+                        <div style="font-size: 11px; color: #94a3b8; margin-top: 4px;">
+                          请切换到对应角色账号进行操作
+                        </div>
+                      </div>
+                    )}
+
+                    {transitions().length > 0 && !selectedTransition() && (
+                      <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;">
+                        <For each={transitions()}>
+                          {(t) => (
+                            <button
+                              class="action-btn"
+                              onClick={() => setSelectedTransition(t)}
+                            >
+                              <span class="action-btn-icon">
+                                {t.to_status === "异常" ? "⚠️" : t.to_status === "已复查" ? "✅" : t.to_status === "已销项" ? "📦" : "➡️"}
+                              </span>
+                              <span class="action-btn-text">
+                                <strong>{t.action}</strong>
+                                <span style="display: block; font-size: 11px; color: #64748b; font-weight: normal; margin-top: 2px;">
+                                  {t.from_status} → {t.to_status}
+                                </span>
+                              </span>
+                              <span class="action-btn-arrow">›</span>
+                            </button>
+                          )}
                         </For>
-                      </select>
-                    </div>
+                      </div>
+                    )}
 
-                    <div class="form-group">
-                      <label>操作动作（可选）</label>
-                      <input
-                        placeholder="如：窗口核验材料、科室转办、复查通过等"
-                        value={actionText()}
-                        onInput={(e) => setActionText(e.currentTarget.value)}
-                      />
-                    </div>
+                    {selectedTransition() && (
+                      <>
+                        <div class="form-group">
+                          <label>已选动作</label>
+                          <div class="selected-action">
+                            <strong>{selectedTransition()!.action}</strong>
+                            <span style="font-size: 12px; color: #64748b; margin-left: 8px;">
+                              {selectedTransition()!.from_status} → {selectedTransition()!.to_status}
+                            </span>
+                            <button class="link-btn" style="margin-left: auto;" onClick={() => setSelectedTransition(null)}>重新选择</button>
+                          </div>
+                        </div>
 
-                    <div class="form-group">
-                      <label>备注/说明</label>
-                      <textarea
-                        rows={3}
-                        placeholder="记录本次操作的原因、证据或后续要求"
-                        value={remarkText()}
-                        onInput={(e) => setRemarkText(e.currentTarget.value)}
-                      />
-                    </div>
+                        {selectedTransition()!.needs_exception_type && (
+                          <>
+                            <div class="form-group">
+                              <label>异常类型</label>
+                              <select value={exceptionType()} onChange={(e) => setExceptionType(e.currentTarget.value as ExceptionType)}>
+                                <option value="缺证据">缺证据</option>
+                                <option value="逾期">逾期</option>
+                                <option value="退回补正">退回补正</option>
+                                <option value="状态冲突">状态冲突</option>
+                              </select>
+                            </div>
+                            <div class="form-group">
+                              <label>异常原因描述</label>
+                              <textarea
+                                rows={2}
+                                placeholder="请详细描述异常情况，如：缺失哪些证据、逾期天数等"
+                                value={exceptionDesc()}
+                                onInput={(e) => setExceptionDesc(e.currentTarget.value)}
+                              />
+                            </div>
+                          </>
+                        )}
 
-                    <div class="form-actions">
-                      <button class="btn-secondary" onClick={() => { setTargetStatus(""); setActionText(""); setRemarkText(""); }}>
-                        清空
-                      </button>
-                      <button class="btn-primary" onClick={handleSubmit} disabled={submitting() || !targetStatus()}>
-                        {submitting() ? "提交中..." : "✅ 确认流转"}
-                      </button>
-                    </div>
+                        <div class="form-group">
+                          <label>备注/说明（可选）</label>
+                          <textarea
+                            rows={2}
+                            placeholder="记录本次操作的补充说明或后续要求"
+                            value={remarkText()}
+                            onInput={(e) => setRemarkText(e.currentTarget.value)}
+                          />
+                        </div>
+
+                        <div class="form-actions">
+                          <button class="btn-secondary" onClick={() => { setSelectedTransition(null); setRemarkText(""); setExceptionDesc(""); }}>
+                            取消
+                          </button>
+                          <button class="btn-primary" onClick={handleSubmit} disabled={submitting()}>
+                            {submitting() ? "提交中..." : "✅ 确认执行"}
+                          </button>
+                        </div>
+                      </>
+                    )}
 
                     <div style="margin-top: 14px; padding-top: 14px; border-top: 1px solid #e4e8ef;">
                       <div style="font-size: 11px; color: #94a3b8;">当前登录角色</div>

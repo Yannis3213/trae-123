@@ -53,6 +53,7 @@ func main() {
 		api.GET("/stats", handlers.GetStats)
 		api.GET("/complaints", handlers.GetComplaintList)
 		api.GET("/complaints/:id", handlers.GetComplaintDetail)
+		api.GET("/complaints/:id/transitions", handlers.GetAvailableTransitionsAPI)
 		api.PATCH("/complaints/:id/status", handlers.UpdateComplaintStatus)
 		api.POST("/complaints/import", handlers.BatchImport)
 		api.GET("/batches", handlers.GetBatchList)

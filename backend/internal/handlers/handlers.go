@@ -341,6 +341,102 @@ func listExceptionReasons(complaintID int64) ([]models.ExceptionReason, error) {
 	return list, nil
 }
 
+type transitionRule struct {
+	FromStatus   models.ComplaintStatus
+	ToStatus     models.ComplaintStatus
+	Roles        []models.UserRole
+	DefaultAction string
+	Description   string
+	IsKeyTrack    bool
+	AutoException *models.ExceptionType
+	ResolveException bool
+}
+
+var TransitionRules = []transitionRule{
+	// 窗口受理员动作
+	{models.StatusPendingConfirm, models.StatusProcessing, []models.UserRole{models.RoleWindowClerk, models.RoleApprovalClerk},
+		"受理确认", "窗口受理员核验材料齐全，受理并转交审批科员", false, nil, false},
+	{models.StatusPendingConfirm, models.StatusException, []models.UserRole{models.RoleWindowClerk, models.RoleApprovalClerk},
+		"登记异常", "窗口受理员检查发现材料缺失/异常，标记异常", true, nil, false},
+	{models.StatusProcessing, models.StatusPendingConfirm, []models.UserRole{models.RoleWindowClerk},
+		"退回待确认", "材料不全退回窗口补充", false, nil, false},
+	{models.StatusException, models.StatusPendingConfirm, []models.UserRole{models.RoleWindowClerk},
+		"退回补正后重新受理", "补齐证据材料后重新进入受理环节", false, nil, false},
+
+	// 审批科员动作
+	{models.StatusProcessing, models.StatusTransferred, []models.UserRole{models.RoleApprovalClerk, models.RoleHallLeader},
+		"科室转办", "指派具体承办科室办理", false, nil, false},
+	{models.StatusTransferred, models.StatusProcessing, []models.UserRole{models.RoleApprovalClerk},
+		"退回重办", "承办科室退回重审", false, nil, false},
+	{models.StatusTransferred, models.StatusReplied, []models.UserRole{models.RoleApprovalClerk, models.RoleHallLeader},
+		"回复销项办理", "承办部门反馈办理结果", false, nil, false},
+	{models.StatusProcessing, models.StatusException, []models.UserRole{models.RoleApprovalClerk, models.RoleHallLeader},
+		"标记异常", "办理过程中发现异常/逾期", true, nil, false},
+	{models.StatusTransferred, models.StatusException, []models.UserRole{models.RoleApprovalClerk, models.RoleHallLeader},
+		"标记异常", "转办后发现异常问题", true, nil, false},
+	{models.StatusReplied, models.StatusException, []models.UserRole{models.RoleApprovalClerk, models.RoleHallLeader},
+		"标记异常", "回复质量不合格，退回整改", true, nil, false},
+	{models.StatusException, models.StatusProcessing, []models.UserRole{models.RoleApprovalClerk},
+		"异常整改完成", "问题整改后返回办理环节", false, nil, true},
+	{models.StatusRechecked, models.StatusReplied, []models.UserRole{models.RoleApprovalClerk, models.RoleHallLeader},
+		"复查后转回复", "复查通过后进入回复销项环节", false, nil, false},
+	{models.StatusPendingConfirm, models.StatusTransferred, []models.UserRole{models.RoleApprovalClerk},
+		"直接转办", "材料完整直接转科室办理", false, nil, false},
+
+	// 大厅负责人动作
+	{models.StatusException, models.StatusRechecked, []models.UserRole{models.RoleHallLeader},
+		"复查通过", "大厅负责人复核整改结果，复查通过", true, nil, true},
+	{models.StatusRechecked, models.StatusException, []models.UserRole{models.RoleHallLeader},
+		"复查不通过", "复查发现问题，返回异常整改", true, nil, false},
+	{models.StatusReplied, models.StatusClosed, []models.UserRole{models.RoleHallLeader},
+		"审核收口销项", "大厅负责人审核通过，办结归档", false, nil, false},
+	{models.StatusRechecked, models.StatusClosed, []models.UserRole{models.RoleHallLeader},
+		"复查收口销项", "复查通过后直接办结", false, nil, false},
+	{models.StatusClosed, models.StatusReplied, []models.UserRole{models.RoleHallLeader},
+		"撤销售项", "发现问题撤回销项，重新办理", false, nil, false},
+}
+
+func CanTransition(from models.ComplaintStatus, to models.ComplaintStatus, role models.UserRole) (bool, *transitionRule) {
+	for _, r := range TransitionRules {
+		if r.FromStatus == from && r.ToStatus == to {
+			for _, allowedRole := range r.Roles {
+				if allowedRole == role {
+					return true, &r
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+func GetAvailableTransitions(from models.ComplaintStatus, role models.UserRole) []transitionRule {
+	var result []transitionRule
+	for _, r := range TransitionRules {
+		if r.FromStatus == from {
+			for _, allowedRole := range r.Roles {
+				if allowedRole == role {
+					result = append(result, r)
+					break
+				}
+			}
+		}
+	}
+	return result
+}
+
+func roleName(role models.UserRole) string {
+	switch role {
+	case models.RoleWindowClerk:
+		return "窗口受理员"
+	case models.RoleApprovalClerk:
+		return "审批科员"
+	case models.RoleHallLeader:
+		return "大厅负责人"
+	default:
+		return string(role)
+	}
+}
+
 func UpdateComplaintStatus(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -359,6 +455,16 @@ func UpdateComplaintStatus(c *gin.Context) {
 		return
 	}
 
+	role := models.UserRole(req.OperatorRole)
+	can, rule := CanTransition(req.FromStatus, req.TargetStatus, role)
+	if !can {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":   "无权执行该状态流转",
+			"detail": fmt.Sprintf("当前状态「%s」不可由「%s」角色流转至「%s」", req.FromStatus, roleName(role), req.TargetStatus),
+		})
+		return
+	}
+
 	tx, err := database.DB.Begin()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "事务开启失败"})
@@ -369,8 +475,10 @@ func UpdateComplaintStatus(c *gin.Context) {
 	var curStatus models.ComplaintStatus
 	var curLine models.BusinessLine
 	var compNo string
-	err = tx.QueryRow("SELECT status, business_line, complaint_no FROM complaints WHERE id = ?", id).
-		Scan(&curStatus, &curLine, &compNo)
+	var curIsOverdue int
+	var curIsDup int
+	err = tx.QueryRow("SELECT status, business_line, complaint_no, is_overdue, is_duplicate FROM complaints WHERE id = ?", id).
+		Scan(&curStatus, &curLine, &compNo, &curIsOverdue, &curIsDup)
 	if err == sql.ErrNoRows {
 		c.JSON(http.StatusNotFound, gin.H{"error": "投诉单不存在"})
 		return
@@ -380,13 +488,24 @@ func UpdateComplaintStatus(c *gin.Context) {
 		return
 	}
 
+	if curStatus != req.FromStatus {
+		c.JSON(http.StatusConflict, gin.H{
+			"error":          "状态冲突",
+			"detail":         fmt.Sprintf("当前状态已变更为「%s」，请刷新页面后重试", curStatus),
+			"current_status": curStatus,
+		})
+		return
+	}
+
 	var nextHandler string
-	switch req.OperatorRole {
-	case "window_clerk":
+	switch role {
+	case models.RoleWindowClerk:
 		nextHandler = "李刚"
-	case "approval_clerk":
+	case models.RoleApprovalClerk:
 		nextHandler = "王建国"
-	case "hall_leader":
+	case models.RoleHallLeader:
+		nextHandler = req.Operator
+	default:
 		nextHandler = req.Operator
 	}
 
@@ -400,7 +519,7 @@ func UpdateComplaintStatus(c *gin.Context) {
 
 	action := req.Action
 	if action == "" {
-		action = "状态流转"
+		action = rule.DefaultAction
 	}
 	_, err = tx.Exec(`
 		INSERT INTO process_records (complaint_id, business_line, action, from_status, to_status, operator, operator_role, remark)
@@ -414,31 +533,48 @@ func UpdateComplaintStatus(c *gin.Context) {
 	if req.TargetStatus == models.StatusException ||
 		req.TargetStatus == models.StatusPendingConfirm ||
 		req.TargetStatus == models.StatusRechecked {
-		var roleName string
-		switch req.OperatorRole {
-		case "window_clerk":
-			roleName = "窗口受理员"
-		case "approval_clerk":
-			roleName = "审批科员"
-		case "hall_leader":
-			roleName = "大厅负责人"
-		default:
-			roleName = req.OperatorRole
-		}
 		auditContent := req.Remark
 		if auditContent == "" {
-			auditContent = fmt.Sprintf("%s%s操作：状态由%s流转至%s", roleName, req.Operator, curStatus, req.TargetStatus)
+			auditContent = fmt.Sprintf("%s(%s)执行「%s」：状态由 %s → %s。%s",
+				req.Operator, roleName(role), action, curStatus, req.TargetStatus, rule.Description)
 		}
 		ktInt := 0
-		if req.TargetStatus == models.StatusException {
+		if rule.IsKeyTrack || req.TargetStatus == models.StatusException {
 			ktInt = 1
 		}
 		_, err = tx.Exec(`
 			INSERT INTO audit_remarks (complaint_id, audit_status, audit_content, auditor, auditor_role, is_key_track)
 			VALUES (?, ?, ?, ?, ?, ?)
-		`, id, req.TargetStatus, auditContent, req.Operator, roleName, ktInt)
+		`, id, req.TargetStatus, auditContent, req.Operator, roleName(role), ktInt)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "审计备注插入失败"})
+			return
+		}
+	}
+
+	if req.TargetStatus == models.StatusException && req.ExceptionType != "" {
+		exDesc := req.ExceptionDesc
+		if exDesc == "" {
+			exDesc = fmt.Sprintf("由%s操作触发异常，动作：%s。%s", req.Operator, action, rule.Description)
+		}
+		_, err = tx.Exec(`
+			INSERT INTO exception_reasons (complaint_id, exception_type, description, detected_by, is_resolved)
+			VALUES (?, ?, ?, ?, 0)
+		`, id, req.ExceptionType, exDesc, req.Operator)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "异常原因插入失败"})
+			return
+		}
+	}
+
+	if rule.ResolveException {
+		_, err = tx.Exec(`
+			UPDATE exception_reasons
+			SET is_resolved = 1, resolution_note = ?, resolved_by = ?, resolved_at = CURRENT_TIMESTAMP
+			WHERE complaint_id = ? AND is_resolved = 0
+		`, req.Remark, req.Operator, id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "异常原因更新失败"})
 			return
 		}
 	}
@@ -452,8 +588,60 @@ func UpdateComplaintStatus(c *gin.Context) {
 		"success":       true,
 		"complaint_no":  compNo,
 		"previous_status": curStatus,
-		"current_status": req.TargetStatus,
-		"message":       fmt.Sprintf("投诉单%s已由%s流转至%s", compNo, curStatus, req.TargetStatus),
+		"current_status":  req.TargetStatus,
+		"action":         action,
+		"next_handler":   nextHandler,
+		"message":       fmt.Sprintf("投诉单%s已由%s通过「%s」流转至%s", compNo, curStatus, action, req.TargetStatus),
+	})
+}
+
+func GetAvailableTransitionsAPI(c *gin.Context) {
+	idStr := c.Param("id")
+	role := models.UserRole(c.Query("role"))
+	if role == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 role 参数"})
+		return
+	}
+
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的ID"})
+		return
+	}
+
+	var curStatus models.ComplaintStatus
+	var compNo string
+	err = database.DB.QueryRow("SELECT status, complaint_no FROM complaints WHERE id = ?", id).
+		Scan(&curStatus, &compNo)
+	if err == sql.ErrNoRows {
+		c.JSON(http.StatusNotFound, gin.H{"error": "投诉单不存在"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		return
+	}
+
+	rules := GetAvailableTransitions(curStatus, role)
+	result := make([]gin.H, 0, len(rules))
+	for _, r := range rules {
+		result = append(result, gin.H{
+			"from_status":         r.FromStatus,
+			"to_status":           r.ToStatus,
+			"action":              r.DefaultAction,
+			"description":         r.Description,
+			"is_key_track":        r.IsKeyTrack,
+			"needs_exception_type": r.ToStatus == models.StatusException,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"complaint_id":   id,
+		"complaint_no":   compNo,
+		"current_status": curStatus,
+		"role":           role,
+		"role_name":      roleName(role),
+		"transitions":    result,
 	})
 }
 
@@ -521,7 +709,6 @@ func BatchImport(c *gin.Context) {
 
 		if err == nil {
 			detail.IsDuplicate = true
-			result.DuplicateCount++
 
 			hasDiff := false
 			var diffParts []string
@@ -546,6 +733,7 @@ func BatchImport(c *gin.Context) {
 					diffDesc, existingID,
 				)
 			} else {
+				result.DuplicateCount++
 				detail.Status = "重复"
 				detail.Reason = "完全重复，已拦截不重复入库"
 			}

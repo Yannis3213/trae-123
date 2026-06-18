@@ -197,9 +197,12 @@ type ImportDetail struct {
 }
 
 type StatusUpdateRequest struct {
-	TargetStatus ComplaintStatus `json:"target_status" binding:"required"`
-	Action       string          `json:"action"`
-	Remark       string          `json:"remark"`
-	Operator     string          `json:"operator"`
-	OperatorRole string          `json:"operator_role"`
+	FromStatus    ComplaintStatus `json:"from_status" binding:"required"`
+	TargetStatus  ComplaintStatus `json:"target_status" binding:"required"`
+	Action        string          `json:"action"`
+	Remark        string          `json:"remark"`
+	Operator      string          `json:"operator" binding:"required"`
+	OperatorRole  string          `json:"operator_role" binding:"required"`
+	ExceptionType ExceptionType   `json:"exception_type"`
+	ExceptionDesc string          `json:"exception_desc"`
 }
