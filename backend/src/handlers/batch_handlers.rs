@@ -1,39 +1,9 @@
-use actix_web::{web, HttpResponse, Responder, post, get};
+use actix_web::{web, HttpResponse, Responder, post, Error};
 use crate::AppState;
 use crate::models::*;
+use crate::middleware::auth::{AuthenticatedUser, check_permission};
 use rusqlite::params;
 use chrono::Utc;
-
-fn row_to_application(row: &rusqlite::Row) -> rusqlite::Result<MeterReplacementApplication> {
-    Ok(MeterReplacementApplication {
-        id: row.get(0)?,
-        application_no: row.get(1)?,
-        customer_name: row.get(2)?,
-        customer_phone: row.get(3)?,
-        customer_address: row.get(4)?,
-        old_meter_no: row.get(5)?,
-        new_meter_no: row.get(6)?,
-        meter_type: row.get(7)?,
-        replacement_reason: row.get(8)?,
-        status: row.get(9)?,
-        priority: row.get(10)?,
-        deadline: row.get(11)?,
-        is_overdue: row.get(12)?,
-        applicant_id: row.get(13)?,
-        applicant_name: row.get(14)?,
-        accepted_by: row.get(15)?,
-        accepted_at: row.get(16)?,
-        construction_team: row.get(17)?,
-        construction_start_at: row.get(18)?,
-        construction_finish_at: row.get(19)?,
-        inspector: row.get(20)?,
-        inspected_at: row.get(21)?,
-        inspection_result: row.get(22)?,
-        remark: row.get(23)?,
-        created_at: row.get(24)?,
-        updated_at: row.get(25)?,
-    })
-}
 
 fn add_operation_log(
     db: &rusqlite::Connection,
@@ -63,12 +33,40 @@ fn add_operation_log(
     Ok(())
 }
 
+fn build_error_response(
+    message: &str,
+    exception_type: Option<&str>,
+) -> HttpResponse {
+    let body = serde_json::json!({
+        "success": false,
+        "message": message,
+        "exception_type": exception_type,
+        "data": null
+    });
+    HttpResponse::BadRequest().json(body)
+}
+
 #[post("/applications/batch-accept")]
 pub async fn batch_accept(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     req: web::Json<BatchActionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "batch_accept") {
+        for id in &req.ids {
+            add_operation_log(
+                &db, id, operator_id, operator_name,
+                "batch_accept_attempt", None, None,
+                None, Some("permission"), Some(&err_msg), None,
+            ).ok();
+        }
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
+    
     let mut results: Vec<BatchResultItem> = Vec::new();
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
@@ -89,54 +87,61 @@ pub async fn batch_accept(
         let (app_id, app_no, status, is_overdue) = match app_result {
             Ok(a) => a,
             Err(_) => {
+                let err_msg = "申请不存在";
                 results.push(BatchResultItem {
                     id: id.clone(),
                     application_no: "未知".to_string(),
                     success: false,
                     error_type: Some("status".to_string()),
-                    error_message: Some("申请不存在".to_string()),
+                    error_message: Some(err_msg.to_string()),
                 });
                 continue;
             }
         };
 
         if status != "pending_accept" {
+            let err_msg = format!("状态异常：状态为{}，无法受理", status_to_text(&status));
+            add_operation_log(
+                &db, &app_id, operator_id, operator_name,
+                "batch_accept_attempt", Some(&status), Some(&status),
+                None, Some("status"), Some(&err_msg), None,
+            ).ok();
             results.push(BatchResultItem {
                 id: app_id.clone(),
                 application_no: app_no.clone(),
                 success: false,
                 error_type: Some("status".to_string()),
-                error_message: Some(format!("状态为{}，无法受理", status_to_text(&status))),
+                error_message: Some(err_msg),
             });
             continue;
         }
 
         if is_overdue == 1 {
+            let err_msg = "时限问题：逾期单据不能批量受理，请单独处理";
+            add_operation_log(
+                &db, &app_id, operator_id, operator_name,
+                "batch_accept_attempt", Some(&status), Some(&status),
+                None, Some("deadline"), Some(err_msg), None,
+            ).ok();
             results.push(BatchResultItem {
                 id: app_id.clone(),
                 application_no: app_no.clone(),
                 success: false,
                 error_type: Some("deadline".to_string()),
-                error_message: Some("逾期单据不能批量受理，请单独处理".to_string()),
+                error_message: Some(err_msg.to_string()),
             });
             continue;
         }
 
         match db.execute(
             "UPDATE meter_replacement_applications SET status = 'accepted', accepted_by = ?1, accepted_at = ?2, updated_at = ?3 WHERE id = ?4",
-            params![req.operator_name, now, now, app_id],
+            params![operator_name, now, now, app_id],
         ) {
             Ok(_) => {
                 add_operation_log(
-                    &db,
-                    &app_id,
-                    &req.operator_id,
-                    &req.operator_name,
-                    "batch_accept",
-                    Some("pending_accept"),
-                    Some("accepted"),
-                    None,
-                    None, None, None,
+                    &db, &app_id, operator_id, operator_name,
+                    "batch_accept", Some("pending_accept"), Some("accepted"),
+                    None, None, None, None,
                 ).ok();
 
                 results.push(BatchResultItem {
@@ -148,12 +153,18 @@ pub async fn batch_accept(
                 });
             }
             Err(e) => {
+                let err_msg = e.to_string();
+                add_operation_log(
+                    &db, &app_id, operator_id, operator_name,
+                    "batch_accept_attempt", Some(&status), Some(&status),
+                    None, Some("other"), Some(&err_msg), None,
+                ).ok();
                 results.push(BatchResultItem {
                     id: app_id,
                     application_no: app_no,
                     success: false,
                     error_type: Some("other".to_string()),
-                    error_message: Some(e.to_string()),
+                    error_message: Some(err_msg),
                 });
             }
         }
@@ -162,7 +173,7 @@ pub async fn batch_accept(
     let success_count = results.iter().filter(|r| r.success).count();
     let failed_count = results.iter().filter(|r| !r.success).count();
 
-    HttpResponse::Ok().json(ApiResponse {
+    Ok(HttpResponse::Ok().json(ApiResponse {
         success: true,
         message: format!("批量受理完成：成功{}条，失败{}条", success_count, failed_count),
         data: Some(BatchActionResponse {
@@ -171,26 +182,43 @@ pub async fn batch_accept(
             failed_count,
             results,
         }),
-    })
+        exception_type: None,
+    }))
 }
 
 #[post("/applications/batch-dispatch")]
 pub async fn batch_dispatch(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     req: web::Json<BatchActionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "batch_dispatch") {
+        for id in &req.ids {
+            add_operation_log(
+                &db, id, operator_id, operator_name,
+                "batch_dispatch_attempt", None, None,
+                None, Some("permission"), Some(&err_msg), None,
+            ).ok();
+        }
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
+    
     let mut results: Vec<BatchResultItem> = Vec::new();
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
     let team = match &req.construction_team {
-        Some(t) if !t.is_empty() => t.clone(),
+        Some(t) if !t.trim().is_empty() => t.trim().to_string(),
         _ => {
-            return HttpResponse::BadRequest().json(ApiResponse::<()> {
+            return Ok(HttpResponse::BadRequest().json(ApiResponse::<()> {
                 success: false,
                 message: "材料不全：施工队不能为空".to_string(),
                 data: None,
-            });
+                exception_type: Some("material".to_string()),
+            }));
         }
     };
 
@@ -223,23 +251,35 @@ pub async fn batch_dispatch(
         };
 
         if status != "accepted" {
+            let err_msg = format!("状态异常：状态为{}，无法派单", status_to_text(&status));
+            add_operation_log(
+                &db, &app_id, operator_id, operator_name,
+                "batch_dispatch_attempt", Some(&status), Some(&status),
+                None, Some("status"), Some(&err_msg), None,
+            ).ok();
             results.push(BatchResultItem {
                 id: app_id.clone(),
                 application_no: app_no.clone(),
                 success: false,
                 error_type: Some("status".to_string()),
-                error_message: Some(format!("状态为{}，无法派单", status_to_text(&status))),
+                error_message: Some(err_msg),
             });
             continue;
         }
 
         if is_overdue == 1 {
+            let err_msg = "时限问题：逾期单据不能批量派单，请单独处理";
+            add_operation_log(
+                &db, &app_id, operator_id, operator_name,
+                "batch_dispatch_attempt", Some(&status), Some(&status),
+                None, Some("deadline"), Some(err_msg), None,
+            ).ok();
             results.push(BatchResultItem {
                 id: app_id.clone(),
                 application_no: app_no.clone(),
                 success: false,
                 error_type: Some("deadline".to_string()),
-                error_message: Some("逾期单据不能批量派单，请单独处理".to_string()),
+                error_message: Some(err_msg.to_string()),
             });
             continue;
         }
@@ -250,15 +290,9 @@ pub async fn batch_dispatch(
         ) {
             Ok(_) => {
                 add_operation_log(
-                    &db,
-                    &app_id,
-                    &req.operator_id,
-                    &req.operator_name,
-                    "batch_dispatch",
-                    Some("accepted"),
-                    Some("under_construction"),
-                    None,
-                    None, None, None,
+                    &db, &app_id, operator_id, operator_name,
+                    "batch_dispatch", Some("accepted"), Some("under_construction"),
+                    None, None, None, None,
                 ).ok();
 
                 results.push(BatchResultItem {
@@ -270,12 +304,18 @@ pub async fn batch_dispatch(
                 });
             }
             Err(e) => {
+                let err_msg = e.to_string();
+                add_operation_log(
+                    &db, &app_id, operator_id, operator_name,
+                    "batch_dispatch_attempt", Some(&status), Some(&status),
+                    None, Some("other"), Some(&err_msg), None,
+                ).ok();
                 results.push(BatchResultItem {
                     id: app_id,
                     application_no: app_no,
                     success: false,
                     error_type: Some("other".to_string()),
-                    error_message: Some(e.to_string()),
+                    error_message: Some(err_msg),
                 });
             }
         }
@@ -284,7 +324,7 @@ pub async fn batch_dispatch(
     let success_count = results.iter().filter(|r| r.success).count();
     let failed_count = results.iter().filter(|r| !r.success).count();
 
-    HttpResponse::Ok().json(ApiResponse {
+    Ok(HttpResponse::Ok().json(ApiResponse {
         success: true,
         message: format!("批量派单完成：成功{}条，失败{}条", success_count, failed_count),
         data: Some(BatchActionResponse {
@@ -293,15 +333,31 @@ pub async fn batch_dispatch(
             failed_count,
             results,
         }),
-    })
+        exception_type: None,
+    }))
 }
 
 #[post("/applications/batch-complete-construction")]
 pub async fn batch_complete_construction(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     req: web::Json<BatchActionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "batch_finish_construction") {
+        for id in &req.ids {
+            add_operation_log(
+                &db, id, operator_id, operator_name,
+                "batch_finish_construction_attempt", None, None,
+                None, Some("permission"), Some(&err_msg), None,
+            ).ok();
+        }
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
+    
     let mut results: Vec<BatchResultItem> = Vec::new();
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
@@ -334,23 +390,35 @@ pub async fn batch_complete_construction(
         };
 
         if status != "under_construction" {
+            let err_msg = format!("状态异常：状态为{}，无法完成施工", status_to_text(&status));
+            add_operation_log(
+                &db, &app_id, operator_id, operator_name,
+                "batch_finish_construction_attempt", Some(&status), Some(&status),
+                None, Some("status"), Some(&err_msg), None,
+            ).ok();
             results.push(BatchResultItem {
                 id: app_id.clone(),
                 application_no: app_no.clone(),
                 success: false,
                 error_type: Some("status".to_string()),
-                error_message: Some(format!("状态为{}，无法完成施工", status_to_text(&status))),
+                error_message: Some(err_msg),
             });
             continue;
         }
 
         if is_overdue == 1 {
+            let err_msg = "时限问题：逾期单据不能批量完工，请单独处理";
+            add_operation_log(
+                &db, &app_id, operator_id, operator_name,
+                "batch_finish_construction_attempt", Some(&status), Some(&status),
+                None, Some("deadline"), Some(err_msg), None,
+            ).ok();
             results.push(BatchResultItem {
                 id: app_id.clone(),
                 application_no: app_no.clone(),
                 success: false,
                 error_type: Some("deadline".to_string()),
-                error_message: Some("逾期单据不能批量完成施工，请单独处理".to_string()),
+                error_message: Some(err_msg.to_string()),
             });
             continue;
         }
@@ -361,15 +429,9 @@ pub async fn batch_complete_construction(
         ) {
             Ok(_) => {
                 add_operation_log(
-                    &db,
-                    &app_id,
-                    &req.operator_id,
-                    &req.operator_name,
-                    "batch_finish_construction",
-                    Some("under_construction"),
-                    Some("pending_inspection"),
-                    None,
-                    None, None, None,
+                    &db, &app_id, operator_id, operator_name,
+                    "batch_finish_construction", Some("under_construction"), Some("pending_inspection"),
+                    None, None, None, None,
                 ).ok();
 
                 results.push(BatchResultItem {
@@ -381,12 +443,18 @@ pub async fn batch_complete_construction(
                 });
             }
             Err(e) => {
+                let err_msg = e.to_string();
+                add_operation_log(
+                    &db, &app_id, operator_id, operator_name,
+                    "batch_finish_construction_attempt", Some(&status), Some(&status),
+                    None, Some("other"), Some(&err_msg), None,
+                ).ok();
                 results.push(BatchResultItem {
                     id: app_id,
                     application_no: app_no,
                     success: false,
                     error_type: Some("other".to_string()),
-                    error_message: Some(e.to_string()),
+                    error_message: Some(err_msg),
                 });
             }
         }
@@ -395,7 +463,7 @@ pub async fn batch_complete_construction(
     let success_count = results.iter().filter(|r| r.success).count();
     let failed_count = results.iter().filter(|r| !r.success).count();
 
-    HttpResponse::Ok().json(ApiResponse {
+    Ok(HttpResponse::Ok().json(ApiResponse {
         success: true,
         message: format!("批量完工完成：成功{}条，失败{}条", success_count, failed_count),
         data: Some(BatchActionResponse {
@@ -404,5 +472,6 @@ pub async fn batch_complete_construction(
             failed_count,
             results,
         }),
-    })
+        exception_type: None,
+    }))
 }

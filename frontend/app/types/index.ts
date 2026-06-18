@@ -82,6 +82,7 @@ export interface ApiResponse<T> {
   success: boolean;
   message: string;
   data?: T;
+  exception_type?: string;
 }
 
 export interface BatchResultItem {

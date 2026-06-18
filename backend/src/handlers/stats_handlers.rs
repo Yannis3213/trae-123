@@ -1,10 +1,13 @@
-use actix_web::{web, HttpResponse, Responder, get};
+use actix_web::{web, HttpResponse, Responder, get, Error};
 use crate::AppState;
 use crate::models::*;
-use rusqlite::params;
+use crate::middleware::auth::AuthenticatedUser;
 
 #[get("/statistics")]
-pub async fn get_statistics(state: web::Data<AppState>) -> impl Responder {
+pub async fn get_statistics(
+    _user: AuthenticatedUser,
+    state: web::Data<AppState>,
+) -> Result<HttpResponse, Error> {
     let db = state.db.lock().unwrap();
     
     let total: i64 = db.query_row("SELECT COUNT(*) FROM meter_replacement_applications", [], |row| row.get(0)).unwrap_or(0);
@@ -16,7 +19,7 @@ pub async fn get_statistics(state: web::Data<AppState>) -> impl Responder {
     let overdue: i64 = db.query_row("SELECT COUNT(*) FROM meter_replacement_applications WHERE is_overdue = 1", [], |row| row.get(0)).unwrap_or(0);
     let urgent: i64 = db.query_row("SELECT COUNT(*) FROM meter_replacement_applications WHERE priority = 'urgent'", [], |row| row.get(0)).unwrap_or(0);
 
-    HttpResponse::Ok().json(ApiResponse {
+    Ok(HttpResponse::Ok().json(ApiResponse {
         success: true,
         message: "获取成功".to_string(),
         data: Some(StatisticsData {
@@ -29,11 +32,15 @@ pub async fn get_statistics(state: web::Data<AppState>) -> impl Responder {
             overdue,
             urgent,
         }),
-    })
+        exception_type: None,
+    }))
 }
 
 #[get("/notifications")]
-pub async fn get_notifications(state: web::Data<AppState>) -> impl Responder {
+pub async fn get_notifications(
+    _user: AuthenticatedUser,
+    state: web::Data<AppState>,
+) -> Result<HttpResponse, Error> {
     let db = state.db.lock().unwrap();
     
     let mut stmt = db.prepare(
@@ -57,15 +64,19 @@ pub async fn get_notifications(state: web::Data<AppState>) -> impl Responder {
         .filter_map(Result::ok)
         .collect();
 
-    HttpResponse::Ok().json(ApiResponse {
+    Ok(HttpResponse::Ok().json(ApiResponse {
         success: true,
         message: "获取成功".to_string(),
         data: Some(notifications),
-    })
+        exception_type: None,
+    }))
 }
 
 #[get("/export")]
-pub async fn export_applications(state: web::Data<AppState>) -> impl Responder {
+pub async fn export_applications(
+    _user: AuthenticatedUser,
+    state: web::Data<AppState>,
+) -> Result<HttpResponse, Error> {
     let db = state.db.lock().unwrap();
     
     let mut stmt = db.prepare(
@@ -122,8 +133,8 @@ pub async fn export_applications(state: web::Data<AppState>) -> impl Responder {
         }
     }
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .content_type("text/csv; charset=utf-8")
         .append_header(("Content-Disposition", "attachment; filename=\"gas_meter_replacements.csv\""))
-        .body(csv_content)
+        .body(csv_content))
 }

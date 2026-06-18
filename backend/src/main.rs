@@ -2,6 +2,7 @@ mod db;
 mod models;
 mod auth;
 mod handlers;
+mod middleware;
 
 use actix_web::{web, App, HttpServer, middleware::Logger};
 use actix_cors::Cors;

@@ -16,6 +16,7 @@ import {
   batchCompleteConstruction,
   getApplicationDetail,
   getApplicationLogs,
+  login,
 } from "~/utils/api";
 import {
   STATUS_MAP,
@@ -24,6 +25,7 @@ import {
   PRIORITY_CLASS_MAP,
   EXCEPTION_TYPE_MAP,
   OPERATION_TYPE_MAP,
+  ROLE_MAP,
 } from "~/types";
 import type {
   MeterReplacementApplication,
@@ -117,10 +119,35 @@ export default function Index() {
     }
   };
 
-  const handleRoleChange = (role: string) => {
-    setCurrentRole(role);
-    localStorage.setItem("currentRole", role);
-    setSelectedIds([]);
+  const roleToUser: Record<string, string> = {
+    admin: "admin",
+    customer_service: "cs_zhang",
+    construction: "construct_wang",
+    inspector: "inspect_liu",
+    operations: "ops_sun",
+  };
+
+  const handleRoleChange = async (role: string) => {
+    const username = roleToUser[role];
+    if (!username) return;
+
+    try {
+      const result = await login(username, "123456");
+      if (result.success) {
+        localStorage.setItem("token", result.data.token);
+        localStorage.setItem("user", JSON.stringify(result.data.user));
+        localStorage.setItem("currentRole", result.data.user.role);
+        setUser(result.data.user);
+        setCurrentRole(result.data.user.role);
+        setSelectedIds([]);
+        setSuccessMessage(`已切换为 ${result.data.user.real_name}（${ROLE_MAP[role]}）`);
+        setTimeout(() => setSuccessMessage(""), 3000);
+      } else {
+        setErrorMessage(result.message);
+      }
+    } catch (err) {
+      setErrorMessage("切换角色失败，请重试");
+    }
   };
 
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -267,7 +294,11 @@ export default function Index() {
           handleViewDetail(selectedApp);
         }
       } else {
-        setErrorMessage(result.message);
+        let errMsg = result.message;
+        if (result.exception_type) {
+          errMsg = `【${EXCEPTION_TYPE_MAP[result.exception_type] || result.exception_type}】${errMsg}`;
+        }
+        setErrorMessage(errMsg);
       }
     } catch (err: any) {
       setErrorMessage("操作失败，请重试");

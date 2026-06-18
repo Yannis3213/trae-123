@@ -36,6 +36,7 @@ pub fn seed_demo_data(conn: &Connection) -> Result<()> {
 
     let argon2 = Argon2::default();
     let password = "123456";
+    let mut user_ids: std::collections::HashMap<String, String> = std::collections::HashMap::new();
 
     for (username, real_name, role) in &users {
         let salt = SaltString::generate(&mut OsRng);
@@ -44,16 +45,12 @@ pub fn seed_demo_data(conn: &Connection) -> Result<()> {
             .map_err(|e| anyhow::anyhow!("Password hash error: {}", e))?
             .to_string();
         let id = Uuid::new_v4().to_string();
+        user_ids.insert(username.to_string(), id.clone());
 
         conn.execute(
             "INSERT INTO users (id, username, password_hash, real_name, role) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![id, username, password_hash, real_name, role],
         )?;
-    }
-
-    let app_count: i64 = conn.query_row("SELECT COUNT(*) FROM meter_replacement_applications", [], |row| row.get(0))?;
-    if app_count > 0 {
-        return Ok(());
     }
 
     let demo_applications = vec![
@@ -69,13 +66,18 @@ pub fn seed_demo_data(conn: &Connection) -> Result<()> {
         ("HB20240601010", "陈十二", "13800138010", "北京市大兴区黄村小区9号楼1单元101", "G10010", "智能膜式燃气表", "老旧表具更换", "pending_accept", "high", "2024-06-17 23:59:59", "cs_li", "李客服"),
         ("HB20240601011", "褚十三", "13800138011", "北京市顺义区后沙峪小区2号楼2单元502", "G10011", "物联网燃气表", "表具损坏", "completed", "normal", "2024-06-08 23:59:59", "cs_zhang", "张客服"),
         ("HB20240601012", "卫十四", "13800138012", "北京市房山区良乡小区5号楼3单元401", "G10012", "智能膜式燃气表", "计量不准确", "accepted", "urgent", "2024-06-12 23:59:59", "cs_li", "李客服"),
+        ("HB20240601013", "蒋十五", "13800138013", "北京市平谷区平谷小区3号楼1单元201", "G10013", "物联网燃气表", "老旧表具更换", "pending_accept", "normal", "2024-06-16 23:59:59", "cs_zhang", "张客服"),
+        ("HB20240601014", "沈十六", "13800138014", "北京市怀柔区怀柔小区5号楼2单元303", "G10014", "智能膜式燃气表", "用户申请更换", "accepted", "normal", "2024-06-14 23:59:59", "cs_li", "李客服"),
     ];
+
+    let mut app_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
 
     for (app_no, name, phone, addr, old_meter, meter_type, reason, status, priority, deadline, applicant_id, applicant_name) in demo_applications {
         let id = Uuid::new_v4().to_string();
+        app_map.insert(app_no.to_string(), id.clone());
+
         let is_overdue = if status != "completed" {
-            // 模拟部分逾期
-            if app_no.ends_with("004") || app_no.ends_with("010") || app_no.ends_with("012") {
+            if app_no.ends_with("004") || app_no.ends_with("010") || app_no.ends_with("012") || app_no.ends_with("013") || app_no.ends_with("014") {
                 1
             } else {
                 0
@@ -84,13 +86,13 @@ pub fn seed_demo_data(conn: &Connection) -> Result<()> {
             0
         };
 
-        let (accepted_by, accepted_at, construction_team, construction_start, construction_finish, inspector, inspected_at, inspection_result) = match status {
-            "pending_accept" => (None, None, None, None, None, None, None, None),
-            "accepted" => (Some("张客服".to_string()), Some("2024-06-02 10:00:00".to_string()), None, None, None, None, None, None),
-            "under_construction" => (Some("李客服".to_string()), Some("2024-06-03 09:00:00".to_string()), Some("施工一队".to_string()), Some("2024-06-05 14:00:00".to_string()), None, None, None, None),
-            "pending_inspection" => (Some("张客服".to_string()), Some("2024-06-04 11:00:00".to_string()), Some("施工二队".to_string()), Some("2024-06-06 09:00:00".to_string()), Some("2024-06-07 16:00:00".to_string()), None, None, None),
-            "completed" => (Some("李客服".to_string()), Some("2024-06-02 14:00:00".to_string()), Some("施工一队".to_string()), Some("2024-06-03 10:00:00".to_string()), Some("2024-06-04 15:00:00".to_string()), Some("刘验收".to_string()), Some("2024-06-05 10:00:00".to_string()), Some("合格".to_string())),
-            _ => (None, None, None, None, None, None, None, None),
+        let (accepted_by, accepted_at, construction_team, construction_start, construction_finish, inspector, inspected_at, inspection_result, new_meter_no) = match status {
+            "pending_accept" => (None, None, None, None, None, None, None, None, None),
+            "accepted" => (Some("张客服".to_string()), Some("2024-06-02 10:00:00".to_string()), None, None, None, None, None, None, None),
+            "under_construction" => (Some("李客服".to_string()), Some("2024-06-03 09:00:00".to_string()), Some("施工一队".to_string()), Some("2024-06-05 14:00:00".to_string()), None, None, None, None, Some("G20003".to_string())),
+            "pending_inspection" => (Some("张客服".to_string()), Some("2024-06-04 11:00:00".to_string()), Some("施工二队".to_string()), Some("2024-06-06 09:00:00".to_string()), Some("2024-06-07 16:00:00".to_string()), None, None, None, Some("G20004".to_string())),
+            "completed" => (Some("李客服".to_string()), Some("2024-06-02 14:00:00".to_string()), Some("施工一队".to_string()), Some("2024-06-03 10:00:00".to_string()), Some("2024-06-04 15:00:00".to_string()), Some("刘验收".to_string()), Some("2024-06-05 10:00:00".to_string()), Some("合格".to_string()), Some("G20005".to_string())),
+            _ => (None, None, None, None, None, None, None, None, None),
         };
 
         conn.execute(
@@ -101,7 +103,7 @@ pub fn seed_demo_data(conn: &Connection) -> Result<()> {
               construction_start_at, construction_finish_at, inspector, inspected_at, inspection_result)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
-                id, app_no, name, phone, addr, old_meter, None::<String>,
+                id, app_no, name, phone, addr, old_meter, new_meter_no,
                 meter_type, reason, status, priority, deadline, is_overdue,
                 applicant_id, applicant_name, accepted_by, accepted_at, construction_team,
                 construction_start, construction_finish, inspector, inspected_at, inspection_result
@@ -109,13 +111,138 @@ pub fn seed_demo_data(conn: &Connection) -> Result<()> {
         )?;
 
         if status == "completed" {
+            let binding = String::new();
             let log_id = Uuid::new_v4().to_string();
             conn.execute(
                 "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, remark)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![log_id, id, "inspect_liu", "刘验收", "inspect", "pending_inspection", "completed", "验收合格，表具运行正常"],
+                params![log_id, id, user_ids.get("inspect_liu").unwrap_or(&binding), "刘验收", "inspect", "pending_inspection", "completed", "验收合格，表具运行正常"],
+            )?;
+
+            let log_id2 = Uuid::new_v4().to_string();
+            conn.execute(
+                "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![log_id2, id, user_ids.get("construct_wang").unwrap_or(&binding), "王施工", "finish_construction", "under_construction", "pending_inspection"],
             )?;
         }
+    }
+
+    let binding = String::new();
+    let cs_zhang_id = user_ids.get("cs_zhang").unwrap_or(&binding);
+    let cs_li_id = user_ids.get("cs_li").unwrap_or(&binding);
+    let construct_wang_id = user_ids.get("construct_wang").unwrap_or(&binding);
+    let inspect_liu_id = user_ids.get("inspect_liu").unwrap_or(&binding);
+    let admin_id = user_ids.get("admin").unwrap_or(&binding);
+
+    let app_004_id = app_map.get("HB20240601004").unwrap_or(&binding);
+    let log_id = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            log_id, app_004_id,
+            cs_zhang_id, "张客服",
+            "exception_attempt", "pending_inspection", "pending_inspection",
+            "deadline", "尝试验收逾期单据 HB20240601004，时限已过，需先记录异常并申请延期"
+        ],
+    )?;
+
+    let app_010_id = app_map.get("HB20240601010").unwrap_or(&binding);
+    let log_id2 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            log_id2, app_010_id,
+            cs_li_id, "李客服",
+            "batch_accept_attempt", "pending_accept", "pending_accept",
+            "deadline", "批量受理时拦截逾期单据 HB20240601010，已逾期 2 天，需单独处理"
+        ],
+    )?;
+
+    let app_002_id = app_map.get("HB20240601002").unwrap_or(&binding);
+    let log_id3 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            log_id3, app_002_id,
+            cs_zhang_id, "张客服",
+            "correction", "accepted", "accepted",
+            "请补充用户身份证复印件和表具照片，施工队反馈旧表拆除时发现表封有撬动痕迹，需要用户确认说明",
+            "材料不全，已通知客户补正"
+        ],
+    )?;
+
+    let app_003_id = app_map.get("HB20240601003").unwrap_or(&binding);
+    let log_id4 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            log_id4, app_003_id,
+            construct_wang_id, "王施工",
+            "exception", "under_construction", "under_construction",
+            "material", "施工现场发现缺少专用接头配件，新表型号与管道接口不匹配，需重新申领适配配件",
+            "已通知仓库调配配件，预计延误 1 个工作日"
+        ],
+    )?;
+
+    let app_009_id = app_map.get("HB20240601009").unwrap_or(&binding);
+    let log_id5 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            log_id5, app_009_id,
+            inspect_liu_id, "刘验收",
+            "inspect_attempt", "pending_inspection", "pending_inspection",
+            "permission", "当前登录账号为验收员角色，但该单据对应施工队未提交完工确认单，系统权限校验不通过，无法验收"
+        ],
+    )?;
+
+    let app_001_id = app_map.get("HB20240601001").unwrap_or(&binding);
+    let log_id6 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            log_id6, app_001_id,
+            admin_id, "管理员",
+            "accept_attempt", "pending_accept", "pending_accept",
+            "status", "检测到该申请状态与后端记录不一致，后端记录为 pending_accept，但页面缓存显示为 accepted，已阻止静默覆盖，需刷新页面确认最新状态"
+        ],
+    )?;
+
+    let app_012_id = app_map.get("HB20240601012").unwrap_or(&binding);
+    let log_id7 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            log_id7, app_012_id,
+            admin_id, "管理员",
+            "batch_dispatch_attempt", "accepted", "accepted",
+            "deadline", "批量派单时拦截逾期单据 HB20240601012，截止日期已过 7 天，禁止批量派单，需逐条记录异常原因后手动处理"
+        ],
+    )?;
+
+    let notifications = vec![
+        (cs_zhang_id, "补正通知", "您申请的 HB20240601002 需要补充用户身份证复印件", Some(app_002_id.clone())),
+        (cs_li_id, "逾期提醒", "您负责的 HB20240601010 已逾期 2 天，请尽快处理", Some(app_010_id.clone())),
+        (construct_wang_id, "异常记录", "HB20240601003 施工时发现配件不匹配，已记录异常", Some(app_003_id.clone())),
+        (inspect_liu_id, "验收提醒", "有 2 笔单据待验收，其中 HB20240601004 已逾期", Some(app_004_id.clone())),
+        (admin_id, "批量操作失败", "批量受理时拦截 1 笔逾期单据，请查看详情", None),
+    ];
+
+    for (user_id, title, content, related_id) in notifications {
+        let log_id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO notifications (id, user_id, title, content, related_application_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![log_id, user_id, title, content, related_id],
+        )?;
     }
 
     Ok(())

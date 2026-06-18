@@ -86,6 +86,7 @@ pub struct ApiResponse<T> {
     pub success: bool,
     pub message: String,
     pub data: Option<T>,
+    pub exception_type: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -1,6 +1,7 @@
-use actix_web::{web, HttpResponse, Responder, get, post, put, delete};
+use actix_web::{web, HttpResponse, Responder, get, put, Error};
 use crate::AppState;
 use crate::models::*;
+use crate::middleware::auth::{AuthenticatedUser, check_permission};
 use rusqlite::params;
 use uuid::Uuid;
 use chrono::Utc;
@@ -36,8 +37,49 @@ fn row_to_application(row: &rusqlite::Row) -> rusqlite::Result<MeterReplacementA
     })
 }
 
+fn add_operation_log(
+    db: &rusqlite::Connection,
+    application_id: &str,
+    operator_id: &str,
+    operator_name: &str,
+    operation_type: &str,
+    from_status: Option<&str>,
+    to_status: Option<&str>,
+    remark: Option<&str>,
+    exception_type: Option<&str>,
+    exception_reason: Option<&str>,
+    correction_content: Option<&str>,
+) -> Result<(), rusqlite::Error> {
+    let log_id = Uuid::new_v4().to_string();
+    db.execute(
+        "INSERT INTO operation_logs 
+         (id, application_id, operator_id, operator_name, operation_type, 
+          from_status, to_status, remark, exception_type, exception_reason, correction_content)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            log_id, application_id, operator_id, operator_name, operation_type,
+            from_status, to_status, remark, exception_type, exception_reason, correction_content
+        ],
+    )?;
+    Ok(())
+}
+
+fn build_error_response(
+    message: &str,
+    exception_type: Option<&str>,
+) -> HttpResponse {
+    let body = serde_json::json!({
+        "success": false,
+        "message": message,
+        "exception_type": exception_type,
+        "data": null
+    });
+    HttpResponse::BadRequest().json(body)
+}
+
 #[get("/applications")]
 pub async fn get_applications(
+    _user: AuthenticatedUser,
     state: web::Data<AppState>,
     query: web::Query<ApplicationQueryParams>,
 ) -> impl Responder {
@@ -118,11 +160,13 @@ pub async fn get_applications(
             page,
             page_size,
         }),
+        exception_type: None,
     })
 }
 
 #[get("/applications/{id}")]
 pub async fn get_application_detail(
+    _user: AuthenticatedUser,
     state: web::Data<AppState>,
     id: web::Path<String>,
 ) -> impl Responder {
@@ -144,17 +188,20 @@ pub async fn get_application_detail(
             success: true,
             message: "获取成功".to_string(),
             data: Some(app),
+            exception_type: None,
         }),
         Err(_) => HttpResponse::NotFound().json(ApiResponse::<()> {
             success: false,
             message: "申请不存在".to_string(),
             data: None,
+            exception_type: None,
         }),
     }
 }
 
 #[get("/applications/{id}/logs")]
 pub async fn get_application_logs(
+    _user: AuthenticatedUser,
     state: web::Data<AppState>,
     id: web::Path<String>,
 ) -> impl Responder {
@@ -192,44 +239,30 @@ pub async fn get_application_logs(
         success: true,
         message: "获取成功".to_string(),
         data: Some(logs),
+        exception_type: None,
     })
-}
-
-fn add_operation_log(
-    db: &rusqlite::Connection,
-    application_id: &str,
-    operator_id: &str,
-    operator_name: &str,
-    operation_type: &str,
-    from_status: Option<&str>,
-    to_status: Option<&str>,
-    remark: Option<&str>,
-    exception_type: Option<&str>,
-    exception_reason: Option<&str>,
-    correction_content: Option<&str>,
-) -> Result<(), rusqlite::Error> {
-    let log_id = Uuid::new_v4().to_string();
-    db.execute(
-        "INSERT INTO operation_logs 
-         (id, application_id, operator_id, operator_name, operation_type, 
-          from_status, to_status, remark, exception_type, exception_reason, correction_content)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![
-            log_id, application_id, operator_id, operator_name, operation_type,
-            from_status, to_status, remark, exception_type, exception_reason, correction_content
-        ],
-    )?;
-    Ok(())
 }
 
 #[put("/applications/{id}/accept")]
 pub async fn accept_application(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     id: web::Path<String>,
     req: web::Json<AcceptApplicationRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let app_id = id.into_inner();
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "accept") {
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "accept_attempt", None, None,
+            None, Some("permission"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
     
     let current: Result<MeterReplacementApplication, _> = db.query_row(
         "SELECT id, application_no, customer_name, customer_phone, customer_address, old_meter_no, new_meter_no,
@@ -245,56 +278,76 @@ pub async fn accept_application(
     let app = match current {
         Ok(a) => a,
         Err(_) => {
-            return HttpResponse::NotFound().json(ApiResponse::<()> {
+            return Ok(HttpResponse::NotFound().json(ApiResponse::<()> {
                 success: false,
                 message: "申请不存在".to_string(),
                 data: None,
-            });
+                exception_type: None,
+            }));
         }
     };
 
+    if app.is_overdue == 1 {
+        let err_msg = format!("时限问题：单据已逾期，不能直接受理，请先记录异常并处理");
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "accept_attempt", Some(&app.status), Some(&app.status),
+            None, Some("deadline"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("deadline")));
+    }
+
     if app.status != "pending_accept" {
-        return HttpResponse::BadRequest().json(ApiResponse::<()> {
-            success: false,
-            message: format!("状态异常：当前状态为{}，无法受理", status_to_text(&app.status)),
-            data: None,
-        });
+        let err_msg = format!("状态异常：当前状态为{}，无法受理", status_to_text(&app.status));
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "accept_attempt", Some(&app.status), Some(&app.status),
+            None, Some("status"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("status")));
     }
 
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     
     db.execute(
         "UPDATE meter_replacement_applications SET status = 'accepted', accepted_by = ?1, accepted_at = ?2, updated_at = ?3 WHERE id = ?4",
-        params![req.operator_name, now, now, app_id],
+        params![operator_name, now, now, app_id],
     ).unwrap();
 
     add_operation_log(
-        &db,
-        &app_id,
-        &req.operator_id,
-        &req.operator_name,
-        "accept",
-        Some("pending_accept"),
-        Some("accepted"),
-        req.remark.as_deref(),
-        None, None, None,
+        &db, &app_id, operator_id, operator_name,
+        "accept", Some("pending_accept"), Some("accepted"),
+        req.remark.as_deref(), None, None, None,
     ).unwrap();
 
-    HttpResponse::Ok().json(ApiResponse::<()> {
+    Ok(HttpResponse::Ok().json(ApiResponse::<()> {
         success: true,
         message: "受理成功".to_string(),
         data: None,
-    })
+        exception_type: None,
+    }))
 }
 
 #[put("/applications/{id}/dispatch")]
 pub async fn dispatch_construction(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     id: web::Path<String>,
     req: web::Json<DispatchConstructionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let app_id = id.into_inner();
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "dispatch") {
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "dispatch_attempt", None, None,
+            None, Some("permission"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
     
     let current = db.query_row(
         "SELECT id, application_no, customer_name, customer_phone, customer_address, old_meter_no, new_meter_no,
@@ -310,20 +363,33 @@ pub async fn dispatch_construction(
     let app = match current {
         Ok(a) => a,
         Err(_) => {
-            return HttpResponse::NotFound().json(ApiResponse::<()> {
+            return Ok(HttpResponse::NotFound().json(ApiResponse::<()> {
                 success: false,
                 message: "申请不存在".to_string(),
                 data: None,
-            });
+                exception_type: None,
+            }));
         }
     };
 
+    if req.construction_team.trim().is_empty() {
+        let err_msg = "材料不全：施工队不能为空";
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "dispatch_attempt", Some(&app.status), Some(&app.status),
+            None, Some("material"), Some(err_msg), None,
+        ).ok();
+        return Ok(build_error_response(err_msg, Some("material")));
+    }
+
     if app.status != "accepted" {
-        return HttpResponse::BadRequest().json(ApiResponse::<()> {
-            success: false,
-            message: format!("状态异常：当前状态为{}，无法派单", status_to_text(&app.status)),
-            data: None,
-        });
+        let err_msg = format!("状态异常：当前状态为{}，无法派单", status_to_text(&app.status));
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "dispatch_attempt", Some(&app.status), Some(&app.status),
+            None, Some("status"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("status")));
     }
 
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -334,32 +400,39 @@ pub async fn dispatch_construction(
     ).unwrap();
 
     add_operation_log(
-        &db,
-        &app_id,
-        &req.operator_id,
-        &req.operator_name,
-        "dispatch",
-        Some("accepted"),
-        Some("under_construction"),
-        req.remark.as_deref(),
-        None, None, None,
+        &db, &app_id, operator_id, operator_name,
+        "dispatch", Some("accepted"), Some("under_construction"),
+        req.remark.as_deref(), None, None, None,
     ).unwrap();
 
-    HttpResponse::Ok().json(ApiResponse::<()> {
+    Ok(HttpResponse::Ok().json(ApiResponse::<()> {
         success: true,
         message: "派单成功".to_string(),
         data: None,
-    })
+        exception_type: None,
+    }))
 }
 
 #[put("/applications/{id}/start-construction")]
 pub async fn start_construction(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     id: web::Path<String>,
     req: web::Json<StartConstructionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let app_id = id.into_inner();
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "start_construction") {
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "start_construction_attempt", None, None,
+            None, Some("permission"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
     
     let current = db.query_row(
         "SELECT id, application_no, customer_name, customer_phone, customer_address, old_meter_no, new_meter_no,
@@ -375,20 +448,23 @@ pub async fn start_construction(
     let app = match current {
         Ok(a) => a,
         Err(_) => {
-            return HttpResponse::NotFound().json(ApiResponse::<()> {
+            return Ok(HttpResponse::NotFound().json(ApiResponse::<()> {
                 success: false,
                 message: "申请不存在".to_string(),
                 data: None,
-            });
+                exception_type: None,
+            }));
         }
     };
 
     if app.status != "under_construction" {
-        return HttpResponse::BadRequest().json(ApiResponse::<()> {
-            success: false,
-            message: format!("状态异常：当前状态为{}，无法开始施工", status_to_text(&app.status)),
-            data: None,
-        });
+        let err_msg = format!("状态异常：当前状态为{}，无法开始施工", status_to_text(&app.status));
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "start_construction_attempt", Some(&app.status), Some(&app.status),
+            None, Some("status"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("status")));
     }
 
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -399,32 +475,39 @@ pub async fn start_construction(
     ).unwrap();
 
     add_operation_log(
-        &db,
-        &app_id,
-        &req.operator_id,
-        &req.operator_name,
-        "start_construction",
-        Some("under_construction"),
-        Some("under_construction"),
-        req.remark.as_deref(),
-        None, None, None,
+        &db, &app_id, operator_id, operator_name,
+        "start_construction", Some("under_construction"), Some("under_construction"),
+        req.remark.as_deref(), None, None, None,
     ).unwrap();
 
-    HttpResponse::Ok().json(ApiResponse::<()> {
+    Ok(HttpResponse::Ok().json(ApiResponse::<()> {
         success: true,
         message: "施工开始".to_string(),
         data: None,
-    })
+        exception_type: None,
+    }))
 }
 
 #[put("/applications/{id}/finish-construction")]
 pub async fn finish_construction(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     id: web::Path<String>,
     req: web::Json<FinishConstructionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let app_id = id.into_inner();
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "finish_construction") {
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "finish_construction_attempt", None, None,
+            None, Some("permission"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
     
     let current = db.query_row(
         "SELECT id, application_no, customer_name, customer_phone, customer_address, old_meter_no, new_meter_no,
@@ -440,20 +523,23 @@ pub async fn finish_construction(
     let app = match current {
         Ok(a) => a,
         Err(_) => {
-            return HttpResponse::NotFound().json(ApiResponse::<()> {
+            return Ok(HttpResponse::NotFound().json(ApiResponse::<()> {
                 success: false,
                 message: "申请不存在".to_string(),
                 data: None,
-            });
+                exception_type: None,
+            }));
         }
     };
 
     if app.status != "under_construction" {
-        return HttpResponse::BadRequest().json(ApiResponse::<()> {
-            success: false,
-            message: format!("状态异常：当前状态为{}，无法完成施工", status_to_text(&app.status)),
-            data: None,
-        });
+        let err_msg = format!("状态异常：当前状态为{}，无法完成施工", status_to_text(&app.status));
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "finish_construction_attempt", Some(&app.status), Some(&app.status),
+            None, Some("status"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("status")));
     }
 
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -464,32 +550,39 @@ pub async fn finish_construction(
     ).unwrap();
 
     add_operation_log(
-        &db,
-        &app_id,
-        &req.operator_id,
-        &req.operator_name,
-        "finish_construction",
-        Some("under_construction"),
-        Some("pending_inspection"),
-        req.remark.as_deref(),
-        None, None, None,
+        &db, &app_id, operator_id, operator_name,
+        "finish_construction", Some("under_construction"), Some("pending_inspection"),
+        req.remark.as_deref(), None, None, None,
     ).unwrap();
 
-    HttpResponse::Ok().json(ApiResponse::<()> {
+    Ok(HttpResponse::Ok().json(ApiResponse::<()> {
         success: true,
         message: "施工完成，等待验收".to_string(),
         data: None,
-    })
+        exception_type: None,
+    }))
 }
 
 #[put("/applications/{id}/inspect")]
 pub async fn inspect_application(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     id: web::Path<String>,
     req: web::Json<InspectRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let app_id = id.into_inner();
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "inspect") {
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "inspect_attempt", None, None,
+            None, Some("permission"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
     
     let current = db.query_row(
         "SELECT id, application_no, customer_name, customer_phone, customer_address, old_meter_no, new_meter_no,
@@ -505,20 +598,23 @@ pub async fn inspect_application(
     let app = match current {
         Ok(a) => a,
         Err(_) => {
-            return HttpResponse::NotFound().json(ApiResponse::<()> {
+            return Ok(HttpResponse::NotFound().json(ApiResponse::<()> {
                 success: false,
                 message: "申请不存在".to_string(),
                 data: None,
-            });
+                exception_type: None,
+            }));
         }
     };
 
     if app.status != "pending_inspection" {
-        return HttpResponse::BadRequest().json(ApiResponse::<()> {
-            success: false,
-            message: format!("状态异常：当前状态为{}，无法验收", status_to_text(&app.status)),
-            data: None,
-        });
+        let err_msg = format!("状态异常：当前状态为{}，无法验收", status_to_text(&app.status));
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "inspect_attempt", Some(&app.status), Some(&app.status),
+            None, Some("status"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("status")));
     }
 
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -527,45 +623,48 @@ pub async fn inspect_application(
     } else if req.result == "fail" {
         ("under_construction", "不合格")
     } else {
-        return HttpResponse::BadRequest().json(ApiResponse::<()> {
-            success: false,
-            message: "无效的验收结果".to_string(),
-            data: None,
-        });
+        return Ok(build_error_response("无效的验收结果", Some("material")));
     };
 
     db.execute(
         "UPDATE meter_replacement_applications SET status = ?1, inspector = ?2, inspected_at = ?3, inspection_result = ?4, updated_at = ?5 WHERE id = ?6",
-        params![new_status, req.operator_name, now, result, now, app_id],
+        params![new_status, operator_name, now, result, now, app_id],
     ).unwrap();
 
     add_operation_log(
-        &db,
-        &app_id,
-        &req.operator_id,
-        &req.operator_name,
-        "inspect",
-        Some("pending_inspection"),
-        Some(new_status),
-        req.remark.as_deref(),
-        None, None, None,
+        &db, &app_id, operator_id, operator_name,
+        "inspect", Some("pending_inspection"), Some(new_status),
+        req.remark.as_deref(), None, None, None,
     ).unwrap();
 
-    HttpResponse::Ok().json(ApiResponse::<()> {
+    Ok(HttpResponse::Ok().json(ApiResponse::<()> {
         success: true,
         message: if new_status == "completed" { "验收通过".to_string() } else { "验收不合格，需返工".to_string() },
         data: None,
-    })
+        exception_type: None,
+    }))
 }
 
 #[put("/applications/{id}/correction")]
 pub async fn request_correction(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     id: web::Path<String>,
     req: web::Json<CorrectionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let app_id = id.into_inner();
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "correction") {
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "correction_attempt", None, None,
+            None, Some("permission"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
     
     let current = db.query_row(
         "SELECT id, application_no, customer_name, customer_phone, customer_address, old_meter_no, new_meter_no,
@@ -581,51 +680,59 @@ pub async fn request_correction(
     let app = match current {
         Ok(a) => a,
         Err(_) => {
-            return HttpResponse::NotFound().json(ApiResponse::<()> {
+            return Ok(HttpResponse::NotFound().json(ApiResponse::<()> {
                 success: false,
                 message: "申请不存在".to_string(),
                 data: None,
-            });
+                exception_type: None,
+            }));
         }
     };
 
     if req.correction_content.trim().is_empty() {
-        return HttpResponse::BadRequest().json(ApiResponse::<()> {
-            success: false,
-            message: "材料不全：补正内容不能为空".to_string(),
-            data: None,
-        });
+        let err_msg = "材料不全：补正内容不能为空";
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "correction_attempt", Some(&app.status), Some(&app.status),
+            None, Some("material"), Some(err_msg), None,
+        ).ok();
+        return Ok(build_error_response(err_msg, Some("material")));
     }
 
     add_operation_log(
-        &db,
-        &app_id,
-        &req.operator_id,
-        &req.operator_name,
-        "correction",
-        Some(&app.status),
-        Some(&app.status),
-        None,
-        None,
-        None,
-        Some(&req.correction_content),
+        &db, &app_id, operator_id, operator_name,
+        "correction", Some(&app.status), Some(&app.status),
+        None, None, None, Some(&req.correction_content),
     ).unwrap();
 
-    HttpResponse::Ok().json(ApiResponse::<()> {
+    Ok(HttpResponse::Ok().json(ApiResponse::<()> {
         success: true,
         message: "补正要求已记录".to_string(),
         data: None,
-    })
+        exception_type: None,
+    }))
 }
 
 #[put("/applications/{id}/exception")]
 pub async fn record_exception(
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
     id: web::Path<String>,
     req: web::Json<ExceptionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, Error> {
     let app_id = id.into_inner();
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "exception") {
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "exception_attempt", None, None,
+            None, Some("permission"), Some(&err_msg), None,
+        ).ok();
+        return Ok(build_error_response(&err_msg, Some("permission")));
+    }
     
     let current = db.query_row(
         "SELECT id, application_no, customer_name, customer_phone, customer_address, old_meter_no, new_meter_no,
@@ -641,48 +748,47 @@ pub async fn record_exception(
     let app = match current {
         Ok(a) => a,
         Err(_) => {
-            return HttpResponse::NotFound().json(ApiResponse::<()> {
+            return Ok(HttpResponse::NotFound().json(ApiResponse::<()> {
                 success: false,
                 message: "申请不存在".to_string(),
                 data: None,
-            });
+                exception_type: None,
+            }));
         }
     };
 
     let valid_types = ["material", "permission", "deadline", "status", "other"];
     if !valid_types.contains(&req.exception_type.as_str()) {
-        return HttpResponse::BadRequest().json(ApiResponse::<()> {
-            success: false,
-            message: "异常类型无效".to_string(),
-            data: None,
-        });
+        let err_msg = "材料不全：无效的异常类型";
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "exception_attempt", Some(&app.status), Some(&app.status),
+            None, Some("material"), Some(err_msg), None,
+        ).ok();
+        return Ok(build_error_response(err_msg, Some("material")));
     }
 
     if req.exception_reason.trim().is_empty() {
-        return HttpResponse::BadRequest().json(ApiResponse::<()> {
-            success: false,
-            message: "异常原因不能为空".to_string(),
-            data: None,
-        });
+        let err_msg = "材料不全：异常原因不能为空";
+        add_operation_log(
+            &db, &app_id, operator_id, operator_name,
+            "exception_attempt", Some(&app.status), Some(&app.status),
+            None, Some("material"), Some(err_msg), None,
+        ).ok();
+        return Ok(build_error_response(err_msg, Some("material")));
     }
 
     add_operation_log(
-        &db,
-        &app_id,
-        &req.operator_id,
-        &req.operator_name,
-        "exception",
-        Some(&app.status),
-        Some(&app.status),
+        &db, &app_id, operator_id, operator_name,
+        "exception", Some(&app.status), Some(&app.status),
         req.remark.as_deref(),
-        Some(&req.exception_type),
-        Some(&req.exception_reason),
-        None,
+        Some(&req.exception_type), Some(&req.exception_reason), None,
     ).unwrap();
 
-    HttpResponse::Ok().json(ApiResponse::<()> {
+    Ok(HttpResponse::Ok().json(ApiResponse::<()> {
         success: true,
         message: "异常已记录".to_string(),
         data: None,
-    })
+        exception_type: None,
+    }))
 }

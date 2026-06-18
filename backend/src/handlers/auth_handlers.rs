@@ -35,6 +35,7 @@ pub async fn login(
                 success: false,
                 message: "用户名或密码错误".to_string(),
                 data: None,
+                exception_type: None,
             });
         }
     };
@@ -46,6 +47,7 @@ pub async fn login(
                 success: false,
                 message: "密码验证失败".to_string(),
                 data: None,
+                exception_type: None,
             });
         }
     };
@@ -56,6 +58,7 @@ pub async fn login(
             success: false,
             message: "用户名或密码错误".to_string(),
             data: None,
+            exception_type: None,
         });
     }
 
@@ -66,6 +69,7 @@ pub async fn login(
                 success: false,
                 message: "生成令牌失败".to_string(),
                 data: None,
+                exception_type: None,
             });
         }
     };
@@ -74,6 +78,7 @@ pub async fn login(
         success: true,
         message: "登录成功".to_string(),
         data: Some(LoginResponse { token, user }),
+        exception_type: None,
     })
 }
 
@@ -100,5 +105,6 @@ pub async fn get_users(state: web::Data<AppState>) -> impl Responder {
         success: true,
         message: "获取成功".to_string(),
         data: Some(users),
+        exception_type: None,
     })
 }
