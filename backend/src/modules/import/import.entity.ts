@@ -77,7 +77,7 @@ export class AuditLog {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ type: 'varchar', length: 50, default: AuditType.OTHER })
+  @Column({ type: 'varchar', length: 50 })
   auditType: AuditType;
 
   @Column({ length: 36, nullable: true })

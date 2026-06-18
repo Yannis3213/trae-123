@@ -11,11 +11,13 @@
     <el-card shadow="never" class="filter-card">
       <el-form :inline="true" :model="form" @submit.prevent>
         <el-form-item label="审计类型">
-          <el-select v-model="form.auditType" clearable placeholder="全部类型" style="width: 180px">
-            <el-option label="批量导入 (BATCH_IMPORT)" value="BATCH_IMPORT" />
-            <el-option label="状态变更 (STATUS_CHANGE)" value="STATUS_CHANGE" />
-            <el-option label="批量推进 (BATCH_ADVANCE)" value="BATCH_ADVANCE" />
-            <el-option label="异常检测 (EXCEPTION)" value="EXCEPTION" />
+          <el-select v-model="form.auditType" clearable placeholder="全部类型" style="width: 220px">
+            <el-option
+              v-for="opt in auditTypeOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="操作人">
@@ -48,20 +50,22 @@
       </el-col>
       <el-col :span="6">
         <div class="stat-card stat-import">
-          <div class="label">批量导入</div>
-          <div class="value">{{ auditCounts.BATCH_IMPORT }}</div>
+          <div class="label">{{ AuditTypeDisplayMap.IMPORT }}</div>
+          <div class="value">{{ auditCounts.IMPORT }}</div>
         </div>
       </el-col>
       <el-col :span="6">
         <div class="stat-card stat-change">
-          <div class="label">状态变更</div>
+          <div class="label">{{ AuditTypeDisplayMap.STATUS_CHANGE }}</div>
           <div class="value">{{ auditCounts.STATUS_CHANGE }}</div>
         </div>
       </el-col>
       <el-col :span="6">
         <div class="stat-card stat-batch">
-          <div class="label">批量推进</div>
-          <div class="value">{{ auditCounts.BATCH_ADVANCE }}</div>
+          <div class="label">{{ AuditTypeDisplayMap.BATCH_ADVANCE }} / {{ AuditTypeDisplayMap.EXCEPTION }}</div>
+          <div class="value" style="font-size: 22px">
+            {{ auditCounts.BATCH_ADVANCE }} / {{ auditCounts.EXCEPTION }}
+          </div>
         </div>
       </el-col>
     </el-row>
@@ -167,8 +171,8 @@
 
 <script setup lang="ts">
 import { Search, Refresh, Link, Tickets, Notebook, View } from '@element-plus/icons-vue';
-import type { AuditLogItem } from '../types';
-import { RoleDisplayMap, UserRole } from '../types';
+import type { AuditLogItem, AuditType as AuditTypeT } from '../types';
+import { RoleDisplayMap, UserRole, AuditTypeDisplayMap, AuditTypeTagMap, AuditType } from '../types';
 
 definePageMeta({ layout: 'default' });
 
@@ -177,7 +181,7 @@ const loading = ref(false);
 const list = ref<AuditLogItem[]>([]);
 
 const form = reactive({
-  auditType: '',
+  auditType: '' as AuditTypeT | '',
   operatorId: '',
   dateRange: [] as string[],
 });
@@ -189,30 +193,27 @@ const pagination = reactive({
 });
 
 const auditCounts = reactive({
-  BATCH_IMPORT: 0,
+  IMPORT: 0,
   STATUS_CHANGE: 0,
   BATCH_ADVANCE: 0,
+  EXCEPTION: 0,
 });
 
+const auditTypeOptions = [
+  { label: `${AuditTypeDisplayMap.IMPORT} (${AuditType.IMPORT})`, value: AuditType.IMPORT },
+  { label: `${AuditTypeDisplayMap.STATUS_CHANGE} (${AuditType.STATUS_CHANGE})`, value: AuditType.STATUS_CHANGE },
+  { label: `${AuditTypeDisplayMap.BATCH_ADVANCE} (${AuditType.BATCH_ADVANCE})`, value: AuditType.BATCH_ADVANCE },
+  { label: `${AuditTypeDisplayMap.EXCEPTION} (${AuditType.EXCEPTION})`, value: AuditType.EXCEPTION },
+];
+
 const auditTypeLabel = (t?: string) => {
-  const m: Record<string, string> = {
-    BATCH_IMPORT: '批量导入',
-    STATUS_CHANGE: '状态变更',
-    BATCH_ADVANCE: '批量推进',
-    EXCEPTION: '异常检测',
-    STATUS_FLOW: '责任链流转',
-  };
-  return m[t || ''] || t || '—';
+  if (!t) return '—';
+  return (AuditTypeDisplayMap as Record<string, string>)[t] || t;
 };
 
 const auditTagType = (t?: string) => {
-  const m: Record<string, string> = {
-    BATCH_IMPORT: 'success',
-    STATUS_CHANGE: 'primary',
-    BATCH_ADVANCE: 'warning',
-    EXCEPTION: 'danger',
-  };
-  return m[t || ''] || 'info';
+  if (!t) return 'info';
+  return (AuditTypeTagMap as Record<string, string>)[t] || 'info';
 };
 
 const roleLabel = (r?: string) => RoleDisplayMap[r as UserRole] || r || '—';
@@ -245,9 +246,10 @@ const loadList = async () => {
     list.value = res?.list || res?.data?.list || res || [];
     pagination.total = res?.total || res?.data?.total || list.value.length || 0;
 
-    auditCounts.BATCH_IMPORT = list.value.filter(l => l.auditType === 'BATCH_IMPORT').length;
-    auditCounts.STATUS_CHANGE = list.value.filter(l => l.auditType === 'STATUS_CHANGE').length;
-    auditCounts.BATCH_ADVANCE = list.value.filter(l => l.auditType === 'BATCH_ADVANCE').length;
+    auditCounts.IMPORT = list.value.filter(l => l.auditType === AuditType.IMPORT).length;
+    auditCounts.STATUS_CHANGE = list.value.filter(l => l.auditType === AuditType.STATUS_CHANGE).length;
+    auditCounts.BATCH_ADVANCE = list.value.filter(l => l.auditType === AuditType.BATCH_ADVANCE).length;
+    auditCounts.EXCEPTION = list.value.filter(l => l.auditType === AuditType.EXCEPTION).length;
   } finally {
     loading.value = false;
   }

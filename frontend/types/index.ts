@@ -275,7 +275,30 @@ export interface ImportRecordItem {
 }
 
 export type ExceptionType = 'ATTACHMENT_MISSING' | 'RETURN' | 'OVERDUE' | 'CONFLICT' | 'BATCH_FAIL' | 'OTHER';
-export type AuditType = 'EXCEPTION' | 'BATCH_ADVANCE' | 'IMPORT' | 'OTHER';
+export type AuditType = 'IMPORT' | 'STATUS_CHANGE' | 'BATCH_ADVANCE' | 'EXCEPTION';
+
+export const AuditTypeDisplayMap: Record<AuditType, string> = {
+  IMPORT: '批量导入',
+  STATUS_CHANGE: '状态变更',
+  BATCH_ADVANCE: '批量推进',
+  EXCEPTION: '异常检测',
+};
+
+export const AuditTypeTagMap: Record<AuditType, string> = {
+  IMPORT: 'success',
+  STATUS_CHANGE: 'primary',
+  BATCH_ADVANCE: 'warning',
+  EXCEPTION: 'danger',
+};
+
+export const ExceptionTypeDisplayMap: Record<ExceptionType, string> = {
+  ATTACHMENT_MISSING: '缺附件',
+  RETURN: '退回',
+  OVERDUE: '逾期',
+  CONFLICT: '并发冲突',
+  BATCH_FAIL: '批量失败',
+  OTHER: '其他',
+};
 
 export interface AuditLogItem {
   id: string;

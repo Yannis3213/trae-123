@@ -177,11 +177,25 @@ export enum ExceptionType {
 }
 
 export enum AuditType {
-  EXCEPTION = 'EXCEPTION',
-  BATCH_ADVANCE = 'BATCH_ADVANCE',
   IMPORT = 'IMPORT',
-  OTHER = 'OTHER',
+  STATUS_CHANGE = 'STATUS_CHANGE',
+  BATCH_ADVANCE = 'BATCH_ADVANCE',
+  EXCEPTION = 'EXCEPTION',
 }
+
+export const AuditTypeDisplayMap: Record<AuditType, string> = {
+  [AuditType.IMPORT]: '批量导入',
+  [AuditType.STATUS_CHANGE]: '状态变更',
+  [AuditType.BATCH_ADVANCE]: '批量推进',
+  [AuditType.EXCEPTION]: '异常检测',
+};
+
+export const AuditTypeTagMap: Record<AuditType, string> = {
+  [AuditType.IMPORT]: 'success',
+  [AuditType.STATUS_CHANGE]: 'primary',
+  [AuditType.BATCH_ADVANCE]: 'warning',
+  [AuditType.EXCEPTION]: 'danger',
+};
 
 export const ExceptionTypeDisplayMap: Record<ExceptionType, string> = {
   [ExceptionType.ATTACHMENT_MISSING]: '缺附件',

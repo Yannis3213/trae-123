@@ -14,6 +14,7 @@ import {
   ApplicationStatus,
   ActionType,
   ImportRecordStatus,
+  AuditType,
 } from '../../common/enums/application.enum';
 import { UserRole } from '../../common/enums/role.enum';
 import { ApplicationService } from '../application/application.service';
@@ -290,7 +291,7 @@ export class ImportService {
 
       await this.createAuditLog(
         queryRunner,
-        'BATCH_IMPORT',
+        AuditType.IMPORT,
         batch.id,
         batch.id,
         `导入批次 ${batchNo}，共 ${rows.length} 行，成功 ${successCount}，失败 ${failedCount}`,
@@ -557,11 +558,11 @@ export class ImportService {
 
   private async createAuditLog(
     queryRunner: QueryRunner,
-    auditType: string,
+    auditType: AuditType,
     relatedId: string,
     relatedBatchId: string,
     actionDetail: string,
-    changedData: Record<string, any>,
+    changedData: Record<string, any> & { exceptionType?: any },
     user: User,
   ): Promise<void> {
     const audit = new AuditLog();

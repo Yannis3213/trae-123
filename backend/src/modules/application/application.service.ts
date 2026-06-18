@@ -100,12 +100,22 @@ export class ApplicationService {
           ? GroupStatusMap[group].filter((s) => allowedStatuses.includes(s))
           : allowedStatuses;
 
+    // 4. 无交集直接返回空分页，避免查全表
+    if (effectiveStatuses.length === 0) {
+      return {
+        list: [],
+        total: 0,
+        page,
+        pageSize,
+        advanceableStatuses: allowedStatuses,
+        actionMap: RoleActionStatusMap[user.role] || [],
+      };
+    }
+
     const qb = this.appRepo.createQueryBuilder('app');
 
     // 按有效状态过滤
-    if (effectiveStatuses.length > 0) {
-      qb.andWhere('app.status IN (:...statuses)', { statuses: effectiveStatuses });
-    }
+    qb.andWhere('app.status IN (:...statuses)', { statuses: effectiveStatuses });
 
     // 饲养员仅可查看自己创建的申请单
     if (user.role === UserRole.FEEDER) {
@@ -355,6 +365,37 @@ export class ApplicationService {
   }
 
   // ============================================================
+  // 写入状态变更审计
+  // ============================================================
+  private async createStatusAudit(
+    queryRunner: QueryRunner,
+    app: SlaughterApplication,
+    fromStatus: ApplicationStatus | null,
+    toStatus: ApplicationStatus,
+    actionType: ActionType,
+    user: User,
+    remark?: string,
+  ): Promise<void> {
+    const audit = new AuditLog();
+    audit.id = uuidv4();
+    audit.auditType = AuditType.STATUS_CHANGE;
+    audit.relatedId = app.id;
+    audit.relatedBatchId = app.importBatchId;
+    audit.actionDetail = `申请单 ${app.applicationNo} 状态变更: ${fromStatus || 'NULL'} → ${toStatus}（${ActionTypeDisplayMap[actionType] || actionType}）${remark ? ' - ' + remark : ''}`;
+    audit.changedData = {
+      applicationNo: app.applicationNo,
+      fromStatus,
+      toStatus,
+      actionType,
+      remark: remark || null,
+    };
+    audit.operatorId = user.id;
+    audit.operatorName = user.realName;
+    audit.operatorRole = user.role;
+    await queryRunner.manager.save(AuditLog, audit);
+  }
+
+  // ============================================================
   // 饲养员补正并提交 → FEEDER_SUBMITTED
   // ============================================================
   async feederSubmit(id: string, data: Partial<SlaughterApplication>, user: User) {
@@ -418,6 +459,16 @@ export class ApplicationService {
         `补正第 ${app.correctionCount} 次并提交`,
       );
 
+      await this.createStatusAudit(
+        queryRunner,
+        app,
+        fromStatus,
+        ApplicationStatus.FEEDER_SUBMITTED,
+        ActionType.FEEDER_SUBMIT,
+        user,
+        `补正第 ${app.correctionCount} 次并提交`,
+      );
+
       await queryRunner.commitTransaction();
       return app;
     } catch (err) {
@@ -465,6 +516,16 @@ export class ApplicationService {
         ActionType.VET_PICKUP,
         fromStatus,
         ApplicationStatus.VET_REVIEWING,
+        user,
+        '兽医领取',
+      );
+
+      await this.createStatusAudit(
+        queryRunner,
+        app,
+        fromStatus,
+        ApplicationStatus.VET_REVIEWING,
+        ActionType.VET_PICKUP,
         user,
         '兽医领取',
       );
@@ -534,6 +595,16 @@ export class ApplicationService {
         '检疫通过',
       );
 
+      await this.createStatusAudit(
+        queryRunner,
+        app,
+        fromStatus,
+        ApplicationStatus.VET_QUARANTINE_PASS,
+        ActionType.VET_QUARANTINE_PASS,
+        user,
+        '检疫通过',
+      );
+
       await queryRunner.commitTransaction();
       return app;
     } catch (err) {
@@ -587,6 +658,16 @@ export class ApplicationService {
         ActionType.VET_RETURN,
         fromStatus,
         ApplicationStatus.VET_RETURNED,
+        user,
+        `兽医退回: ${reason}`,
+      );
+
+      await this.createStatusAudit(
+        queryRunner,
+        app,
+        fromStatus,
+        ApplicationStatus.VET_RETURNED,
+        ActionType.VET_RETURN,
         user,
         `兽医退回: ${reason}`,
       );
@@ -650,6 +731,16 @@ export class ApplicationService {
         ActionType.MANAGER_PICKUP,
         fromStatus,
         ApplicationStatus.MANAGER_REVIEWING,
+        user,
+        '场长领取',
+      );
+
+      await this.createStatusAudit(
+        queryRunner,
+        app,
+        fromStatus,
+        ApplicationStatus.MANAGER_REVIEWING,
+        ActionType.MANAGER_PICKUP,
         user,
         '场长领取',
       );
@@ -718,6 +809,16 @@ export class ApplicationService {
         '销售确认完成',
       );
 
+      await this.createStatusAudit(
+        queryRunner,
+        app,
+        fromStatus,
+        ApplicationStatus.MANAGER_SALES_CONFIRMED,
+        ActionType.MANAGER_SALES_CONFIRM,
+        user,
+        '销售确认完成',
+      );
+
       await queryRunner.commitTransaction();
       return app;
     } catch (err) {
@@ -779,6 +880,16 @@ export class ApplicationService {
         '申请单办结',
       );
 
+      await this.createStatusAudit(
+        queryRunner,
+        app,
+        fromStatus,
+        ApplicationStatus.COMPLETED,
+        ActionType.MANAGER_COMPLETE,
+        user,
+        '申请单办结',
+      );
+
       await queryRunner.commitTransaction();
       return app;
     } catch (err) {
@@ -832,6 +943,16 @@ export class ApplicationService {
         ActionType.MANAGER_RETURN,
         fromStatus,
         ApplicationStatus.MANAGER_RETURNED,
+        user,
+        `场长退回: ${reason}`,
+      );
+
+      await this.createStatusAudit(
+        queryRunner,
+        app,
+        fromStatus,
+        ApplicationStatus.MANAGER_RETURNED,
+        ActionType.MANAGER_RETURN,
         user,
         `场长退回: ${reason}`,
       );
