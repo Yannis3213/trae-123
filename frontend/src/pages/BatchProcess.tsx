@@ -11,8 +11,8 @@ import {
 import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { useAuth } from '../hooks/useAuth'
-import { getEvents, batchProcess, getBatchHistory, getBatchDetail } from '../api'
-import { BaggageEvent, BatchProcessResponse, BatchResultItem, QUEUE_TYPE_MAP, STATUS_OPTIONS, BatchHistoryItem, BatchResultResponse } from '../types'
+import { getEvents, batchProcess, getBatchHistory, getBatchDetail, getAuditTrails } from '../api'
+import { BaggageEvent, BatchProcessResponse, BatchResultItem, QUEUE_TYPE_MAP, STATUS_OPTIONS, BatchHistoryItem, BatchResultResponse, AuditTrail } from '../types'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -44,6 +44,10 @@ const BatchProcess = () => {
   const [detailLoading, setDetailLoading] = useState(false)
   const [selectedBatchNo, setSelectedBatchNo] = useState<string | null>(null)
   const [selectedBatchDetail, setSelectedBatchDetail] = useState<BatchResultResponse[]>([])
+  const [auditModalVisible, setAuditModalVisible] = useState(false)
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [auditTrailEventNo, setAuditTrailEventNo] = useState<string>('')
+  const [auditTrailList, setAuditTrailList] = useState<AuditTrail[]>([])
   const [filters, setFilters] = useState({
     status: '待核验' as string | undefined,
     keyword: ''
@@ -84,6 +88,21 @@ const BatchProcess = () => {
     setSelectedBatchNo(null)
     setSelectedBatchDetail([])
     loadHistory()
+  }
+
+  const openAuditTrail = async (eventId: number, eventNo: string) => {
+    setAuditLoading(true)
+    setAuditTrailEventNo(eventNo)
+    setAuditModalVisible(true)
+    try {
+      const data = await getAuditTrails(eventId)
+      setAuditTrailList(data)
+    } catch (error: any) {
+      message.error(error.response?.data?.detail || '加载审计轨迹失败')
+      setAuditTrailList([])
+    } finally {
+      setAuditLoading(false)
+    }
   }
 
   const loadData = async () => {
@@ -500,7 +519,7 @@ const BatchProcess = () => {
               dataSource={batchResult.results}
               rowKey="event_id"
               pagination={false}
-              scroll={{ x: 1200 }}
+              scroll={{ x: 1400 }}
               columns={[
                 {
                   title: '事件单号',
@@ -573,6 +592,22 @@ const BatchProcess = () => {
                   dataIndex: 'fail_detail',
                   key: 'fail_detail',
                   render: (detail: string) => detail || '-'
+                },
+                {
+                  title: '操作',
+                  key: 'action',
+                  width: 110,
+                  fixed: 'right',
+                  render: (_: any, record: BatchResultItem) => (
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<HistoryOutlined />}
+                      onClick={() => openAuditTrail(record.event_id, record.event_no)}
+                    >
+                      审计轨迹
+                    </Button>
+                  )
                 }
               ]}
             />
@@ -781,11 +816,90 @@ const BatchProcess = () => {
                   dataIndex: 'fail_detail',
                   key: 'fail_detail',
                   render: (detail: string) => detail || '-'
+                },
+                {
+                  title: '操作',
+                  key: 'action',
+                  width: 110,
+                  fixed: 'right',
+                  render: (_: any, record: BatchResultResponse) => (
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<HistoryOutlined />}
+                      onClick={() => openAuditTrail(record.event_id, record.event_no)}
+                    >
+                      审计轨迹
+                    </Button>
+                  )
                 }
               ]}
             />
           </div>
         )}
+      </Modal>
+
+      <Modal
+        title={`审计轨迹 - ${auditTrailEventNo}`}
+        open={auditModalVisible}
+        onCancel={() => setAuditModalVisible(false)}
+        width={800}
+        footer={[
+          <Button key="close" type="primary" onClick={() => setAuditModalVisible(false)}>
+            关闭
+          </Button>
+        ]}
+      >
+        <Table
+          size="small"
+          loading={auditLoading}
+          dataSource={auditTrailList}
+          rowKey="id"
+          pagination={false}
+          columns={[
+            {
+              title: '操作',
+              dataIndex: 'action',
+              key: 'action',
+              width: 120
+            },
+            {
+              title: '操作人',
+              dataIndex: 'operator',
+              key: 'operator',
+              width: 110,
+              render: (name: string, record: AuditTrail) =>
+                `${name}${record.operator_role ? `(${record.operator_role})` : ''}`
+            },
+            {
+              title: '原状态',
+              dataIndex: 'old_status',
+              key: 'old_status',
+              width: 90,
+              render: (s: string) => s ? <Tag color={statusColorMap[s] || 'default'}>{s}</Tag> : '-'
+            },
+            {
+              title: '新状态',
+              dataIndex: 'new_status',
+              key: 'new_status',
+              width: 90,
+              render: (s: string) => s ? <Tag color={statusColorMap[s] || 'default'}>{s}</Tag> : '-'
+            },
+            {
+              title: '备注',
+              dataIndex: 'remark',
+              key: 'remark',
+              render: (remark: string) => remark || '-'
+            },
+            {
+              title: '时间',
+              dataIndex: 'timestamp',
+              key: 'timestamp',
+              width: 160,
+              render: (t: string) => dayjs(t).format('YYYY-MM-DD HH:mm:ss')
+            }
+          ]}
+        />
       </Modal>
     </div>
   )

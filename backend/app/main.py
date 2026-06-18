@@ -122,6 +122,79 @@ def check_required_attachments(event: BaggageEvent) -> bool:
             return False
     return True
 
+def record_batch_failure(
+    db: Session,
+    batch_no: str,
+    event: Optional[BaggageEvent],
+    current_user: User,
+    fail_reason: str,
+    fail_detail: str,
+    remark: Optional[str],
+    results: List[BatchResultItem],
+    event_version: int = 0,
+    rollback_queue: Optional[str] = None,
+    correction_handler: Optional[str] = None,
+    correction_handler_role: Optional[str] = None,
+) -> None:
+    event_id = event.id if event else 0
+    event_no = event.event_no if event else "UNKNOWN"
+    abnormal_reason = fail_reason
+
+    if event is not None:
+        event.abnormal_reason = abnormal_reason
+        prefix_remark = f"批量核验失败[{batch_no}]：{fail_reason}，"
+        event.audit_remark = (event.audit_remark + "；" if event.audit_remark else "") + prefix_remark + (remark or fail_detail)
+
+        if rollback_queue is None:
+            rq_info = ROLLBACK_MAP.get(event.queue_type, ("值机员队列", "张值机", "值机员"))
+        else:
+            rq_info = (rollback_queue, correction_handler or "张值机", correction_handler_role or "值机员")
+
+        event_version = event_version or event.version
+        rollback_queue, correction_handler, correction_handler_role = rq_info
+    else:
+        rq_info = (None, None, None)
+
+    results.append(BatchResultItem(
+        event_id=event_id,
+        event_no=event_no,
+        event_version=event_version,
+        success=False,
+        fail_reason=fail_reason,
+        fail_detail=fail_detail,
+        rollback_queue=rollback_queue,
+        correction_handler=correction_handler,
+        correction_handler_role=correction_handler_role,
+        abnormal_reason=abnormal_reason,
+        audit_remark=remark
+    ))
+
+    batch_result_fail = BatchResult(
+        batch_no=batch_no,
+        event_id=event_id,
+        event_no=event_no,
+        event_version=event_version,
+        success=False,
+        fail_reason=fail_reason,
+        fail_detail=fail_detail,
+        rollback_queue=rollback_queue,
+        correction_handler=correction_handler,
+        correction_handler_role=correction_handler_role,
+        abnormal_reason=abnormal_reason,
+        operator=current_user.real_name,
+        operator_role=current_user.role,
+        audit_remark=remark
+    )
+    db.add(batch_result_fail)
+
+    if event is not None:
+        add_audit_trail(
+            db, event.id, event.event_no, current_user.real_name,
+            current_user.role, "批量核验失败",
+            event.status, event.status,
+            f"批次号：{batch_no}；失败原因：{fail_reason}；详情：{fail_detail}；备注：{remark or '无'}"
+        )
+
 @app.post("/api/login", response_model=UserResponse)
 def login(user_login: UserLogin, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.username == user_login.username).first()
@@ -314,154 +387,54 @@ def batch_process(
         event = db.query(BaggageEvent).filter(BaggageEvent.id == item.event_id).first()
         if not event:
             fail_count += 1
-            results.append(BatchResultItem(
-                event_id=item.event_id,
-                event_no="UNKNOWN",
-                event_version=0,
-                success=False,
+            record_batch_failure(
+                db, batch_no, None, current_user,
                 fail_reason="事件单不存在",
                 fail_detail="未找到该事件单记录",
-                rollback_queue=None,
-                correction_handler=None,
-                abnormal_reason="事件单不存在",
-                audit_remark=request.remark
-            ))
-            batch_result_fail = BatchResult(
-                batch_no=batch_no,
-                event_id=item.event_id,
-                event_no="UNKNOWN",
-                event_version=0,
-                success=False,
-                fail_reason="事件单不存在",
-                fail_detail="未找到该事件单记录",
-                abnormal_reason="事件单不存在",
-                operator=current_user.real_name,
-                operator_role=current_user.role,
-                audit_remark=request.remark
+                remark=request.remark,
+                results=results,
+                event_version=0
             )
-            db.add(batch_result_fail)
             continue
 
         version_error = validate_event_for_handling(event, current_user.role, item.version)
         if version_error:
             fail_count += 1
-            rollback_info = ROLLBACK_MAP.get(event.queue_type, ("值机员队列", "张值机", "值机员"))
-            results.append(BatchResultItem(
-                event_id=item.event_id,
-                event_no=event.event_no,
-                event_version=event.version,
-                success=False,
+            record_batch_failure(
+                db, batch_no, event, current_user,
                 fail_reason=version_error,
-                fail_detail=f"{version_error}：无法处理此事件单",
-                rollback_queue=rollback_info[0],
-                correction_handler=rollback_info[1],
-                correction_handler_role=rollback_info[2],
-                abnormal_reason=version_error,
-                audit_remark=request.remark
-            ))
-            batch_result_fail = BatchResult(
-                batch_no=batch_no,
-                event_id=event.id,
-                event_no=event.event_no,
-                event_version=event.version,
-                success=False,
-                fail_reason=version_error,
-                fail_detail=f"{version_error}：无法处理此事件单",
-                rollback_queue=rollback_info[0],
-                correction_handler=rollback_info[1],
-                correction_handler_role=rollback_info[2],
-                abnormal_reason=version_error,
-                operator=current_user.real_name,
-                operator_role=current_user.role,
-                audit_remark=request.remark
+                fail_detail=f"{version_error}：版本号不一致或无处理权限，无法处理此事件单" if version_error == "状态冲突" else f"{version_error}：当前用户角色无权处理该队列的事件单",
+                remark=request.remark,
+                results=results
             )
-            db.add(batch_result_fail)
             continue
 
         if request.action == "核验完成":
             if event.is_overdue:
                 fail_count += 1
-                event.abnormal_reason = "逾期"
-                event.audit_remark = (event.audit_remark + "；" if event.audit_remark else "") + f"批量核验失败[{batch_no}]：逾期(优先判定)，" + (request.remark or "逾期不能核验完成，需先处理逾期问题")
-                rollback_info = ROLLBACK_MAP.get(event.queue_type, ("值机员队列", "张值机", "值机员"))
-                results.append(BatchResultItem(
-                    event_id=item.event_id,
-                    event_no=event.event_no,
-                    event_version=event.version,
-                    success=False,
+                record_batch_failure(
+                    db, batch_no, event, current_user,
                     fail_reason="逾期",
                     fail_detail="逾期单据(优先判定)：逾期优先于缺证据，请先单独处理逾期问题",
+                    remark=request.remark,
+                    results=results,
                     rollback_queue=event.queue_type,
                     correction_handler=event.current_handler,
-                    correction_handler_role=event.current_handler_role,
-                    abnormal_reason="逾期",
-                    audit_remark=request.remark
-                ))
-                batch_result_fail = BatchResult(
-                    batch_no=batch_no,
-                    event_id=event.id,
-                    event_no=event.event_no,
-                    event_version=event.version,
-                    success=False,
-                    fail_reason="逾期",
-                    fail_detail="逾期单据(优先判定)：逾期优先于缺证据，请先单独处理逾期问题",
-                    rollback_queue=event.queue_type,
-                    correction_handler=event.current_handler,
-                    correction_handler_role=event.current_handler_role,
-                    abnormal_reason="逾期",
-                    operator=current_user.real_name,
-                    operator_role=current_user.role,
-                    audit_remark=request.remark
-                )
-                db.add(batch_result_fail)
-                add_audit_trail(
-                    db, event.id, event.event_no, current_user.real_name,
-                    current_user.role, "批量核验失败",
-                    event.status, event.status,
-                    f"批次号：{batch_no}；失败原因：逾期(优先判定)；备注：{request.remark or '无'}"
+                    correction_handler_role=event.current_handler_role
                 )
                 continue
 
             if not check_required_attachments(event):
                 fail_count += 1
-                event.abnormal_reason = "缺证据"
-                event.audit_remark = (event.audit_remark + "；" if event.audit_remark else "") + f"批量核验失败[{batch_no}]：缺证据，" + (request.remark or "需补充附件和处理结果")
-                rollback_info = ROLLBACK_MAP.get(event.queue_type, ("值机员队列", "张值机", "值机员"))
-                results.append(BatchResultItem(
-                    event_id=item.event_id,
-                    event_no=event.event_no,
-                    event_version=event.version,
-                    success=False,
+                record_batch_failure(
+                    db, batch_no, event, current_user,
                     fail_reason="缺证据",
                     fail_detail="附件或处理结果不完整，无法通过核验",
+                    remark=request.remark,
+                    results=results,
                     rollback_queue=event.queue_type,
                     correction_handler=event.current_handler,
-                    correction_handler_role=event.current_handler_role,
-                    abnormal_reason="缺证据",
-                    audit_remark=request.remark
-                ))
-                batch_result_fail = BatchResult(
-                    batch_no=batch_no,
-                    event_id=event.id,
-                    event_no=event.event_no,
-                    event_version=event.version,
-                    success=False,
-                    fail_reason="缺证据",
-                    fail_detail="附件或处理结果不完整，无法通过核验",
-                    rollback_queue=event.queue_type,
-                    correction_handler=event.current_handler,
-                    correction_handler_role=event.current_handler_role,
-                    abnormal_reason="缺证据",
-                    operator=current_user.real_name,
-                    operator_role=current_user.role,
-                    audit_remark=request.remark
-                )
-                db.add(batch_result_fail)
-                add_audit_trail(
-                    db, event.id, event.event_no, current_user.real_name,
-                    current_user.role, "批量核验失败",
-                    event.status, event.status,
-                    f"批次号：{batch_no}；失败原因：缺证据；备注：{request.remark or '无'}"
+                    correction_handler_role=event.current_handler_role
                 )
                 continue
 

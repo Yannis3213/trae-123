@@ -598,6 +598,82 @@ def init_database():
         ]
         db.add_all(batch_results)
 
+        batch_audit_trails = [
+            AuditTrail(
+                event_id=5,
+                event_no="BAG-2026-0005",
+                operator="王经理",
+                operator_role="站点经理",
+                action="批量核验失败",
+                old_status="待核验",
+                new_status="待核验",
+                remark="批次号：BATCH-20260618-A1B2C3；失败原因：缺证据；详情：附件或处理结果不完整，无法通过核验；备注：月底批量核验"
+            ),
+            AuditTrail(
+                event_id=6,
+                event_no="BAG-2026-0006",
+                operator="王经理",
+                operator_role="站点经理",
+                action="批量核验通过",
+                old_status="待核验",
+                new_status="核验完成",
+                remark="批次号：BATCH-20260618-A1B2C3；备注：月底批量核验"
+            ),
+            AuditTrail(
+                event_id=3,
+                event_no="BAG-2026-0003",
+                operator="王经理",
+                operator_role="站点经理",
+                action="批量核验失败",
+                old_status="待核验",
+                new_status="待核验",
+                remark="批次号：BATCH-20260618-X9Y8Z7；失败原因：逾期；详情：逾期单据(优先判定)：逾期优先于缺证据，请先单独处理逾期问题；备注：月底批量核验-逾期缺材料混合批次"
+            ),
+            AuditTrail(
+                event_id=9,
+                event_no="BAG-2026-0009",
+                operator="王经理",
+                operator_role="站点经理",
+                action="批量核验失败",
+                old_status="待核验",
+                new_status="待核验",
+                remark="批次号：BATCH-20260618-X9Y8Z7；失败原因：缺证据；详情：附件或处理结果不完整，无法通过核验；备注：月底批量核验-逾期缺材料混合批次"
+            ),
+            AuditTrail(
+                event_id=8,
+                event_no="BAG-2026-0008",
+                operator="王经理",
+                operator_role="站点经理",
+                action="批量核验失败",
+                old_status="待核验",
+                new_status="待核验",
+                remark="批次号：BATCH-20260618-X9Y8Z7；失败原因：逾期；详情：逾期单据(优先判定)：逾期优先于缺证据，请先单独处理逾期问题；备注：月底批量核验-逾期缺材料混合批次"
+            ),
+            AuditTrail(
+                event_id=12,
+                event_no="BAG-2026-0012",
+                operator="王经理",
+                operator_role="站点经理",
+                action="批量核验失败",
+                old_status="待核验",
+                new_status="待核验",
+                remark="批次号：BATCH-20260618-X9Y8Z7；失败原因：状态冲突；详情：状态冲突：版本号不一致(v5≠v3)，请刷新后重试；备注：月底批量核验-逾期缺材料混合批次"
+            ),
+        ]
+        db.add_all(batch_audit_trails)
+
+        for event_id, batch_no, fail_reason, remark in [
+            (5, "BATCH-20260618-A1B2C3", "缺证据", "月底批量核验"),
+            (3, "BATCH-20260618-X9Y8Z7", "逾期", "月底批量核验-逾期缺材料混合批次"),
+            (9, "BATCH-20260618-X9Y8Z7", "缺证据", "月底批量核验-逾期缺材料混合批次"),
+            (8, "BATCH-20260618-X9Y8Z7", "逾期", "月底批量核验-逾期缺材料混合批次"),
+            (12, "BATCH-20260618-X9Y8Z7", "状态冲突", "月底批量核验-逾期缺材料混合批次"),
+        ]:
+            ev = db.query(BaggageEvent).filter(BaggageEvent.id == event_id).first()
+            if ev:
+                ev.audit_remark = (ev.audit_remark + "；" if ev.audit_remark else "") + f"批量核验失败[{batch_no}]：{fail_reason}，{remark}"
+                ev.abnormal_reason = fail_reason
+
         db.commit()
         print("数据库初始化完成！")
         print("演示账号：")
