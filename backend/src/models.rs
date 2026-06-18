@@ -291,6 +291,7 @@ pub struct StatisticsResponse {
     pub overdue_count: i64,
     pub return_rate: f64,
     pub failure_reasons: Vec<FailureReasonItem>,
+    pub blocked_counts: std::collections::HashMap<String, i64>,
     pub attachment_stats: AttachmentStats,
 }
 

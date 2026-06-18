@@ -89,6 +89,25 @@ pub fn statistics(
         }
     }
 
+    let mut blocked_counts: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = lock
+            .prepare(
+                "SELECT action, COUNT(*) as cnt FROM audit_trail WHERE action LIKE '%_blocked' OR action = 'overdue_blocked' GROUP BY action ORDER BY cnt DESC",
+            )
+            .map_err(|e| (rocket::http::Status::InternalServerError, e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(|e| (rocket::http::Status::InternalServerError, e.to_string()))?;
+        for r in rows {
+            if let Ok((action, cnt)) = r {
+                blocked_counts.insert(action, cnt);
+            }
+        }
+    }
+
     let attachment_total: i64 = lock
         .query_row("SELECT COUNT(*) FROM attachments", [], |row| row.get(0))
         .unwrap_or(0);
@@ -120,6 +139,7 @@ pub fn statistics(
         overdue_count,
         return_rate,
         failure_reasons,
+        blocked_counts,
         attachment_stats: models::AttachmentStats {
             total: attachment_total,
             total_size: attachment_total_size,

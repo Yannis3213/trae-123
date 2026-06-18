@@ -213,6 +213,31 @@ export default function ComplaintDetailPage() {
     .filter((t) => t.action === 'reject' && t.opinion && t.opinion.trim() !== '')
     .map((t) => ({ reason: t.opinion!, date: t.created_at }));
 
+  const blockedRecords = auditTrail
+    .filter((t) => t.action.endsWith('_blocked') || t.action === 'overdue_blocked')
+    .map((t) => ({
+      action: t.action,
+      reason: t.opinion || t.audit_note || '',
+      date: t.created_at,
+      fromStatus: t.from_status,
+    }));
+
+  const getBlockedCorrection = (action: string) => {
+    if (action === 'submit_blocked') return { label: '补正客诉处理', target: 'handling' };
+    if (action === 'approve_blocked') return { label: '补填补偿登记', target: 'compensation' };
+    if (action === 'archive_blocked') return { label: '补填回访关闭', target: 'visit' };
+    return null;
+  };
+
+  const scrollToSection = (target: string) => {
+    if (target === 'handling') {
+      if (complaint?.status === 'returned') router.push(`/complaints/${id}/correct`);
+    } else {
+      const el = document.getElementById(`${target}-section`);
+      el?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
   return (
     <ProtectedRoute>
       <div className="flex min-h-screen">
@@ -287,22 +312,53 @@ export default function ComplaintDetailPage() {
             />
           </div>
 
-          {failureReasons.length > 0 && (
+          {(failureReasons.length > 0 || blockedRecords.length > 0) && (
             <div className="bg-orange-50 border border-orange-200 rounded-lg shadow-sm p-5 mb-6">
               <div className="flex items-center gap-2 mb-3">
                 <AlertTriangle size={18} className="text-orange-500" />
-                <h3 className="font-semibold text-gray-800">退回原因记录（与统计同源）</h3>
+                <h3 className="font-semibold text-gray-800">拦截与退回记录（与统计同源）</h3>
               </div>
               <div className="space-y-2">
                 {failureReasons.map((item, i) => (
-                  <div key={i} className="flex items-start gap-2 text-sm">
-                    <span className="text-orange-500 mt-0.5">•</span>
-                    <span className="text-gray-700 flex-1">{item.reason}</span>
+                  <div key={`r-${i}`} className="flex items-start gap-2 text-sm">
+                    <span className="text-red-500 mt-0.5">✕</span>
+                    <span className="text-gray-700 flex-1">退回: {item.reason}</span>
                     <span className="text-gray-400 text-xs whitespace-nowrap">
                       {new Date(item.date).toLocaleDateString('zh-CN')}
                     </span>
                   </div>
                 ))}
+                {blockedRecords.map((item, i) => {
+                  const correction = getBlockedCorrection(item.action);
+                  const actionLabel: Record<string, string> = {
+                    submit_blocked: '提交拦截',
+                    approve_blocked: '审批拦截',
+                    archive_blocked: '归档拦截',
+                    process_blocked: '处理拦截',
+                    review_blocked: '复核拦截',
+                    reject_blocked: '退回拦截',
+                    overdue_blocked: '超时拦截',
+                  };
+                  return (
+                    <div key={`b-${i}`} className="flex items-start gap-2 text-sm">
+                      <span className="text-orange-500 mt-0.5">⚠</span>
+                      <span className="text-gray-700 flex-1">
+                        {actionLabel[item.action] || item.action}: {item.reason}
+                      </span>
+                      {correction && (
+                        <button
+                          onClick={() => scrollToSection(correction.target)}
+                          className="text-xs px-2 py-0.5 bg-[#1652f0] text-white rounded hover:bg-[#1244cc] whitespace-nowrap"
+                        >
+                          {correction.label}
+                        </button>
+                      )}
+                      <span className="text-gray-400 text-xs whitespace-nowrap">
+                        {new Date(item.date).toLocaleDateString('zh-CN')}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

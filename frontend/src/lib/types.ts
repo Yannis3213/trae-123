@@ -133,5 +133,6 @@ export interface StatisticsData {
   overdue_count: number;
   return_rate: number;
   failure_reasons: { reason: string; count: number }[];
+  blocked_counts: Record<string, number>;
   attachment_stats: { total: number; total_size: number; by_category: Record<string, number> };
 }

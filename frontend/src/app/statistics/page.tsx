@@ -97,7 +97,7 @@ export default function StatisticsPage() {
                 <div>
                   <div className="text-sm text-gray-500">退回率</div>
                   <div className="text-2xl font-bold text-gray-800">
-                    {data ? `${(data.return_rate * 100).toFixed(1)}%` : '-'}
+                    {data ? `${data.return_rate.toFixed(1)}%` : '-'}
                   </div>
                 </div>
               </div>
@@ -145,7 +145,7 @@ export default function StatisticsPage() {
             </div>
 
             <div className="bg-white border border-gray-200 rounded-lg shadow-sm p-5">
-              <h3 className="font-semibold text-gray-800 mb-4">失败原因统计</h3>
+              <h3 className="font-semibold text-gray-800 mb-4">失败原因统计（来源：audit_trail）</h3>
               {data?.failure_reasons && data.failure_reasons.length > 0 ? (
                 <div className="space-y-3">
                   {data.failure_reasons.map((item, i) => (
@@ -156,7 +156,7 @@ export default function StatisticsPage() {
                       <div className="flex-1">
                         <div className="flex items-center justify-between text-sm mb-1">
                           <span className="text-gray-600">{item.reason}</span>
-                          <span className="text-gray-800 font-medium">{item.count}</span>
+                          <span className="text-gray-800 font-medium">{item.count} 次</span>
                         </div>
                         <div className="w-full bg-gray-100 rounded-full h-2">
                           <div
@@ -172,6 +172,30 @@ export default function StatisticsPage() {
                 <div className="flex items-center gap-2 text-gray-400">
                   <AlertTriangle size={16} />
                   <span className="text-sm">暂无失败原因数据</span>
+                </div>
+              )}
+              {data?.blocked_counts && Object.keys(data.blocked_counts).length > 0 && (
+                <div className="mt-4 pt-4 border-t border-gray-100">
+                  <h4 className="text-sm font-medium text-gray-700 mb-2">拦截次数统计</h4>
+                  <div className="space-y-2">
+                    {Object.entries(data.blocked_counts).map(([action, count]) => {
+                      const labels: Record<string, string> = {
+                        submit_blocked: '提交拦截',
+                        approve_blocked: '审批拦截',
+                        archive_blocked: '归档拦截',
+                        process_blocked: '处理拦截',
+                        review_blocked: '复核拦截',
+                        reject_blocked: '退回拦截',
+                        overdue_blocked: '超时拦截',
+                      };
+                      return (
+                        <div key={action} className="flex items-center justify-between text-sm">
+                          <span className="text-gray-600">{labels[action] || action}</span>
+                          <span className="text-orange-600 font-medium">{count} 次</span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

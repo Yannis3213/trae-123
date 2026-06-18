@@ -239,14 +239,16 @@ fn seed_data(conn: &Connection) {
     conn.execute_batch(
         "
         INSERT INTO audit_trail (complaint_id, operator_id, action, from_status, to_status, opinion, audit_note, created_at) VALUES
-            (2, 2, 'approve_blocked', 'under_review', NULL, '尝试审批但补偿登记不完整', '补偿金额未填写，无法通过审批', '2024-02-22 10:00:00'),
-            (3, 2, 'overdue_blocked', 'submitted', NULL, NULL, 'Attempted to process after deadline: 2024-06-01. Complaint is overdue and cannot be processed.', '2024-06-02 09:00:00'),
-            (3, 2, 'process_blocked', 'submitted', NULL, NULL, 'Non-assignee attempted to process but complaint is overdue', '2024-06-03 10:00:00'),
+            (2, 2, 'approve_blocked', 'under_review', NULL, '补偿登记不完整: compensation_amount', 'Compensation data incomplete, cannot approve', '2024-02-22 10:00:00'),
+            (2, 2, 'approve_blocked', 'under_review', NULL, '审批意见为空，无法推进', 'Opinion required for approve but not provided', '2024-02-23 11:00:00'),
+            (3, 2, 'overdue_blocked', 'submitted', NULL, '超时拦截: deadline was 2024-06-01', NULL, '2024-06-02 09:00:00'),
             (4, 1, 'update_handling', NULL, NULL, NULL, 'Updated complaint handling data', '2024-04-26 10:00:00'),
+            (5, 1, 'submit_blocked', 'draft', NULL, '资料不齐: complaint_type, store_name', 'Handling data incomplete, cannot submit', '2024-05-15 09:30:00'),
             (5, 1, 'submit', 'draft', 'submitted', '提交价格欺诈投诉', NULL, '2024-05-16 09:00:00'),
             (5, 2, 'process', 'submitted', 'under_review', '开始处理价格欺诈问题', NULL, '2024-05-20 10:00:00'),
-            (5, 2, 'approve_blocked', 'under_review', NULL, '尝试审批但回访关闭不完整', '顾客满意度未填写，无法归档', '2024-06-01 08:30:00'),
+            (5, 2, 'approve_blocked', 'under_review', NULL, '补偿登记不完整: compensation_amount, compensation_reason', 'Compensation data incomplete, cannot approve', '2024-06-01 08:30:00'),
             (5, 1, 'update_handling', NULL, NULL, NULL, 'Updated complaint handling data during review', '2024-05-22 14:00:00'),
+            (5, 3, 'archive_blocked', 'under_archive', NULL, '回访关闭不完整: visit_method, customer_satisfaction', 'Return visit data incomplete, cannot archive', '2024-06-15 10:00:00'),
             (6, 1, 'create', NULL, 'draft', NULL, NULL, '2024-07-01 09:00:00'),
             (6, 1, 'assign', NULL, 'draft', NULL, 'Auto-assigned to reviewer: 审核主管-李四 (ID:2)', '2024-07-01 09:00:01'),
             (6, 1, 'submit', 'draft', 'submitted', '提交配送超时投诉', NULL, '2024-07-02 10:00:00'),

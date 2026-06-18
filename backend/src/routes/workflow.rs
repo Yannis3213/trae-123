@@ -69,6 +69,16 @@ fn validate_and_check_overdue(
     }
 
     if require_opinion && opinion.map_or(true, |o| o.trim().is_empty()) {
+        db::insert_audit_trail(
+            lock,
+            complaint.id,
+            user_id,
+            &format!("{}_blocked", action),
+            Some(&complaint.status),
+            None,
+            None,
+            Some(&format!("Opinion required for {} but not provided", action)),
+        );
         return Err((
             rocket::http::Status::BadRequest,
             "Processing opinion is required".to_string(),
@@ -110,9 +120,29 @@ pub fn submit(
     });
 
     if !can_submit {
+        let missing: Vec<String> = vec![
+            ("complaint_type", handling.as_ref().and_then(|h| h.complaint_type.as_ref())),
+            ("complaint_content", handling.as_ref().and_then(|h| h.complaint_content.as_ref())),
+            ("occurrence_date", handling.as_ref().and_then(|h| h.occurrence_date.as_ref())),
+            ("store_name", handling.as_ref().and_then(|h| h.store_name.as_ref())),
+        ]
+        .iter()
+        .filter(|(_, v)| v.is_none())
+        .map(|(n, _)| n.to_string())
+        .collect();
+        db::insert_audit_trail(
+            &lock,
+            id,
+            user.0.id,
+            "submit_blocked",
+            Some(&complaint.status),
+            None,
+            Some(&format!("资料不齐: {}", missing.join(", "))),
+            Some("Handling data incomplete, cannot submit"),
+        );
         return Err((
             rocket::http::Status::BadRequest,
-            "Complaint handling must have complaint_type, complaint_content, occurrence_date, and store_name filled".to_string(),
+            format!("Complaint handling must have complaint_type, complaint_content, occurrence_date, and store_name filled. Missing: {}", missing.join(", ")),
         ));
     }
 
@@ -235,9 +265,23 @@ pub fn approve(
     });
 
     if !can_approve {
+        let mut missing = Vec::new();
+        if comp.as_ref().and_then(|c| c.compensation_type.as_ref()).is_none() { missing.push("compensation_type"); }
+        if comp.as_ref().and_then(|c| c.compensation_amount).is_none() { missing.push("compensation_amount"); }
+        if comp.as_ref().and_then(|c| c.compensation_reason.as_ref()).is_none() { missing.push("compensation_reason"); }
+        db::insert_audit_trail(
+            &lock,
+            id,
+            user.0.id,
+            "approve_blocked",
+            Some(&complaint.status),
+            None,
+            Some(&format!("补偿登记不完整: {}", missing.join(", "))),
+            Some("Compensation data incomplete, cannot approve"),
+        );
         return Err((
             rocket::http::Status::BadRequest,
-            "Compensation registration must have compensation_type, compensation_amount, and compensation_reason filled".to_string(),
+            format!("Compensation registration must be filled. Missing: {}", missing.join(", ")),
         ));
     }
 
@@ -387,9 +431,23 @@ pub fn archive(
     });
 
     if !can_archive {
+        let mut missing = Vec::new();
+        if rv.as_ref().and_then(|r| r.visit_method.as_ref()).is_none() { missing.push("visit_method"); }
+        if rv.as_ref().and_then(|r| r.visit_result.as_ref()).is_none() { missing.push("visit_result"); }
+        if rv.as_ref().and_then(|r| r.customer_satisfaction.as_ref()).is_none() { missing.push("customer_satisfaction"); }
+        db::insert_audit_trail(
+            &lock,
+            id,
+            user.0.id,
+            "archive_blocked",
+            Some(&complaint.status),
+            None,
+            Some(&format!("回访关闭不完整: {}", missing.join(", "))),
+            Some("Return visit data incomplete, cannot archive"),
+        );
         return Err((
             rocket::http::Status::BadRequest,
-            "Return visit closure must have visit_method, visit_result, and customer_satisfaction filled".to_string(),
+            format!("Return visit closure must be filled. Missing: {}", missing.join(", ")),
         ));
     }
 
