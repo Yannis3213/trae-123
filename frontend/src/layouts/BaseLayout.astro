@@ -1,0 +1,451 @@
+---
+interface Props {
+  title?: string;
+  currentPath?: string;
+}
+
+const { title = 'B2B批发平台-仲裁工单系统', currentPath = '/' } = Astro.props;
+
+const navItems = [
+  { label: '首页', href: '/', icon: '📊' },
+  { label: '工单列表', href: '/work-orders', icon: '📋' },
+  { label: '批量导入', href: '/batch-import', icon: '📥' },
+];
+---
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{title}</title>
+    <style is:global>
+      :root {
+        --color-primary: #1a56db;
+        --color-primary-light: #e8edfa;
+        --color-primary-dark: #1340a8;
+        --color-secondary: #7c3aed;
+        --color-secondary-light: #ede5ff;
+        --color-danger: #dc2626;
+        --color-danger-light: #fde8e8;
+        --color-success: #10b981;
+        --color-success-light: #d5f5e8;
+        --color-warning: #f59e0b;
+        --color-warning-light: #fef3cd;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --status-pending_submit: #f59e0b;
+        --status-returned: #dc2626;
+        --status-resubmitted: #10b981;
+        --sidebar-width: 240px;
+        --header-height: 56px;
+        --border-radius: 8px;
+        --shadow-sm: 0 1px 2px rgba(0,0,0,0.05);
+        --shadow-md: 0 4px 6px rgba(0,0,0,0.07);
+        --shadow-lg: 0 10px 15px rgba(0,0,0,0.1);
+        --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+        --transition: all 0.2s ease;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: var(--font-family);
+        background: var(--color-gray-50);
+        color: var(--color-gray-800);
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .app-layout {
+        display: flex;
+        min-height: 100vh;
+      }
+
+      .sidebar {
+        width: var(--sidebar-width);
+        background: var(--color-gray-900);
+        color: white;
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .sidebar-brand {
+        padding: 20px 24px;
+        border-bottom: 1px solid rgba(255,255,255,0.1);
+      }
+
+      .sidebar-brand h1 {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+      }
+
+      .sidebar-brand p {
+        font-size: 12px;
+        color: var(--color-gray-400);
+        margin-top: 4px;
+      }
+
+      .sidebar-nav {
+        flex: 1;
+        padding: 12px 0;
+      }
+
+      .nav-item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 24px;
+        color: var(--color-gray-300);
+        text-decoration: none;
+        font-size: 14px;
+        transition: var(--transition);
+        border-left: 3px solid transparent;
+      }
+
+      .nav-item:hover {
+        background: rgba(255,255,255,0.08);
+        color: white;
+      }
+
+      .nav-item.active {
+        background: rgba(26,86,219,0.2);
+        color: white;
+        border-left-color: var(--color-primary);
+      }
+
+      .nav-icon {
+        font-size: 18px;
+        width: 24px;
+        text-align: center;
+      }
+
+      .main-area {
+        flex: 1;
+        margin-left: var(--sidebar-width);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .header-bar {
+        height: var(--header-height);
+        background: white;
+        border-bottom: 1px solid var(--color-gray-200);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 32px;
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        box-shadow: var(--shadow-sm);
+      }
+
+      .header-left {
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--color-gray-800);
+      }
+
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+
+      .user-role-badge {
+        background: var(--color-primary-light);
+        color: var(--color-primary);
+        padding: 4px 12px;
+        border-radius: 20px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .page-content {
+        flex: 1;
+        padding: 24px 32px;
+      }
+
+      .card {
+        background: white;
+        border-radius: var(--border-radius);
+        box-shadow: var(--shadow-sm);
+        border: 1px solid var(--color-gray-200);
+      }
+
+      .card-header {
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--color-gray-100);
+        font-weight: 600;
+        font-size: 14px;
+        color: var(--color-gray-700);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .card-body {
+        padding: 20px;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 10px;
+        border-radius: 12px;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .badge-pending_submit {
+        background: var(--color-warning-light);
+        color: #92400e;
+      }
+
+      .badge-returned {
+        background: var(--color-danger-light);
+        color: #991b1b;
+      }
+
+      .badge-resubmitted {
+        background: var(--color-success-light);
+        color: #065f46;
+      }
+
+      .badge-correction {
+        background: #ede5ff;
+        color: #5b21b6;
+      }
+
+      .badge-processing {
+        background: var(--color-primary-light);
+        color: var(--color-primary);
+      }
+
+      .badge-archiving {
+        background: #f0fdf4;
+        color: #166534;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 16px;
+        border: none;
+        border-radius: 6px;
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: var(--transition);
+        font-family: var(--font-family);
+      }
+
+      .btn-primary {
+        background: var(--color-primary);
+        color: white;
+      }
+
+      .btn-primary:hover {
+        background: var(--color-primary-dark);
+      }
+
+      .btn-danger {
+        background: var(--color-danger);
+        color: white;
+      }
+
+      .btn-danger:hover {
+        background: #b91c1c;
+      }
+
+      .btn-success {
+        background: var(--color-success);
+        color: white;
+      }
+
+      .btn-success:hover {
+        background: #059669;
+      }
+
+      .btn-outline {
+        background: white;
+        border: 1px solid var(--color-gray-300);
+        color: var(--color-gray-700);
+      }
+
+      .btn-outline:hover {
+        background: var(--color-gray-50);
+      }
+
+      .btn-sm {
+        padding: 4px 10px;
+        font-size: 12px;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      th {
+        text-align: left;
+        padding: 10px 16px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--color-gray-500);
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        border-bottom: 1px solid var(--color-gray-200);
+        background: var(--color-gray-50);
+      }
+
+      td {
+        padding: 12px 16px;
+        font-size: 14px;
+        border-bottom: 1px solid var(--color-gray-100);
+        color: var(--color-gray-700);
+      }
+
+      tr:hover td {
+        background: var(--color-gray-50);
+      }
+
+      .form-group {
+        margin-bottom: 16px;
+      }
+
+      .form-label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-gray-700);
+        margin-bottom: 6px;
+      }
+
+      .form-input,
+      .form-select {
+        width: 100%;
+        padding: 8px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 6px;
+        font-size: 14px;
+        font-family: var(--font-family);
+        color: var(--color-gray-800);
+        background: white;
+        transition: var(--transition);
+      }
+
+      .form-input:focus,
+      .form-select:focus {
+        outline: none;
+        border-color: var(--color-primary);
+        box-shadow: 0 0 0 3px rgba(26,86,219,0.15);
+      }
+
+      textarea.form-input {
+        resize: vertical;
+        min-height: 80px;
+      }
+
+      .warning-icon {
+        color: var(--color-warning);
+        font-size: 14px;
+      }
+
+      .danger-icon {
+        color: var(--color-danger);
+        font-size: 14px;
+      }
+
+      .diff-indicator {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: #fff7ed;
+        color: #c2410c;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      @media (max-width: 768px) {
+        .sidebar {
+          transform: translateX(-100%);
+        }
+        .main-area {
+          margin-left: 0;
+        }
+        .page-content {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-layout">
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <h1>B2B仲裁工单</h1>
+          <p>批发平台仲裁管理系统</p>
+        </div>
+        <nav class="sidebar-nav">
+          {navItems.map((item) => (
+            <a
+              href={item.href}
+              class:list={['nav-item', currentPath === item.href && 'active']}
+            >
+              <span class="nav-icon">{item.icon}</span>
+              <span>{item.label}</span>
+            </a>
+          ))}
+        </nav>
+      </aside>
+      <div class="main-area">
+        <header class="header-bar">
+          <div class="header-left">仲裁工单管理系统</div>
+          <div class="header-right">
+            <span class="user-role-badge" id="user-role-badge">未登录</span>
+          </div>
+        </header>
+        <main class="page-content">
+          <slot />
+        </main>
+      </div>
+    </div>
+    <script is:inline>
+      (function() {
+        var user = localStorage.getItem('b2b_user');
+        var badge = document.getElementById('user-role-badge');
+        if (user && badge) {
+          try {
+            var u = JSON.parse(user);
+            var map = { registrar: '仲裁登记员', supervisor: '仲裁审核主管', reviewer: 'B2B复核负责人' };
+            badge.textContent = u.display_name + ' · ' + (map[u.role] || u.role);
+          } catch(e) {}
+        }
+      })();
+    </script>
+  </body>
+</html>

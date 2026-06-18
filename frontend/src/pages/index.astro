@@ -1,0 +1,10 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import LoginComponent from '../components/LoginComponent';
+import WorkOrderQueue from '../components/WorkOrderQueue';
+---
+
+<BaseLayout title="B2B批发平台-仲裁工单系统" currentPath="/">
+  <LoginComponent client:load />
+  <WorkOrderQueue client:load />
+</BaseLayout>

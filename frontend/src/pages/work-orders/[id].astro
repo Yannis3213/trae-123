@@ -1,0 +1,10 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import WorkOrderDetail from '../../components/WorkOrderDetail';
+
+const { id } = Astro.params;
+---
+
+<BaseLayout title="工单详情 - B2B仲裁工单系统" currentPath="/work-orders">
+  <WorkOrderDetail client:load workOrderId={id!} />
+</BaseLayout>

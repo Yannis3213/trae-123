@@ -1,0 +1,8 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import WorkOrderList from '../../components/WorkOrderList';
+---
+
+<BaseLayout title="工单列表 - B2B仲裁工单系统" currentPath="/work-orders">
+  <WorkOrderList client:load />
+</BaseLayout>
