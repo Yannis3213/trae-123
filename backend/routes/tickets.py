@@ -980,6 +980,45 @@ async def get_ticket_warnings_api(request: Request):
 
     return JSONResponse({'warnings': warnings})
 
+async def get_ticket_batches(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """SELECT DISTINCT batch_id, operation_type, operator, operator_role,
+               MIN(created_at) as batch_time,
+               COUNT(*) as ticket_count,
+               SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as success_count,
+               SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) as failed_count
+            FROM batch_operations
+            WHERE ticket_id = ?
+            GROUP BY batch_id
+            ORDER BY batch_time DESC""",
+            (ticket_id,)
+        )
+        rows = cursor.fetchall()
+
+        batches = []
+        for r in rows:
+            d = dict(r)
+            d['operation_type_label'] = '批量提交' if d['operation_type'] == 'submit' else '批量退回'
+            batches.append(d)
+
+    return JSONResponse({'batches': batches})
+
 async def get_batch_audit(request: Request):
     user = get_current_user(request)
     if not user:
