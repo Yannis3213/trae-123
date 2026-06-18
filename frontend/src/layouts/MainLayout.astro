@@ -1,0 +1,124 @@
+---
+export interface Props {
+  currentPath?: string;
+}
+
+const { currentPath = '' } = Astro.props;
+---
+
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>食品检测机构 - 试剂领用单管理系统</title>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-title">试剂领用单</div>
+        <div class="sidebar-subtitle">管理系统</div>
+      </div>
+      <nav class="sidebar-nav">
+        <a href="/requisitions" class:list={["nav-item", { active: currentPath === "/requisitions" || currentPath.startsWith("/requisitions/") }]}>
+          <span class="nav-icon">📋</span> 领用单列表
+        </a>
+        <a href="/batch" class:list={["nav-item", { active: currentPath === "/batch" }]}>
+          <span class="nav-icon">📦</span> 批量导入
+        </a>
+        <a href="/audit" class:list={["nav-item", { active: currentPath === "/audit" }]}>
+          <span class="nav-icon">🔍</span> 审计轨迹
+        </a>
+        <a href="/stats" class:list={["nav-item", { active: currentPath === "/stats" }]}>
+          <span class="nav-icon">📊</span> 统计概览
+        </a>
+      </nav>
+    </aside>
+    <div class="main-area">
+      <header class="top-header">
+        <button class="menu-toggle" id="menuToggle">☰</button>
+        <h1 class="header-title">食品检测机构 - 试剂领用单管理系统</h1>
+        <div class="header-right" id="headerRight"></div>
+      </header>
+      <main class="content">
+        <slot />
+      </main>
+    </div>
+  </div>
+  <script is:inline>
+    (function() {
+      var user = null;
+      try { user = JSON.parse(localStorage.getItem('currentUser') || 'null'); } catch(e) {}
+      var headerRight = document.getElementById('headerRight');
+      if (user && headerRight) {
+        var roleColors = { '收样员': '#2563eb', '检测工程师': '#ea580c', '实验室主任': '#16a34a' };
+        headerRight.innerHTML =
+          '<span style="font-size:14px;color:#475569">' + user.name + '</span>' +
+          '<span style="padding:2px 10px;border-radius:12px;font-size:12px;font-weight:500;background:' + (roleColors[user.role] || '#94a3b8') + '18;color:' + (roleColors[user.role] || '#94a3b8') + ';margin-left:8px">' + user.role + '</span>' +
+          '<button id="logoutBtn" style="margin-left:16px;padding:4px 12px;border:1px solid #d1d5db;border-radius:6px;background:#fff;cursor:pointer;font-size:13px;color:#475569">退出</button>';
+        document.getElementById('logoutBtn').addEventListener('click', function() {
+          localStorage.removeItem('currentUser');
+          window.location.href = '/';
+        });
+      }
+      var menuToggle = document.getElementById('menuToggle');
+      var sidebar = document.getElementById('sidebar');
+      if (menuToggle && sidebar) {
+        menuToggle.addEventListener('click', function() {
+          sidebar.classList.toggle('open');
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
+
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #f1f5f9; color: #1e293b;
+  }
+  .app-layout { display: flex; min-height: 100vh; }
+
+  .sidebar {
+    width: 220px; background-color: #1e293b; color: #fff;
+    display: flex; flex-direction: column; flex-shrink: 0;
+    position: fixed; top: 0; left: 0; bottom: 0; z-index: 100;
+    transition: transform 0.25s;
+  }
+  .sidebar-header { padding: 24px 20px 16px; border-bottom: 1px solid #334155; }
+  .sidebar-title { font-size: 18px; font-weight: 700; }
+  .sidebar-subtitle { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+  .sidebar-nav { padding: 8px 0; flex: 1; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 20px; color: #cbd5e1; text-decoration: none;
+    font-size: 14px; transition: background-color 0.15s, color 0.15s;
+  }
+  .nav-item:hover { background-color: #334155; color: #fff; }
+  .nav-item.active { background-color: #2563eb; color: #fff; }
+  .nav-icon { font-size: 16px; }
+
+  .main-area { flex: 1; margin-left: 220px; display: flex; flex-direction: column; min-height: 100vh; }
+
+  .top-header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 12px 24px; background-color: #fff;
+    border-bottom: 1px solid #e2e8f0;
+    position: sticky; top: 0; z-index: 50;
+  }
+  .menu-toggle { display: none; background: none; border: none; font-size: 20px; cursor: pointer; color: #475569; }
+  .header-title { font-size: 16px; font-weight: 600; color: #1e293b; flex: 1; }
+  .header-right { display: flex; align-items: center; }
+
+  .content { flex: 1; padding: 24px; }
+
+  @media (max-width: 768px) {
+    .sidebar { transform: translateX(-100%); }
+    .sidebar.open { transform: translateX(0); }
+    .main-area { margin-left: 0; }
+    .menu-toggle { display: block; }
+  }
+</style>

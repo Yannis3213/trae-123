@@ -1,0 +1,11 @@
+---
+import MainLayout from '../layouts/MainLayout.astro';
+import StatsDashboard from '../components/StatsDashboard';
+import { ApiProvider } from '../components/ApiProvider';
+---
+
+<MainLayout currentPath="/stats">
+  <ApiProvider client:load>
+    <StatsDashboard client:load />
+  </ApiProvider>
+</MainLayout>

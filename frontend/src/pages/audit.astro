@@ -1,0 +1,11 @@
+---
+import MainLayout from '../layouts/MainLayout.astro';
+import AuditList from '../components/AuditList';
+import { ApiProvider } from '../components/ApiProvider';
+---
+
+<MainLayout currentPath="/audit">
+  <ApiProvider client:load>
+    <AuditList client:load />
+  </ApiProvider>
+</MainLayout>

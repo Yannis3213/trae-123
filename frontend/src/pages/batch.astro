@@ -1,0 +1,11 @@
+---
+import MainLayout from '../layouts/MainLayout.astro';
+import BatchImport from '../components/BatchImport';
+import { ApiProvider } from '../components/ApiProvider';
+---
+
+<MainLayout currentPath="/batch">
+  <ApiProvider client:load>
+    <BatchImport client:load />
+  </ApiProvider>
+</MainLayout>
