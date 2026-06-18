@@ -403,22 +403,34 @@ function TransitionButton({
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const [evidenceList, setEvidenceList] = useState<any[]>(() => {
+  const parseEvidence = (raw: string | undefined) => {
     try {
-      return JSON.parse(currentEvidence || '[]');
+      return JSON.parse(raw || '[]');
     } catch {
       return [];
     }
-  });
+  };
+
+  const [evidenceList, setEvidenceList] = useState<any[]>(() => parseEvidence(currentEvidence));
+  const [evidenceModified, setEvidenceModified] = useState(false);
   const [newEvidence, setNewEvidence] = useState('');
+
+  useEffect(() => {
+    if (!showModal) {
+      setEvidenceList(parseEvidence(currentEvidence));
+      setEvidenceModified(false);
+    }
+  }, [currentEvidence, showModal]);
 
   const addEvidence = (name: string) => {
     if (!name.trim()) return;
     setEvidenceList([...evidenceList, { name: name.trim(), upload_time: new Date().toISOString() }]);
+    setEvidenceModified(true);
     setNewEvidence('');
   };
   const removeEvidence = (idx: number) => {
     setEvidenceList(evidenceList.filter((_, i) => i !== idx));
+    setEvidenceModified(true);
   };
 
   const requireEvidence = targetStatus === '验收通过';
@@ -435,15 +447,19 @@ function TransitionButton({
     setError('');
     setLoading(true);
     try {
+      const evidencePayload = evidenceModified
+        ? JSON.stringify(evidenceList)
+        : undefined;
       await orderApi.transitionStatus(
         orderId,
         targetStatus,
         reason,
         version,
-        JSON.stringify(evidenceList)
+        evidencePayload
       );
       setShowModal(false);
       setReason('');
+      setEvidenceModified(false);
       onSuccess();
     } catch (err: any) {
       setError(err.message);
@@ -642,15 +658,17 @@ function CorrectButton({
   };
 
   useEffect(() => {
-    setForm({
-      enterprise_name: order.enterprise_name,
-      service_type: order.service_type,
-      description: order.description,
-      priority: order.priority,
-      evidence_files: order.evidence_files || '[]',
-      reason: '',
-    });
-  }, [order]);
+    if (!showModal) {
+      setForm({
+        enterprise_name: order.enterprise_name,
+        service_type: order.service_type,
+        description: order.description,
+        priority: order.priority,
+        evidence_files: order.evidence_files || '[]',
+        reason: '',
+      });
+    }
+  }, [order, showModal]);
 
   const handleSubmit = async () => {
     if (!form.reason) {

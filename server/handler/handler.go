@@ -333,8 +333,14 @@ func TransitionOrderStatus(c echo.Context) error {
 		})
 	}
 
-	finalEvidence := req.EvidenceFiles
-	if finalEvidence == "" {
+	evidenceUpdated := false
+	var finalEvidence string
+	if req.EvidenceFiles != nil && *req.EvidenceFiles != "" {
+		finalEvidence = *req.EvidenceFiles
+		if finalEvidence != currentEvidence {
+			evidenceUpdated = true
+		}
+	} else {
 		finalEvidence = currentEvidence
 	}
 	if finalEvidence == "" {
@@ -372,11 +378,14 @@ func TransitionOrderStatus(c echo.Context) error {
 	action := actionMap[req.TargetStatus]
 
 	diffDesc := ""
-	if finalEvidence != currentEvidence {
+	if evidenceUpdated {
 		diffDesc += "证据材料已更新；"
 	}
 	if req.Reason != "" {
 		diffDesc += action + "原因：" + req.Reason
+	}
+	if diffDesc == "" {
+		diffDesc = action + "（仅变更状态）"
 	}
 
 	newAssigneeID := interface{}(nil)
@@ -614,10 +623,12 @@ func BatchImport(c echo.Context) error {
 		}
 
 		originalContent := fmt.Sprintf("%s|%s|%s|%s", record.EnterpriseName, record.ServiceType, record.Description, record.Priority)
+		detail.Source = req.Source
 
 		if record.EnterpriseName == "" || record.ServiceType == "" {
 			detail.Result = "失败"
 			detail.FailReason = "缺证据：企业名称和服务类型不能为空"
+			detail.DiffDescription = "必填字段缺失"
 			failCount++
 			details = append(details, detail)
 			_, _ = tx.Exec(`
@@ -637,6 +648,10 @@ func BatchImport(c echo.Context) error {
 			detail.Result = "失败"
 			detail.FailReason = "重复回填拦截：已存在相同企业名称和服务类型的待处理企业服务单（单号：" + existingOrderNo + "）"
 			detail.OrderID = &existingID
+			detail.DuplicateOrderID = &existingID
+			detail.DuplicateOrderNo = existingOrderNo
+			detail.DiffDescription = fmt.Sprintf("重复回填拦截：与已有企业服务单 %s 冲突，企业名称=%s，服务类型=%s",
+				existingOrderNo, record.EnterpriseName, record.ServiceType)
 			failCount++
 			details = append(details, detail)
 			_, _ = tx.Exec(`
@@ -647,9 +662,7 @@ func BatchImport(c echo.Context) error {
 			_, _ = tx.Exec(`
 				INSERT INTO offline_ledger (order_id, batch_no, source, original_content, diff_description, is_duplicate, duplicate_order_id)
 				VALUES (?, ?, ?, ?, ?, 1, ?)
-			`, existingID, batchNo, req.Source, originalContent,
-				fmt.Sprintf("重复回填拦截：与已有企业服务单 %s 冲突，企业名称=%s，服务类型=%s",
-					existingOrderNo, record.EnterpriseName, record.ServiceType), existingID)
+			`, existingID, batchNo, req.Source, originalContent, detail.DiffDescription, existingID)
 			continue
 		}
 
@@ -668,6 +681,7 @@ func BatchImport(c echo.Context) error {
 		if err != nil {
 			detail.Result = "失败"
 			detail.FailReason = "创建失败: " + err.Error()
+			detail.DiffDescription = "创建失败"
 			failCount++
 			details = append(details, detail)
 			_, _ = tx.Exec(`
@@ -697,6 +711,7 @@ func BatchImport(c echo.Context) error {
 		if record.Description == "" {
 			diffDesc += "；描述为空"
 		}
+		detail.DiffDescription = diffDesc
 
 		_, _ = tx.Exec(`
 			INSERT INTO offline_ledger (order_id, batch_no, source, original_content, diff_description, is_duplicate)
@@ -749,11 +764,27 @@ func GetBatchImport(c echo.Context) error {
 	}
 
 	rows, err := database.DB.Query(`
-		SELECT id, batch_id, row_index, enterprise_name, service_type, result, fail_reason, order_id, created_at
-		FROM batch_import_details WHERE batch_id = ? ORDER BY row_index
-	`, id)
+		SELECT d.id, d.batch_id, d.row_index, d.enterprise_name, d.service_type, d.result, d.fail_reason, d.order_id, d.created_at,
+			COALESCE(l.diff_description,
+				CASE
+					WHEN d.fail_reason LIKE '%缺证据%' THEN '必填字段缺失'
+					WHEN d.fail_reason LIKE '%创建失败%' THEN '创建失败'
+					ELSE '' END
+			),
+			COALESCE(l.duplicate_order_id, 0),
+			COALESCE((SELECT order_no FROM enterprise_service_orders o WHERE o.id = l.duplicate_order_id), '')
+		FROM batch_import_details d
+		LEFT JOIN offline_ledger l ON l.batch_no = ?
+			AND (d.order_id IS NOT NULL AND l.order_id = d.order_id)
+			AND (
+				(l.is_duplicate = 0 AND d.result = '成功') OR
+				(l.is_duplicate = 1 AND d.result = '失败' AND d.fail_reason LIKE '%重复%')
+			)
+		WHERE d.batch_id = ?
+		ORDER BY d.row_index
+	`, b.BatchNo, id)
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "明细查询失败：" + err.Error()})
 	}
 	defer rows.Close()
 
@@ -761,13 +792,23 @@ func GetBatchImport(c echo.Context) error {
 	for rows.Next() {
 		var d model.BatchImportDetail
 		var orderID sql.NullInt64
-		if err := rows.Scan(&d.ID, &d.BatchID, &d.RowIndex, &d.EnterpriseName, &d.ServiceType, &d.Result, &d.FailReason, &orderID, &d.CreatedAt); err != nil {
+		var dupOrderID int64
+		if err := rows.Scan(
+			&d.ID, &d.BatchID, &d.RowIndex, &d.EnterpriseName, &d.ServiceType,
+			&d.Result, &d.FailReason, &orderID, &d.CreatedAt,
+			&d.DiffDescription, &dupOrderID, &d.DuplicateOrderNo,
+		); err != nil {
 			continue
 		}
 		if orderID.Valid {
 			oid := int(orderID.Int64)
 			d.OrderID = &oid
 		}
+		if dupOrderID > 0 {
+			did := int(dupOrderID)
+			d.DuplicateOrderID = &did
+		}
+		d.Source = b.Source
 		details = append(details, d)
 	}
 

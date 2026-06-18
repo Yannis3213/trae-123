@@ -102,6 +102,11 @@ export default function BatchListPage() {
         <div style={{ ...cardStyle, marginTop: 20 }}>
           <h3 style={{ fontSize: 16, fontWeight: 600, color: '#303133', marginBottom: 16 }}>
             批次明细 - {selectedBatch?.batch_no}
+            {selectedBatch?.source && (
+              <span style={{ fontSize: 13, fontWeight: 400, color: '#909399', marginLeft: 12 }}>
+                来源：{selectedBatch.source}
+              </span>
+            )}
           </h3>
           <table
             style={{
@@ -113,7 +118,7 @@ export default function BatchListPage() {
           >
             <thead>
               <tr style={{ backgroundColor: '#f5f7fa' }}>
-                {['行号', '企业名称', '服务类型', '结果', '失败原因', '关联单ID'].map((h) => (
+                {['行号', '企业名称', '服务类型', '结果', '差异说明', '重复单号', '失败原因', '关联单ID'].map((h) => (
                   <th
                     key={h}
                     style={{
@@ -146,6 +151,18 @@ export default function BatchListPage() {
                     >
                       {d.result}
                     </span>
+                  </td>
+                  <td style={{ padding: '8px 10px', color: '#e6a23c', fontSize: 12 }}>
+                    {d.diff_description || '-'}
+                  </td>
+                  <td style={{ padding: '8px 10px', fontSize: 12 }}>
+                    {d.duplicate_order_no ? (
+                      <span style={{ color: '#f56c6c', fontWeight: 500 }}>
+                        {d.duplicate_order_no}
+                      </span>
+                    ) : (
+                      '-'
+                    )}
                   </td>
                   <td style={{ padding: '8px 10px', color: '#f56c6c', fontSize: 12 }}>
                     {d.fail_reason || '-'}

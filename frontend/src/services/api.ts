@@ -66,15 +66,23 @@ export const orderApi = {
     reason: string,
     version: number,
     evidenceFiles?: string
-  ) =>
-    request<{ id: string; from_status: string; to_status: string; action: string }>(
+  ) => {
+    const body: Record<string, any> = {
+      target_status: targetStatus,
+      reason,
+      version,
+    };
+    if (evidenceFiles !== undefined) {
+      body.evidence_files = evidenceFiles;
+    }
+    return request<{ id: string; from_status: string; to_status: string; action: string }>(
       `/orders/${id}/status`,
       {
         method: 'PUT',
-        body: JSON.stringify({
-          target_status: targetStatus, reason, version, evidence_files: evidenceFiles }),
+        body: JSON.stringify(body),
       }
-    ),
+    );
+  },
   correct: (
     id: number,
     data: {

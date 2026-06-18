@@ -56,15 +56,19 @@ type BatchImport struct {
 }
 
 type BatchImportDetail struct {
-	ID             int       `json:"id"`
-	BatchID        int       `json:"batch_id"`
-	RowIndex       int       `json:"row_index"`
-	EnterpriseName string    `json:"enterprise_name"`
-	ServiceType    string    `json:"service_type"`
-	Result         string    `json:"result"`
-	FailReason     string    `json:"fail_reason"`
-	OrderID        *int      `json:"order_id"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID                int       `json:"id"`
+	BatchID           int       `json:"batch_id"`
+	RowIndex          int       `json:"row_index"`
+	EnterpriseName    string    `json:"enterprise_name"`
+	ServiceType       string    `json:"service_type"`
+	Result            string    `json:"result"`
+	FailReason        string    `json:"fail_reason"`
+	OrderID           *int      `json:"order_id"`
+	CreatedAt         time.Time `json:"created_at"`
+	Source            string    `json:"source,omitempty"`
+	DiffDescription   string    `json:"diff_description,omitempty"`
+	DuplicateOrderID  *int      `json:"duplicate_order_id,omitempty"`
+	DuplicateOrderNo  string    `json:"duplicate_order_no,omitempty"`
 }
 
 type OfflineLedger struct {
@@ -101,8 +105,8 @@ type BatchImportRecord struct {
 }
 
 type StatusTransitionRequest struct {
-	TargetStatus  string `json:"target_status"`
-	Reason        string `json:"reason"`
-	Version       int    `json:"version"`
-	EvidenceFiles string `json:"evidence_files"`
+	TargetStatus  string  `json:"target_status"`
+	Reason        string  `json:"reason"`
+	Version       int     `json:"version"`
+	EvidenceFiles *string `json:"evidence_files"`
 }

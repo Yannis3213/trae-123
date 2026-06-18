@@ -58,6 +58,10 @@ export interface BatchImportDetail {
   fail_reason: string;
   order_id: number | null;
   created_at: string;
+  source?: string;
+  diff_description?: string;
+  duplicate_order_id?: number | null;
+  duplicate_order_no?: string;
 }
 
 export interface OfflineLedger {
