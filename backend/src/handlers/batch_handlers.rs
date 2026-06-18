@@ -216,35 +216,8 @@ pub async fn batch_dispatch(
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
     let team = match &req.construction_team {
-        Some(t) if !t.trim().is_empty() => t.trim().to_string(),
-        _ => {
-            let err_msg = "材料不全：施工队不能为空";
-            for id in &req.ids {
-                let app_result = db.query_row(
-                    "SELECT id, application_no, status FROM meter_replacement_applications WHERE id = ?1",
-                    params![id],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0).unwrap_or_else(|_| id.clone()),
-                            row.get::<_, String>(1).unwrap_or_else(|_| "未知".to_string()),
-                            row.get::<_, String>(2).ok(),
-                        ))
-                    },
-                );
-                let (app_id, _, status) = app_result.unwrap_or((id.clone(), "未知".to_string(), None));
-                add_operation_log(
-                    &db, &app_id, operator_id, operator_name,
-                    "batch_dispatch_attempt", status.as_deref(), status.as_deref(),
-                    None, Some("material"), Some(err_msg), None,
-                ).ok();
-            }
-            return Ok(HttpResponse::BadRequest().json(ApiResponse::<()> {
-                success: false,
-                message: err_msg.to_string(),
-                data: None,
-                exception_type: Some("material".to_string()),
-            }));
-        }
+        Some(t) if !t.trim().is_empty() => Some(t.trim().to_string()),
+        _ => None,
     };
 
     for id in &req.ids {
@@ -275,6 +248,26 @@ pub async fn batch_dispatch(
                     application_no: "未知".to_string(),
                     success: false,
                     error_type: Some("status".to_string()),
+                    error_message: Some(err_msg.to_string()),
+                });
+                continue;
+            }
+        };
+
+        let team = match &team {
+            Some(t) => t.clone(),
+            None => {
+                let err_msg = "材料不全：施工队不能为空";
+                add_operation_log(
+                    &db, &app_id, operator_id, operator_name,
+                    "batch_dispatch_attempt", Some(&status), Some(&status),
+                    None, Some("material"), Some(err_msg), None,
+                ).ok();
+                results.push(BatchResultItem {
+                    id: app_id.clone(),
+                    application_no: app_no.clone(),
+                    success: false,
+                    error_type: Some("material".to_string()),
                     error_message: Some(err_msg.to_string()),
                 });
                 continue;

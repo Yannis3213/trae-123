@@ -85,6 +85,14 @@ export interface ApiResponse<T> {
   exception_type?: string;
 }
 
+export interface BatchActionRequest {
+  ids: string[];
+  operator_id: string;
+  operator_name: string;
+  action: string;
+  construction_team?: string;
+}
+
 export interface BatchResultItem {
   id: string;
   application_no: string;

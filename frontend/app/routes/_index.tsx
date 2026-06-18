@@ -341,6 +341,7 @@ export default function Index() {
           ids: selectedIds,
           operator_id: operatorId,
           operator_name: operatorName,
+          action,
         });
       } else if (action === "dispatch") {
         const team = prompt("请输入施工队名称：", "施工一队");
@@ -357,6 +358,7 @@ export default function Index() {
           ids: selectedIds,
           operator_id: operatorId,
           operator_name: operatorName,
+          action,
         });
       }
 
@@ -694,11 +696,19 @@ export default function Index() {
       <Modal
         title={`申请详情 - ${selectedApp?.application_no || ""}`}
         open={detailModalOpen}
-        onClose={() => setDetailModalOpen(false)}
+        onClose={() => {
+          setDetailModalOpen(false);
+          loadData();
+          loadStatistics();
+        }}
         width={700}
         footer={
           <div className="modal-footer">
-            <button className="btn" onClick={() => setDetailModalOpen(false)}>
+            <button className="btn" onClick={() => {
+              setDetailModalOpen(false);
+              loadData();
+              loadStatistics();
+            }}>
               关闭
             </button>
             {selectedApp && canDoAction("correction", selectedApp) && (
@@ -923,7 +933,15 @@ export default function Index() {
       <Modal
         title={getActionTitle()}
         open={actionModalOpen}
-        onClose={() => setActionModalOpen(false)}
+        onClose={() => {
+          setActionModalOpen(false);
+          setErrorMessage("");
+          loadData();
+          loadStatistics();
+          if (detailModalOpen && selectedApp) {
+            handleViewDetail(selectedApp);
+          }
+        }}
         onOk={handleAction}
         okText="确认"
         okDisabled={actionLoading}
