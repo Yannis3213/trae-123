@@ -119,7 +119,8 @@ function TicketList() {
 
     try {
       const result = await ticketApi.batchSubmit(selectedIds)
-      route(`/batch-result?type=submit&success=${result.success_count}&failed=${result.failed_count}`)
+      sessionStorage.setItem('batchResult', JSON.stringify(result))
+      route(`/batch-result?type=submit&batch_id=${result.batch_id}`)
     } catch (err) {
       alert(err.message)
     }
@@ -142,7 +143,8 @@ function TicketList() {
       const result = await ticketApi.batchReturn(selectedIds, returnReason)
       setShowReturnModal(false)
       setReturnReason('')
-      route(`/batch-result?type=return&success=${result.success_count}&failed=${result.failed_count}`)
+      sessionStorage.setItem('batchResult', JSON.stringify(result))
+      route(`/batch-result?type=return&batch_id=${result.batch_id}`)
     } catch (err) {
       alert(err.message)
     }

@@ -47,6 +47,11 @@ export const ticketApi = {
       method: 'PUT',
       body: JSON.stringify(data),
     }),
+  supplement: (id, data) =>
+    request(`/tickets/${id}/supplement`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   submit: (id) =>
     request(`/tickets/${id}/submit`, { method: 'POST' }),
   return: (id, reason) =>
@@ -80,6 +85,8 @@ export const ticketApi = {
       method: 'POST',
       body: JSON.stringify({ ticket_ids: ticketIds, reason }),
     }),
+  batchDetail: (batchId) =>
+    request(`/tickets/batch/detail?batch_id=${batchId}`),
   audits: (id) => request(`/tickets/${id}/audits`),
 }
 

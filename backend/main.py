@@ -12,6 +12,7 @@ from routes.tickets import (
     get_ticket,
     create_ticket,
     update_ticket,
+    supplement_ticket,
     submit_ticket,
     return_ticket,
     resubmit_ticket,
@@ -21,6 +22,7 @@ from routes.tickets import (
     archive_ticket,
     batch_submit,
     batch_return,
+    get_batch_detail,
     get_ticket_audits,
     get_statistics,
 )
@@ -36,6 +38,7 @@ routes = [
     Route('/api/tickets', create_ticket, methods=['POST']),
     Route('/api/tickets/{ticket_id:int}', get_ticket, methods=['GET']),
     Route('/api/tickets/{ticket_id:int}', update_ticket, methods=['PUT']),
+    Route('/api/tickets/{ticket_id:int}/supplement', supplement_ticket, methods=['POST']),
     Route('/api/tickets/{ticket_id:int}/submit', submit_ticket, methods=['POST']),
     Route('/api/tickets/{ticket_id:int}/return', return_ticket, methods=['POST']),
     Route('/api/tickets/{ticket_id:int}/resubmit', resubmit_ticket, methods=['POST']),
@@ -45,6 +48,7 @@ routes = [
     Route('/api/tickets/{ticket_id:int}/archive', archive_ticket, methods=['POST']),
     Route('/api/tickets/batch/submit', batch_submit, methods=['POST']),
     Route('/api/tickets/batch/return', batch_return, methods=['POST']),
+    Route('/api/tickets/batch/detail', get_batch_detail, methods=['GET']),
     Route('/api/tickets/{ticket_id:int}/audits', get_ticket_audits, methods=['GET']),
     Route('/api/statistics', get_statistics, methods=['GET']),
 ]

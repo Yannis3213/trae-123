@@ -77,9 +77,26 @@ def init_schema():
             FOREIGN KEY (ticket_id) REFERENCES complaint_tickets(id)
         );
 
+        CREATE TABLE IF NOT EXISTS batch_operations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            batch_id TEXT NOT NULL,
+            operation_type TEXT NOT NULL,
+            ticket_id INTEGER NOT NULL,
+            ticket_no TEXT NOT NULL,
+            old_status TEXT,
+            new_status TEXT,
+            success INTEGER NOT NULL DEFAULT 1,
+            fail_reason TEXT,
+            operator TEXT NOT NULL,
+            operator_role TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (ticket_id) REFERENCES complaint_tickets(id)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_tickets_status ON complaint_tickets(status);
         CREATE INDEX IF NOT EXISTS idx_tickets_deadline ON complaint_tickets(deadline);
         CREATE INDEX IF NOT EXISTS idx_audit_ticket ON audit_trails(ticket_id);
+        CREATE INDEX IF NOT EXISTS idx_batch_batch_id ON batch_operations(batch_id);
         """)
 
 def seed_data():

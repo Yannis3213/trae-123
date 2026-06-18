@@ -1,4 +1,5 @@
 import time
+import uuid
 from starlette.responses import JSONResponse
 from starlette.requests import Request
 
@@ -121,6 +122,7 @@ async def get_ticket(request: Request):
 
     ticket = row_to_dict(row)
     ticket['allowed_actions'] = get_allowed_actions(ticket['status'], user['role'])
+    ticket['supplement_fields'] = get_supplement_fields(ticket['status'], user['role'])
 
     return JSONResponse({'ticket': ticket})
 
@@ -144,6 +146,23 @@ def get_allowed_actions(status, role):
         if status == 'pending_archive':
             actions.append('archive')
     return actions
+
+def get_supplement_fields(status, role):
+    fields = []
+    if role == 'registrar':
+        if status in ['pending_submit', 'returned', 'resubmitted']:
+            fields.extend(['passenger_name', 'passenger_phone', 'bus_line',
+                           'complaint_type', 'complaint_content',
+                           'responsible_person', 'deadline', 'warning_level',
+                           'responsibility_determination', 'responsibility_person'])
+    elif role == 'auditor':
+        if status in ['pending_audit', 'resubmitted', 'processing']:
+            fields.extend(['responsibility_determination', 'responsibility_person',
+                           'reply_content'])
+    elif role == 'reviewer':
+        if status == 'pending_archive':
+            fields.extend(['archive_remark'])
+    return fields
 
 async def create_ticket(request: Request):
     user = get_current_user(request)
@@ -212,23 +231,33 @@ async def update_ticket(request: Request):
     if 'edit' not in allowed:
         return JSONResponse({'error': '当前状态或身份不允许编辑'}, status_code=403)
 
+    supplement_fields = get_supplement_fields(ticket['status'], user['role'])
+
     with get_db() as conn:
         cursor = conn.cursor()
         
         update_fields = []
         update_values = []
+        changed_desc = []
         
-        editable_fields = [
-            'passenger_name', 'passenger_phone', 'bus_line', 'complaint_type',
-            'complaint_content', 'responsible_person', 'deadline', 'warning_level',
-            'responsibility_determination', 'responsibility_person',
-            'reply_content', 'archive_remark'
-        ]
-        
-        for field in editable_fields:
+        for field in supplement_fields:
             if field in body:
-                update_fields.append(f'{field} = ?')
-                update_values.append(body[field])
+                old_val = ticket[field] or ''
+                new_val = body[field] or ''
+                if old_val != new_val:
+                    update_fields.append(f'{field} = ?')
+                    update_values.append(body[field])
+                    field_label = {
+                        'passenger_name': '乘客姓名', 'passenger_phone': '乘客电话',
+                        'bus_line': '公交线路', 'complaint_type': '投诉类型',
+                        'complaint_content': '投诉内容', 'responsible_person': '责任人',
+                        'deadline': '截止时间', 'warning_level': '预警等级',
+                        'responsibility_determination': '责任认定',
+                        'responsibility_person': '责任人',
+                        'reply_content': '回复内容',
+                        'archive_remark': '归档意见',
+                    }.get(field, field)
+                    changed_desc.append(field_label)
         
         if update_fields:
             update_fields.append('updated_at = CURRENT_TIMESTAMP')
@@ -239,10 +268,79 @@ async def update_ticket(request: Request):
                 update_values
             )
             
+            desc = '、'.join(changed_desc)
             add_audit(conn, ticket_id, 'update', user['username'], user['role_label'],
-                      ticket['status'], ticket['status'], '编辑投诉工单信息')
+                      ticket['status'], ticket['status'], f'编辑投诉工单信息：{desc}')
 
     return JSONResponse({'message': '更新成功'})
+
+async def supplement_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+    body = await request.json()
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    supplement_fields = get_supplement_fields(ticket['status'], user['role'])
+    if not supplement_fields:
+        return JSONResponse({'error': '当前身份不允许补正此工单'}, status_code=403)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        
+        update_fields = []
+        update_values = []
+        changed_desc = []
+        
+        for field in supplement_fields:
+            if field in body:
+                old_val = ticket[field] or ''
+                new_val = body[field] or ''
+                if old_val != new_val:
+                    update_fields.append(f'{field} = ?')
+                    update_values.append(body[field])
+                    field_label = {
+                        'responsibility_determination': '责任认定',
+                        'responsibility_person': '责任人',
+                        'reply_content': '回复内容',
+                        'archive_remark': '归档意见',
+                        'passenger_name': '乘客姓名', 'passenger_phone': '乘客电话',
+                        'bus_line': '公交线路', 'complaint_type': '投诉类型',
+                        'complaint_content': '投诉内容', 'responsible_person': '责任人',
+                        'deadline': '截止时间', 'warning_level': '预警等级',
+                    }.get(field, field)
+                    changed_desc.append(field_label)
+        
+        if not update_fields:
+            return JSONResponse({'error': '没有需要补正的字段'}, status_code=400)
+
+        update_fields.append('updated_at = CURRENT_TIMESTAMP')
+        update_values.append(ticket_id)
+        
+        cursor.execute(
+            f"UPDATE complaint_tickets SET {', '.join(update_fields)} WHERE id = ?",
+            update_values
+        )
+        
+        desc = '、'.join(changed_desc)
+        add_audit(conn, ticket_id, 'supplement', user['username'], user['role_label'],
+                  ticket['status'], ticket['status'], f'补正投诉工单（{desc}），状态停在原队列')
+
+    return JSONResponse({
+        'message': '补正成功，投诉工单状态停在原队列',
+        'status': ticket['status'],
+        'status_label': STATUS_MAP.get(ticket['status'], ticket['status']),
+        'changed_fields': changed_desc,
+    })
 
 async def submit_ticket(request: Request):
     user = get_current_user(request)
@@ -535,6 +633,7 @@ async def batch_submit(request: Request):
     if not ticket_ids:
         return JSONResponse({'error': '请选择要提交的工单'}, status_code=400)
 
+    batch_id = str(uuid.uuid4())[:8]
     success = []
     failed = []
 
@@ -546,11 +645,28 @@ async def batch_submit(request: Request):
             ticket = cursor.fetchone()
             
             if not ticket:
-                failed.append({'id': tid, 'reason': '工单不存在'})
+                failed.append({'id': tid, 'ticket_no': '', 'old_status': '', 'new_status': '', 'reason': '工单不存在'})
+                cursor.execute(
+                    """INSERT INTO batch_operations
+                    (batch_id, operation_type, ticket_id, ticket_no, old_status, new_status, success, fail_reason, operator, operator_role)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (batch_id, 'submit', tid, '', '', '', 0, '工单不存在', user['username'], user['role_label'])
+                )
                 continue
             
             if ticket['status'] not in ['pending_submit', 'resubmitted']:
-                failed.append({'id': tid, 'ticket_no': ticket['ticket_no'], 'reason': '当前状态不允许提交'})
+                reason = f'当前状态为{STATUS_MAP.get(ticket["status"], ticket["status"])}，不允许提交'
+                failed.append({
+                    'id': tid, 'ticket_no': ticket['ticket_no'],
+                    'old_status': ticket['status'], 'new_status': ticket['status'],
+                    'reason': reason
+                })
+                cursor.execute(
+                    """INSERT INTO batch_operations
+                    (batch_id, operation_type, ticket_id, ticket_no, old_status, new_status, success, fail_reason, operator, operator_role)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (batch_id, 'submit', tid, ticket['ticket_no'], ticket['status'], ticket['status'], 0, reason, user['username'], user['role_label'])
+                )
                 continue
             
             old_status = ticket['status']
@@ -564,9 +680,21 @@ async def batch_submit(request: Request):
             add_audit(conn, tid, 'batch_submit', user['username'], user['role_label'],
                       old_status, new_status, '批量提交审核')
             
-            success.append({'id': tid, 'ticket_no': ticket['ticket_no']})
+            cursor.execute(
+                """INSERT INTO batch_operations
+                (batch_id, operation_type, ticket_id, ticket_no, old_status, new_status, success, fail_reason, operator, operator_role)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (batch_id, 'submit', tid, ticket['ticket_no'], old_status, new_status, 1, '', user['username'], user['role_label'])
+            )
+            
+            success.append({
+                'id': tid, 'ticket_no': ticket['ticket_no'],
+                'old_status': old_status, 'new_status': new_status,
+                'reason': ''
+            })
 
     return JSONResponse({
+        'batch_id': batch_id,
         'success_count': len(success),
         'failed_count': len(failed),
         'success': success,
@@ -591,6 +719,7 @@ async def batch_return(request: Request):
     if not reason:
         return JSONResponse({'error': '退回原因不能为空'}, status_code=400)
 
+    batch_id = str(uuid.uuid4())[:8]
     success = []
     failed = []
 
@@ -602,11 +731,28 @@ async def batch_return(request: Request):
             ticket = cursor.fetchone()
             
             if not ticket:
-                failed.append({'id': tid, 'reason': '工单不存在'})
+                failed.append({'id': tid, 'ticket_no': '', 'old_status': '', 'new_status': '', 'reason': '工单不存在'})
+                cursor.execute(
+                    """INSERT INTO batch_operations
+                    (batch_id, operation_type, ticket_id, ticket_no, old_status, new_status, success, fail_reason, operator, operator_role)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (batch_id, 'return', tid, '', '', '', 0, '工单不存在', user['username'], user['role_label'])
+                )
                 continue
             
             if ticket['status'] not in ['pending_audit', 'resubmitted']:
-                failed.append({'id': tid, 'ticket_no': ticket['ticket_no'], 'reason': '当前状态不允许退回'})
+                fail_reason = f'当前状态为{STATUS_MAP.get(ticket["status"], ticket["status"])}，不允许退回'
+                failed.append({
+                    'id': tid, 'ticket_no': ticket['ticket_no'],
+                    'old_status': ticket['status'], 'new_status': ticket['status'],
+                    'reason': fail_reason
+                })
+                cursor.execute(
+                    """INSERT INTO batch_operations
+                    (batch_id, operation_type, ticket_id, ticket_no, old_status, new_status, success, fail_reason, operator, operator_role)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (batch_id, 'return', tid, ticket['ticket_no'], ticket['status'], ticket['status'], 0, fail_reason, user['username'], user['role_label'])
+                )
                 continue
             
             old_status = ticket['status']
@@ -620,14 +766,52 @@ async def batch_return(request: Request):
             add_audit(conn, tid, 'batch_return', user['username'], user['role_label'],
                       old_status, new_status, f'批量退回补正：{reason}')
             
-            success.append({'id': tid, 'ticket_no': ticket['ticket_no']})
+            cursor.execute(
+                """INSERT INTO batch_operations
+                (batch_id, operation_type, ticket_id, ticket_no, old_status, new_status, success, fail_reason, operator, operator_role)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (batch_id, 'return', tid, ticket['ticket_no'], old_status, new_status, 1, '', user['username'], user['role_label'])
+            )
+            
+            success.append({
+                'id': tid, 'ticket_no': ticket['ticket_no'],
+                'old_status': old_status, 'new_status': new_status,
+                'reason': ''
+            })
 
     return JSONResponse({
+        'batch_id': batch_id,
         'success_count': len(success),
         'failed_count': len(failed),
         'success': success,
         'failed': failed,
     })
+
+async def get_batch_detail(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    batch_id = request.query_params.get('batch_id', '')
+    if not batch_id:
+        return JSONResponse({'error': '缺少 batch_id'}, status_code=400)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM batch_operations WHERE batch_id = ? ORDER BY id",
+            (batch_id,)
+        )
+        rows = cursor.fetchall()
+
+    details = []
+    for r in rows:
+        d = dict(r)
+        d['old_status_label'] = STATUS_MAP.get(d['old_status'], d['old_status'])
+        d['new_status_label'] = STATUS_MAP.get(d['new_status'], d['new_status'])
+        details.append(d)
+
+    return JSONResponse({'details': details})
 
 async def get_ticket_audits(request: Request):
     user = get_current_user(request)
@@ -644,7 +828,12 @@ async def get_ticket_audits(request: Request):
         )
         rows = cursor.fetchall()
 
-    audits = [dict(r) for r in rows]
+    audits = []
+    for r in rows:
+        d = dict(r)
+        d['old_status_label'] = STATUS_MAP.get(d.get('old_status'), d.get('old_status'))
+        d['new_status_label'] = STATUS_MAP.get(d.get('new_status'), d.get('new_status'))
+        audits.append(d)
 
     return JSONResponse({'audits': audits})
 
