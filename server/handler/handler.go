@@ -722,6 +722,8 @@ func BatchImport(c echo.Context) error {
 			INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, order_id)
 			VALUES (?, ?, ?, ?, ?, ?)
 		`, batchID, i+1, record.EnterpriseName, record.ServiceType, "成功", insertedID)
+
+		details = append(details, detail)
 	}
 
 	batchStatus := "已完成"
@@ -739,14 +741,16 @@ func BatchImport(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "事务提交失败"})
 	}
 
+	var b model.BatchImport
+	_ = database.DB.QueryRow(`
+		SELECT id, batch_no, source, total_count, success_count, fail_count, status, imported_by, created_at,
+			COALESCE((SELECT name FROM users WHERE id = batch_imports.imported_by), '') as importer_name
+		FROM batch_imports WHERE id = ?
+	`, batchID).Scan(&b.ID, &b.BatchNo, &b.Source, &b.TotalCount, &b.SuccessCount, &b.FailCount, &b.Status, &b.ImportedBy, &b.CreatedAt, &b.ImporterName)
+
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"batch_id":       batchID,
-		"batch_no":       batchNo,
-		"total_count":    len(req.Records),
-		"success_count":  successCount,
-		"fail_count":     failCount,
-		"status":         batchStatus,
-		"details":        details,
+		"batch":   b,
+		"details": details,
 	})
 }
 
@@ -820,8 +824,11 @@ func GetBatchImport(c echo.Context) error {
 
 func ListBatchImports(c echo.Context) error {
 	rows, err := database.DB.Query(`
-		SELECT id, batch_no, source, total_count, success_count, fail_count, status, imported_by, created_at
-		FROM batch_imports ORDER BY created_at DESC
+		SELECT b.id, b.batch_no, b.source, b.total_count, b.success_count, b.fail_count, b.status, b.imported_by, b.created_at,
+			COALESCE(u.name, '') as importer_name
+		FROM batch_imports b
+		LEFT JOIN users u ON u.id = b.imported_by
+		ORDER BY b.created_at DESC
 	`)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -831,7 +838,7 @@ func ListBatchImports(c echo.Context) error {
 	batches := []model.BatchImport{}
 	for rows.Next() {
 		var b model.BatchImport
-		if err := rows.Scan(&b.ID, &b.BatchNo, &b.Source, &b.TotalCount, &b.SuccessCount, &b.FailCount, &b.Status, &b.ImportedBy, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.BatchNo, &b.Source, &b.TotalCount, &b.SuccessCount, &b.FailCount, &b.Status, &b.ImportedBy, &b.CreatedAt, &b.ImporterName); err != nil {
 			continue
 		}
 		batches = append(batches, b)

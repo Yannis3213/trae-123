@@ -9,7 +9,7 @@ import {
   labelStyle,
   cardStyle,
 } from '../components/UI';
-import type { EnterpriseServiceOrder } from '../types';
+import type { EnterpriseServiceOrder, OrderPriority } from '../types';
 import type { User } from '../types';
 
 interface OrderListProps {
@@ -243,12 +243,18 @@ function CreateOrderModal({
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<{
+    enterprise_name: string;
+    service_type: string;
+    description: string;
+    priority: OrderPriority;
+    evidence_files: string;
+  }>({
     enterprise_name: '',
     service_type: '',
     description: '',
     priority: '普通',
-    evidence_files: '' as string,
+    evidence_files: '',
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -324,11 +330,11 @@ function CreateOrderModal({
         </div>
         <div>
           <label style={labelStyle}>优先级</label>
-          <select
-            style={inputStyle}
-            value={form.priority}
-            onChange={(e) => setForm({ ...form, priority: e.target.value })}
-          >
+            <select
+              style={inputStyle}
+              value={form.priority}
+              onChange={(e) => setForm({ ...form, priority: e.target.value as OrderPriority })}
+            >
             <option value="普通">普通</option>
             <option value="紧急">紧急</option>
             <option value="特急">特急</option>

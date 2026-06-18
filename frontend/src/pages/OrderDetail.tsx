@@ -9,7 +9,7 @@ import {
   labelStyle,
   cardStyle,
 } from '../components/UI';
-import type { EnterpriseServiceOrder, OrderAuditTrail, OfflineLedger, User } from '../types';
+import type { EnterpriseServiceOrder, OrderAuditTrail, OfflineLedger, User, OrderPriority } from '../types';
 
 interface OrderDetailProps {
   orderId: number;
@@ -746,7 +746,7 @@ function CorrectButton({
             <select
               style={inputStyle}
               value={form.priority}
-              onChange={(e) => setForm({ ...form, priority: e.target.value })}
+              onChange={(e) => setForm({ ...form, priority: e.target.value as OrderPriority })}
             >
               <option value="普通">普通</option>
               <option value="紧急">紧急</option>

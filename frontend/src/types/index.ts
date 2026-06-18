@@ -12,7 +12,7 @@ export interface EnterpriseServiceOrder {
   service_type: string;
   description: string;
   status: '待接单' | '已接单' | '验收通过' | '已退回';
-  priority: '普通' | '紧急' | '特急';
+  priority: OrderPriority;
   assignee_id: number | null;
   assignee_name: string;
   evidence_files: string;
@@ -36,9 +36,12 @@ export interface OrderAuditTrail {
   created_at: string;
 }
 
-export interface BatchImportRecord {
-  batch_id: number;
+export type OrderPriority = '普通' | '紧急' | '特急';
+
+export interface BatchImport {
+  id: number;
   batch_no: string;
+  source: string;
   total_count: number;
   success_count: number;
   fail_count: number;
@@ -58,10 +61,10 @@ export interface BatchImportDetail {
   fail_reason: string;
   order_id: number | null;
   created_at: string;
-  source?: string;
-  diff_description?: string;
-  duplicate_order_id?: number | null;
-  duplicate_order_no?: string;
+  source: string;
+  diff_description: string;
+  duplicate_order_id: number | null;
+  duplicate_order_no: string;
 }
 
 export interface OfflineLedger {

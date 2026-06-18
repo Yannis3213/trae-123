@@ -1,6 +1,6 @@
 import React from 'react';
 import { STATUS_COLORS, PRIORITY_COLORS, ROLE_LABELS } from '../types';
-import type { User } from '../types';
+import type { User, OrderPriority } from '../types';
 
 interface StatusBadgeProps {
   status: string;
@@ -26,7 +26,7 @@ export function StatusBadge({ status }: StatusBadgeProps) {
 }
 
 interface PriorityBadgeProps {
-  priority: string;
+  priority: OrderPriority;
 }
 
 export function PriorityBadge({ priority }: PriorityBadgeProps) {

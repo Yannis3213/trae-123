@@ -2,11 +2,12 @@ import type {
   User,
   EnterpriseServiceOrder,
   OrderAuditTrail,
-  BatchImportRecord,
+  BatchImport,
   BatchImportDetail,
   OfflineLedger,
   PaginatedResponse,
   StatsResponse,
+  OrderPriority,
 } from '../types';
 
 const API_BASE = '/api';
@@ -89,7 +90,7 @@ export const orderApi = {
       enterprise_name?: string;
       service_type?: string;
       description?: string;
-      priority?: string;
+      priority?: OrderPriority;
       evidence_files?: string;
       reason: string;
     }
@@ -104,20 +105,15 @@ export const orderApi = {
 };
 
 export const batchApi = {
-  list: () => request<BatchImportRecord[]>('/batches'),
+  list: () => request<BatchImport[]>('/batches'),
   get: (id: number) =>
-    request<{ batch: BatchImportRecord; details: BatchImportDetail[] }>(`/batches/${id}`),
+    request<{ batch: BatchImport; details: BatchImportDetail[] }>(`/batches/${id}`),
   import: (data: {
     source: string;
-    records: { enterprise_name: string; service_type: string; description: string; priority: string }[];
+    records: { enterprise_name: string; service_type: string; description: string; priority: OrderPriority }[];
   }) =>
     request<{
-      batch_id: number;
-      batch_no: string;
-      total_count: number;
-      success_count: number;
-      fail_count: number;
-      status: string;
+      batch: BatchImport;
       details: BatchImportDetail[];
     }>('/batches', {
       method: 'POST',

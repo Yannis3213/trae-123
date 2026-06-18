@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { batchApi } from '../services/api';
 import { StatusBadge, buttonStyle, cardStyle } from '../components/UI';
-import type { BatchImportRecord, BatchImportDetail } from '../types';
+import type { BatchImport, BatchImportDetail } from '../types';
 
 export default function BatchListPage() {
-  const [batches, setBatches] = useState<BatchImportRecord[]>([]);
+  const [batches, setBatches] = useState<BatchImport[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [details, setDetails] = useState<BatchImportDetail[]>([]);
-  const [selectedBatch, setSelectedBatch] = useState<BatchImportRecord | null>(null);
+  const [selectedBatch, setSelectedBatch] = useState<BatchImport | null>(null);
 
   useEffect(() => {
     batchApi.list().then(setBatches).catch(() => {});

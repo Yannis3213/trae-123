@@ -1,24 +1,22 @@
 import React, { useState } from 'react';
 import { batchApi } from '../services/api';
 import { StatusBadge, buttonStyle, inputStyle, labelStyle, cardStyle } from '../components/UI';
-import type { BatchImportDetail, User } from '../types';
+import type { BatchImport, BatchImportDetail, User, OrderPriority } from '../types';
 
 interface BatchImportPageProps {
   user: User;
 }
 
+type BatchRecord = { enterprise_name: string; service_type: string; description: string; priority: OrderPriority };
+
 export default function BatchImportPage({ user }: BatchImportPageProps) {
-  const [records, setRecords] = useState([
+  const [records, setRecords] = useState<BatchRecord[]>([
     { enterprise_name: '', service_type: '', description: '', priority: '普通' },
   ]);
   const [source, setSource] = useState('');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<{
-    batch_no: string;
-    total_count: number;
-    success_count: number;
-    fail_count: number;
-    status: string;
+    batch: BatchImport;
     details: BatchImportDetail[];
   } | null>(null);
   const [error, setError] = useState('');
@@ -166,10 +164,10 @@ export default function BatchImportPage({ user }: BatchImportPageProps) {
       {result && (
         <div style={{ ...cardStyle, marginTop: 20 }}>
           <h3 style={{ fontSize: 16, fontWeight: 600, color: '#303133', marginBottom: 16 }}>
-            批量导入结果 - {result.batch_no}
-            {source && (
+            批量导入结果 - {result.batch.batch_no}
+            {result.batch.source && (
               <span style={{ fontSize: 13, fontWeight: 400, color: '#909399', marginLeft: 12 }}>
-                来源：{source}
+                来源：{result.batch.source}
               </span>
             )}
           </h3>
@@ -184,25 +182,25 @@ export default function BatchImportPage({ user }: BatchImportPageProps) {
             <div>
               <span style={{ fontSize: 13, color: '#909399' }}>总数</span>
               <div style={{ fontSize: 24, fontWeight: 700, color: '#303133' }}>
-                {result.total_count}
+                {result.batch.total_count}
               </div>
             </div>
             <div>
               <span style={{ fontSize: 13, color: '#909399' }}>成功</span>
               <div style={{ fontSize: 24, fontWeight: 700, color: '#67c23a' }}>
-                {result.success_count}
+                {result.batch.success_count}
               </div>
             </div>
             <div>
               <span style={{ fontSize: 13, color: '#909399' }}>失败</span>
               <div style={{ fontSize: 24, fontWeight: 700, color: '#f56c6c' }}>
-                {result.fail_count}
+                {result.batch.fail_count}
               </div>
             </div>
             <div>
               <span style={{ fontSize: 13, color: '#909399' }}>状态</span>
               <div style={{ marginTop: 4 }}>
-                <StatusBadge status={result.status} />
+                <StatusBadge status={result.batch.status} />
               </div>
             </div>
           </div>
