@@ -12,6 +12,7 @@ import {
   type StatusFlowLog,
   type AuditNote,
   type VersionControl,
+  type StatusConflict,
 } from '../lib/api';
 
 interface Props {
@@ -43,10 +44,15 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expandedCard, setExpandedCard] = useState<string | null>(null);
+  const [expandedBlock, setExpandedBlock] = useState<string | null>(null);
   const [noteContent, setNoteContent] = useState('');
   const [noteType, setNoteType] = useState('general');
   const [transitionRemark, setTransitionRemark] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
+  const [transitionResult, setTransitionResult] = useState<{
+    next_handler_name: string;
+    next_handler_role: string;
+  } | null>(null);
 
   const currentUser = getStoredUser();
 
@@ -58,6 +64,7 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
     try {
       setLoading(true);
       setError('');
+      setTransitionResult(null);
       const data = await getWorkOrder(workOrderId);
       setDetail(data);
     } catch (e: unknown) {
@@ -76,7 +83,11 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
 
     try {
       setActionLoading(true);
-      await transitionStatus(workOrderId, toStatus, currentUser.id, transitionRemark || undefined);
+      const result = await transitionStatus(workOrderId, toStatus, currentUser.id, transitionRemark || undefined);
+      setTransitionResult({
+        next_handler_name: result.next_handler_name,
+        next_handler_role: result.next_handler_role,
+      });
       setTransitionRemark('');
       await loadDetail();
     } catch (e: unknown) {
@@ -119,7 +130,7 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
     );
   }
 
-  const { order, diff_fields, flow_logs, audit_notes, versions } = detail;
+  const { order, diff_fields, flow_logs, audit_notes, versions, status_conflicts } = detail;
 
   function getAvailableTransitions(): { to: string; label: string; variant: string }[] {
     const transitions: { to: string; label: string; variant: string }[] = [];
@@ -144,6 +155,71 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
   }
 
   const transitions = getAvailableTransitions();
+  const canAddCorrection = currentUser?.role === 'registrar' && order.status === 'returned';
+
+  function ConflictBlock({ conflicts, type, title, icon }: {
+    conflicts: StatusConflict[];
+    type: StatusConflict['type'];
+    title: string;
+    icon: string;
+  }) {
+    const items = conflicts.filter(c => c.type === type);
+    if (items.length === 0) return null;
+    const isExpanded = expandedBlock === type;
+
+    return (
+      <div className="card" style={{ marginBottom: '12px', borderColor: items[0].severity === 'danger' ? 'var(--color-danger-light)' : 'var(--color-warning-light)' }}>
+        <div
+          className="card-header"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            cursor: 'pointer',
+            background: items[0].severity === 'danger' ? 'var(--color-danger-50)' : 'var(--color-warning-50)',
+          }}
+          onClick={() => setExpandedBlock(isExpanded ? null : type)}
+        >
+          <span style={{ fontWeight: 600, color: items[0].severity === 'danger' ? 'var(--color-danger)' : 'var(--color-warning)' }}>
+            {icon} {title} ({items.length})
+          </span>
+          <span style={{ fontSize: '12px', color: 'var(--color-gray-400)' }}>
+            {isExpanded ? '▲' : '▼'}
+          </span>
+        </div>
+        {isExpanded && (
+          <div className="card-body" style={{ padding: 0 }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>类型</th>
+                  <th>描述</th>
+                  <th>严重程度</th>
+                  <th>时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((c, idx) => (
+                  <tr key={idx}>
+                    <td style={{ fontWeight: 600 }}>{c.label}</td>
+                    <td>{c.description}</td>
+                    <td>
+                      <span className={`badge ${c.severity === 'danger' ? 'badge-returned' : 'badge-pending_submit'}`}>
+                        {c.severity === 'danger' ? '高' : '中'}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: '12px', color: 'var(--color-gray-500)' }}>
+                      {c.timestamp ? new Date(c.timestamp).toLocaleString('zh-CN') : '-'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -165,6 +241,110 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
           </span>
         </div>
       </div>
+
+      {transitionResult && (
+        <div className="card" style={{ marginBottom: '20px', borderColor: 'var(--color-success-light)', background: 'var(--color-success-50)' }}>
+          <div className="card-body" style={{ padding: '12px 16px' }}>
+            <span style={{ color: 'var(--color-success)', fontWeight: 600 }}>
+              ✅ 操作成功！
+            </span>
+            <span style={{ color: 'var(--color-gray-600)', marginLeft: '12px' }}>
+              下一处理人：{transitionResult.next_handler_name}（{roleLabelMap[transitionResult.next_handler_role] || transitionResult.next_handler_role}）
+            </span>
+          </div>
+        </div>
+      )}
+
+      {status_conflicts.length > 0 && (
+        <div className="card" style={{ marginBottom: '20px', borderColor: 'var(--color-danger-light)' }}>
+          <div className="card-header">
+            <span style={{ color: 'var(--color-danger)', fontWeight: 600 }}>
+              ⚠️ 业务异常（{status_conflicts.length}）
+            </span>
+          </div>
+          <div className="card-body">
+            <ConflictBlock conflicts={status_conflicts} type="overdue" title="逾期异常" icon="⏰" />
+            <ConflictBlock conflicts={status_conflicts} type="missing_evidence" title="缺证异常" icon="📄" />
+            <ConflictBlock conflicts={status_conflicts} type="import_diff" title="导入差异" icon="🔄" />
+            <ConflictBlock conflicts={status_conflicts} type="status_loop" title="状态冲突" icon="🔁" />
+          </div>
+        </div>
+      )}
+
+      {order.has_diff && diff_fields.length > 0 && (
+        <div className="card" style={{ marginBottom: '20px' }}>
+          <div className="card-header">
+            <span style={{ color: '#c2410c' }}>🔄 导入与线上差异（可追溯）</span>
+            <span className="badge badge-returned" style={{ marginLeft: '8px', fontSize: '11px' }}>{diff_fields.length} 处差异</span>
+          </div>
+          <div className="card-body" style={{ padding: 0 }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>字段</th>
+                  <th>导入值</th>
+                  <th>线上值</th>
+                  <th>差异标记</th>
+                </tr>
+              </thead>
+              <tbody>
+                {diff_fields.map((df: DiffField, idx: number) => (
+                  <tr key={idx}>
+                    <td style={{ fontWeight: 600 }}>{df.field}</td>
+                    <td style={{ color: '#c2410c', fontFamily: 'monospace' }}>{String(df.import_value)}</td>
+                    <td style={{ color: 'var(--color-primary)', fontFamily: 'monospace' }}>{String(df.online_value)}</td>
+                    <td>
+                      <span className="badge badge-returned" style={{ fontSize: '11px' }}>不一致</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {(order.is_overdue || order.missing_evidence) && (
+        <div className="card" style={{ marginBottom: '20px' }}>
+          <div className="card-header">
+            <span style={{ color: order.is_overdue ? 'var(--color-danger)' : 'var(--color-warning)', fontWeight: 600 }}>
+              📋 逾期缺证追溯
+            </span>
+          </div>
+          <div className="card-body">
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+              {order.is_overdue && (
+                <div style={{ padding: '12px', background: 'var(--color-danger-50)', borderRadius: '6px', border: '1px solid var(--color-danger-light)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                    <span style={{ color: 'var(--color-danger)', fontWeight: 600 }}>⏰ 已逾期</span>
+                    <span className="badge badge-returned" style={{ fontSize: '11px' }}>高风险</span>
+                  </div>
+                  <div style={{ fontSize: '13px', color: 'var(--color-gray-700)' }}>
+                    <div>截止日期：{order.deadline ? new Date(order.deadline).toLocaleDateString('zh-CN') : '-'}</div>
+                    <div>已超过：{order.deadline
+                      ? Math.ceil((Date.now() - new Date(order.deadline).getTime()) / (1000 * 60 * 60 * 24))
+                      : 0} 天
+                    </div>
+                  </div>
+                </div>
+              )}
+              {order.missing_evidence && (
+                <div style={{ padding: '12px', background: 'var(--color-warning-50)', borderRadius: '6px', border: '1px solid var(--color-warning-light)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                    <span style={{ color: 'var(--color-warning)', fontWeight: 600 }}>📄 缺少证据</span>
+                    <span className="badge badge-pending_submit" style={{ fontSize: '11px' }}>中风险</span>
+                  </div>
+                  <div style={{ fontSize: '13px', color: 'var(--color-gray-700)' }}>
+                    <div>证据收集状态：{order.evidence_collection ? '部分填写' : '未填写'}</div>
+                    <div>售后仲裁：{order.after_sale_arbitration ? '已填写' : '未填写'}</div>
+                    <div>赔付确认：{order.compensation_confirm ? '已填写' : '未填写'}</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
         <div className="card">
@@ -198,15 +378,25 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
             {(['after_sale_arbitration', 'evidence_collection', 'compensation_confirm'] as const).map((key) => {
               const rawValue = order[key];
               const isExpanded = expandedCard === key;
+              const isMissing = order.missing_evidence && !rawValue;
               return (
                 <div
                   key={key}
                   className="card"
-                  style={{ cursor: 'pointer', transition: 'var(--transition)' }}
+                  style={{
+                    cursor: 'pointer',
+                    transition: 'var(--transition)',
+                    borderColor: isMissing ? 'var(--color-warning-light)' : undefined,
+                  }}
                   onClick={() => setExpandedCard(isExpanded ? null : key)}
                 >
                   <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>{evidenceCardLabels[key]}</span>
+                    <span>
+                      {evidenceCardLabels[key]}
+                      {isMissing && (
+                        <span className="badge badge-pending_submit" style={{ marginLeft: '8px', fontSize: '11px' }}>待补正</span>
+                      )}
+                    </span>
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                       {rawValue ? (
                         <span className="badge badge-resubmitted" style={{ fontSize: '11px' }}>已填写</span>
@@ -229,34 +419,6 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
           </div>
         </div>
       </div>
-
-      {order.has_diff && diff_fields.length > 0 && (
-        <div className="card" style={{ marginBottom: '20px' }}>
-          <div className="card-header">
-            <span style={{ color: '#c2410c' }}>🔄 差异字段对比</span>
-          </div>
-          <div className="card-body" style={{ padding: 0 }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>字段</th>
-                  <th>导入值</th>
-                  <th>线上值</th>
-                </tr>
-              </thead>
-              <tbody>
-                {diff_fields.map((df: DiffField, idx: number) => (
-                  <tr key={idx}>
-                    <td style={{ fontWeight: 600 }}>{df.field}</td>
-                    <td style={{ color: '#c2410c', fontFamily: 'monospace' }}>{String(df.import_value)}</td>
-                    <td style={{ color: 'var(--color-primary)', fontFamily: 'monospace' }}>{String(df.online_value)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
         <div className="card">
@@ -356,7 +518,7 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
       </div>
 
       <div className="card" style={{ marginBottom: '20px' }}>
-        <div className="card-header">版本历史</div>
+        <div className="card-header">版本历史（快照追溯）</div>
         <div className="card-body" style={{ padding: 0 }}>
           {versions.length === 0 ? (
             <p style={{ color: 'var(--color-gray-400)', textAlign: 'center', padding: '20px' }}>暂无版本记录</p>
@@ -365,7 +527,7 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
               <thead>
                 <tr>
                   <th>版本</th>
-                  <th>快照</th>
+                  <th>快照内容</th>
                   <th>操作人ID</th>
                   <th>创建时间</th>
                 </tr>
@@ -391,11 +553,21 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
         <div className="card">
-          <div className="card-header">状态操作</div>
+          <div className="card-header">
+            状态操作
+            {currentUser && (
+              <span style={{ fontSize: '12px', color: 'var(--color-gray-500)', fontWeight: 'normal', marginLeft: '8px' }}>
+                当前身份：{roleLabelMap[currentUser.role] || currentUser.role}
+              </span>
+            )}
+          </div>
           <div className="card-body">
-            {transitions.length === 0 ? (
+            {!currentUser ? (
+              <p style={{ color: 'var(--color-gray-400)', textAlign: 'center' }}>请先登录后再操作</p>
+            ) : transitions.length === 0 ? (
               <p style={{ color: 'var(--color-gray-400)', textAlign: 'center' }}>
-                当前状态「{statusLabelMap[order.status] || order.status}」下无可用操作
+                当前状态「{statusLabelMap[order.status] || order.status}」下，
+                您的角色「{roleLabelMap[currentUser.role] || currentUser.role}」无可用操作
               </p>
             ) : (
               <div>
@@ -419,6 +591,37 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
                       {t.label}
                     </button>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {canAddCorrection && (
+              <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--color-gray-100)' }}>
+                <div style={{ fontSize: '13px', color: 'var(--color-secondary)', fontWeight: 600, marginBottom: '8px' }}>
+                  ✏️ 补正入口
+                </div>
+                <p style={{ fontSize: '12px', color: 'var(--color-gray-500)', marginBottom: '12px' }}>
+                  您是仲裁登记员，当前状态为「已退回」，您可以：
+                </p>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    className="btn btn-outline"
+                    onClick={() => setExpandedCard('evidence_collection')}
+                  >
+                    补充证据收集
+                  </button>
+                  <button
+                    className="btn btn-outline"
+                    onClick={() => setExpandedCard('after_sale_arbitration')}
+                  >
+                    补充售后仲裁
+                  </button>
+                  <button
+                    className="btn btn-outline"
+                    onClick={() => setExpandedCard('compensation_confirm')}
+                  >
+                    补充赔付确认
+                  </button>
                 </div>
               </div>
             )}
@@ -447,7 +650,7 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
             </div>
             <button
               className="btn btn-primary"
-              disabled={actionLoading || !noteContent.trim()}
+              disabled={actionLoading || !noteContent.trim() || !currentUser}
               onClick={handleAddNote}
             >
               提交备注

@@ -1,5 +1,13 @@
 import { useEffect, useState, useCallback } from 'react';
-import { listWorkOrders, statusLabelMap, stageLabelMap, roleLabelMap, type WorkOrder, type ListQueryParams } from '../lib/api';
+import {
+  listWorkOrders,
+  statusLabelMap,
+  stageLabelMap,
+  roleLabelMap,
+  getStoredUser,
+  type WorkOrder,
+  type ListQueryParams,
+} from '../lib/api';
 
 export default function WorkOrderList() {
   const [orders, setOrders] = useState<WorkOrder[]>([]);
@@ -10,12 +18,18 @@ export default function WorkOrderList() {
   const [statusFilter, setStatusFilter] = useState('');
   const [stageFilter, setStageFilter] = useState('');
   const [keyword, setKeyword] = useState('');
+  const [filterMode, setFilterMode] = useState<'my' | 'all'>('my');
+
+  const currentUser = getStoredUser();
 
   const loadOrders = useCallback(async () => {
     try {
       setLoading(true);
       setError('');
       const params: ListQueryParams = {};
+      if (filterMode === 'my' && currentUser) {
+        params.role = currentUser.role;
+      }
       if (roleFilter) params.role = roleFilter;
       if (statusFilter) params.status = statusFilter;
       if (stageFilter) params.stage = stageFilter;
@@ -27,7 +41,7 @@ export default function WorkOrderList() {
     } finally {
       setLoading(false);
     }
-  }, [roleFilter, statusFilter, stageFilter, keyword]);
+  }, [filterMode, roleFilter, statusFilter, stageFilter, keyword, currentUser]);
 
   useEffect(() => {
     loadOrders();
@@ -46,7 +60,41 @@ export default function WorkOrderList() {
 
   return (
     <div>
-      <h2 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--color-gray-900)', marginBottom: '20px' }}>工单列表</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+        <h2 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--color-gray-900)' }}>工单列表</h2>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+          {currentUser && (
+            <div style={{ display: 'flex', gap: '4px', background: 'var(--color-gray-100)', borderRadius: '6px', padding: '2px' }}>
+              <button
+                className={`btn btn-sm ${filterMode === 'my' ? 'btn-primary' : 'btn-outline'}`}
+                onClick={() => setFilterMode('my')}
+              >
+                我的待办
+              </button>
+              <button
+                className={`btn btn-sm ${filterMode === 'all' ? 'btn-primary' : 'btn-outline'}`}
+                onClick={() => setFilterMode('all')}
+              >
+                全部工单
+              </button>
+            </div>
+          )}
+          <span style={{ fontSize: '14px', color: 'var(--color-gray-500)' }}>共 {orders.length} 条</span>
+        </div>
+      </div>
+
+      {currentUser && filterMode === 'my' && (
+        <div className="card" style={{ marginBottom: '20px', borderColor: 'var(--color-primary-light)' }}>
+          <div className="card-body" style={{ padding: '12px 16px', fontSize: '13px' }}>
+            <span style={{ color: 'var(--color-primary)', fontWeight: 600 }}>
+              当前角色：{roleLabelMap[currentUser.role] || currentUser.role}
+            </span>
+            <span style={{ color: 'var(--color-gray-500)', marginLeft: '12px' }}>
+              仅显示分配给您角色的工单，可通过左侧筛选器调整
+            </span>
+          </div>
+        </div>
+      )}
 
       <div className="card" style={{ marginBottom: '20px' }}>
         <div className="card-body" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -104,7 +152,7 @@ export default function WorkOrderList() {
               <th>争议类型</th>
               <th>状态</th>
               <th>阶段</th>
-              <th>处理人</th>
+              <th>处理人角色</th>
               <th>金额</th>
               <th>标记</th>
               <th>更新时间</th>
@@ -120,7 +168,7 @@ export default function WorkOrderList() {
             ) : orders.length === 0 ? (
               <tr>
                 <td colSpan={9} style={{ textAlign: 'center', padding: '40px', color: 'var(--color-gray-400)' }}>
-                  暂无工单数据
+                  {filterMode === 'my' ? '暂无分配给您的工单' : '暂无工单数据'}
                 </td>
               </tr>
             ) : (

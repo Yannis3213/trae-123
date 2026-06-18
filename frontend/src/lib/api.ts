@@ -69,12 +69,21 @@ export interface VersionControl {
   created_at: string;
 }
 
+export interface StatusConflict {
+  type: 'overdue' | 'missing_evidence' | 'import_diff' | 'status_loop';
+  label: string;
+  description: string;
+  severity: 'danger' | 'warning';
+  timestamp?: string;
+}
+
 export interface WorkOrderDetailResponse {
   order: WorkOrder;
   diff_fields: DiffField[];
   flow_logs: StatusFlowLog[];
   audit_notes: AuditNote[];
   versions: VersionControl[];
+  status_conflicts: StatusConflict[];
 }
 
 export interface BatchImportItem {
@@ -146,7 +155,13 @@ export async function transitionStatus(
   operatorId: string,
   remark?: string
 ) {
-  return request<{ new_status: string; new_stage: string }>(
+  return request<{
+    new_status: string;
+    new_stage: string;
+    next_handler_id: string;
+    next_handler_name: string;
+    next_handler_role: string;
+  }>(
     `/work-orders/${id}/transition`,
     {
       method: 'POST',
