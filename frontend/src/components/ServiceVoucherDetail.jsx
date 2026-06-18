@@ -60,7 +60,10 @@ const styles = {
     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
     padding: '8px 0', borderBottom: '1px solid #f0f0f0', fontSize: 13,
   },
-  attachLink: { color: '#3182ce', textDecoration: 'none', cursor: 'pointer' },
+  attachInfo: { display: 'flex', flexDirection: 'column', gap: 2 },
+  attachName: { color: '#2d3748' },
+  attachMeta: { fontSize: 11, color: '#a0aec0' },
+  attachLink: { color: '#3182ce', textDecoration: 'none', cursor: 'pointer', flexShrink: 0 },
   uploadRow: { display: 'flex', gap: 8, marginTop: 8 },
   tabRow: { display: 'flex', gap: 4, marginBottom: 16 },
   tab: (active) => ({
@@ -69,6 +72,7 @@ const styles = {
     border: '1px solid', borderColor: active ? '#cbd5e0' : 'transparent',
     borderRadius: 6, cursor: 'pointer',
   }),
+  error: { color: '#e53e3e', fontSize: 13, marginBottom: 10, padding: '8px 12px', background: '#fff5f5', borderRadius: 6 },
 };
 
 export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, onRefreshStats }) {
@@ -81,6 +85,7 @@ export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, 
   const [reviewRemark, setReviewRemark] = useState('');
   const [reviewAction, setReviewAction] = useState('approve');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [actionError, setActionError] = useState('');
 
   const isZhuanGan = currentUser?.role === '社区专干';
   const isKeYuan = currentUser?.role === '街道科员';
@@ -90,8 +95,7 @@ export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, 
     try {
       const data = await voucherApi.get(voucherId);
       setVoucher(data.voucher || data);
-      const attaches = await attachApi.list(voucherId);
-      setAttachList(attaches.items || attaches.attachments || attaches || []);
+      setAttachList(data.attachments || []);
     } catch {} finally {
       setLoading(false);
     }
@@ -99,43 +103,54 @@ export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, 
 
   useEffect(() => { loadData(); }, [voucherId]);
 
+  const syncAll = () => {
+    loadData();
+    onRefreshStats && onRefreshStats();
+  };
+
   const handleProcess = async () => {
     setIsProcessing(true);
+    setActionError('');
     try {
       await voucherApi.process(voucherId, { processed_by: currentUser.id, remark: processRemark });
-      onRefreshStats && onRefreshStats();
-      loadData();
-    } catch {} finally {
+      syncAll();
+    } catch (err) {
+      setActionError(err.message || '办理失败');
+    } finally {
       setIsProcessing(false);
     }
   };
 
   const handleMarkException = async () => {
     setIsProcessing(true);
+    setActionError('');
     try {
       await voucherApi.process(voucherId, {
         processed_by: currentUser.id,
         exception_reason: exceptionReason,
         remark: '标记异常',
       });
-      onRefreshStats && onRefreshStats();
-      loadData();
-    } catch {} finally {
+      syncAll();
+    } catch (err) {
+      setActionError(err.message || '标记异常失败');
+    } finally {
       setIsProcessing(false);
     }
   };
 
   const handleReview = async () => {
     setIsProcessing(true);
+    setActionError('');
     try {
       await voucherApi.review(voucherId, {
         reviewed_by: currentUser.id,
         approved: reviewAction === 'approve',
         remark: reviewRemark,
       });
-      onRefreshStats && onRefreshStats();
-      loadData();
-    } catch {} finally {
+      syncAll();
+    } catch (err) {
+      setActionError(err.message || '复核失败');
+    } finally {
       setIsProcessing(false);
     }
   };
@@ -144,15 +159,14 @@ export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, 
     const file = e.target.files[0];
     if (!file) return;
     try {
-      await attachApi.upload(voucherId, file);
+      await attachApi.upload(voucherId, file, currentUser.id);
       loadData();
     } catch {}
     e.target.value = '';
   };
 
   const handleCorrectionSuccess = () => {
-    onRefreshStats && onRefreshStats();
-    loadData();
+    syncAll();
   };
 
   if (loading) return <div style={{ ...styles.overlay, justifyContent: 'center', alignItems: 'center' }}>加载中...</div>;
@@ -177,6 +191,8 @@ export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, 
           <button style={styles.tab(activeSection === 'audit')} onClick={() => setActiveSection('audit')}>操作记录</button>
         </div>
 
+        {actionError && <div style={styles.error}>{actionError}</div>}
+
         {activeSection === 'info' && (
           <div>
             <div style={styles.section}>
@@ -189,6 +205,7 @@ export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, 
               <div style={styles.fieldRow}><span style={styles.fieldLabel}>创建人</span><span style={styles.fieldValue}>{voucher.creator_name || '-'}</span></div>
               {voucher.processor_name && <div style={styles.fieldRow}><span style={styles.fieldLabel}>办理人</span><span style={styles.fieldValue}>{voucher.processor_name}</span></div>}
               {voucher.reviewer_name && <div style={styles.fieldRow}><span style={styles.fieldLabel}>复核人</span><span style={styles.fieldValue}>{voucher.reviewer_name}</span></div>}
+              {voucher.corrector_name && <div style={styles.fieldRow}><span style={styles.fieldLabel}>补正人</span><span style={styles.fieldValue}>{voucher.corrector_name}</span></div>}
               {voucher.exception_reason && <div style={styles.fieldRow}><span style={styles.fieldLabel}>异常原因</span><span style={{ ...styles.fieldValue, color: '#e53e3e' }}>{voucher.exception_reason}</span></div>}
               {voucher.correction_note && <div style={styles.fieldRow}><span style={styles.fieldLabel}>补正说明</span><span style={styles.fieldValue}>{voucher.correction_note}</span></div>}
             </div>
@@ -217,7 +234,7 @@ export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, 
               </div>
             )}
 
-            {isKeYuan && voucher.status !== '异常' && voucher.status !== '已办理' && voucher.status !== '已复核' && (
+            {isKeYuan && ['待确认', '已补正', '已办理'].includes(voucher.status) && (
               <div style={styles.section}>
                 <div style={styles.sectionTitle}>标记异常</div>
                 <div style={styles.formField}>
@@ -255,8 +272,12 @@ export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, 
               </div>
             )}
 
-            {!isZhuanGan && !isKeYuan && !isLingDao && (
-              <div style={{ color: '#a0aec0', textAlign: 'center', padding: 20 }}>无可用操作</div>
+            {!(isZhuanGan && (voucher.status === '异常' || voucher.status === '已退回')) &&
+             !(isKeYuan && (voucher.status === '待确认' || voucher.status === '已补正' || ['待确认', '已补正', '已办理'].includes(voucher.status))) &&
+             !(isLingDao && voucher.status === '已办理') && (
+              <div style={{ color: '#a0aec0', textAlign: 'center', padding: 20 }}>
+                当前角色和状态无可用操作
+              </div>
             )}
           </div>
         )}
@@ -267,7 +288,14 @@ export default function ServiceVoucherDetail({ voucherId, currentUser, onClose, 
             {attachList.length === 0 && <div style={{ color: '#a0aec0', fontSize: 13 }}>暂无附件</div>}
             {attachList.map((att) => (
               <div style={styles.attachItem} key={att.id}>
-                <span>{att.file_name || att.filename || att.id}</span>
+                <div style={styles.attachInfo}>
+                  <span style={styles.attachName}>{att.file_name || att.filename || att.id}</span>
+                  <span style={styles.attachMeta}>
+                    {att.file_size ? `${(att.file_size / 1024).toFixed(1)}KB` : ''}
+                    {att.uploaded_at ? ` · ${att.uploaded_at.slice(0, 16)}` : ''}
+                    {att.uploader_name ? ` · ${att.uploader_name}上传` : ''}
+                  </span>
+                </div>
                 <a style={styles.attachLink} href={attachApi.download(att.id)} target="_blank" rel="noopener">下载</a>
               </div>
             ))}

@@ -70,6 +70,13 @@ const styles = {
     border: 'none', borderRadius: 4, cursor: disabled ? 'default' : 'pointer',
   }),
   filterNotice: { fontSize: 13, color: '#3182ce', marginBottom: 8, cursor: 'pointer' },
+  toast: {
+    position: 'fixed', top: 20, right: 20, padding: '12px 24px',
+    borderRadius: 8, fontSize: 13, fontWeight: 600, zIndex: 3000,
+    boxShadow: '0 4px 12px rgba(0,0,0,0.15)', maxWidth: 400,
+  },
+  toastError: { background: '#fed7d7', color: '#c53030' },
+  toastSuccess: { background: '#c6f6d5', color: '#276749' },
 };
 
 function maskIdNumber(id) {
@@ -86,6 +93,7 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
   const [total, setTotal] = useState(0);
   const [selectedId, setSelectedId] = useState(null);
   const [showBatchImport, setShowBatchImport] = useState(false);
+  const [toast, setToast] = useState(null);
   const pageSize = 20;
 
   const isZhuanGan = currentUser?.role === '社区专干';
@@ -95,6 +103,11 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
   useEffect(() => {
     if (statusFilter) setFilterStatus(statusFilter);
   }, [statusFilter]);
+
+  const showToast = (message, type) => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 4000);
+  };
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -117,12 +130,19 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
     setPage(1);
   };
 
+  const syncAll = () => {
+    loadList();
+    onRefreshStats && onRefreshStats();
+  };
+
   const handleProcess = async (id) => {
     try {
       await voucherApi.process(id, { processed_by: currentUser.id, remark: '' });
-      loadList();
-      onRefreshStats && onRefreshStats();
-    } catch {}
+      showToast('办理成功', 'success');
+      syncAll();
+    } catch (err) {
+      showToast(err.message || '办理失败', 'error');
+    }
   };
 
   const handleMarkException = async (id) => {
@@ -130,9 +150,11 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
     if (!reason) return;
     try {
       await voucherApi.process(id, { processed_by: currentUser.id, exception_reason: reason, remark: '标记异常' });
-      loadList();
-      onRefreshStats && onRefreshStats();
-    } catch {}
+      showToast('已标记异常', 'success');
+      syncAll();
+    } catch (err) {
+      showToast(err.message || '操作失败', 'error');
+    }
   };
 
   const handleReview = async (id, approved) => {
@@ -140,9 +162,11 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
     if (remark === null) return;
     try {
       await voucherApi.review(id, { reviewed_by: currentUser.id, approved, remark });
-      loadList();
-      onRefreshStats && onRefreshStats();
-    } catch {}
+      showToast(approved ? '复核通过' : '已退回', 'success');
+      syncAll();
+    } catch (err) {
+      showToast(err.message || '操作失败', 'error');
+    }
   };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -152,6 +176,12 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
 
   return (
     <div>
+      {toast && (
+        <div style={{ ...styles.toast, ...(toast.type === 'error' ? styles.toastError : styles.toastSuccess) }}>
+          {toast.message}
+        </div>
+      )}
+
       <div style={styles.header}>
         <div style={styles.title}>志愿服务单登记</div>
         <div style={styles.btnGroup}>
@@ -216,7 +246,7 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
                   {isKeYuan && (v.status === '待确认' || v.status === '已补正') && (
                     <button style={styles.actionBtn('#38a169')} onClick={() => handleProcess(v.id)}>办理</button>
                   )}
-                  {isKeYuan && v.status !== '异常' && v.status !== '已办理' && v.status !== '已复核' && (
+                  {isKeYuan && ['待确认', '已补正', '已办理'].includes(v.status) && (
                     <button style={styles.actionBtn('#e53e3e')} onClick={() => handleMarkException(v.id)}>标记异常</button>
                   )}
                   {isLingDao && v.status === '已办理' && (
@@ -243,8 +273,8 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
         <ServiceVoucherDetail
           voucherId={selectedId}
           currentUser={currentUser}
-          onClose={() => { setSelectedId(null); loadList(); }}
-          onRefreshStats={onRefreshStats}
+          onClose={() => { setSelectedId(null); syncAll(); }}
+          onRefreshStats={syncAll}
         />
       )}
 
@@ -252,7 +282,7 @@ export default function ServiceVoucherList({ currentUser, statusFilter, onClearF
         <BatchImport
           currentUser={currentUser}
           onClose={() => setShowBatchImport(false)}
-          onImported={() => { loadList(); onRefreshStats && onRefreshStats(); }}
+          onImported={syncAll}
         />
       )}
     </div>

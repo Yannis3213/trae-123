@@ -60,9 +60,10 @@ export const auditTrail = {
 
 export const attachments = {
   list: (voucherId) => request(`/service-vouchers/${voucherId}/attachments`),
-  upload: (voucherId, file) => {
+  upload: (voucherId, file, userId) => {
     const fd = new FormData();
     fd.append('file', file);
+    if (userId) fd.append('uploaded_by', String(userId));
     return request(`/service-vouchers/${voucherId}/attachments`, { method: 'POST', body: fd, raw: true });
   },
   download: (id) => `${BASE}/attachments/${id}/download`,

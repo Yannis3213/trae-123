@@ -11,14 +11,23 @@ const TABS = [
   { key: 'vouchers', label: '志愿服务单登记' },
 ];
 
-const STATUS_COLORS = {
-  '待确认': '#3182ce',
-  '异常': '#e53e3e',
-  '已补正': '#dd6b20',
-  '已办理': '#38a169',
-  '已复核': '#805ad5',
-  '已退回': '#a0aec0',
-};
+const GROUP_CONFIG = [
+  {
+    key: '待确认',
+    color: '#3182ce',
+    subStatuses: ['待确认', '已补正'],
+  },
+  {
+    key: '异常',
+    color: '#e53e3e',
+    subStatuses: ['异常'],
+  },
+  {
+    key: '已复查',
+    color: '#38a169',
+    subStatuses: ['已办理', '已复核', '已退回'],
+  },
+];
 
 const styles = {
   wrapper: { minHeight: '100vh', background: '#f7fafc' },
@@ -61,63 +70,84 @@ const styles = {
     transition: 'all 0.2s',
   }),
   content: { padding: '20px 32px' },
-  statsBar: { display: 'flex', gap: 12, marginBottom: 20, flexWrap: 'wrap' },
-  statCard: (color) => ({
+  statsBar: { display: 'flex', gap: 16, marginBottom: 20, flexWrap: 'wrap' },
+  groupCard: (color) => ({
     background: '#fff',
     borderRadius: 8,
-    padding: '14px 20px',
-    display: 'flex',
-    alignItems: 'center',
-    gap: 12,
+    padding: '16px 20px 12px',
     boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
-    cursor: 'pointer',
     borderLeft: `4px solid ${color}`,
+    cursor: 'pointer',
     transition: 'box-shadow 0.2s',
-    minWidth: 150,
+    minWidth: 200,
+    flex: '1 1 200px',
   }),
-  statLabel: { fontSize: 13, color: '#718096' },
-  statCount: (color) => ({ fontSize: 24, fontWeight: 700, color }),
+  groupHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  groupLabel: (color) => ({ fontSize: 15, fontWeight: 700, color }),
+  groupCount: (color) => ({ fontSize: 28, fontWeight: 700, color }),
+  subRow: { display: 'flex', gap: 12, flexWrap: 'wrap' },
+  subItem: { fontSize: 12, color: '#718096' },
+  subCount: { fontWeight: 600, color: '#4a5568' },
 };
 
 export default function Layout({ currentUser, onLogout }) {
   const [activeTab, setActiveTab] = useState('vouchers');
   const [statsData, setStatsData] = useState(null);
   const [statusFilter, setStatusFilter] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const loadStats = useCallback(async () => {
     try {
-      const data = await statsApi.get({});
+      const data = await statsApi.get({ role: currentUser?.role, userId: currentUser?.id });
       setStatsData(data);
     } catch {}
-  }, []);
+  }, [currentUser?.role, currentUser?.id]);
 
   useEffect(() => { loadStats(); }, [loadStats]);
 
-  const handleStatClick = (status) => {
+  const handleStatClick = (statuses) => {
     setActiveTab('vouchers');
-    setStatusFilter(status);
+    if (statuses.length === 1) {
+      setStatusFilter(statuses[0]);
+    } else {
+      setStatusFilter('');
+    }
   };
+
+  const handleRefreshStats = useCallback(() => {
+    loadStats();
+    setRefreshKey((k) => k + 1);
+  }, [loadStats]);
 
   const roleLabel = currentUser?.role || '';
 
   const renderStatsBar = () => {
     if (!statsData) return null;
-    const items = statsData.status_counts || statsData.by_status || statsData.statusCounts || {};
+    const groupCounts = statsData.groupCounts || {};
+    const statusCounts = statsData.statusCounts || {};
+
     return (
       <div style={styles.statsBar}>
-        {Object.entries(STATUS_COLORS).map(([status, color]) => {
-          const count = items[status] || 0;
+        {GROUP_CONFIG.map((group) => {
+          const count = groupCounts[group.key] || 0;
           return (
             <div
-              key={status}
-              style={styles.statCard(color)}
-              onClick={() => handleStatClick(status)}
+              key={group.key}
+              style={styles.groupCard(group.color)}
+              onClick={() => handleStatClick(group.subStatuses)}
               onMouseEnter={(e) => (e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)')}
               onMouseLeave={(e) => (e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.08)')}
             >
-              <div>
-                <div style={styles.statLabel}>{status}</div>
-                <div style={styles.statCount(color)}>{count}</div>
+              <div style={styles.groupHeader}>
+                <span style={styles.groupLabel(group.color)}>{group.key}</span>
+                <span style={styles.groupCount(group.color)}>{count}</span>
+              </div>
+              <div style={styles.subRow}>
+                {group.subStatuses.map((sub) => (
+                  <span key={sub} style={styles.subItem}>
+                    {sub} <span style={styles.subCount}>{statusCounts[sub] || 0}</span>
+                  </span>
+                ))}
               </div>
             </div>
           );
@@ -135,10 +165,11 @@ export default function Layout({ currentUser, onLogout }) {
       case 'vouchers':
         return (
           <ServiceVoucherList
+            key={refreshKey}
             currentUser={currentUser}
             statusFilter={statusFilter}
             onClearFilter={() => setStatusFilter('')}
-            onRefreshStats={loadStats}
+            onRefreshStats={handleRefreshStats}
           />
         );
       default:

@@ -10,10 +10,6 @@ async function statsRoutes(fastify) {
     if (role === '社区专干' && userId) {
       voucherWhere += ' AND created_by = ?';
       params.push(userId);
-    } else if (role === '街道科员') {
-      // 街道科员可见所有
-    } else if (role === '分管领导') {
-      // 分管领导可见所有
     }
 
     const voucherStatusSql = `SELECT status, COUNT(*) as count FROM volunteer_service_vouchers WHERE ${voucherWhere} GROUP BY status`;
@@ -24,6 +20,12 @@ async function statsRoutes(fastify) {
     }
 
     const totalVouchers = Object.values(statusCounts).reduce((a, b) => a + b, 0);
+
+    const groupCounts = {
+      '待确认': (statusCounts['待确认'] || 0) + (statusCounts['已补正'] || 0),
+      '异常': statusCounts['异常'] || 0,
+      '已复查': (statusCounts['已办理'] || 0) + (statusCounts['已复核'] || 0) + (statusCounts['已退回'] || 0),
+    };
 
     const recentExceptions = db.prepare(`
       SELECT v.id, v.volunteer_name, v.exception_reason, v.status, v.updated_at, a.title as activity_title
@@ -49,6 +51,7 @@ async function statsRoutes(fastify) {
     return {
       totalVouchers,
       statusCounts,
+      groupCounts,
       recentExceptions,
       batchSummary: batchCounts,
       recentBatches,

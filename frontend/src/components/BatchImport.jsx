@@ -16,7 +16,7 @@ const styles = {
     background: '#fff',
     borderRadius: 12,
     padding: 28,
-    width: 720,
+    width: 760,
     maxHeight: '85vh',
     overflow: 'auto',
   },
@@ -45,105 +45,54 @@ const styles = {
     outline: 'none',
     resize: 'vertical',
   },
-  fileInput: {
-    marginBottom: 12,
-    fontSize: 13,
-  },
+  fileInput: { marginBottom: 12, fontSize: 13 },
   btn: {
-    padding: '8px 20px',
-    fontSize: 13,
-    fontWeight: 600,
-    color: '#fff',
-    background: '#1a365d',
-    border: 'none',
-    borderRadius: 6,
-    cursor: 'pointer',
+    padding: '8px 20px', fontSize: 13, fontWeight: 600, color: '#fff',
+    background: '#1a365d', border: 'none', borderRadius: 6, cursor: 'pointer',
   },
   btnDisabled: {
-    padding: '8px 20px',
-    fontSize: 13,
-    fontWeight: 600,
-    color: '#a0aec0',
-    background: '#edf2f7',
-    border: 'none',
-    borderRadius: 6,
-    cursor: 'default',
+    padding: '8px 20px', fontSize: 13, fontWeight: 600, color: '#a0aec0',
+    background: '#edf2f7', border: 'none', borderRadius: 6, cursor: 'default',
   },
   cancelBtn: {
-    padding: '8px 20px',
-    fontSize: 13,
-    fontWeight: 600,
-    color: '#4a5568',
-    background: '#edf2f7',
-    border: 'none',
-    borderRadius: 6,
-    cursor: 'pointer',
+    padding: '8px 20px', fontSize: 13, fontWeight: 600, color: '#4a5568',
+    background: '#edf2f7', border: 'none', borderRadius: 6, cursor: 'pointer',
   },
   previewTable: {
-    width: '100%',
-    borderCollapse: 'collapse',
-    fontSize: 12,
-    marginTop: 12,
-    background: '#fff',
-    borderRadius: 6,
-    overflow: 'hidden',
+    width: '100%', borderCollapse: 'collapse', fontSize: 12, marginTop: 12,
+    background: '#fff', borderRadius: 6, overflow: 'hidden',
   },
   th: {
-    padding: '6px 10px',
-    fontWeight: 600,
-    color: '#718096',
-    textAlign: 'left',
-    background: '#f7fafc',
-    borderBottom: '1px solid #e2e8f0',
+    padding: '6px 10px', fontWeight: 600, color: '#718096',
+    textAlign: 'left', background: '#f7fafc', borderBottom: '1px solid #e2e8f0',
   },
-  td: {
-    padding: '6px 10px',
-    color: '#4a5568',
-    borderBottom: '1px solid #f0f0f0',
-  },
-  resultSummary: {
-    display: 'flex',
-    gap: 16,
-    marginBottom: 16,
-    flexWrap: 'wrap',
-  },
+  td: { padding: '6px 10px', color: '#4a5568', borderBottom: '1px solid #f0f0f0' },
+  resultSummary: { display: 'flex', gap: 12, marginBottom: 16, flexWrap: 'wrap' },
   resultCard: (color) => ({
-    background: '#fff',
-    borderRadius: 6,
-    padding: '10px 16px',
-    borderLeft: `3px solid ${color}`,
-    boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
+    background: '#fff', borderRadius: 6, padding: '10px 14px',
+    borderLeft: `3px solid ${color}`, boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
+    flex: '1 1 100px', textAlign: 'center',
   }),
-  resultLabel: { fontSize: 12, color: '#718096' },
+  resultLabel: { fontSize: 11, color: '#718096', marginBottom: 2 },
   resultCount: (color) => ({ fontSize: 20, fontWeight: 700, color }),
   importTypeBadge: (type) => {
-    const colors = { new: '#38a169', overwrite: '#dd6b20', conflict: '#e53e3e', skip: '#a0aec0' };
-    const labels = { new: '新增', overwrite: '覆盖', conflict: '冲突', skip: '跳过' };
+    const colors = { '新增': '#38a169', '覆盖': '#dd6b20', '冲突': '#e53e3e', '失败': '#a0aec0' };
     const c = colors[type] || '#a0aec0';
     return {
-      display: 'inline-block',
-      fontSize: 11,
-      padding: '1px 8px',
-      borderRadius: 10,
-      background: c + '20',
-      color: c,
-      fontWeight: 600,
+      display: 'inline-block', fontSize: 11, padding: '1px 8px',
+      borderRadius: 10, background: c + '20', color: c, fontWeight: 600,
     };
   },
   statusBadge: (status) => {
-    const colors = { success: '#38a169', fail: '#e53e3e', pending: '#dd6b20' };
+    const colors = { '成功': '#38a169', '失败': '#e53e3e', '待重试': '#dd6b20' };
     const c = colors[status] || '#a0aec0';
     return {
-      display: 'inline-block',
-      fontSize: 11,
-      padding: '1px 8px',
-      borderRadius: 10,
-      background: c + '20',
-      color: c,
-      fontWeight: 600,
+      display: 'inline-block', fontSize: 11, padding: '1px 8px',
+      borderRadius: 10, background: c + '20', color: c, fontWeight: 600,
     };
   },
   error: { color: '#e53e3e', fontSize: 13, marginBottom: 12 },
+  retryInfo: { fontSize: 11, color: '#a0aec0' },
 };
 
 export default function BatchImport({ currentUser, onClose, onImported }) {
@@ -180,8 +129,8 @@ export default function BatchImport({ currentUser, onClose, onImported }) {
           const arr = Array.isArray(data) ? data : [data];
           setParsedData(arr);
           setParseError('');
-        } catch (e) {
-          setParseError('JSON 格式错误：' + e.message);
+        } catch (e2) {
+          setParseError('JSON 格式错误：' + e2.message);
           setParsedData([]);
         }
       } else if (file.name.endsWith('.csv')) {
@@ -203,6 +152,7 @@ export default function BatchImport({ currentUser, onClose, onImported }) {
 
   const handleImport = async () => {
     setImporting(true);
+    setParseError('');
     try {
       const res = await voucherApi.batchImport({ vouchers: parsedData, created_by: currentUser?.id });
       setResult(res);
@@ -217,10 +167,21 @@ export default function BatchImport({ currentUser, onClose, onImported }) {
   const handleRetry = async () => {
     if (!result?.batch_id) return;
     setImporting(true);
+    setParseError('');
     try {
-      await voucherApi.retryBatch(result.batch_id, {});
-      const res = await voucherApi.getBatch(result.batch_id);
-      setResult(res);
+      await voucherApi.retryBatch(result.batch_id, { retried_by: currentUser?.id });
+      const batchRes = await voucherApi.getBatch(result.batch_id);
+      setResult({
+        batch_id: result.batch_id,
+        total_count: batchRes.record.total_count,
+        success_count: batchRes.record.success_count,
+        fail_count: batchRes.record.fail_count,
+        conflict_count: batchRes.record.conflict_count,
+        overwrite_count: batchRes.record.overwrite_count,
+        new_count: batchRes.record.new_count,
+        status: batchRes.record.status,
+        details: batchRes.details,
+      });
       onImported && onImported();
     } catch (e) {
       setParseError('重试失败：' + (e.message || '未知错误'));
@@ -229,8 +190,9 @@ export default function BatchImport({ currentUser, onClose, onImported }) {
     }
   };
 
-  const summary = result?.summary || result || {};
-  const details = result?.details || result?.items || [];
+  const summary = result || {};
+  const details = result?.details || [];
+  const hasFailedItems = (summary.fail_count || 0) > 0 || (summary.conflict_count || 0) > 0;
 
   return (
     <div style={styles.overlay} onClick={onClose}>
@@ -316,27 +278,23 @@ export default function BatchImport({ currentUser, onClose, onImported }) {
             <div style={styles.resultSummary}>
               <div style={styles.resultCard('#3182ce')}>
                 <div style={styles.resultLabel}>总计</div>
-                <div style={styles.resultCount('#3182ce')}>{summary.total || details.length}</div>
-              </div>
-              <div style={styles.resultCard('#38a169')}>
-                <div style={styles.resultLabel}>成功</div>
-                <div style={styles.resultCount('#38a169')}>{summary.success || 0}</div>
-              </div>
-              <div style={styles.resultCard('#e53e3e')}>
-                <div style={styles.resultLabel}>失败</div>
-                <div style={styles.resultCount('#e53e3e')}>{summary.fail || summary.failed || 0}</div>
-              </div>
-              <div style={styles.resultCard('#dd6b20')}>
-                <div style={styles.resultLabel}>冲突</div>
-                <div style={styles.resultCount('#dd6b20')}>{summary.conflict || 0}</div>
-              </div>
-              <div style={styles.resultCard('#dd6b20')}>
-                <div style={styles.resultLabel}>覆盖</div>
-                <div style={styles.resultCount('#dd6b20')}>{summary.overwrite || 0}</div>
+                <div style={styles.resultCount('#3182ce')}>{summary.total_count || 0}</div>
               </div>
               <div style={styles.resultCard('#38a169')}>
                 <div style={styles.resultLabel}>新增</div>
-                <div style={styles.resultCount('#38a169')}>{summary.new || 0}</div>
+                <div style={styles.resultCount('#38a169')}>{summary.new_count || 0}</div>
+              </div>
+              <div style={styles.resultCard('#dd6b20')}>
+                <div style={styles.resultLabel}>覆盖</div>
+                <div style={styles.resultCount('#dd6b20')}>{summary.overwrite_count || 0}</div>
+              </div>
+              <div style={styles.resultCard('#e53e3e')}>
+                <div style={styles.resultLabel}>冲突</div>
+                <div style={styles.resultCount('#e53e3e')}>{summary.conflict_count || 0}</div>
+              </div>
+              <div style={styles.resultCard('#a0aec0')}>
+                <div style={styles.resultLabel}>失败</div>
+                <div style={styles.resultCount('#a0aec0')}>{summary.fail_count || 0}</div>
               </div>
             </div>
 
@@ -347,16 +305,19 @@ export default function BatchImport({ currentUser, onClose, onImported }) {
                     <tr>
                       <th style={styles.th}>#</th>
                       <th style={styles.th}>志愿者姓名</th>
+                      <th style={styles.th}>身份证号</th>
                       <th style={styles.th}>导入类型</th>
                       <th style={styles.th}>状态</th>
                       <th style={styles.th}>失败原因</th>
+                      <th style={styles.th}>重试</th>
                     </tr>
                   </thead>
                   <tbody>
                     {details.map((item, i) => (
                       <tr key={i}>
-                        <td style={styles.td}>{i + 1}</td>
+                        <td style={styles.td}>{item.row_number || i + 1}</td>
                         <td style={styles.td}>{item.volunteer_name || '-'}</td>
+                        <td style={styles.td}>{item.volunteer_id_number || '-'}</td>
                         <td style={styles.td}>
                           <span style={styles.importTypeBadge(item.import_type)}>{item.import_type || '-'}</span>
                         </td>
@@ -364,6 +325,11 @@ export default function BatchImport({ currentUser, onClose, onImported }) {
                           <span style={styles.statusBadge(item.status)}>{item.status || '-'}</span>
                         </td>
                         <td style={styles.td}>{item.failure_reason || '-'}</td>
+                        <td style={styles.td}>
+                          {item.retry_count > 0 ? (
+                            <span style={styles.retryInfo}>{item.retry_count}次{item.last_retry_at ? ` · ${item.last_retry_at.slice(0, 16)}` : ''}</span>
+                          ) : '-'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -372,7 +338,7 @@ export default function BatchImport({ currentUser, onClose, onImported }) {
             )}
 
             <div style={{ display: 'flex', gap: 10, marginTop: 16, justifyContent: 'flex-end' }}>
-              {(summary.fail || summary.failed) > 0 && (
+              {hasFailedItems && (
                 <button style={styles.btn} onClick={handleRetry} disabled={importing}>
                   {importing ? '重试中...' : '重试失败项'}
                 </button>
