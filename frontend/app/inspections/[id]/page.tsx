@@ -142,10 +142,14 @@ export default function InspectionDetailPage() {
     setSavingA(true)
     try {
       await updateInspection(id, {
-        unit_name: unitName,
-        unit_address: unitAddress,
-        unit_contact: unitContact,
-        unit_phone: unitPhone,
+        batch_no: batchNo.trim() || undefined,
+        unit_name: unitName.trim() || undefined,
+        unit_address: unitAddress.trim() || undefined,
+        unit_contact: unitContact.trim() || undefined,
+        unit_phone: unitPhone.trim() || undefined,
+        inspection_type: inspectionType.trim() || undefined,
+        import_source: importSource.trim() || undefined,
+        data_category: dataCategory,
         imported_record_json: importedRecordJson.trim() || undefined,
         online_record_json: onlineRecordJson.trim() || undefined,
       })
@@ -213,6 +217,16 @@ export default function InspectionDetailPage() {
     )
   }
 
+  const getSubStageLabel = (): { label: string; color: string } | null => {
+    if (inspection.status !== 'pending_sign') return null
+    if (inspection.reviewed_by) return { label: '站点负责人确认中', color: 'text-purple-700 bg-purple-100' }
+    if (inspection.handled_by) return { label: '监督员已办理，待站点负责人确认', color: 'text-blue-700 bg-blue-100' }
+    if (inspection.submitted_at) return { label: '已提交，待监督员办理', color: 'text-yellow-700 bg-yellow-100' }
+    return null
+  }
+
+  const subStage = getSubStageLabel()
+
   return (
     <Layout>
       <div className="space-y-6">
@@ -258,6 +272,11 @@ export default function InspectionDetailPage() {
                 <div className="flex items-center gap-2 mt-1">
                   <CategoryBadge category={inspection.data_category} />
                   <StatusBadge status={inspection.status} />
+                  {subStage && (
+                    <span className={clsx('text-xs px-2 py-0.5 rounded-full font-medium', subStage.color)}>
+                      {subStage.label}
+                    </span>
+                  )}
                   <span className="text-sm text-gray-500">
                     批次号：{inspection.batch_no}
                   </span>
@@ -569,10 +588,10 @@ export default function InspectionDetailPage() {
                   补正后重新提交
                 </button>
               )}
-              {isSupervisor && inspection.status === 'pending_sign' && (
+              {isSupervisor && inspection.status === 'pending_sign' && !inspection.handled_by && (
                 <>
                   <button
-                    onClick={() => handleTransition('sign_completed', { remark: '监督员核验通过' })}
+                    onClick={() => handleTransition('pending_sign', { remark: '监督员核验通过，流转至站点负责人确认' })}
                     disabled={submitting}
                     className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:opacity-50"
                   >
@@ -589,7 +608,7 @@ export default function InspectionDetailPage() {
                   </button>
                 </>
               )}
-              {isStationChief && inspection.status === 'pending_sign' && (
+              {isStationChief && inspection.status === 'pending_sign' && inspection.handled_by && (
                 <button
                   onClick={() => handleTransition('sign_completed', { remark: '站点负责人确认签收' })}
                   disabled={submitting}

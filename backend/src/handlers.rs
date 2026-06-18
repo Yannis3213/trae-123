@@ -277,10 +277,14 @@ pub async fn update_inspection(
     sqlx::query(
         r#"
         UPDATE unit_inspections SET
+            batch_no = COALESCE(?, batch_no),
             unit_name = COALESCE(?, unit_name),
             unit_address = COALESCE(?, unit_address),
             unit_contact = COALESCE(?, unit_contact),
             unit_phone = COALESCE(?, unit_phone),
+            inspection_type = COALESCE(?, inspection_type),
+            import_source = COALESCE(?, import_source),
+            data_category = COALESCE(?, data_category),
             evidence = COALESCE(?, evidence),
             exception_reason = COALESCE(?, exception_reason),
             correction_note = COALESCE(?, correction_note),
@@ -290,10 +294,14 @@ pub async fn update_inspection(
         WHERE id = ?
         "#,
     )
+    .bind(req.batch_no)
     .bind(req.unit_name)
     .bind(req.unit_address)
     .bind(req.unit_contact)
     .bind(req.unit_phone)
+    .bind(req.inspection_type)
+    .bind(req.import_source)
+    .bind(req.data_category)
     .bind(req.evidence)
     .bind(req.exception_reason)
     .bind(req.correction_note)

@@ -110,10 +110,14 @@ export interface CreateInspectionRequest {
 }
 
 export interface UpdateInspectionRequest {
+  batch_no?: string
   unit_name?: string
   unit_address?: string
   unit_contact?: string
   unit_phone?: string
+  inspection_type?: string
+  import_source?: string
+  data_category?: DataCategory
   evidence?: string
   exception_reason?: string
   correction_note?: string

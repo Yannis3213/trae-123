@@ -198,9 +198,9 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
             InspectionStatus::PendingSign,
             None,
             Some("退回补正：消防通道宽度不达标"),
+            Some(&supervisor_id),
             None,
-            None,
-            Some("请重新测量消防通道宽度并上传照片"),
+            Some("已补正：重新测量消防通道宽度，上传整改照片"),
         ),
         (
             "BATCH-2024-002",
@@ -280,11 +280,12 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
             None
         };
 
-        let submitted_at = if data.11.is_some() || data.8 == InspectionStatus::PendingSign {
-            Some(base_time.checked_add_signed(chrono::Duration::minutes(5)).unwrap().to_rfc3339())
-        } else {
-            None
-        };
+        let submitted_at = Some(
+            base_time
+                .checked_add_signed(chrono::Duration::minutes(5))
+                .unwrap()
+                .to_rfc3339(),
+        );
         let handled_at = data.11.map(|_| {
             base_time
                 .checked_add_signed(chrono::Duration::hours(1))
@@ -411,13 +412,13 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
             }
             DataCategory::MissingMaterial => {
                 add_log!(
-                    "exception_return",
+                    "handle",
                     UserRole::Supervisor,
                     "王监督员",
                     &supervisor_id,
                     Some(InspectionStatus::PendingSign.to_str()),
                     Some(InspectionStatus::ExceptionReturn.to_str()),
-                    Some("监督员核验发现缺少材料，异常回传")
+                    Some("监督员核验发现缺少材料，异常回传给文员")
                 );
             }
             DataCategory::Timeout => {
@@ -425,7 +426,7 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
             }
             DataCategory::ReturnCorrection => {
                 add_log!(
-                    "exception_return",
+                    "handle",
                     UserRole::Supervisor,
                     "王监督员",
                     &supervisor_id,
@@ -440,12 +441,12 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
                     &clerk_id,
                     Some(InspectionStatus::ExceptionReturn.to_str()),
                     Some(InspectionStatus::PendingSign.to_str()),
-                    Some("文员补正材料后重新提交")
+                    Some("文员补正材料后重新提交，待监督员再次核验")
                 );
             }
             DataCategory::StatusConflict => {
                 add_log!(
-                    "exception_return",
+                    "handle",
                     UserRole::Supervisor,
                     "王监督员",
                     &supervisor_id,

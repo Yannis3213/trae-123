@@ -212,10 +212,14 @@ pub struct CreateInspectionRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateInspectionRequest {
+    pub batch_no: Option<String>,
     pub unit_name: Option<String>,
     pub unit_address: Option<String>,
     pub unit_contact: Option<String>,
     pub unit_phone: Option<String>,
+    pub inspection_type: Option<String>,
+    pub import_source: Option<String>,
+    pub data_category: Option<String>,
     pub evidence: Option<String>,
     pub exception_reason: Option<String>,
     pub correction_note: Option<String>,
