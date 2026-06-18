@@ -179,6 +179,11 @@ pub struct BatchResultItem {
     pub success: bool,
     pub error_type: Option<String>,
     pub error_message: Option<String>,
+    pub log_id: Option<String>,
+    pub batch_id: Option<String>,
+    pub from_status: Option<String>,
+    pub to_status: Option<String>,
+    pub status_summary: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

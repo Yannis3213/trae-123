@@ -99,6 +99,11 @@ export interface BatchResultItem {
   success: boolean;
   error_type?: string;
   error_message?: string;
+  log_id?: string;
+  batch_id?: string;
+  from_status?: string;
+  to_status?: string;
+  status_summary?: string;
 }
 
 export interface BatchActionResponse {

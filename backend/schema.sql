@@ -45,15 +45,21 @@ CREATE TABLE IF NOT EXISTS operation_logs (
     operator_id TEXT NOT NULL,
     operator_name TEXT NOT NULL,
     operation_type TEXT NOT NULL,
+    batch_id TEXT,
     from_status TEXT,
     to_status TEXT,
     remark TEXT,
     exception_type TEXT,
+    exception_category TEXT,
     exception_reason TEXT,
     correction_content TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (application_id) REFERENCES meter_replacement_applications(id)
 );
+
+-- 创建批次索引
+CREATE INDEX IF NOT EXISTS idx_operations_batch ON operation_logs(batch_id);
+CREATE INDEX IF NOT EXISTS idx_operations_exception ON operation_logs(exception_type);
 
 -- 通知表
 CREATE TABLE IF NOT EXISTS notifications (

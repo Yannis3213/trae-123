@@ -49,19 +49,21 @@ fn add_operation_log(
     exception_type: Option<&str>,
     exception_reason: Option<&str>,
     correction_content: Option<&str>,
-) -> Result<(), rusqlite::Error> {
+    batch_id: Option<&str>,
+    exception_category: Option<&str>,
+) -> Result<String, rusqlite::Error> {
     let log_id = Uuid::new_v4().to_string();
     db.execute(
         "INSERT INTO operation_logs 
-         (id, application_id, operator_id, operator_name, operation_type, 
-          from_status, to_status, remark, exception_type, exception_reason, correction_content)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         (id, application_id, operator_id, operator_name, operation_type, batch_id,
+          from_status, to_status, remark, exception_type, exception_category, exception_reason, correction_content)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
-            log_id, application_id, operator_id, operator_name, operation_type,
-            from_status, to_status, remark, exception_type, exception_reason, correction_content
+            log_id, application_id, operator_id, operator_name, operation_type, batch_id,
+            from_status, to_status, remark, exception_type, exception_category, exception_reason, correction_content
         ],
     )?;
-    Ok(())
+    Ok(log_id)
 }
 
 fn build_error_response(
@@ -260,6 +262,7 @@ pub async fn accept_application(
             &db, &app_id, operator_id, operator_name,
             "accept_attempt", None, None,
             None, Some("permission"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("permission")));
     }
@@ -293,6 +296,7 @@ pub async fn accept_application(
             &db, &app_id, operator_id, operator_name,
             "accept_attempt", Some(&app.status), Some(&app.status),
             None, Some("deadline"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("deadline")));
     }
@@ -303,6 +307,7 @@ pub async fn accept_application(
             &db, &app_id, operator_id, operator_name,
             "accept_attempt", Some(&app.status), Some(&app.status),
             None, Some("status"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("status")));
     }
@@ -318,6 +323,7 @@ pub async fn accept_application(
         &db, &app_id, operator_id, operator_name,
         "accept", Some("pending_accept"), Some("accepted"),
         req.remark.as_deref(), None, None, None,
+        None, None,
     ).unwrap();
 
     Ok(HttpResponse::Ok().json(ApiResponse::<()> {
@@ -345,6 +351,7 @@ pub async fn dispatch_construction(
             &db, &app_id, operator_id, operator_name,
             "dispatch_attempt", None, None,
             None, Some("permission"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("permission")));
     }
@@ -378,6 +385,7 @@ pub async fn dispatch_construction(
             &db, &app_id, operator_id, operator_name,
             "dispatch_attempt", Some(&app.status), Some(&app.status),
             None, Some("material"), Some(err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(err_msg, Some("material")));
     }
@@ -388,6 +396,7 @@ pub async fn dispatch_construction(
             &db, &app_id, operator_id, operator_name,
             "dispatch_attempt", Some(&app.status), Some(&app.status),
             None, Some("status"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("status")));
     }
@@ -403,6 +412,7 @@ pub async fn dispatch_construction(
         &db, &app_id, operator_id, operator_name,
         "dispatch", Some("accepted"), Some("under_construction"),
         req.remark.as_deref(), None, None, None,
+        None, None,
     ).unwrap();
 
     Ok(HttpResponse::Ok().json(ApiResponse::<()> {
@@ -430,6 +440,7 @@ pub async fn start_construction(
             &db, &app_id, operator_id, operator_name,
             "start_construction_attempt", None, None,
             None, Some("permission"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("permission")));
     }
@@ -463,6 +474,7 @@ pub async fn start_construction(
             &db, &app_id, operator_id, operator_name,
             "start_construction_attempt", Some(&app.status), Some(&app.status),
             None, Some("status"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("status")));
     }
@@ -478,6 +490,7 @@ pub async fn start_construction(
         &db, &app_id, operator_id, operator_name,
         "start_construction", Some("under_construction"), Some("under_construction"),
         req.remark.as_deref(), None, None, None,
+        None, None,
     ).unwrap();
 
     Ok(HttpResponse::Ok().json(ApiResponse::<()> {
@@ -505,6 +518,7 @@ pub async fn finish_construction(
             &db, &app_id, operator_id, operator_name,
             "finish_construction_attempt", None, None,
             None, Some("permission"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("permission")));
     }
@@ -538,6 +552,7 @@ pub async fn finish_construction(
             &db, &app_id, operator_id, operator_name,
             "finish_construction_attempt", Some(&app.status), Some(&app.status),
             None, Some("status"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("status")));
     }
@@ -553,6 +568,7 @@ pub async fn finish_construction(
         &db, &app_id, operator_id, operator_name,
         "finish_construction", Some("under_construction"), Some("pending_inspection"),
         req.remark.as_deref(), None, None, None,
+        None, None,
     ).unwrap();
 
     Ok(HttpResponse::Ok().json(ApiResponse::<()> {
@@ -580,6 +596,7 @@ pub async fn inspect_application(
             &db, &app_id, operator_id, operator_name,
             "inspect_attempt", None, None,
             None, Some("permission"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("permission")));
     }
@@ -613,6 +630,7 @@ pub async fn inspect_application(
             &db, &app_id, operator_id, operator_name,
             "inspect_attempt", Some(&app.status), Some(&app.status),
             None, Some("status"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("status")));
     }
@@ -635,6 +653,7 @@ pub async fn inspect_application(
         &db, &app_id, operator_id, operator_name,
         "inspect", Some("pending_inspection"), Some(new_status),
         req.remark.as_deref(), None, None, None,
+        None, None,
     ).unwrap();
 
     Ok(HttpResponse::Ok().json(ApiResponse::<()> {
@@ -662,6 +681,7 @@ pub async fn request_correction(
             &db, &app_id, operator_id, operator_name,
             "correction_attempt", None, None,
             None, Some("permission"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("permission")));
     }
@@ -695,6 +715,7 @@ pub async fn request_correction(
             &db, &app_id, operator_id, operator_name,
             "correction_attempt", Some(&app.status), Some(&app.status),
             None, Some("material"), Some(err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(err_msg, Some("material")));
     }
@@ -703,6 +724,7 @@ pub async fn request_correction(
         &db, &app_id, operator_id, operator_name,
         "correction", Some(&app.status), Some(&app.status),
         None, None, None, Some(&req.correction_content),
+        None, None,
     ).unwrap();
 
     Ok(HttpResponse::Ok().json(ApiResponse::<()> {
@@ -730,6 +752,7 @@ pub async fn record_exception(
             &db, &app_id, operator_id, operator_name,
             "exception_attempt", None, None,
             None, Some("permission"), Some(&err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(&err_msg, Some("permission")));
     }
@@ -764,6 +787,7 @@ pub async fn record_exception(
             &db, &app_id, operator_id, operator_name,
             "exception_attempt", Some(&app.status), Some(&app.status),
             None, Some("material"), Some(err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(err_msg, Some("material")));
     }
@@ -774,6 +798,7 @@ pub async fn record_exception(
             &db, &app_id, operator_id, operator_name,
             "exception_attempt", Some(&app.status), Some(&app.status),
             None, Some("material"), Some(err_msg), None,
+            None, None,
         ).ok();
         return Ok(build_error_response(err_msg, Some("material")));
     }
@@ -783,6 +808,7 @@ pub async fn record_exception(
         "exception", Some(&app.status), Some(&app.status),
         req.remark.as_deref(),
         Some(&req.exception_type), Some(&req.exception_reason), None,
+        None, None,
     ).unwrap();
 
     Ok(HttpResponse::Ok().json(ApiResponse::<()> {

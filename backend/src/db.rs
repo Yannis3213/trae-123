@@ -114,16 +114,25 @@ pub fn seed_demo_data(conn: &Connection) -> Result<()> {
             let binding = String::new();
             let log_id = Uuid::new_v4().to_string();
             conn.execute(
-                "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, remark)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![log_id, id, user_ids.get("inspect_liu").unwrap_or(&binding), "刘验收", "inspect", "pending_inspection", "completed", "验收合格，表具运行正常"],
+                "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![
+                    log_id, id, user_ids.get("inspect_liu").unwrap_or(&binding), "刘验收", "inspect",
+                    None::<String>, "pending_inspection", "completed",
+                    None::<String>, None::<String>, None::<String>, None::<String>,
+                    Some("验收合格，表具运行正常")
+                ],
             )?;
 
             let log_id2 = Uuid::new_v4().to_string();
             conn.execute(
-                "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![log_id2, id, user_ids.get("construct_wang").unwrap_or(&binding), "王施工", "finish_construction", "under_construction", "pending_inspection"],
+                "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![
+                    log_id2, id, user_ids.get("construct_wang").unwrap_or(&binding), "王施工", "finish_construction",
+                    None::<String>, "under_construction", "pending_inspection",
+                    None::<String>, None::<String>, None::<String>, None::<String>, None::<String>
+                ],
             )?;
         }
     }
@@ -138,93 +147,245 @@ pub fn seed_demo_data(conn: &Connection) -> Result<()> {
     let app_004_id = app_map.get("HB20240601004").unwrap_or(&binding);
     let log_id = Uuid::new_v4().to_string();
     conn.execute(
-        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             log_id, app_004_id,
             cs_zhang_id, "张客服",
-            "exception_attempt", "pending_inspection", "pending_inspection",
-            "deadline", "尝试验收逾期单据 HB20240601004，时限已过，需先记录异常并申请延期"
+            "exception_attempt", None::<String>,
+            "pending_inspection", "pending_inspection",
+            Some("deadline"), Some("时限逾期"),
+            Some("尝试验收逾期单据 HB20240601004，时限已过，需先记录异常并申请延期"),
+            None::<String>, None::<String>
         ],
     )?;
 
     let app_010_id = app_map.get("HB20240601010").unwrap_or(&binding);
     let log_id2 = Uuid::new_v4().to_string();
     conn.execute(
-        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             log_id2, app_010_id,
             cs_li_id, "李客服",
-            "batch_accept_attempt", "pending_accept", "pending_accept",
-            "deadline", "批量受理时拦截逾期单据 HB20240601010，已逾期 2 天，需单独处理"
+            "batch_accept_attempt", None::<String>,
+            "pending_accept", "pending_accept",
+            Some("deadline"), Some("时限逾期"),
+            Some("批量受理时拦截逾期单据 HB20240601010，已逾期 2 天，需单独处理"),
+            None::<String>, None::<String>
         ],
     )?;
 
     let app_002_id = app_map.get("HB20240601002").unwrap_or(&binding);
     let log_id3 = Uuid::new_v4().to_string();
     conn.execute(
-        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, correction_content, remark)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             log_id3, app_002_id,
             cs_zhang_id, "张客服",
-            "correction", "accepted", "accepted",
-            "请补充用户身份证复印件和表具照片，施工队反馈旧表拆除时发现表封有撬动痕迹，需要用户确认说明",
-            "材料不全，已通知客户补正"
+            "correction", None::<String>,
+            "accepted", "accepted",
+            None::<String>, None::<String>, None::<String>,
+            Some("请补充用户身份证复印件和表具照片，施工队反馈旧表拆除时发现表封有撬动痕迹，需要用户确认说明"),
+            Some("材料不全，已通知客户补正")
         ],
     )?;
 
     let app_003_id = app_map.get("HB20240601003").unwrap_or(&binding);
     let log_id4 = Uuid::new_v4().to_string();
     conn.execute(
-        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason, remark)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             log_id4, app_003_id,
             construct_wang_id, "王施工",
-            "exception", "under_construction", "under_construction",
-            "material", "施工现场发现缺少专用接头配件，新表型号与管道接口不匹配，需重新申领适配配件",
-            "已通知仓库调配配件，预计延误 1 个工作日"
+            "exception", None::<String>,
+            "under_construction", "under_construction",
+            Some("material"), Some("材料缺失"),
+            Some("施工现场发现缺少专用接头配件，新表型号与管道接口不匹配，需重新申领适配配件"),
+            None::<String>,
+            Some("已通知仓库调配配件，预计延误 1 个工作日")
         ],
     )?;
 
     let app_009_id = app_map.get("HB20240601009").unwrap_or(&binding);
     let log_id5 = Uuid::new_v4().to_string();
     conn.execute(
-        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             log_id5, app_009_id,
             inspect_liu_id, "刘验收",
-            "inspect_attempt", "pending_inspection", "pending_inspection",
-            "permission", "当前登录账号为验收员角色，但该单据对应施工队未提交完工确认单，系统权限校验不通过，无法验收"
+            "inspect_attempt", None::<String>,
+            "pending_inspection", "pending_inspection",
+            Some("permission"), Some("权限不足"),
+            Some("当前登录账号为验收员角色，但该单据对应施工队未提交完工确认单，系统权限校验不通过，无法验收"),
+            None::<String>, None::<String>
         ],
     )?;
 
     let app_001_id = app_map.get("HB20240601001").unwrap_or(&binding);
     let log_id6 = Uuid::new_v4().to_string();
     conn.execute(
-        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             log_id6, app_001_id,
             admin_id, "管理员",
-            "accept_attempt", "pending_accept", "pending_accept",
-            "status", "检测到该申请状态与后端记录不一致，后端记录为 pending_accept，但页面缓存显示为 accepted，已阻止静默覆盖，需刷新页面确认最新状态"
+            "accept_attempt", None::<String>,
+            "pending_accept", "pending_accept",
+            Some("status"), Some("状态异常"),
+            Some("检测到该申请状态与后端记录不一致，后端记录为 pending_accept，但页面缓存显示为 accepted，已阻止静默覆盖，需刷新页面确认最新状态"),
+            None::<String>, None::<String>
         ],
     )?;
 
     let app_012_id = app_map.get("HB20240601012").unwrap_or(&binding);
     let log_id7 = Uuid::new_v4().to_string();
     conn.execute(
-        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, from_status, to_status, exception_type, exception_reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             log_id7, app_012_id,
             admin_id, "管理员",
-            "batch_dispatch_attempt", "accepted", "accepted",
-            "deadline", "批量派单时拦截逾期单据 HB20240601012，截止日期已过 7 天，禁止批量派单，需逐条记录异常原因后手动处理"
+            "batch_dispatch_attempt", None::<String>,
+            "accepted", "accepted",
+            Some("deadline"), Some("时限逾期"),
+            Some("批量派单时拦截逾期单据 HB20240601012，截止日期已过 7 天，禁止批量派单，需逐条记录异常原因后手动处理"),
+            None::<String>, None::<String>
+        ],
+    )?;
+
+    let batch_demo_001 = "batch_demo_001";
+    let app_batch1_010_id = app_map.get("HB20240601010").unwrap_or(&binding);
+    let log_batch1_1 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            log_batch1_1, app_batch1_010_id,
+            cs_li_id, "李客服",
+            "batch_accept_attempt", Some(batch_demo_001),
+            "pending_accept", "pending_accept",
+            Some("deadline"), Some("时限逾期"),
+            Some("时限问题：逾期单据 HB20240601010，已逾期 2 天，禁止批量受理，需单独处理"),
+            None::<String>, None::<String>
+        ],
+    )?;
+
+    let app_batch1_013_id = app_map.get("HB20240601013").unwrap_or(&binding);
+    let log_batch1_2 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            log_batch1_2, app_batch1_013_id,
+            cs_li_id, "李客服",
+            "batch_accept_attempt", Some(batch_demo_001),
+            "pending_accept", "pending_accept",
+            Some("deadline"), Some("时限逾期"),
+            Some("时限问题：逾期单据 HB20240601013，已逾期 3 天，禁止批量受理，需单独处理"),
+            None::<String>, None::<String>
+        ],
+    )?;
+
+    let batch_demo_002 = "batch_demo_002";
+    let app_batch2_005_id = app_map.get("HB20240601005").unwrap_or(&binding);
+    let log_batch2_1 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            log_batch2_1, app_batch2_005_id,
+            cs_zhang_id, "张客服",
+            "batch_dispatch_attempt", Some(batch_demo_002),
+            "accepted", "accepted",
+            Some("material"), Some("材料缺失"),
+            Some("材料问题：HB20240601005 未分配施工队，施工队信息为空，禁止批量派单"),
+            None::<String>, None::<String>
+        ],
+    )?;
+
+    let app_batch2_006_id = app_map.get("HB20240601006").unwrap_or(&binding);
+    let log_batch2_2 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            log_batch2_2, app_batch2_006_id,
+            cs_zhang_id, "张客服",
+            "batch_dispatch_attempt", Some(batch_demo_002),
+            "accepted", "accepted",
+            Some("material"), Some("材料缺失"),
+            Some("材料问题：HB20240601006 未分配施工队，施工队信息为空，禁止批量派单"),
+            None::<String>, None::<String>
+        ],
+    )?;
+
+    let batch_demo_003 = "batch_demo_003";
+    let app_batch3_005_id = app_map.get("HB20240601005").unwrap_or(&binding);
+    let log_batch3_1 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            log_batch3_1, app_batch3_005_id,
+            construct_wang_id, "王施工",
+            "batch_dispatch_attempt", Some(batch_demo_003),
+            "accepted", "accepted",
+            Some("permission"), Some("权限不足"),
+            Some("权限问题：HB20240601005 批量派单操作被拒绝，施工主管王施工无派单权限，需客服或管理员操作"),
+            None::<String>, None::<String>
+        ],
+    )?;
+
+    let app_batch3_006_id = app_map.get("HB20240601006").unwrap_or(&binding);
+    let log_batch3_2 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            log_batch3_2, app_batch3_006_id,
+            construct_wang_id, "王施工",
+            "batch_dispatch_attempt", Some(batch_demo_003),
+            "accepted", "accepted",
+            Some("permission"), Some("权限不足"),
+            Some("权限问题：HB20240601006 批量派单操作被拒绝，施工主管王施工无派单权限，需客服或管理员操作"),
+            None::<String>, None::<String>
+        ],
+    )?;
+
+    let batch_demo_004 = "batch_demo_004";
+    let app_batch4_001_id = app_map.get("HB20240601001").unwrap_or(&binding);
+    let log_batch4_1 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            log_batch4_1, app_batch4_001_id,
+            cs_zhang_id, "张客服",
+            "batch_finish_construction_attempt", Some(batch_demo_004),
+            "pending_accept", "pending_accept",
+            Some("status"), Some("状态异常"),
+            Some("状态问题：HB20240601001 当前状态为 pending_accept，不是施工中状态(under_construction)，无法批量完工"),
+            None::<String>, None::<String>
+        ],
+    )?;
+
+    let app_batch4_002_id = app_map.get("HB20240601002").unwrap_or(&binding);
+    let log_batch4_2 = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, application_id, operator_id, operator_name, operation_type, batch_id, from_status, to_status, exception_type, exception_category, exception_reason, correction_content, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            log_batch4_2, app_batch4_002_id,
+            cs_zhang_id, "张客服",
+            "batch_finish_construction_attempt", Some(batch_demo_004),
+            "accepted", "accepted",
+            Some("status"), Some("状态异常"),
+            Some("状态问题：HB20240601002 当前状态为 accepted，不是施工中状态(under_construction)，无法批量完工"),
+            None::<String>, None::<String>
         ],
     )?;
 

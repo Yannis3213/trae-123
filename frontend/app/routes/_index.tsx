@@ -1064,7 +1064,7 @@ export default function Index() {
       </Modal>
 
       <Modal
-        title="批量操作结果"
+        title={`批量操作结果${batchResults[0]?.batch_id ? `（批次：${batchResults[0].batch_id.substring(0, 13)}...）` : ""}`}
         open={batchResultModalOpen}
         onClose={() => {
           setBatchResultModalOpen(false);
@@ -1074,10 +1074,16 @@ export default function Index() {
             handleViewDetail(selectedApp);
           }
         }}
-        width={500}
+        width={650}
       >
         <div className="detail-section">
           <div className="detail-grid">
+            <div className="detail-item">
+              <span className="detail-label">批次ID：</span>
+              <span className="detail-value" style={{ fontSize: "12px", color: "#666" }}>
+                {batchResults[0]?.batch_id || "-"}
+              </span>
+            </div>
             <div className="detail-item">
               <span className="detail-label">总计：</span>
               <span className="detail-value">{batchResults.length} 条</span>
@@ -1097,25 +1103,109 @@ export default function Index() {
           </div>
         </div>
 
-        <div className="section-title">详细结果</div>
-        <div style={{ maxHeight: "300px", overflowY: "auto", border: "1px solid #f0f0f0", borderRadius: "4px" }}>
+        <div className="section-title">
+          审计追溯明细
+          <span style={{ fontSize: "12px", color: "#888", marginLeft: "8px" }}>
+            点击申请单号可跳转详情并查看操作记录
+          </span>
+        </div>
+        <div style={{ maxHeight: "360px", overflowY: "auto", border: "1px solid #f0f0f0", borderRadius: "4px" }}>
           {batchResults.map((item) => (
             <div
               key={item.id}
               className={`batch-result-item ${item.success ? "success" : "failed"}`}
+              style={{ padding: "12px 16px" }}
             >
-              <span>{item.application_no}</span>
-              <span>
-                {item.success ? "✓ 成功" : "✗ 失败"}
-                {item.error_type && (
-                  <span className="batch-result-error">
-                    【{EXCEPTION_TYPE_MAP[item.error_type] || item.error_type}】
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "8px" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <span
+                    style={{
+                      fontWeight: "bold",
+                      cursor: "pointer",
+                      color: "#1890ff",
+                      textDecoration: "underline",
+                    }}
+                    onClick={async () => {
+                      const app = applications?.items?.find?.(
+                        (a) => a.id === item.id || a.application_no === item.application_no
+                      );
+                      if (app) {
+                        setBatchResultModalOpen(false);
+                        setDetailModalOpen(false);
+                        await new Promise((r) => setTimeout(r, 50));
+                        handleViewDetail(app);
+                        loadData();
+                        loadStatistics();
+                      }
+                    }}
+                    title="点击查看详情与操作记录"
+                  >
+                    🔗 {item.application_no}
                   </span>
-                )}
-                {item.error_message && (
-                  <span className="batch-result-error">{item.error_message}</span>
-                )}
-              </span>
+                  <span style={{ fontSize: "12px", color: "#888" }}>
+                    审计ID: {item.log_id?.substring(0, 8)}...
+                    {item.status_summary && (
+                      <span style={{ marginLeft: "12px" }}>
+                        状态: {item.status_summary}
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div style={{ textAlign: "right", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
+                  <span
+                    className={`badge ${item.success ? "status-completed" : "status-rejected"}`}
+                    style={{
+                      padding: "4px 10px",
+                      fontSize: "13px",
+                      background: item.success ? "transparent" : "#fff1f0",
+                      border: item.success ? "1px solid #b7eb8f" : "1px solid #ffa39e",
+                    }}
+                  >
+                    {item.success ? "✓ 处理成功" : "✗ 处理失败"}
+                  </span>
+                  {item.error_type && (
+                    <span
+                      className="badge"
+                      style={{
+                        padding: "2px 8px",
+                        fontSize: "11px",
+                        background: item.error_type === "deadline" ? "#fff7e6"
+                          : item.error_type === "material" ? "#e6f7ff"
+                          : item.error_type === "permission" ? "#f9f0ff"
+                          : item.error_type === "status" ? "#fff0f6"
+                          : "#f5f5f5",
+                        border: item.error_type === "deadline" ? "1px solid #ffd591"
+                          : item.error_type === "material" ? "1px solid #91d5ff"
+                          : item.error_type === "permission" ? "1px solid #d3adf7"
+                          : item.error_type === "status" ? "1px solid #ffadd2"
+                          : "1px solid #d9d9d9",
+                        color: item.error_type === "deadline" ? "#d46b08"
+                          : item.error_type === "material" ? "#096dd9"
+                          : item.error_type === "permission" ? "#531dab"
+                          : item.error_type === "status" ? "#c41d7f"
+                          : "#595959",
+                      }}
+                    >
+                      {EXCEPTION_TYPE_MAP[item.error_type] || item.error_type}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {item.error_message && (
+                <div
+                  style={{
+                    marginTop: "8px",
+                    padding: "8px 12px",
+                    background: "#fffbe6",
+                    border: "1px solid #ffe58f",
+                    borderRadius: "4px",
+                    fontSize: "13px",
+                    color: "#ad6800",
+                  }}
+                >
+                  ⚠️ 失败原因：{item.error_message}
+                </div>
+              )}
             </div>
           ))}
         </div>
