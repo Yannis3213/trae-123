@@ -146,6 +146,27 @@ export interface BatchResult {
   overdue_ids: number[];
 }
 
+export interface BatchRecord {
+  id: number;
+  batch_no: string;
+  order_count: number;
+  success_count: number;
+  fail_count: number;
+  fail_details?: string;
+  fail_details_parsed?: Array<{ id: number; order_no: string; reason: string }>;
+  operator_id?: number;
+  operator_name?: string;
+  rule_type?: string;
+  rule_type_label?: string;
+  audit_summary?: string;
+  created_at: string;
+  failed_orders?: InspectionOrder[];
+  success_orders?: InspectionOrder[];
+  overdue_block_note?: string;
+  role_status_rules?: any;
+  fail_count_total?: number;
+}
+
 export const ROLE_LABEL: Record<string, string> = {
   planner: '生产计划员',
   director: '车间主任',

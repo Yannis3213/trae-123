@@ -488,6 +488,21 @@ def batch_process():
     success = []
     failed = []
     batch_no = f'BATCH-MONTH-{uuid.uuid4().hex[:8].upper()}'
+    rule_type = 'normal'
+    audit_summary_items = []
+
+    # 确定规则类型说明
+    if overdue_ids and len(overdue_ids) == len(rows) and len(rows) > 1:
+        # 这里不会进入，因为前面已经 400 拦截
+        rule_type = 'all_overdue_blocked'
+    elif overdue_ids:
+        rule_type = 'partial_with_overdue'
+        audit_summary_items.append(f'共 {len(overdue_ids)} 张逾期单据将单独失败：{", ".join([r["order_no"] for r in rows if r["is_overdue"]])}')
+
+    if role == 'director':
+        audit_summary_items.append(f'车间主任月底批量推进：共 {len(rows)} 张，目标=审核通过(approved)')
+    else:
+        audit_summary_items.append(f'厂务经理月底批量复核：共 {len(rows)} 张，目标=已同步(synced)')
 
     for r in rows:
         try:
@@ -541,14 +556,22 @@ def batch_process():
         except Exception as e:
             failed.append({'id': r['id'], 'order_no': r['order_no'], 'reason': str(e)})
 
+    audit_summary_items.append(
+        f'处理结果：成功 {len(success)}（{", ".join([s["order_no"] for s in success]) or "无"}），'
+        f'失败 {len(failed)}（{", ".join([f["order_no"]+":"+f["reason"] for f in failed]) or "无"}）'
+    )
+    if any('并发冲突' in str(f.get('reason', '')) for f in failed):
+        rule_type = 'manager_sync_with_conflict' if rule_type != 'partial_with_overdue' else rule_type + '+conflict'
+
     conn.execute('''
         INSERT INTO batch_records
-        (batch_no, order_count, success_count, fail_count, fail_details, operator_id, operator_name)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        (batch_no, order_count, success_count, fail_count, fail_details, operator_id, operator_name, rule_type, audit_summary)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', (
         batch_no, len(rows), len(success), len(failed),
         str(failed) if failed else None,
-        g.current_user['id'], g.current_user['name']
+        g.current_user['id'], g.current_user['name'],
+        rule_type, ' | '.join(audit_summary_items)
     ))
     conn.commit()
     conn.close()
@@ -597,3 +620,163 @@ def stats_overview():
     ''').fetchone()
     conn.close()
     return jsonify({'code': 0, 'data': dict(row)})
+
+
+import ast
+import json
+
+RULE_LABELS = {
+    'all_overdue_blocked': '全部逾期拦截（月底禁止整批放行）',
+    'partial_with_overdue': '部分逾期单据（逾期单据单独失败）',
+    'manager_sync_with_conflict': '厂务复核遇并发冲突（失败后建议手动处理）',
+    'normal': '常规批量（无异常）',
+    'partial_with_overdue+conflict': '部分逾期+并发冲突混合场景'
+}
+
+ROLE_STATUS_RULES = {
+    'director': {
+        'allowed_from': ['pending'],
+        'target': 'approved',
+        'name': '车间主任月底推进：待审核 → 审核通过',
+        'preconditions': [
+            '来料检验业务线：检验结果必填（合格/不合格/部分合格）',
+            '不良判定业务线：不良判定结果必填（确认不良/排除不良/待判定）',
+            '来料检验单登记业务线：检验结果 + 不良判定 两项都需齐全',
+            '逾期单据：批量处理时单独失败，需逐条打开详情处理'
+        ]
+    },
+    'manager': {
+        'allowed_from': ['approved'],
+        'target': 'synced',
+        'name': '厂务经理月底复核：审核通过 → 已同步（闭环）',
+        'preconditions': [
+            '状态必须是审核通过（车间主任已处理完成）',
+            '如存在并发冲突版本号不匹配，返回 409 冲突，需刷新后手动处理',
+            '逾期单据仍需遵循逐条处理原则，批量中单独失败并留痕',
+            '可随时按单据退回至车间主任重新处理（退回不走批量，走详情）'
+        ]
+    }
+}
+
+
+@bp.route('/batch-records', methods=['GET'])
+@login_required
+def list_batch_records():
+    page = int(request.args.get('page', 1))
+    page_size = int(request.args.get('page_size', 20))
+    rule_type = request.args.get('rule_type', '').strip()
+
+    conn = get_db()
+    where = []
+    params = []
+    if rule_type and rule_type != 'all':
+        where.append('rule_type = ?')
+        params.append(rule_type)
+    where_sql = 'WHERE ' + ' AND '.join(where) if where else ''
+
+    total = conn.execute(f'SELECT COUNT(*) FROM batch_records {where_sql}', params).fetchone()[0]
+    offset = (page - 1) * page_size
+    rows = conn.execute(
+        f'SELECT * FROM batch_records {where_sql} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
+        params + [page_size, offset]
+    ).fetchall()
+    data = []
+    for r in rows:
+        d = dict(r)
+        d['rule_type_label'] = RULE_LABELS.get(d.get('rule_type', ''), d.get('rule_type', '-'))
+        try:
+            fd = d.get('fail_details') or '[]'
+            d['fail_details_parsed'] = json.loads(fd) if fd.startswith('[') else (
+                ast.literal_eval(fd) if fd else []
+            )
+        except Exception:
+            d['fail_details_parsed'] = []
+        d['fail_count_total'] = len(d['fail_details_parsed'])
+        data.append(d)
+
+    stats_row = conn.execute('''
+        SELECT
+            COUNT(*) AS total,
+            SUM(CASE WHEN fail_count > 0 THEN 1 ELSE 0 END) AS with_fail,
+            SUM(CASE WHEN rule_type = 'all_overdue_blocked' THEN 1 ELSE 0 END) AS overdue_blocked,
+            SUM(CASE WHEN rule_type LIKE '%conflict%' THEN 1 ELSE 0 END) AS with_conflict
+        FROM batch_records
+    ''').fetchone()
+
+    conn.close()
+    return jsonify({
+        'code': 0,
+        'data': data,
+        'pagination': {
+            'page': page,
+            'page_size': page_size,
+            'total': total,
+            'total_pages': (total + page_size - 1) // page_size
+        },
+        'stats': dict(stats_row),
+        'rule_labels': RULE_LABELS,
+        'role_status_rules': ROLE_STATUS_RULES
+    })
+
+
+@bp.route('/batch-records/<int:record_id>', methods=['GET'])
+@login_required
+def batch_record_detail(record_id):
+    conn = get_db()
+    row = conn.execute('SELECT * FROM batch_records WHERE id = ?', (record_id,)).fetchone()
+    if not row:
+        conn.close()
+        return jsonify({'error': '批量记录不存在', 'code': 404}), 404
+    d = dict(row)
+    d['rule_type_label'] = RULE_LABELS.get(d.get('rule_type', ''), d.get('rule_type', '-'))
+    try:
+        fd = d.get('fail_details') or '[]'
+        d['fail_details_parsed'] = json.loads(fd) if fd.startswith('[') else (
+            ast.literal_eval(fd) if fd else []
+        )
+    except Exception:
+        d['fail_details_parsed'] = []
+
+    # 关联单据：成功的（通过 batch_no 反查）
+    order_ids = [f['id'] for f in d['fail_details_parsed'] if 'id' in f]
+    qmarks = ','.join('?' * len(order_ids)) if order_ids else 'NULL'
+    failed_orders = []
+    if order_ids:
+        forders = conn.execute(
+            f'SELECT id, order_no, status, batch_no, business_line, is_overdue, lack_material FROM inspection_orders WHERE id IN ({qmarks})',
+            order_ids
+        ).fetchall()
+        failed_orders = [dict(f) for f in forders]
+
+    # 成功的单据：batch_no 匹配且不在失败列表中
+    success_orders = []
+    if d.get('batch_no'):
+        sorders = conn.execute(
+            '''SELECT id, order_no, status, batch_no, business_line, is_overdue, lack_material
+               FROM inspection_orders WHERE batch_no = ?''',
+            (d['batch_no'],)
+        ).fetchall()
+        failed_ids_set = set(o['id'] for o in failed_orders)
+        success_orders = [dict(s) for s in sorders if s['id'] not in failed_ids_set]
+
+    # 逾期拦截说明
+    overdue_block_note = None
+    if d.get('rule_type') == 'all_overdue_blocked':
+        overdue_block_note = (
+            f'该批次所选 {d["order_count"]} 张单据全部逾期，月底规则禁止整批放行，'
+            f'全部单据已失败留痕，车间主任需逐条打开详情进行处理。'
+        )
+    elif d.get('rule_type') and 'partial' in d['rule_type']:
+        overdue_ids = [f['id'] for f in d['fail_details_parsed'] if '逾期' in f.get('reason', '')]
+        overdue_block_note = (
+            f'该批次含部分逾期单据（共 {len(overdue_ids)} 张），按规则逾期单据单独失败并留痕；'
+            f'其余非逾期单据正常处理。月底推进时务必注意筛选器的"仅逾期"标签。'
+        )
+
+    d['failed_orders'] = failed_orders
+    d['success_orders'] = success_orders
+    d['overdue_block_note'] = overdue_block_note
+    d['role_status_rules'] = ROLE_STATUS_RULES
+
+    conn.close()
+    return jsonify({'code': 0, 'data': d})

@@ -177,18 +177,36 @@ type ActionMode = 'correct' | 'process' | 'review' | 'return' | 'upload' | null;
             <h3 style="font-size:15px;margin-bottom:12px;">📎 附件 ({{ order()!.attachments?.length || 0 }})</h3>
             <div *ngIf="!order()!.attachments?.length" class="text-muted text-sm">暂无附件</div>
             <div *ngFor="let a of order()!.attachments || []"
-                 style="padding:8px 0;border-bottom:1px dashed #ebeef5;">
+                 style="padding:10px 12px;border-bottom:1px dashed #ebeef5;border-radius:4px;margin-bottom:4px;"
+                 [style.background]="fileExists(a) ? '#f7faff' : '#fff7e6'">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <a [href]="attachSvc.downloadUrl(a.id)"
-                   style="font-size:13px;">📄 {{ a.file_name }}</a>
-                <button class="btn-default btn-sm"
-                        *ngIf="auth.user()?.id === a.upload_user_id || auth.hasRole('manager')"
-                        (click)="deleteAttach(a.id)">删除</button>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span [class]="fileIconClass(a.file_name)">{{ fileIcon(a.file_name) }}</span>
+                  <a [href]="attachSvc.downloadUrl(a.id)"
+                     target="_blank"
+                     download
+                     style="font-size:13px;font-weight:500;color:#409eff;">
+                    {{ a.file_name }}
+                  </a>
+                  <span class="tag" [class.tag-green]="fileExists(a)" [class.tag-orange]="!fileExists(a)" style="font-size:11px;">
+                    {{ fileExists(a) ? '可下载' : '文件缺失' }}
+                  </span>
+                </div>
+                <div style="display:flex;gap:4px;align-items:center;">
+                  <a [href]="attachSvc.downloadUrl(a.id)"
+                     target="_blank"
+                     download
+                     class="btn-default btn-sm" style="background:#ecf5ff;color:#409eff;border-color:#b3d8ff;">⬇ 下载</a>
+                  <button class="btn-default btn-sm"
+                          *ngIf="auth.user()?.id === a.upload_user_id || auth.hasRole('manager')"
+                          (click)="deleteAttach(a.id)">删除</button>
+                </div>
               </div>
-              <div class="text-sm text-muted">
-                {{ (a.file_size/1024).toFixed(0) }} KB · {{ a.upload_user_name }} ·
-                <span class="tag tag-gray">{{ a.stage }}</span>
+              <div class="text-sm text-muted" style="margin-top:4px;">
+                {{ formatSize(a.file_size) }} · {{ a.upload_user_name }} ·
+                <span class="tag tag-gray">{{ stageLabel(a.stage) }}</span>
                 · {{ a.created_at | slice:0:16 }}
+                <span *ngIf="a.file_type" style="margin-left:6px;">({{ a.file_type }})</span>
               </div>
             </div>
           </div>
@@ -198,13 +216,26 @@ type ActionMode = 'correct' | 'process' | 'review' | 'return' | 'upload' | null;
           <h3 style="font-size:15px;margin-bottom:12px;">📜 处理轨迹 / 审计留痕</h3>
           <div class="timeline">
             <div *ngFor="let t of order()!.audit_trails || []" class="timeline-item"
-                 [class.done]="true">
+                 [class.done]="true"
+                 [style.border-left-color]="isBatchAction(t.action_type) ? (isBatchFailed(t.action_type) ? '#f56c6c' : '#67c23a') : '#409eff'"
+                 [style.background]="isBatchAction(t.action_type) ? (isBatchFailed(t.action_type) ? '#fef0f0' : '#f0f9eb') : 'transparent'">
               <div class="flex-between" style="margin-bottom:4px;">
                 <div>
-                  <span class="tag tag-blue">{{ t.action_type }}</span>
+                  <span class="tag"
+                        [ngClass]="{
+                          'tag-red': isBatchFailed(t.action_type),
+                          'tag-green': isBatchAction(t.action_type) && !isBatchFailed(t.action_type),
+                          'tag-blue': !isBatchAction(t.action_type)
+                        }">
+                    {{ isBatchAction(t.action_type) ? '📦 ' : '' }}{{ t.action_type }}
+                  </span>
                   <span *ngIf="t.old_status || t.new_status" class="text-sm text-muted" style="margin-left:6px;">
                     <ng-container *ngIf="t.old_status">{{ getStatusLabel(t.old_status) }} →</ng-container>
                     {{ getStatusLabel(t.new_status) }}
+                  </span>
+                  <span *ngIf="isBatchFailed(t.action_type) && t.abnormal_reason"
+                        class="tag tag-red" style="margin-left:6px;">
+                    ❌ {{ t.abnormal_reason | slice:0:40 }}
                   </span>
                   <span class="text-sm" style="margin-left:8px;">
                     <strong>{{ t.action_user_name || t.user_name }}</strong>
@@ -215,8 +246,12 @@ type ActionMode = 'correct' | 'process' | 'review' | 'return' | 'upload' | null;
                 </div>
                 <span class="text-sm text-muted">{{ t.created_at | slice:0:19 }}</span>
               </div>
-              <div *ngIf="t.comment" style="font-size:13px;color:#606266;">💬 {{ t.comment }}</div>
-              <div *ngIf="t.abnormal_reason" style="font-size:13px;color:#f56c6c;">
+              <div *ngIf="t.comment"
+                   style="font-size:13px;"
+                   [ngClass]="isBatchFailed(t.action_type) ? 'text-red' : 'color:#606266;'">
+                💬 {{ t.comment }}
+              </div>
+              <div *ngIf="t.abnormal_reason && !isBatchFailed(t.action_type)" style="font-size:13px;color:#f56c6c;">
                 ⚠️ 异常原因：{{ t.abnormal_reason }}
               </div>
               <div *ngIf="t.correction_detail" style="font-size:13px;color:#e6a23c;">
@@ -627,5 +662,46 @@ export class DetailComponent implements OnInit {
         this.fetchDetail();
       }
     });
+  }
+
+  fileExists(a: any): boolean {
+    return a && a.file_size && a.file_size > 0;
+  }
+  fileIcon(fn: string): string {
+    const ext = (fn || '').split('.').pop()?.toLowerCase() || '';
+    if (['pdf'].includes(ext)) return '📕';
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].includes(ext)) return '🖼️';
+    if (['xlsx', 'xls', 'csv'].includes(ext)) return '📊';
+    if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return '🗜️';
+    if (['doc', 'docx', 'txt', 'md'].includes(ext)) return '📝';
+    if (['mp4', 'mov', 'avi'].includes(ext)) return '🎬';
+    return '📄';
+  }
+  fileIconClass(fn: string): string {
+    const ext = (fn || '').split('.').pop()?.toLowerCase() || '';
+    if (['pdf'].includes(ext)) return 'tag-red';
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) return 'tag-purple';
+    if (['xlsx', 'xls', 'csv'].includes(ext)) return 'tag-green';
+    if (['zip', 'rar', '7z'].includes(ext)) return 'tag-orange';
+    return 'tag-blue';
+  }
+  stageLabel(stage: string): string {
+    const map: Record<string, string> = {
+      create: '创建阶段', correction: '补正阶段', process: '处理阶段',
+      review: '复核阶段', attachment: '通用附件', upload: '上传'
+    };
+    return map[stage || ''] || stage || '附件';
+  }
+  formatSize(bytes: number): string {
+    if (!bytes) return '0 B';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+  isBatchAction(action: string): boolean {
+    return typeof action === 'string' && action.includes('批量');
+  }
+  isBatchFailed(action: string): boolean {
+    return this.isBatchAction(action) && action.includes('失败');
   }
 }

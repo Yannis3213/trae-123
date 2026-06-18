@@ -1,7 +1,7 @@
 import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { Router, RouterLink, ActivatedRoute, NavigationExtras } from '@angular/router';
 import { OrderService } from '../../services/order.service';
 import { AuthService } from '../../services/auth.service';
 import { ToastService } from '../../services/toast.service';
@@ -16,7 +16,7 @@ import {
   template: `
     <div style="display:">
       <div class="mb-12" style="display:flex;gap:12px;align-items:center;">
-        <a routerLink="/orders" class="text-blue">← 返回列表</a>
+        <a (click)="backToList()" class="text-blue" style="cursor:pointer;">← 返回列表</a>
         <h2 style="font-size:18px;">📦 月底集中处理来料检验单</h2>
         <span class="tag tag-blue">角色：{{ ROLE_LABEL[auth.role()] }}</span>
       </div>
@@ -225,6 +225,11 @@ import {
             </tr>
           </tbody>
         </table>
+        <div style="margin-top:16px;text-align:right;">
+          <button class="btn-primary" (click)="backToList()">
+            🔄 返回列表查看最新状态（将自动刷新）
+          </button>
+        </div>
       </div>
     </div>
   `
@@ -232,6 +237,8 @@ import {
 export class BatchComponent implements OnInit {
   private orderSvc = inject(OrderService);
   private toast = inject(ToastService);
+  private router = inject(Router);
+  private route = inject(ActivatedRoute);
   auth = inject(AuthService);
 
   ROLE_LABEL = ROLE_LABEL;
@@ -247,6 +254,7 @@ export class BatchComponent implements OnInit {
   _filtered: InspectionOrder[] = [];
   batchComment = '';
   _lastResult: BatchResult | null = null;
+  _pendingIds: number[] = [];
 
   ngOnInit() {
     if (this.auth.hasRole('manager')) {
@@ -254,7 +262,17 @@ export class BatchComponent implements OnInit {
     } else if (!this.auth.hasRole('director')) {
       this.toast.warning('只有车间主任和厂务经理可使用批量处理');
     }
+    const idsParam = this.route.snapshot.queryParamMap.get('ids');
+    if (idsParam) {
+      this._pendingIds = idsParam.split(',').map(s => Number(s.trim())).filter(n => !isNaN(n));
+    }
     this.fetchAll();
+  }
+
+  backToList() {
+    const extras: NavigationExtras = { queryParams: {} };
+    if (this._lastResult) extras.queryParams!['refresh'] = Date.now();
+    this.router.navigate(['/orders'], extras);
   }
 
   fetchAll() {
@@ -267,6 +285,15 @@ export class BatchComponent implements OnInit {
           this.ordersMap = {};
           res.data.forEach(o => { this.ordersMap[o.id] = o; });
           this.applyFilter();
+          if (this._pendingIds.length > 0) {
+            this._pendingIds.forEach(id => {
+              if (this.ordersMap[id]) this.selected.add(id);
+            });
+            if (this.selected.size > 0) {
+              this.toast.info(`已从列表带入 ${this.selected.size} 张勾选单据`);
+            }
+            this._pendingIds = [];
+          }
         }
       },
       error: () => this.loading.set(false)

@@ -67,4 +67,18 @@ export class OrderService {
   statsOverview(): Observable<ApiResponse<Stats>> {
     return this.http.get<ApiResponse<Stats>>('/api/orders/stats/overview');
   }
+
+  listBatchRecords(params: { page?: number; page_size?: number; rule_type?: string } = {}): Observable<ApiResponse<any[]>> {
+    let httpParams = new HttpParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== 'all' && v !== '') {
+        httpParams = httpParams.append(k, String(v));
+      }
+    });
+    return this.http.get<ApiResponse<any[]>>('/api/orders/batch-records', { params: httpParams });
+  }
+
+  getBatchRecord(id: number): Observable<ApiResponse<any>> {
+    return this.http.get<ApiResponse<any>>(`/api/orders/batch-records/${id}`);
+  }
 }

@@ -105,6 +105,8 @@ def init_db():
         fail_details TEXT,
         operator_id INTEGER,
         operator_name TEXT,
+        rule_type TEXT,
+        audit_summary TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (operator_id) REFERENCES users(id)
     );

@@ -1,7 +1,7 @@
 import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { Router, RouterLink, ActivatedRoute } from '@angular/router';
 import { OrderService } from '../../services/order.service';
 import { AuthService } from '../../services/auth.service';
 import { ToastService } from '../../services/toast.service';
@@ -60,7 +60,8 @@ import {
             </button>
             <button *ngIf="auth.hasRole('director','manager')"
                     class="btn-success"
-                    [routerLink]="['/batch']">
+                    [disabled]="selectedIds().length === 0"
+                    (click)="goToBatch()">
               📦 月底批量处理 ({{ selectedIds().length }} 选中)
             </button>
           </div>
@@ -283,6 +284,7 @@ export class ListComponent implements OnInit {
   private orderSvc = inject(OrderService);
   private toast = inject(ToastService);
   private router = inject(Router);
+  private route = inject(ActivatedRoute);
   auth = inject(AuthService);
 
   ROLE_LABEL = ROLE_LABEL;
@@ -325,6 +327,23 @@ export class ListComponent implements OnInit {
   ngOnInit() {
     this.fetch();
     this.fetchStats();
+    this.route.queryParams.subscribe(p => {
+      if (p['refresh']) {
+        setTimeout(() => this.fetch(), 100);
+        setTimeout(() => this.fetchStats(), 150);
+      }
+    });
+  }
+
+  goToBatch() {
+    const ids = Array.from(this.selectedIds());
+    if (ids.length === 0) {
+      this.toast.warning('请先勾选需要批量处理的单据');
+      return;
+    }
+    this.router.navigate(['/batch'], {
+      queryParams: { ids: ids.join(','), source: 'list' }
+    });
   }
 
   fetchStats() {
