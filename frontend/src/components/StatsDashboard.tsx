@@ -3,103 +3,173 @@ import { useApi } from './ApiProvider';
 
 export default function StatsDashboard() {
   const api = useApi();
-  const [stats, setStats] = useState(null);
+  const [overview, setOverview] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    const fetchStats = async () => {
+    const fetchData = async () => {
+      setLoading(true);
+      setError('');
       try {
-        const res = await api('/stats');
-        setStats(res);
+        const res = await api('/stats/overview');
+        setOverview(res);
       } catch (e) {
-        console.error(e);
+        setError(e.message);
+      } finally {
+        setLoading(false);
       }
     };
-    fetchStats();
+    fetchData();
   }, [api]);
 
-  if (!stats) return <div style={{ textAlign: 'center', padding: '32px', color: '#94a3b8' }}>加载中...</div>;
+  const cardStyle = {
+    backgroundColor: '#fff', borderRadius: '8px', padding: '20px',
+    border: '1px solid #e2e8f0', flex: 1, minWidth: '200px',
+  };
+  const sectionStyle = {
+    backgroundColor: '#fff', borderRadius: '8px', padding: '20px',
+    border: '1px solid #e2e8f0',
+  };
+  const titleStyle = { fontSize: '15px', fontWeight: 600, color: '#475569', marginBottom: '14px' };
 
-  const cards = [
-    { label: '总数', value: stats.total || 0, color: '#2563eb' },
-    { label: '待处理', value: stats.pending || 0, color: '#ea580c' },
-    { label: '已完成', value: stats.completed || 0, color: '#16a34a' },
-    { label: '已退回', value: stats.returned || 0, color: '#dc2626' },
-  ];
-
-  const statusDist = stats.status_distribution || {};
-  const priorityDist = stats.priority_distribution || {};
-  const maxStatusVal = Math.max(...Object.values(statusDist), 1);
-  const maxPriorityVal = Math.max(...Object.values(priorityDist), 1);
-
-  const statusColors = {
-    '待提交': '#475569', '处理中': '#2563eb', '待复核': '#f59e0b',
-    '已退回': '#dc2626', '重新提交': '#7c3aed', '已完成': '#16a34a',
+  const statusColors: Record<string, string> = {
+    '待提交': '#94a3b8', '处理中': '#2563eb', '待复核': '#f59e0b',
+    '已完成': '#16a34a', '已退回': '#dc2626', '重新提交': '#7c3aed',
+  };
+  const priorityColors: Record<string, string> = {
+    '紧急': '#dc2626', '高': '#f97316', '普通': '#2563eb', '低': '#94a3b8',
   };
 
-  const priorityColors = {
-    '紧急': '#dc2626', '高': '#ea580c', '普通': '#2563eb', '低': '#64748b',
-  };
+  if (loading) return <p style={{ color: '#94a3b8', textAlign: 'center', padding: '80px' }}>加载中...</p>;
+  if (error) return <p style={{ color: '#dc2626', textAlign: 'center', padding: '80px' }}>{error}</p>;
+  if (!overview) return null;
 
-  const sectionStyle = { backgroundColor: '#fff', borderRadius: '8px', padding: '20px', marginBottom: '16px', border: '1px solid #e2e8f0' };
-  const sectionTitle = { fontSize: '16px', fontWeight: 600, color: '#1e293b', marginBottom: '14px' };
+  const { total = 0, byStatus = {}, byPriority = {}, byException = {}, pendingSafetyReview = 0, pendingDeduction = 0 } = overview;
+
+  const pending = (byStatus['待提交'] || 0) + (byStatus['处理中'] || 0) + (byStatus['待复核'] || 0) + (byStatus['重新提交'] || 0);
+  const completed = byStatus['已完成'] || 0;
+  const returned = byStatus['已退回'] || 0;
+
+  const maxStatus = Math.max(1, ...Object.values(byStatus));
+  const maxPriority = Math.max(1, ...Object.values(byPriority));
 
   return (
     <div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px', marginBottom: '16px' }}>
-        {cards.map(c => (
-          <div key={c.label} style={sectionStyle}>
-            <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px' }}>{c.label}</div>
-            <div style={{ fontSize: '28px', fontWeight: 700, color: c.color }}>{c.value}</div>
+      <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginBottom: '20px' }}>
+        <div style={{ ...cardStyle, borderLeft: '4px solid #2563eb' }}>
+          <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '8px' }}>领用单总数</div>
+          <div style={{ fontSize: '28px', fontWeight: 700, color: '#1e293b' }}>{total}</div>
+        </div>
+        <div style={{ ...cardStyle, borderLeft: '4px solid #f59e0b' }}>
+          <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '8px' }}>处理中 / 待办</div>
+          <div style={{ fontSize: '28px', fontWeight: 700, color: '#b45309' }}>{pending}</div>
+        </div>
+        <div style={{ ...cardStyle, borderLeft: '4px solid #16a34a' }}>
+          <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '8px' }}>已完成</div>
+          <div style={{ fontSize: '28px', fontWeight: 700, color: '#15803d' }}>{completed}</div>
+        </div>
+        <div style={{ ...cardStyle, borderLeft: '4px solid #dc2626' }}>
+          <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '8px' }}>已退回</div>
+          <div style={{ fontSize: '28px', fontWeight: 700, color: '#991b1b' }}>{returned}</div>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px', marginBottom: '20px' }}>
+        <div style={sectionStyle}>
+          <h3 style={titleStyle}>按状态分布</h3>
+          {Object.keys(byStatus).length === 0 ? (
+            <p style={{ color: '#94a3b8', fontSize: '14px' }}>暂无数据</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {Object.entries(byStatus).map(([k, v]) => (
+                <div key={k}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '13px' }}>
+                    <span style={{ color: '#475569' }}>{k}</span>
+                    <span style={{ fontWeight: 600, color: '#1e293b' }}>{v}</span>
+                  </div>
+                  <div style={{ height: '8px', backgroundColor: '#f1f5f9', borderRadius: '4px', overflow: 'hidden' }}>
+                    <div style={{
+                      height: '100%', width: `${(Number(v) / maxStatus) * 100}%`,
+                      backgroundColor: statusColors[k] || '#94a3b8', borderRadius: '4px',
+                    }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div style={sectionStyle}>
+          <h3 style={titleStyle}>按优先级分布</h3>
+          {Object.keys(byPriority).length === 0 ? (
+            <p style={{ color: '#94a3b8', fontSize: '14px' }}>暂无数据</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {Object.entries(byPriority).map(([k, v]) => (
+                <div key={k}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '13px' }}>
+                    <span style={{ color: '#475569' }}>{k}</span>
+                    <span style={{ fontWeight: 600, color: '#1e293b' }}>{v}</span>
+                  </div>
+                  <div style={{ height: '8px', backgroundColor: '#f1f5f9', borderRadius: '4px', overflow: 'hidden' }}>
+                    <div style={{
+                      height: '100%', width: `${(Number(v) / maxPriority) * 100}%`,
+                      backgroundColor: priorityColors[k] || '#94a3b8', borderRadius: '4px',
+                    }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px' }}>
+        <div style={sectionStyle}>
+          <h3 style={titleStyle}>预警统计</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', backgroundColor: '#fef3c7', borderRadius: '6px' }}>
+              <div>
+                <div style={{ fontSize: '14px', color: '#92400e', fontWeight: 500 }}>待安全复核</div>
+                <div style={{ fontSize: '12px', color: '#a16207' }}>安全复核信息不完整的单据</div>
+              </div>
+              <div style={{ fontSize: '24px', fontWeight: 700, color: '#b45309' }}>{pendingSafetyReview}</div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', backgroundColor: '#fee2e2', borderRadius: '6px' }}>
+              <div>
+                <div style={{ fontSize: '14px', color: '#991b1b', fontWeight: 500 }}>待扣库存</div>
+                <div style={{ fontSize: '12px', color: '#b91c1c' }}>已通过但尚未扣减库存的单据</div>
+              </div>
+              <div style={{ fontSize: '24px', fontWeight: 700, color: '#b91c1c' }}>{pendingDeduction}</div>
+            </div>
           </div>
-        ))}
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
-        <div style={sectionStyle}>
-          <h3 style={sectionTitle}>状态分布</h3>
-          {Object.entries(statusDist).map(([key, val]) => (
-            <div key={key} style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-              <span style={{ fontSize: '13px', color: '#475569', width: '60px', textAlign: 'right' }}>{key}</span>
-              <div style={{ flex: 1, backgroundColor: '#f1f5f9', borderRadius: '4px', height: '20px', overflow: 'hidden' }}>
-                <div style={{
-                  height: '100%', borderRadius: '4px',
-                  width: `${(val as number / maxStatusVal) * 100}%`,
-                  backgroundColor: statusColors[key] || '#94a3b8',
-                  transition: 'width 0.3s',
-                }} />
-              </div>
-              <span style={{ fontSize: '13px', color: '#475569', width: '30px' }}>{val as number}</span>
-            </div>
-          ))}
         </div>
-        <div style={sectionStyle}>
-          <h3 style={sectionTitle}>优先级分布</h3>
-          {Object.entries(priorityDist).map(([key, val]) => (
-            <div key={key} style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-              <span style={{ fontSize: '13px', color: '#475569', width: '60px', textAlign: 'right' }}>{key}</span>
-              <div style={{ flex: 1, backgroundColor: '#f1f5f9', borderRadius: '4px', height: '20px', overflow: 'hidden' }}>
-                <div style={{
-                  height: '100%', borderRadius: '4px',
-                  width: `${(val as number / maxPriorityVal) * 100}%`,
-                  backgroundColor: priorityColors[key] || '#94a3b8',
-                  transition: 'width 0.3s',
-                }} />
-              </div>
-              <span style={{ fontSize: '13px', color: '#475569', width: '30px' }}>{val as number}</span>
-            </div>
-          ))}
-        </div>
-      </div>
 
-      <div style={sectionStyle}>
-        <h3 style={sectionTitle}>快速筛选</h3>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {['待提交','处理中','待复核','已退回','重新提交','已完成'].map(s => (
-            <a key={s} href={`/requisitions?status=${encodeURIComponent(s)}`} style={{
-              padding: '6px 14px', borderRadius: '6px', fontSize: '13px', textDecoration: 'none',
-              backgroundColor: (statusColors[s] || '#475569') + '18', color: statusColors[s] || '#475569',
-            }}>{s}</a>
-          ))}
+        <div style={sectionStyle}>
+          <h3 style={titleStyle}>异常标签分布</h3>
+          {Object.keys(byException).length === 0 ? (
+            <p style={{ color: '#94a3b8', fontSize: '14px' }}>暂无异常数据</p>
+          ) : (
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+              <thead>
+                <tr style={{ borderBottom: '2px solid #e2e8f0' }}>
+                  <th style={{ padding: '8px', textAlign: 'left' }}>异常标签</th>
+                  <th style={{ padding: '8px', textAlign: 'right' }}>数量</th>
+                  <th style={{ padding: '8px', textAlign: 'right' }}>占比</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(byException).map(([k, v]) => (
+                  <tr key={k} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                    <td style={{ padding: '8px', color: '#475569' }}>{k || '无异常'}</td>
+                    <td style={{ padding: '8px', textAlign: 'right', fontWeight: 600 }}>{v}</td>
+                    <td style={{ padding: '8px', textAlign: 'right', color: '#64748b' }}>{total ? ((Number(v) / total) * 100).toFixed(1) : 0}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
     </div>

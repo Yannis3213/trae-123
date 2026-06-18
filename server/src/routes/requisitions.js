@@ -4,6 +4,8 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { dirname } from 'path';
 import { fileURLToPath } from 'url';
 
+const FULL_REQ_SQL = `SELECT r.*, u.name as applicant_name, u2.name as current_handler_name, u3.name as safety_reviewer_name FROM requisitions r LEFT JOIN users u ON r.applicant_id = u.id LEFT JOIN users u2 ON r.current_handler_id = u2.id LEFT JOIN users u3 ON r.safety_reviewer_id = u3.id WHERE r.id = ?`;
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const UPLOAD_DIR = new URL('../../data/uploads', import.meta.url).pathname;
 
@@ -121,7 +123,7 @@ app.put('/:id', async (c) => {
   );
 
   addAuditTrail(db, id, '编辑', requisition.status, requisition.status, user.id, user.name, '编辑领用单');
-  const updated = db.prepare('SELECT * FROM requisitions WHERE id = ?').get(id);
+  const updated = db.prepare(FULL_REQ_SQL).get(id);
   return c.json(updated);
 });
 
@@ -148,7 +150,7 @@ app.post('/:id/submit', async (c) => {
   ).run(current_handler_id, id);
 
   addAuditTrail(db, id, '提交', fromStatus, '处理中', user.id, user.name, `提交领用单，指定处理人：${handler.name}`);
-  const updated = db.prepare('SELECT * FROM requisitions WHERE id = ?').get(id);
+  const updated = db.prepare(FULL_REQ_SQL).get(id);
   return c.json(updated);
 });
 
@@ -168,7 +170,7 @@ app.post('/:id/process', async (c) => {
   ).run(body.processing_result, id);
 
   addAuditTrail(db, id, '处理', '处理中', '待复核', user.id, user.name, `处理完成：${body.processing_result}`);
-  const updated = db.prepare('SELECT * FROM requisitions WHERE id = ?').get(id);
+  const updated = db.prepare(FULL_REQ_SQL).get(id);
   return c.json(updated);
 });
 
@@ -210,7 +212,7 @@ app.post('/:id/review', async (c) => {
     return c.json({ error: '无效的复核操作' }, 400);
   }
 
-  const updated = db.prepare('SELECT * FROM requisitions WHERE id = ?').get(id);
+  const updated = db.prepare(FULL_REQ_SQL).get(id);
   return c.json(updated);
 });
 
@@ -240,7 +242,7 @@ app.post('/:id/return', async (c) => {
   ).run(toStatus, body.return_reason, id);
 
   addAuditTrail(db, id, '退回', fromStatus, toStatus, user.id, user.name, `退回：${body.return_reason}`);
-  const updated = db.prepare('SELECT * FROM requisitions WHERE id = ?').get(id);
+  const updated = db.prepare(FULL_REQ_SQL).get(id);
   return c.json(updated);
 });
 
@@ -250,14 +252,21 @@ app.post('/:id/resubmit', (c) => {
   const id = Number(c.req.param('id'));
   const requisition = db.prepare('SELECT * FROM requisitions WHERE id = ?').get(id);
   if (!requisition) return c.json({ error: '领用单不存在' }, 404);
-  if (requisition.status !== '已退回') return c.json({ error: '当前状态不允许重新提交' }, 400);
+  if (!['已退回', '待提交', '重新提交'].includes(requisition.status)) {
+    return c.json({ error: '当前状态不允许重新提交' }, 400);
+  }
+  if (requisition.status === '待提交' && !requisition.return_reason) {
+    return c.json({ error: '当前状态不允许重新提交（无退回原因）' }, 400);
+  }
+  const fromStatus = requisition.status;
+  const originalApplicantId = requisition.applicant_id;
 
   db.prepare(
-    "UPDATE requisitions SET status = '重新提交', return_reason = NULL, updated_at = datetime('now','localtime') WHERE id = ?"
-  ).run(id);
+    "UPDATE requisitions SET status = '重新提交', current_handler_id = ?, return_reason = NULL, updated_at = datetime('now','localtime') WHERE id = ?"
+  ).run(originalApplicantId, id);
 
-  addAuditTrail(db, id, '重新提交', '已退回', '重新提交', user.id, user.name, '重新提交领用单');
-  const updated = db.prepare('SELECT * FROM requisitions WHERE id = ?').get(id);
+  addAuditTrail(db, id, '重新提交', fromStatus, '重新提交', user.id, user.name, '重新提交领用单');
+  const updated = db.prepare(FULL_REQ_SQL).get(id);
   return c.json(updated);
 });
 
