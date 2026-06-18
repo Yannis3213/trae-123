@@ -479,7 +479,7 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 
 	orderID, _ := result.LastInsertId()
 
-	h.recordAuditLog(orderID, user, "create", "", models.StatusRegistered, "创建外协派工单")
+	h.recordAuditLog(orderID, user, models.ActionCreate, "", models.StatusRegistered, "创建外协派工单")
 
 	order, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "创建成功", order)
@@ -539,7 +539,7 @@ func (h *Handler) UpdateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.recordAuditLog(orderID, user, "update", order.Status, order.Status, "更新工单信息")
+	h.recordAuditLog(orderID, user, models.ActionUpdate, order.Status, order.Status, "更新工单信息")
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "更新成功", updatedOrder)
@@ -665,7 +665,7 @@ func (h *Handler) SubmitForCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.recordAuditLog(orderID, user, "submit", order.Status, models.StatusPendingCheck, req.Remark)
+	h.recordAuditLog(orderID, user, models.ActionSubmit, order.Status, models.StatusPendingCheck, req.Remark)
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "提交成功", updatedOrder)
@@ -717,7 +717,7 @@ func (h *Handler) StartCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.recordAuditLog(orderID, user, "start_check", order.Status, models.StatusChecking, req.Remark)
+	h.recordAuditLog(orderID, user, models.ActionStartCheck, order.Status, models.StatusChecking, req.Remark)
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "核验开始", updatedOrder)
@@ -775,7 +775,7 @@ func (h *Handler) PassCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.recordAuditLog(orderID, user, "pass_check", order.Status, models.StatusChecked, req.Remark)
+	h.recordAuditLog(orderID, user, models.ActionPassCheck, order.Status, models.StatusChecked, req.Remark)
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "核验通过", updatedOrder)
@@ -868,7 +868,7 @@ func (h *Handler) ReturnForCorrection(w http.ResponseWriter, r *http.Request) {
 
 	tx.Commit()
 
-	h.recordAuditLog(orderID, user, "return_correction", order.Status, models.StatusReturned, req.Remark)
+	h.recordAuditLog(orderID, user, models.ActionReturnCorrection, order.Status, models.StatusReturned, req.Remark)
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "已退回补正", updatedOrder)
@@ -950,7 +950,7 @@ func (h *Handler) MarkShortage(w http.ResponseWriter, r *http.Request) {
 
 	tx.Commit()
 
-	h.recordAuditLog(orderID, user, "mark_shortage", order.Status, models.StatusShortage, req.Remark)
+	h.recordAuditLog(orderID, user, models.ActionMarkShortage, order.Status, models.StatusShortage, req.Remark)
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "已标记缺料", updatedOrder)
@@ -1036,7 +1036,7 @@ func (h *Handler) MarkOverdue(w http.ResponseWriter, r *http.Request) {
 
 	tx.Commit()
 
-	h.recordAuditLog(orderID, user, "mark_overdue", order.Status, models.StatusOverdue, req.Remark)
+	h.recordAuditLog(orderID, user, models.ActionMarkOverdue, order.Status, models.StatusOverdue, req.Remark)
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "已标记逾期", updatedOrder)
@@ -1084,7 +1084,7 @@ func (h *Handler) SubmitForReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.recordAuditLog(orderID, user, "submit_review", order.Status, models.StatusPendingReview, req.Remark)
+	h.recordAuditLog(orderID, user, models.ActionSubmitReview, order.Status, models.StatusPendingReview, req.Remark)
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "提交成功", updatedOrder)
@@ -1140,7 +1140,7 @@ func (h *Handler) PassReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.recordAuditLog(orderID, user, "archive", order.Status, models.StatusArchived, req.Remark)
+	h.recordAuditLog(orderID, user, models.ActionPassReview, order.Status, models.StatusArchived, req.Remark)
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "已归档", updatedOrder)
@@ -1222,7 +1222,7 @@ func (h *Handler) MarkConflict(w http.ResponseWriter, r *http.Request) {
 
 	tx.Commit()
 
-	h.recordAuditLog(orderID, user, "mark_conflict", order.Status, models.StatusConflict, req.Remark)
+	h.recordAuditLog(orderID, user, models.ActionMarkConflict, order.Status, models.StatusConflict, req.Remark)
 
 	updatedOrder, _ := h.getOrderByID(orderID)
 	h.jsonResponse(w, http.StatusOK, "已标记状态冲突", updatedOrder)
@@ -1331,7 +1331,7 @@ func (h *Handler) HandleCorrection(w http.ResponseWriter, r *http.Request) {
 
 	tx.Commit()
 
-	h.recordAuditLog(correction.OrderID, user, "handle_correction", models.StatusReturned, models.StatusPendingCheck, req.HandleRemark)
+	h.recordAuditLog(correction.OrderID, user, models.ActionHandleCorrection, models.StatusReturned, models.StatusPendingCheck, req.HandleRemark)
 
 	updatedOrder, _ := h.getOrderByID(correction.OrderID)
 	h.jsonResponse(w, http.StatusOK, "处理成功", updatedOrder)
@@ -1387,7 +1387,7 @@ func (h *Handler) ResolveException(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.recordAuditLog(exception.OrderID, user, "resolve_exception", "", "", "解决异常")
+	h.recordAuditLog(exception.OrderID, user, models.ActionResolveException, "", "", "解决异常")
 
 	h.jsonResponse(w, http.StatusOK, "已解决", nil)
 }
@@ -1463,7 +1463,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return fmt.Errorf("更新状态失败：%v", err)
 			}
-			h.recordAuditLog(orderID, user, "pass_check", order.Status, models.StatusChecked, remark)
+			h.recordAuditLog(orderID, user, models.ActionPassCheck, order.Status, models.StatusChecked, remark)
 			return nil
 		},
 		"pass_review": func(orderID int64, user *models.User, remark string) error {
@@ -1492,7 +1492,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return fmt.Errorf("更新状态失败：%v", err)
 			}
-			h.recordAuditLog(orderID, user, "archive", order.Status, models.StatusArchived, remark)
+			h.recordAuditLog(orderID, user, models.ActionPassReview, order.Status, models.StatusArchived, remark)
 			return nil
 		},
 		"mark_shortage": func(orderID int64, user *models.User, remark string) error {
@@ -1531,7 +1531,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("创建异常记录失败：%v", err)
 			}
 			tx.Commit()
-			h.recordAuditLog(orderID, user, "mark_shortage", order.Status, models.StatusShortage, remark)
+			h.recordAuditLog(orderID, user, models.ActionMarkShortage, order.Status, models.StatusShortage, remark)
 			return nil
 		},
 		"mark_overdue": func(orderID int64, user *models.User, remark string) error {
@@ -1574,7 +1574,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("创建异常记录失败：%v", err)
 			}
 			tx.Commit()
-			h.recordAuditLog(orderID, user, "mark_overdue", order.Status, models.StatusOverdue, remark)
+			h.recordAuditLog(orderID, user, models.ActionMarkOverdue, order.Status, models.StatusOverdue, remark)
 			return nil
 		},
 		"submit_review": func(orderID int64, user *models.User, remark string) error {
@@ -1595,7 +1595,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return fmt.Errorf("更新状态失败：%v", err)
 			}
-			h.recordAuditLog(orderID, user, "submit_review", order.Status, models.StatusPendingReview, remark)
+			h.recordAuditLog(orderID, user, models.ActionSubmitReview, order.Status, models.StatusPendingReview, remark)
 			return nil
 		},
 	}
@@ -1752,7 +1752,7 @@ func (h *Handler) UploadEvidence(w http.ResponseWriter, r *http.Request) {
 
 	evidenceID, _ := result.LastInsertId()
 
-	h.recordAuditLog(req.OrderID, user, "upload_evidence", "", "", "上传凭证: "+req.FileName)
+	h.recordAuditLog(req.OrderID, user, models.ActionUploadEvidence, "", "", "上传凭证: "+req.FileName)
 
 	evidence := models.OrderEvidence{
 		ID:           evidenceID,

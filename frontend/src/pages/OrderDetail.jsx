@@ -61,6 +61,23 @@ const roleLabels = {
   reviewer: '厂长'
 }
 
+const actionLabelsMap = {
+  create: '创建',
+  update: '更新',
+  submit: '提交核验',
+  start_check: '开始核验',
+  pass_check: '通过核验',
+  return_correction: '退回补正',
+  mark_shortage: '标记缺料',
+  mark_overdue: '标记逾期',
+  submit_review: '提交复核',
+  pass_review: '通过复核',
+  mark_conflict: '标记冲突',
+  handle_correction: '处理补正',
+  resolve_exception: '解决异常',
+  upload_evidence: '上传凭证'
+}
+
 const tabKeys = ['basic', 'evidence', 'exceptions', 'corrections', 'logs']
 const tabLabels = {
   basic: '基本信息',
@@ -734,7 +751,7 @@ export default function OrderDetail() {
                               <tr class="hover:bg-gray-50">
                                 <td class="px-4 py-3 text-sm text-gray-900">{item.operator_name}</td>
                                 <td class="px-4 py-3 text-sm text-gray-500">{roleLabels[item.operator_role] || item.operator_role}</td>
-                                <td class="px-4 py-3 text-sm text-gray-500">{item.action}</td>
+                                <td class="px-4 py-3 text-sm text-gray-500">{actionLabelsMap[item.action] || item.action}</td>
                                 <td class="px-4 py-3 text-sm">
                                   {item.old_status && <StatusTag status={item.old_status} />}
                                 </td>

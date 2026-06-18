@@ -464,7 +464,7 @@ func SeedDemoData(db *sql.DB) error {
 		{"WB-2026-010", supervisorIDVal, "李主管", "supervisor", "start_check", "pending_check", "checking", "开始核验"},
 		{"WB-2026-010", supervisorIDVal, "李主管", "supervisor", "pass_check", "checking", "checked", "核验通过"},
 		{"WB-2026-010", supervisorIDVal, "李主管", "supervisor", "submit_review", "checked", "pending_review", "提交复核"},
-		{"WB-2026-010", reviewerIDVal, "王厂长", "reviewer", "archive", "pending_review", "archived", "复核通过，已归档"},
+		{"WB-2026-010", reviewerIDVal, "王厂长", "reviewer", "pass_review", "pending_review", "archived", "复核通过，已归档"},
 	}
 
 	for _, a := range auditLogData {

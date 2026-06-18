@@ -38,6 +38,23 @@ const (
 	GroupOverdue   = "overdue"
 )
 
+const (
+	ActionCreate           = "create"
+	ActionUpdate           = "update"
+	ActionSubmit           = "submit"
+	ActionStartCheck       = "start_check"
+	ActionPassCheck        = "pass_check"
+	ActionReturnCorrection = "return_correction"
+	ActionMarkShortage     = "mark_shortage"
+	ActionMarkOverdue      = "mark_overdue"
+	ActionSubmitReview     = "submit_review"
+	ActionPassReview       = "pass_review"
+	ActionMarkConflict     = "mark_conflict"
+	ActionHandleCorrection = "handle_correction"
+	ActionResolveException = "resolve_exception"
+	ActionUploadEvidence   = "upload_evidence"
+)
+
 type Models struct {
 	DB *sql.DB
 }
