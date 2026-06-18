@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useApi } from './ApiProvider';
+import { useApi, useCurrentUser } from './ApiProvider';
 
 export default function BatchImport() {
   const api = useApi();
+  const user = useCurrentUser();
   const [jsonInput, setJsonInput] = useState('');
   const [importResult, setImportResult] = useState(null);
   const [importing, setImporting] = useState(false);
@@ -16,6 +17,7 @@ export default function BatchImport() {
   const [expandedAudit, setExpandedAudit] = useState([]);
 
   const fetchBatches = useCallback(async () => {
+    if (!user) return;
     try {
       const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
       const res = await api(`/batch?${params}`);
@@ -24,9 +26,9 @@ export default function BatchImport() {
     } catch (e) {
       console.error(e);
     }
-  }, [api, page, pageSize]);
+  }, [api, page, pageSize, user]);
 
-  useEffect(() => { fetchBatches(); }, [fetchBatches]);
+  useEffect(() => { if (user) { fetchBatches(); } }, [fetchBatches, user]);
 
   const handleImport = async () => {
     if (!jsonInput.trim()) { setError('请输入JSON数据'); return; }

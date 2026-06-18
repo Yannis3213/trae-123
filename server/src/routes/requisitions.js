@@ -98,17 +98,65 @@ function addAuditTrail(db, requisitionId, action, fromStatus, toStatus, operator
 
 app.get('/', (c) => {
   const db = getDb();
+  const user = c.get('user');
   const { status, priority, keyword, applicant_id, current_handler_id, page = '1', pageSize = '20' } = c.req.query();
   const p = Number(page);
   const ps = Number(pageSize);
   const conditions = [];
   const params = [];
 
+  let scope_applicant_id = null;
+  let scope_current_handler_id = null;
+  let scope_note = null;
+
+  if (user.role === '收样员') {
+    scope_applicant_id = user.id;
+    scope_note = '收样员只能查看自己申请的领用单';
+    if (applicant_id && Number(applicant_id) !== user.id) {
+      return c.json({ error: `权限不足：${scope_note}，不能指定 applicant_id=${applicant_id}` }, 403);
+    }
+    if (current_handler_id) {
+      return c.json({ error: `权限不足：${scope_note}，不能指定 current_handler_id 参数` }, 403);
+    }
+  } else if (user.role === '检测工程师') {
+    scope_current_handler_id = user.id;
+    scope_note = '检测工程师只能查看分配给自己的领用单';
+    if (current_handler_id && Number(current_handler_id) !== user.id) {
+      return c.json({ error: `权限不足：${scope_note}，不能指定 current_handler_id=${current_handler_id}` }, 403);
+    }
+    if (applicant_id) {
+      return c.json({ error: `权限不足：${scope_note}，不能指定 applicant_id 参数` }, 403);
+    }
+  } else if (user.role === '实验室主任') {
+    scope_note = '实验室主任可以查看全部领用单';
+    if (applicant_id && Number(applicant_id) !== user.id) {
+      return c.json({ error: `权限不足：${scope_note}，不能筛选其他用户的 applicant_id` }, 403);
+    }
+    if (current_handler_id && Number(current_handler_id) !== user.id) {
+      return c.json({ error: `权限不足：${scope_note}，不能筛选其他用户的 current_handler_id` }, 403);
+    }
+  }
+
+  if (scope_applicant_id !== null) {
+    conditions.push('r.applicant_id = ?');
+    params.push(scope_applicant_id);
+  }
+  if (scope_current_handler_id !== null) {
+    conditions.push('r.current_handler_id = ?');
+    params.push(scope_current_handler_id);
+  }
+
   if (status) { conditions.push('r.status = ?'); params.push(status); }
   if (priority) { conditions.push('r.priority = ?'); params.push(priority); }
   if (keyword) { conditions.push('(r.order_no LIKE ? OR r.reagent_name LIKE ?)'); params.push(`%${keyword}%`, `%${keyword}%`); }
-  if (applicant_id) { conditions.push('r.applicant_id = ?'); params.push(Number(applicant_id)); }
-  if (current_handler_id) { conditions.push('r.current_handler_id = ?'); params.push(Number(current_handler_id)); }
+  if (applicant_id && user.role === '实验室主任' && Number(applicant_id) === user.id) {
+    conditions.push('r.applicant_id = ?');
+    params.push(Number(applicant_id));
+  }
+  if (current_handler_id && user.role === '实验室主任' && Number(current_handler_id) === user.id) {
+    conditions.push('r.current_handler_id = ?');
+    params.push(Number(current_handler_id));
+  }
 
   const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
   const total = db.prepare(`SELECT COUNT(*) as cnt FROM requisitions r ${where}`).get(...params).cnt;
@@ -116,16 +164,25 @@ app.get('/', (c) => {
     `SELECT r.*, u.name as applicant_name, u2.name as current_handler_name FROM requisitions r LEFT JOIN users u ON r.applicant_id = u.id LEFT JOIN users u2 ON r.current_handler_id = u2.id ${where} ORDER BY r.created_at DESC LIMIT ? OFFSET ?`
   ).all(...params, ps, (p - 1) * ps);
 
-  return c.json({ list, total, page: p, pageSize: ps });
+  return c.json({ list, total, page: p, pageSize: ps, scope: user.role, scope_note });
 });
 
 app.get('/:id', (c) => {
   const db = getDb();
+  const user = c.get('user');
   const id = Number(c.req.param('id'));
   const requisition = db.prepare(
     'SELECT r.*, u.name as applicant_name, u2.name as current_handler_name, u3.name as safety_reviewer_name FROM requisitions r LEFT JOIN users u ON r.applicant_id = u.id LEFT JOIN users u2 ON r.current_handler_id = u2.id LEFT JOIN users u3 ON r.safety_reviewer_id = u3.id WHERE r.id = ?'
   ).get(id);
   if (!requisition) return c.json({ error: '领用单不存在' }, 404);
+
+  if (user.role === '收样员' && requisition.applicant_id !== user.id) {
+    return c.json({ error: '权限不足：收样员只能查看自己申请的领用单' }, 403);
+  }
+  if (user.role === '检测工程师' && requisition.current_handler_id !== user.id) {
+    return c.json({ error: '权限不足：检测工程师只能查看分配给自己的领用单' }, 403);
+  }
+
   const attachments = db.prepare('SELECT * FROM attachments WHERE requisition_id = ?').all(id);
   const auditTrails = db.prepare('SELECT * FROM audit_trails WHERE requisition_id = ? ORDER BY created_at DESC').all(id);
   return c.json({ requisition, attachments, auditTrails });

@@ -1,10 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useApi } from './ApiProvider';
+import { useApi, useCurrentUser } from './ApiProvider';
 
 export default function AuditList() {
   const api = useApi();
+  const user = useCurrentUser();
   const [trails, setTrails] = useState([]);
   const [total, setTotal] = useState(0);
+  const [scope, setScope] = useState('');
+  const [scopeNote, setScopeNote] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize] = useState(30);
   const [filter, setFilter] = useState({
@@ -14,6 +17,7 @@ export default function AuditList() {
   const [loading, setLoading] = useState(false);
 
   const fetchTrails = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
     try {
       const params = new URLSearchParams({
@@ -28,14 +32,16 @@ export default function AuditList() {
       const res = await api(`/audit?${params}`);
       setTrails(res.list || []);
       setTotal(res.total || 0);
+      setScope(res.scope || '');
+      setScopeNote(res.scope_note || '');
     } catch (e) {
       console.error(e);
     } finally {
       setLoading(false);
     }
-  }, [api, page, pageSize, filter]);
+  }, [api, page, pageSize, filter, user]);
 
-  useEffect(() => { fetchTrails(); }, [fetchTrails]);
+  useEffect(() => { if (user) { fetchTrails(); } }, [fetchTrails, user]);
 
   const actions = ['创建', '提交', '处理', '复核通过', '复核驳回', '退回', '重新提交', '上传附件'];
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -48,6 +54,17 @@ export default function AuditList() {
 
   return (
     <div>
+      <div style={{ marginBottom: '16px' }}>
+        <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#1e293b', margin: 0 }}>审计轨迹</h3>
+        <p style={{ fontSize: '13px', color: '#64748b', margin: '4px 0 8px 0' }}>
+          当前用户：{user?.name || '未登录'}（{user?.role || '-'}）
+        </p>
+        {scopeNote && (
+          <div style={{ padding: '6px 12px', backgroundColor: '#ede9fe', color: '#5b21b6', borderRadius: '6px', fontSize: '12px' }}>
+            🔒 岗位自动范围：{scopeNote}（共 {total} 条）
+          </div>
+        )}
+      </div>
       <div style={{ backgroundColor: '#fff', borderRadius: '8px', padding: '16px 20px', marginBottom: '16px', border: '1px solid #e2e8f0' }}>
         <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <div>
@@ -65,9 +82,15 @@ export default function AuditList() {
             <label style={labelStyle}>操作人</label>
             <select style={inputStyle} value={filter.operator_id} onChange={e => { setFilter(f => ({ ...f, operator_id: e.target.value })); setPage(1); }}>
               <option value="">全部</option>
-              <option value="1">张收样员</option>
-              <option value="2">李检测工程师</option>
-              <option value="3">王实验室主任</option>
+              {user?.role === '实验室主任' ? (
+                <>
+                  <option value="1">张收样</option>
+                  <option value="2">李检测</option>
+                  <option value="3">王主任</option>
+                </>
+              ) : (
+                <option value={String(user?.id || '')}>{user?.name || '我'}</option>
+              )}
             </select>
           </div>
           <div>

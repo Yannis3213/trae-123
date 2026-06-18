@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSetCurrentUser } from './ApiProvider';
 
 const ACCOUNTS = [
   { id: 1, username: 'collector1', name: '张收样', role: '收样员' },
@@ -8,6 +9,7 @@ const ACCOUNTS = [
 
 export default function LoginSelector() {
   const [selected, setSelected] = useState(null);
+  const setCurrentUser = useSetCurrentUser();
 
   useEffect(() => {
     const user = localStorage.getItem('currentUser');
@@ -18,7 +20,7 @@ export default function LoginSelector() {
 
   const handleLogin = (account) => {
     setSelected(account);
-    localStorage.setItem('currentUser', JSON.stringify(account));
+    setCurrentUser(account);
     window.location.href = '/requisitions';
   };
 

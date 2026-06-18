@@ -120,25 +120,44 @@ app.post('/import', async (c) => {
 
 app.get('/', (c) => {
   const db = getDb();
+  const user = c.get('user');
   const { page = '1', pageSize = '20' } = c.req.query();
   const p = Number(page);
   const ps = Number(pageSize);
+  const conditions = [];
+  const params = [];
 
-  const total = db.prepare('SELECT COUNT(*) as cnt FROM batch_imports').get().cnt;
+  let scope_note = null;
+  if (user.role === '收样员') {
+    conditions.push('b.operator_id = ?');
+    params.push(user.id);
+    scope_note = '仅显示我创建的批量导入批次';
+  } else {
+    scope_note = '显示全部批量导入批次';
+  }
+
+  const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+  const total = db.prepare(`SELECT COUNT(*) as cnt FROM batch_imports b ${where}`).get(...params).cnt;
   const list = db.prepare(
-    'SELECT b.*, u.name as operator_name FROM batch_imports b LEFT JOIN users u ON b.operator_id = u.id ORDER BY b.created_at DESC LIMIT ? OFFSET ?'
-  ).all(ps, (p - 1) * ps);
+    `SELECT b.*, u.name as operator_name FROM batch_imports b LEFT JOIN users u ON b.operator_id = u.id ${where} ORDER BY b.created_at DESC LIMIT ? OFFSET ?`
+  ).all(...params, ps, (p - 1) * ps);
 
-  return c.json({ list, total, page: p, pageSize: ps });
+  return c.json({ list, total, page: p, pageSize: ps, scope: user.role, scope_note });
 });
 
 app.get('/:batchId', (c) => {
   const db = getDb();
+  const user = c.get('user');
   const batchId = Number(c.req.param('batchId'));
   const batch = db.prepare(
     'SELECT b.*, u.name as operator_name FROM batch_imports b LEFT JOIN users u ON b.operator_id = u.id WHERE b.id = ?'
   ).get(batchId);
   if (!batch) return c.json({ error: '批次不存在' }, 404);
+
+  if (user.role === '收样员' && batch.operator_id !== user.id) {
+    return c.json({ error: '权限不足：收样员只能查看自己创建的批次' }, 403);
+  }
+
   const details = db.prepare(`
     SELECT d.*, r.order_no, r.status as requisition_status, r.exception_tag, r.applicant_id,
            u.name as applicant_name, r.current_handler_id, u2.name as current_handler_name
@@ -153,7 +172,15 @@ app.get('/:batchId', (c) => {
 
 app.get('/:batchId/audit', (c) => {
   const db = getDb();
+  const user = c.get('user');
   const batchId = Number(c.req.param('batchId'));
+  const batch = db.prepare('SELECT * FROM batch_imports WHERE id = ?').get(batchId);
+  if (!batch) return c.json({ error: '批次不存在' }, 404);
+
+  if (user.role === '收样员' && batch.operator_id !== user.id) {
+    return c.json({ error: '权限不足：收样员只能查看自己创建的批次审计' }, 403);
+  }
+
   const details = db.prepare('SELECT requisition_id FROM batch_import_details WHERE batch_id = ? AND requisition_id IS NOT NULL').all(batchId);
   if (details.length === 0) return c.json({ auditTrails: [] });
 

@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
-import { useApi } from './ApiProvider';
+import { useApi, useCurrentUser } from './ApiProvider';
 import StatusBadge from './StatusBadge';
 import PriorityBadge from './PriorityBadge';
 import Modal from './Modal';
 
 export default function RequisitionDetail({ id }) {
   const api = useApi();
+  const user = useCurrentUser();
   const [requisition, setRequisition] = useState(null);
   const [trails, setTrails] = useState([]);
   const [files, setFiles] = useState([]);
@@ -15,8 +16,6 @@ export default function RequisitionDetail({ id }) {
   const [processingResult, setProcessingResult] = useState('');
   const [handlerId, setHandlerId] = useState('');
   const [users, setUsers] = useState([]);
-
-  const user = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('currentUser') || 'null') : null;
 
   const fetchData = async () => {
     try {
@@ -38,7 +37,7 @@ export default function RequisitionDetail({ id }) {
     }
   };
 
-  useEffect(() => { fetchData(); fetchUsers(); }, [id]);
+  useEffect(() => { if (user) { fetchData(); fetchUsers(); } }, [id, user]);
 
   const resetForm = () => {
     setRemark(''); setReturnReason(''); setProcessingResult(''); setHandlerId('');

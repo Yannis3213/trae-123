@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useApi } from './ApiProvider';
+import { useApi, useCurrentUser } from './ApiProvider';
 import StatusBadge from './StatusBadge';
 import PriorityBadge from './PriorityBadge';
 import FilterBar from './FilterBar';
@@ -9,7 +9,8 @@ import Modal from './Modal';
 
 export default function RequisitionList() {
   const api = useApi();
-  const [data, setData] = useState({ list: [], total: 0 });
+  const user = useCurrentUser();
+  const [data, setData] = useState({ list: [], total: 0, scope: '', scope_note: '' });
   const [filters, setFilters] = useState({ status: '', priority: '', keyword: '' });
   const [quickTab, setQuickTab] = useState('my_queue');
   const [page, setPage] = useState(1);
@@ -23,8 +24,6 @@ export default function RequisitionList() {
   const [loading, setLoading] = useState(false);
   const pageSize = 10;
 
-  const user = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('currentUser') || 'null') : null;
-
   const roleDefaultTab = useMemo(() => {
     if (!user) return 'all';
     return 'my_queue';
@@ -33,15 +32,12 @@ export default function RequisitionList() {
   useEffect(() => { setQuickTab(roleDefaultTab); }, [roleDefaultTab]);
 
   const fetchData = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
     try {
       const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
-      if (user) {
-        if (quickTab === 'my_queue') {
-          if (user.role === '收样员') params.set('applicant_id', String(user.id));
-          else if (user.role === '检测工程师') params.set('current_handler_id', String(user.id));
-          else if (user.role === '实验室主任') params.set('status', '待复核');
-        }
+      if (quickTab === 'my_queue') {
+        if (user.role === '实验室主任') params.set('status', '待复核');
       }
       if (quickTab === 'pending_submit') params.set('status', '待提交');
       if (quickTab === 'returned') params.set('status', '已退回');
@@ -220,6 +216,11 @@ export default function RequisitionList() {
             当前用户：{user?.name || '未登录'}（{user?.role || '-'}）
             {quickTab !== 'all' && user && <span> · 筛选范围：{queueTabs.find(t => t.key === quickTab)?.label || quickTab}</span>}
           </p>
+          {data.scope_note && (
+            <div style={{ marginTop: '8px', padding: '6px 12px', backgroundColor: '#ede9fe', color: '#5b21b6', borderRadius: '6px', fontSize: '12px' }}>
+              🔒 岗位自动范围：{data.scope_note}（共 {data.total} 条）
+            </div>
+          )}
         </div>
         <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
           {user?.role === '收样员' && (

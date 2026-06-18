@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react';
-import { useApi } from './ApiProvider';
+import { useApi, useCurrentUser } from './ApiProvider';
 
 export default function StatsDashboard() {
   const api = useApi();
+  const user = useCurrentUser();
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (!user) return;
     const fetchData = async () => {
       setLoading(true);
       setError('');
@@ -21,7 +23,7 @@ export default function StatsDashboard() {
       }
     };
     fetchData();
-  }, [api]);
+  }, [api, user]);
 
   const cardStyle = {
     backgroundColor: '#fff', borderRadius: '8px', padding: '20px',
@@ -45,7 +47,6 @@ export default function StatsDashboard() {
   if (error) return <p style={{ color: '#dc2626', textAlign: 'center', padding: '80px' }}>{error}</p>;
   if (!overview) return null;
 
-  const user = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('currentUser') || 'null') : null;
   const scopeText = (() => {
     if (overview.scope === '收样员') return `收样员 · 我的申请（${overview.total} 单）`;
     if (overview.scope === '检测工程师') return `检测工程师 · 分配给我（${overview.total} 单）`;
