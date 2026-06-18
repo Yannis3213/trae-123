@@ -193,11 +193,25 @@ app.enableCors({
 |------|------|------|----------|
 | GET | `/inspection` | 列表（按角色职责过滤） | 全部 |
 | GET | `/inspection/queue/my` | 我的队列（pending/inProgress/done 分组） | 全部 |
-| GET | `/inspection/:id` | 详情（含附件、处理记录、审计备注） | 按岗位过滤可见状态，登记员只能看自己的 |
+| GET | `/inspection/:id` | 详情（返回 `{order, permissions}`，permissions 包含可编辑核对模块列表、可补正、可执行状态操作列表、只读原因说明） | 按岗位过滤可见状态，登记员只能看自己的 |
 | POST | `/inspection` | 发起巡检单 | warehouse_keeper（登记员） |
-| PATCH | `/inspection/:id/status` | 更新状态（按岗位权限校验+三方核对校验） | 按岗位（登记员补正/主管审核/经理归档） |
+| PATCH | `/inspection/:id/status` | 更新状态（请求必须传 `sourceModule`，统一写入处理记录+审计备注） | 按岗位（登记员补正/主管审核/经理归档） |
 | PATCH | `/inspection/:id/matching` | 更新三方核对（按角色限制可操作模块） | 登记员：温控巡检单登记；主管：温度巡检+偏差处置；经理：不可改 |
 | PATCH | `/inspection/:id/correction` | 提交补正 | warehouse_keeper（登记员，仅限自己的单） |
+
+**permissions 元信息结构**：
+```json
+{
+  "editableMatchingModules": ["温度巡检", "偏差处置"],
+  "canSubmitCorrection": false,
+  "availableStatusActions": [
+    { "targetStatus": "审核通过", "label": "审核通过" },
+    { "targetStatus": "退回补正", "label": "退回补正" }
+  ],
+  "viewOnlyReason": "仓储经理仅负责复核归档"
+}
+```
+前端详情页**严格按此元信息渲染按钮**，无权操作模块显示只读原因说明。
 
 **核心业务规则**：
 - 状态推进（待审核→审核通过、审核通过→已同步）前必须 **三方数据全部匹配**，否则返回错误"温度巡检、偏差处置、温控巡检单登记三方数据对不上，温控巡检单不能推进"。

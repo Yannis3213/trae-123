@@ -2,7 +2,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "@remi
 import { json, redirect } from "@remix-run/node";
 import { Form, Link, useActionData, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
 import { useState } from "react";
-import { apiRequest, type InspectionOrder, type LoginResponse, type SourceModule } from "~/api";
+import { apiRequest, type InspectionOrder, type InspectionOrderDetailResponse, type LoginResponse, type Permissions, type SourceModule } from "~/api";
 import { requireUserSession } from "~/session.server";
 
 export const meta: MetaFunction = () => {
@@ -13,14 +13,15 @@ export const meta: MetaFunction = () => {
 
 interface LoaderData {
   order: InspectionOrder;
+  permissions: Permissions;
   user: LoginResponse["user"];
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
   const { token, user } = await requireUserSession(request);
   const id = params.id as string;
-  const order = await apiRequest<InspectionOrder>(`/inspection/${id}`, token);
-  return json({ order, user });
+  const data = await apiRequest<InspectionOrderDetailResponse>(`/inspection/${id}`, token);
+  return json({ order: data.order, permissions: data.permissions, user });
 }
 
 interface ActionData {
@@ -159,23 +160,30 @@ function MatchingModule({ title, sourceModule, matched, attachments, disabled }:
       </div>
 
       {!showForm ? (
-        <div style={{ display: "flex", gap: 8 }}>
-          <button
-            type="button"
-            className="btn btn-success"
-            onClick={() => setShowForm(true)}
-            disabled={disabled}
-          >
-            标记已匹配
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger"
-            onClick={() => setShowForm(true)}
-            disabled={disabled}
-          >
-            标记未匹配
-          </button>
+        <div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-success"
+              onClick={() => setShowForm(true)}
+              disabled={disabled}
+            >
+              标记已匹配
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => setShowForm(true)}
+              disabled={disabled}
+            >
+              标记未匹配
+            </button>
+          </div>
+          {disabled && (
+            <div style={{ marginTop: 10, padding: "8px 12px", background: "#f8fafc", borderRadius: 6, fontSize: 12, color: "#64748b", fontStyle: "italic" }}>
+              ⓘ 当前岗位无权修改此模块核对状态
+            </div>
+          )}
         </div>
       ) : (
         <Form method="post" onSubmit={(e) => handleSubmit(e, true)}>
@@ -387,18 +395,13 @@ export default function OrderDetail() {
   const isWarehouseManager = user.role === "warehouse_manager";
 
   function canEditMatching(sourceModule: string): boolean {
-    if (order.status === "已同步") return false;
-    if (isWarehouseKeeper) {
-      return sourceModule === "温控巡检单登记" && order.createdBy.id === user.id;
-    }
-    if (isTemperatureSupervisor) {
-      return sourceModule === "温度巡检" || sourceModule === "偏差处置";
-    }
-    if (isWarehouseManager) {
-      return false;
-    }
-    return false;
+    return permissions.editableMatchingModules.includes(sourceModule);
   }
+
+  const canApprove = permissions.availableStatusActions.some(a => a.targetStatus === "审核通过");
+  const canReject = permissions.availableStatusActions.some(a => a.targetStatus === "退回补正");
+  const canSync = permissions.availableStatusActions.some(a => a.targetStatus === "已同步");
+  const canSubmitCorrection = permissions.canSubmitCorrection;
 
   const tempAttachments = order.attachments.filter((a) => a.sourceModule === "温度巡检");
   const deviationAttachments = order.attachments.filter((a) => a.sourceModule === "偏差处置");
@@ -552,7 +555,7 @@ export default function OrderDetail() {
 
       <div className="card" style={{ padding: 20, marginBottom: 20 }}>
         <div className="section-title">状态流转</div>
-        {isWarehouseKeeper && order.status === "退回补正" && order.createdBy.id === user.id && (
+        {canSubmitCorrection && (
           <Form method="post" onSubmit={handleCorrectionSubmit}>
             <input type="hidden" name="action" value="correction" />
             <div className="form-row">
@@ -598,18 +601,22 @@ export default function OrderDetail() {
           </Form>
         )}
 
-        {isTemperatureSupervisor && order.status === "待审核" && (
-          <div style={{ display: "flex", gap: 12 }}>
-            <button type="button" className="btn btn-success" onClick={handleApprove}>
-              审核通过
-            </button>
-            <button type="button" className="btn btn-warning" onClick={() => setRejectModalOpen(true)}>
-              退回补正
-            </button>
+        {(canApprove || canReject) && (
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+            {canApprove && (
+              <button type="button" className="btn btn-success" onClick={handleApprove}>
+                审核通过
+              </button>
+            )}
+            {canReject && (
+              <button type="button" className="btn btn-warning" onClick={() => setRejectModalOpen(true)}>
+                退回补正
+              </button>
+            )}
           </div>
         )}
 
-        {isWarehouseManager && order.status === "审核通过" && (
+        {canSync && (
           <button
             type="button"
             className="btn btn-primary"
@@ -620,15 +627,16 @@ export default function OrderDetail() {
           </button>
         )}
 
-        {!(
-          (isWarehouseKeeper && order.status === "退回补正" && order.createdBy.id === user.id) ||
-          (isTemperatureSupervisor && order.status === "待审核") ||
-          (isWarehouseManager && order.status === "审核通过")
-        ) && (
+        {!canSubmitCorrection && !canApprove && !canReject && !canSync && (
           <div className="alert alert-info">
-            当前状态：<strong>{order.status}</strong>
-            <div style={{ marginTop: 8, fontSize: 13 }}>
-              流程说明：登记员提交巡检单 → 待审核 → 温控主管审核（通过/退回补正） → 审核通过 → 仓储经理复核归档同步 → 已同步
+            <div>当前状态：<strong>{order.status}</strong></div>
+            <div style={{ marginTop: 6, fontSize: 13, color: "#475569" }}>
+              <div>状态流转说明：登记员提交巡检单 → 待审核 → 温控主管审核（通过/退回补正） → 审核通过 → 仓储经理复核归档同步 → 已同步</div>
+              {permissions.viewOnlyReason && (
+                <div style={{ marginTop: 6, color: "#64748b", fontStyle: "italic" }}>
+                  ⓘ 只读原因：{permissions.viewOnlyReason}
+                </div>
+              )}
             </div>
           </div>
         )}

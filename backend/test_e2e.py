@@ -52,19 +52,60 @@ assert len(q["done"]) == 1
 print("\n5️⃣  详情页数据完整性验证（WK202606150001）")
 orders = requests.get(f"{API}/inspection", headers=auth_headers(aud_tok)).json()
 o1 = [o for o in orders if o["orderNo"] == "WK202606150001"][0]
-detail = requests.get(f"{API}/inspection/{o1['id']}", headers=auth_headers(aud_tok)).json()
+detail_raw = requests.get(f"{API}/inspection/{o1['id']}", headers=auth_headers(aud_tok)).json()
+detail = detail_raw["order"]
+perms = detail_raw["permissions"]
 print(f"   状态: {detail['status']}")
 print(f"   三方核对: 温度巡检={detail['temperatureInspectionMatched']} 偏差处置={detail['deviationHandlingMatched']} 登记={detail['registrationMatched']}")
 print(f"   hasEvidence={detail['hasEvidence']}  hasStatusConflict={detail['hasStatusConflict']}")
 print(f"   处理记录: {len(detail['processingRecords'])} 条")
 print(f"   附件: {len(detail['attachments'])} 个 → {[a['fileName']+'/'+a['sourceModule'] for a in detail['attachments']]}")
 print(f"   审计备注: {len(detail['auditNotes'])} 条")
+print(f"   权限元信息: editableModules={perms['editableMatchingModules']}, canSubmitCorrection={perms['canSubmitCorrection']}, actions={[a['label'] for a in perms['availableStatusActions']]}")
 assert detail["temperatureInspectionMatched"] == True
 assert detail["deviationHandlingMatched"] == True
 assert detail["registrationMatched"] == True
 assert detail["hasEvidence"] == True
 assert len(detail["processingRecords"]) >= 3
 assert len(detail["attachments"]) >= 2
+# auditor看待审核的权限断言
+assert "温度巡检" in perms["editableMatchingModules"]
+assert "偏差处置" in perms["editableMatchingModules"]
+assert "温控巡检单登记" not in perms["editableMatchingModules"]
+assert perms["canSubmitCorrection"] == False
+assert any(a["targetStatus"] == "审核通过" for a in perms["availableStatusActions"])
+assert any(a["targetStatus"] == "退回补正" for a in perms["availableStatusActions"])
+print("   ✅ auditor 权限元信息正确")
+
+# 5.1 registrar看退回补正单（权限元信息断言）
+print("\n   5.1 registrar 看退回补正单（权限元信息）→ 应可补正+仅登记模块可编辑")
+registrar_orders_5 = requests.get(f"{API}/inspection", headers=auth_headers(reg_tok)).json()
+nc_orders = [o for o in registrar_orders_5 if o["status"] == "退回补正"]
+o_nc = nc_orders[0]
+d_raw = requests.get(f"{API}/inspection/{o_nc['id']}", headers=auth_headers(reg_tok)).json()
+p_nc = d_raw["permissions"]
+print(f"        editableModules={p_nc['editableMatchingModules']}")
+print(f"        canSubmitCorrection={p_nc['canSubmitCorrection']}, actions={[a['label'] for a in p_nc['availableStatusActions']]}")
+assert p_nc["editableMatchingModules"] == ["温控巡检单登记"]
+assert p_nc["canSubmitCorrection"] == True
+assert len(p_nc["availableStatusActions"]) == 0
+print("        ✅ registrar 权限元信息正确")
+
+# 5.2 reviewer 看审核通过单（权限元信息断言）
+print("\n   5.2 reviewer 看审核通过单（权限元信息）→ 可复核归档+无核对可编辑")
+rev_orders_l = requests.get(f"{API}/inspection", headers=auth_headers(rev_tok)).json()
+rp_orders = [o for o in rev_orders_l if o["status"] == "审核通过"]
+o_rp = rp_orders[0]
+d_raw2 = requests.get(f"{API}/inspection/{o_rp['id']}", headers=auth_headers(rev_tok)).json()
+p_rp = d_raw2["permissions"]
+print(f"        editableModules={p_rp['editableMatchingModules']}")
+print(f"        canSubmitCorrection={p_rp['canSubmitCorrection']}, actions={[a['label'] for a in p_rp['availableStatusActions']]}")
+print(f"        viewOnlyReason={p_rp['viewOnlyReason']}")
+assert p_rp["editableMatchingModules"] == []
+assert p_rp["canSubmitCorrection"] == False
+assert any(a["targetStatus"] == "已同步" for a in p_rp["availableStatusActions"])
+assert "仓储经理" in p_rp["viewOnlyReason"]
+print("        ✅ reviewer 权限元信息正确")
 
 # 6. auditor审核通过（带sourceModule+审计备注）
 print("\n6️⃣  审核通过闭环测试（auditor → WK202606150001）")
@@ -183,7 +224,8 @@ assert r.status_code == 403, "registrar看不了已同步的单"
 # 11.3 三方核对权限：registrar 尝试改温度巡检模块（应403）
 print("\n   11.3 registrar 修改温度巡检模块核对 → 应403")
 o7_detail = requests.get(f"{API}/inspection/{o7['id']}", headers=auth_headers(reg_tok)).json()
-r = requests.patch(f"{API}/inspection/{o7_detail['id']}/matching", headers=auth_headers(reg_tok), json={
+o7_id = o7_detail["order"]["id"]
+r = requests.patch(f"{API}/inspection/{o7_id}/matching", headers=auth_headers(reg_tok), json={
     "matched": True,
     "sourceModule": "温度巡检"
 })
@@ -193,7 +235,7 @@ assert r.status_code == 403, "registrar改不了温度巡检模块"
 
 # 11.4 三方核对权限：auditor 尝试改温控巡检单登记模块（应403）
 print("\n   11.4 auditor 修改温控巡检单登记模块核对 → 应403")
-r = requests.patch(f"{API}/inspection/{o7_detail['id']}/matching", headers=auth_headers(aud_tok), json={
+r = requests.patch(f"{API}/inspection/{o7_id}/matching", headers=auth_headers(aud_tok), json={
     "matched": True,
     "sourceModule": "温控巡检单登记"
 })

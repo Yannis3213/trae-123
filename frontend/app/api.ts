@@ -79,6 +79,23 @@ export interface MyQueue {
   done: InspectionOrder[];
 }
 
+export interface StatusAction {
+  targetStatus: string;
+  label: string;
+}
+
+export interface Permissions {
+  editableMatchingModules: string[];
+  canSubmitCorrection: boolean;
+  availableStatusActions: StatusAction[];
+  viewOnlyReason: string;
+}
+
+export interface InspectionOrderDetailResponse {
+  order: InspectionOrder;
+  permissions: Permissions;
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   token: string,

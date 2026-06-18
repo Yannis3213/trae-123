@@ -92,7 +92,7 @@ export class InspectionService {
     return { pending: [], inProgress: [], done: [] };
   }
 
-  async findOne(id: string, role: UserRole, userId: string): Promise<InspectionOrder> {
+  async findOne(id: string, role: UserRole, userId: string): Promise<{ order: InspectionOrder; permissions: any }> {
     await this.updateWarningLevels();
 
     const order = await this.inspectionOrderRepository.findOne({
@@ -116,7 +116,9 @@ export class InspectionService {
       order.attachments.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }
 
-    return order;
+    const permissions = this.buildPermissions(order, role, userId);
+
+    return { order, permissions };
   }
 
   async create(dto: CreateInspectionDto, user: User): Promise<InspectionOrder> {
@@ -185,7 +187,8 @@ export class InspectionService {
       }
     }
 
-    return this.findOne(savedOrder.id, user.role, user.id);
+    const result = await this.findOne(savedOrder.id, user.role, user.id);
+    return result.order;
   }
 
   async updateStatus(id: string, dto: UpdateStatusDto, user: User): Promise<InspectionOrder> {
@@ -278,7 +281,8 @@ export class InspectionService {
       await this.inspectionOrderRepository.save(order);
     }
 
-    return this.findOne(order.id, user.role, user.id);
+    const result = await this.findOne(order.id, user.role, user.id);
+    return result.order;
   }
 
   async updateMatching(id: string, dto: UpdateMatchingDto, user: User): Promise<InspectionOrder> {
@@ -339,7 +343,8 @@ export class InspectionService {
     });
     await this.processingRecordRepository.save(record);
 
-    return this.findOne(order.id, user.role, user.id);
+    const result = await this.findOne(order.id, user.role, user.id);
+    return result.order;
   }
 
   async submitCorrection(id: string, dto: CorrectionDto, user: User): Promise<InspectionOrder> {
@@ -394,7 +399,8 @@ export class InspectionService {
     });
     await this.processingRecordRepository.save(record);
 
-    return this.findOne(order.id, user.role, user.id);
+    const result = await this.findOne(order.id, user.role, user.id);
+    return result.order;
   }
 
   checkThreeWayMatch(order: InspectionOrder): boolean {
@@ -505,6 +511,55 @@ export class InspectionService {
       [UserTitle.REVIEWER]: '冷链物流仓复核负责人',
     };
     return map[role] || role;
+  }
+
+  private buildPermissions(order: InspectionOrder, role: UserRole, userId: string): any {
+    const editableMatchingModules: string[] = [];
+    if (order.status !== InspectionStatus.SYNCED) {
+      if (role === UserRole.WAREHOUSE_KEEPER && order.createdById === userId) {
+        editableMatchingModules.push(SourceModule.INSPECTION_REGISTRATION);
+      }
+      if (role === UserRole.TEMPERATURE_SUPERVISOR) {
+        editableMatchingModules.push(SourceModule.TEMPERATURE_INSPECTION, SourceModule.DEVIATION_HANDLING);
+      }
+    }
+
+    const canSubmitCorrection =
+      role === UserRole.WAREHOUSE_KEEPER &&
+      order.createdById === userId &&
+      order.status === InspectionStatus.NEEDS_CORRECTION;
+
+    const availableStatusActions: Array<{ targetStatus: InspectionStatus; label: string }> = [];
+    if (role === UserRole.TEMPERATURE_SUPERVISOR && order.status === InspectionStatus.PENDING_REVIEW) {
+      availableStatusActions.push(
+        { targetStatus: InspectionStatus.REVIEW_PASSED, label: '审核通过' },
+        { targetStatus: InspectionStatus.NEEDS_CORRECTION, label: '退回补正' },
+      );
+    }
+    if (role === UserRole.WAREHOUSE_MANAGER && order.status === InspectionStatus.REVIEW_PASSED) {
+      availableStatusActions.push({ targetStatus: InspectionStatus.SYNCED, label: '复核归档' });
+    }
+
+    return {
+      editableMatchingModules,
+      canSubmitCorrection,
+      availableStatusActions,
+      viewOnlyReason: this.getViewOnlyReason(order, role, userId),
+    };
+  }
+
+  private getViewOnlyReason(order: InspectionOrder, role: UserRole, userId: string): string {
+    const reasons: string[] = [];
+    if (role === UserRole.WAREHOUSE_KEEPER && order.createdById !== userId) {
+      reasons.push('非本人发起');
+    }
+    if (order.status === InspectionStatus.SYNCED) {
+      reasons.push('已同步归档');
+    }
+    if (role === UserRole.WAREHOUSE_MANAGER) {
+      reasons.push('仓储经理仅负责复核归档');
+    }
+    return reasons.join('；') || '';
   }
 
   async updateWarningLevels(): Promise<void> {
