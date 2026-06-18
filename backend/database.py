@@ -79,7 +79,12 @@ class ReturnOrder(Base):
 
     current_handler_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    corrected_from_import_detail_id = Column(Integer, ForeignKey("import_details.id"), nullable=True)
+    corrected_from_import_detail_id = Column(
+        Integer,
+        ForeignKey("import_details.id"),
+        nullable=True,
+        unique=True
+    )
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

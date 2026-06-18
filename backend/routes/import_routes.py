@@ -325,6 +325,8 @@ class ImportController(Controller):
         detail_id: int,
         data: CorrectImportRequest
     ) -> dict:
+        import re
+
         user = get_current_user(request)
         if user.role != Role.WAREHOUSE_KEEPER:
             raise HTTPException(status_code=403, detail="仅库管员可执行补正操作")
@@ -338,8 +340,36 @@ class ImportController(Controller):
             if detail.success:
                 raise HTTPException(status_code=400, detail="该导入行已成功，无需补正")
 
+            if detail.corrected_at is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="该失败行已补正，请勿重复操作"
+                )
+
+            existing_corrected = db.query(ReturnOrder).filter(
+                ReturnOrder.corrected_from_import_detail_id == detail.id
+            ).first()
+            if existing_corrected:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"该失败行已创建补正单据 {existing_corrected.order_no}，请勿重复操作"
+                )
+
             if not data.new_order_no:
                 raise HTTPException(status_code=400, detail="新的退货入库单号不能为空")
+
+            if not re.match(r'^RT\d{8,}$', data.new_order_no):
+                raise HTTPException(
+                    status_code=400,
+                    detail="退货入库单号格式不正确，应以 RT 开头后接至少 8 位数字"
+                )
+
+            quantity = data.quantity or detail.quantity
+            if quantity is None or not isinstance(quantity, int) or quantity <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="数量必须为正整数"
+                )
 
             existing = db.query(ReturnOrder).filter(
                 ReturnOrder.order_no == data.new_order_no
@@ -353,7 +383,6 @@ class ImportController(Controller):
             customer_name = data.customer_name or detail.customer_name or "未知客户"
             product_name = data.product_name or detail.product_name or "未知产品"
             product_sku = data.product_sku or detail.product_sku or "UNKNOWN"
-            quantity = data.quantity or detail.quantity or 1
             return_reason = data.return_reason or detail.return_reason
             order_type_value = data.order_type or detail.order_type or "退回补正"
 
