@@ -102,6 +102,10 @@ func migrate() error {
 		result TEXT NOT NULL DEFAULT '' CHECK(result IN ('成功','失败')),
 		fail_reason TEXT NOT NULL DEFAULT '',
 		order_id INTEGER,
+		source TEXT NOT NULL DEFAULT '',
+		diff_description TEXT NOT NULL DEFAULT '',
+		duplicate_order_id INTEGER,
+		duplicate_order_no TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),
 		FOREIGN KEY (batch_id) REFERENCES batch_imports(id),
 		FOREIGN KEY (order_id) REFERENCES enterprise_service_orders(id)
@@ -128,7 +132,21 @@ func migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_ledger_order_id ON offline_ledger(order_id);
 	`
 	_, err := DB.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+
+	alterStatements := []string{
+		"ALTER TABLE batch_import_details ADD COLUMN source TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE batch_import_details ADD COLUMN diff_description TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE batch_import_details ADD COLUMN duplicate_order_id INTEGER",
+		"ALTER TABLE batch_import_details ADD COLUMN duplicate_order_no TEXT NOT NULL DEFAULT ''",
+	}
+	for _, stmt := range alterStatements {
+		DB.Exec(stmt)
+	}
+
+	return nil
 }
 
 func seedDemoData() error {

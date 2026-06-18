@@ -56,19 +56,19 @@ type BatchImport struct {
 }
 
 type BatchImportDetail struct {
-	ID                int       `json:"id"`
-	BatchID           int       `json:"batch_id"`
-	RowIndex          int       `json:"row_index"`
-	EnterpriseName    string    `json:"enterprise_name"`
-	ServiceType       string    `json:"service_type"`
-	Result            string    `json:"result"`
-	FailReason        string    `json:"fail_reason"`
-	OrderID           *int      `json:"order_id"`
-	CreatedAt         time.Time `json:"created_at"`
-	Source            string    `json:"source,omitempty"`
-	DiffDescription   string    `json:"diff_description,omitempty"`
-	DuplicateOrderID  *int      `json:"duplicate_order_id,omitempty"`
-	DuplicateOrderNo  string    `json:"duplicate_order_no,omitempty"`
+	ID               int       `json:"id"`
+	BatchID          int       `json:"batch_id"`
+	RowIndex         int       `json:"row_index"`
+	EnterpriseName   string    `json:"enterprise_name"`
+	ServiceType      string    `json:"service_type"`
+	Result           string    `json:"result"`
+	FailReason       string    `json:"fail_reason"`
+	OrderID          *int      `json:"order_id"`
+	CreatedAt        time.Time `json:"created_at"`
+	Source           string    `json:"source"`
+	DiffDescription  string    `json:"diff_description"`
+	DuplicateOrderID *int      `json:"duplicate_order_id"`
+	DuplicateOrderNo string    `json:"duplicate_order_no"`
 }
 
 type OfflineLedger struct {

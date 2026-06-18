@@ -632,9 +632,9 @@ func BatchImport(c echo.Context) error {
 			failCount++
 			details = append(details, detail)
 			_, _ = tx.Exec(`
-				INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, fail_reason)
-				VALUES (?, ?, ?, ?, ?, ?)
-			`, batchID, i+1, record.EnterpriseName, record.ServiceType, "失败", detail.FailReason)
+				INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, fail_reason, source, diff_description)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`, batchID, i+1, record.EnterpriseName, record.ServiceType, "失败", detail.FailReason, req.Source, detail.DiffDescription)
 			continue
 		}
 
@@ -655,9 +655,9 @@ func BatchImport(c echo.Context) error {
 			failCount++
 			details = append(details, detail)
 			_, _ = tx.Exec(`
-				INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, fail_reason, order_id)
-				VALUES (?, ?, ?, ?, ?, ?, ?)
-			`, batchID, i+1, record.EnterpriseName, record.ServiceType, "失败", detail.FailReason, existingID)
+				INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, fail_reason, order_id, source, diff_description, duplicate_order_id, duplicate_order_no)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, batchID, i+1, record.EnterpriseName, record.ServiceType, "失败", detail.FailReason, existingID, req.Source, detail.DiffDescription, existingID, existingOrderNo)
 
 			_, _ = tx.Exec(`
 				INSERT INTO offline_ledger (order_id, batch_no, source, original_content, diff_description, is_duplicate, duplicate_order_id)
@@ -685,9 +685,9 @@ func BatchImport(c echo.Context) error {
 			failCount++
 			details = append(details, detail)
 			_, _ = tx.Exec(`
-				INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, fail_reason)
-				VALUES (?, ?, ?, ?, ?, ?)
-			`, batchID, i+1, record.EnterpriseName, record.ServiceType, "失败", detail.FailReason)
+				INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, fail_reason, source, diff_description)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`, batchID, i+1, record.EnterpriseName, record.ServiceType, "失败", detail.FailReason, req.Source, detail.DiffDescription)
 			continue
 		}
 
@@ -719,9 +719,9 @@ func BatchImport(c echo.Context) error {
 		`, insertedID, batchNo, req.Source, originalContent, diffDesc)
 
 		_, _ = tx.Exec(`
-			INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, order_id)
-			VALUES (?, ?, ?, ?, ?, ?)
-		`, batchID, i+1, record.EnterpriseName, record.ServiceType, "成功", insertedID)
+			INSERT INTO batch_import_details (batch_id, row_index, enterprise_name, service_type, result, order_id, source, diff_description)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, batchID, i+1, record.EnterpriseName, record.ServiceType, "成功", insertedID, req.Source, diffDesc)
 
 		details = append(details, detail)
 	}
@@ -768,25 +768,12 @@ func GetBatchImport(c echo.Context) error {
 	}
 
 	rows, err := database.DB.Query(`
-		SELECT d.id, d.batch_id, d.row_index, d.enterprise_name, d.service_type, d.result, d.fail_reason, d.order_id, d.created_at,
-			COALESCE(l.diff_description,
-				CASE
-					WHEN d.fail_reason LIKE '%缺证据%' THEN '必填字段缺失'
-					WHEN d.fail_reason LIKE '%创建失败%' THEN '创建失败'
-					ELSE '' END
-			),
-			COALESCE(l.duplicate_order_id, 0),
-			COALESCE((SELECT order_no FROM enterprise_service_orders o WHERE o.id = l.duplicate_order_id), '')
-		FROM batch_import_details d
-		LEFT JOIN offline_ledger l ON l.batch_no = ?
-			AND (d.order_id IS NOT NULL AND l.order_id = d.order_id)
-			AND (
-				(l.is_duplicate = 0 AND d.result = '成功') OR
-				(l.is_duplicate = 1 AND d.result = '失败' AND d.fail_reason LIKE '%重复%')
-			)
-		WHERE d.batch_id = ?
-		ORDER BY d.row_index
-	`, b.BatchNo, id)
+		SELECT id, batch_id, row_index, enterprise_name, service_type, result, fail_reason, order_id,
+			source, diff_description, duplicate_order_id, duplicate_order_no, created_at
+		FROM batch_import_details
+		WHERE batch_id = ?
+		ORDER BY row_index
+	`, id)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "明细查询失败：" + err.Error()})
 	}
@@ -796,11 +783,12 @@ func GetBatchImport(c echo.Context) error {
 	for rows.Next() {
 		var d model.BatchImportDetail
 		var orderID sql.NullInt64
-		var dupOrderID int64
+		var dupOrderID sql.NullInt64
 		if err := rows.Scan(
 			&d.ID, &d.BatchID, &d.RowIndex, &d.EnterpriseName, &d.ServiceType,
-			&d.Result, &d.FailReason, &orderID, &d.CreatedAt,
-			&d.DiffDescription, &dupOrderID, &d.DuplicateOrderNo,
+			&d.Result, &d.FailReason, &orderID,
+			&d.Source, &d.DiffDescription, &dupOrderID, &d.DuplicateOrderNo,
+			&d.CreatedAt,
 		); err != nil {
 			continue
 		}
@@ -808,11 +796,10 @@ func GetBatchImport(c echo.Context) error {
 			oid := int(orderID.Int64)
 			d.OrderID = &oid
 		}
-		if dupOrderID > 0 {
-			did := int(dupOrderID)
+		if dupOrderID.Valid && dupOrderID.Int64 > 0 {
+			did := int(dupOrderID.Int64)
 			d.DuplicateOrderID = &did
 		}
-		d.Source = b.Source
 		details = append(details, d)
 	}
 
