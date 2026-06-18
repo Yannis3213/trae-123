@@ -145,6 +145,7 @@ export class OrderService {
       fromStatus: order.status,
       toStatus: newStatus,
       remark: `登记员补正：${correctionNote || '无补充说明'}`,
+      exceptionReason: exceptionReason || '',
     });
 
     return { success: true, order: this.getOrderById(orderId)! };
@@ -202,6 +203,7 @@ export class OrderService {
       fromStatus: order.status,
       toStatus: newStatus,
       remark: data.approved ? '审核主管审核通过，推进到核验中' : `审核主管驳回：${exceptionReason}`,
+      exceptionReason,
     });
 
     return { success: true, order: this.getOrderById(orderId)! };
@@ -254,6 +256,7 @@ export class OrderService {
       fromStatus: order.status,
       toStatus: newStatus,
       remark: data.passed ? '复查销项通过，核验完成' : `复查销项不通过：${exceptionReason}`,
+      exceptionReason,
     });
 
     return { success: true, order: this.getOrderById(orderId)! };
@@ -307,6 +310,7 @@ export class OrderService {
       fromStatus: order.status,
       toStatus: newStatus,
       remark: data.archived ? `复核负责人归档：${remark}` : `复核负责人退回：${remark}`,
+      exceptionReason,
     });
 
     return { success: true, order: this.getOrderById(orderId)! };
@@ -360,6 +364,7 @@ export class OrderService {
       fromStatus: order.status,
       toStatus: newStatus,
       remark: data.confirmed ? `业主确认归档：${remark}` : `业主退回：${remark}`,
+      exceptionReason,
     });
 
     return { success: true, order: this.getOrderById(orderId)! };
@@ -546,10 +551,11 @@ export class OrderService {
     fromStatus: OrderStatus;
     toStatus: OrderStatus;
     remark: string;
+    exceptionReason: string;
   }) {
     db.prepare(
-      `INSERT INTO audit_trails (id, order_id, action, actor_role, actor_name, from_status, to_status, remark, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
-    ).run(uuidv4(), data.orderId, data.action, data.actorRole, data.actorName, data.fromStatus, data.toStatus, data.remark);
+      `INSERT INTO audit_trails (id, order_id, action, actor_role, actor_name, from_status, to_status, remark, exception_reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+    ).run(uuidv4(), data.orderId, data.action, data.actorRole, data.actorName, data.fromStatus, data.toStatus, data.remark, data.exceptionReason);
   }
 }

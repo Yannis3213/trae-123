@@ -54,15 +54,15 @@ function calcWarningLevel(dueDate: string): WarningLevel {
   return 'normal';
 }
 
-const BATCH_ACTIONS: Record<string, { label: string; action: string }[]> = {
-  clerk: [{ label: '提交整改', action: 'correct' }],
+const BATCH_ACTIONS: Record<string, { label: string; action: string; needsApproval: boolean }[]> = {
+  clerk: [{ label: '提交整改', action: 'correct', needsApproval: false }],
   supervisor: [
-    { label: '处理', action: 'process' },
-    { label: '核验', action: 'inspect' },
+    { label: '办理', action: 'process', needsApproval: true },
+    { label: '核验', action: 'inspect', needsApproval: true },
   ],
   manager: [
-    { label: '复核', action: 'review' },
-    { label: '确认', action: 'confirm' },
+    { label: '复核', action: 'review', needsApproval: true },
+    { label: '确认', action: 'confirm', needsApproval: true },
   ],
 };
 
@@ -80,8 +80,15 @@ export default component$(() => {
   const warningFilter = useSignal('');
   const selectedIds = useSignal<Set<string>>(new Set());
   const selectAll = useSignal(false);
+
   const batchLoading = useSignal(false);
   const batchResults = useSignal<BatchResultItem[] | null>(null);
+
+  const showBatchModal = useSignal(false);
+  const batchAction = useSignal('');
+  const batchActionLabel = useSignal('');
+  const batchApproved = useSignal<boolean | null>(null);
+  const batchExceptionReason = useSignal('');
 
   const role = auth.role;
 
@@ -151,7 +158,22 @@ export default component$(() => {
     }
   });
 
-  const handleBatchAction = $(async (action: string) => {
+  const openBatchModal = $((action: string, label: string, needsApproval: boolean) => {
+    if (selectedIds.value.size === 0) return;
+    batchAction.value = action;
+    batchActionLabel.value = label;
+    if (needsApproval) {
+      batchApproved.value = null;
+      batchExceptionReason.value = '';
+      showBatchModal.value = true;
+    } else {
+      batchApproved.value = true;
+      batchExceptionReason.value = '';
+      showBatchModal.value = true;
+    }
+  });
+
+  const submitBatchAction = $(async () => {
     if (selectedIds.value.size === 0) return;
     batchLoading.value = true;
     batchResults.value = null;
@@ -163,22 +185,40 @@ export default component$(() => {
         versions[id] = order.version;
       }
     }
+
+    const action = batchAction.value;
+    const approved = batchApproved.value;
+    let payload: Record<string, unknown> = {};
+
+    if (action === 'correct') {
+      payload = { correctionNote: '批量补正' };
+    } else if (action === 'process') {
+      payload = { approved, exceptionReason: approved ? '' : batchExceptionReason.value };
+    } else if (action === 'inspect') {
+      payload = { passed: approved, exceptionReason: approved ? '' : batchExceptionReason.value };
+    } else if (action === 'review') {
+      payload = { archived: approved, remark: approved ? '' : batchExceptionReason.value };
+    } else if (action === 'confirm') {
+      payload = { confirmed: approved, remark: approved ? '' : batchExceptionReason.value };
+    }
+
     try {
       const res = await apiPost<{ results: BatchResultItem[]; successCount: number; failCount: number }>('/orders/batch', auth.token, {
         orderIds: ids,
         action,
-        payload: {},
+        payload,
         versions,
       });
       batchResults.value = res.data.results;
+      showBatchModal.value = false;
       selectedIds.value = new Set();
       selectAll.value = false;
       fetchData();
     } catch (e: any) {
       batchResults.value = ids.map((id) => {
-        const order = orders.value.find((o) => o.id === id);
         return { orderId: id, success: false, reason: e.message || '操作失败' };
       });
+      showBatchModal.value = false;
     } finally {
       batchLoading.value = false;
     }
@@ -186,6 +226,10 @@ export default component$(() => {
 
   const closeBatchResults = $(() => {
     batchResults.value = null;
+  });
+
+  const closeBatchModal = $(() => {
+    showBatchModal.value = false;
   });
 
   const pageNumbers = (() => {
@@ -197,6 +241,8 @@ export default component$(() => {
   })();
 
   const availableActions = role ? BATCH_ACTIONS[role] || [] : [];
+
+  const selectedOrderCount = selectedIds.value.size;
 
   return (
     <div class="min-h-screen bg-gray-50 p-4 sm:p-6 lg:p-8">
@@ -276,7 +322,7 @@ export default component$(() => {
               {availableActions.map((a) => (
                 <button
                   key={a.action}
-                  onClick$={() => handleBatchAction(a.action)}
+                  onClick$={() => openBatchModal(a.action, a.label, a.needsApproval)}
                   disabled={batchLoading.value}
                   class="rounded-md bg-[#d97706] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#b45309] disabled:opacity-50 transition-colors"
                 >
@@ -451,6 +497,85 @@ export default component$(() => {
           </div>
         )}
       </div>
+
+      {showBatchModal.value && (
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick$={closeBatchModal}>
+          <div
+            class="mx-4 w-full max-w-md rounded-xl bg-white p-6 shadow-2xl"
+            onClick$={(e) => e.stopPropagation()}
+          >
+            <div class="mb-4">
+              <h2 class="text-lg font-bold text-slate-800">批量{batchActionLabel.value}</h2>
+              <p class="text-sm text-slate-500 mt-1">已选择 {selectedOrderCount} 项</p>
+            </div>
+
+            {batchAction.value !== 'correct' && (
+              <div class="mb-4">
+                <label class="block text-sm font-medium text-slate-800 mb-2">操作选择</label>
+                <div class="flex gap-3">
+                  <button
+                    onClick$={() => (batchApproved.value = true)}
+                    class={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border text-sm font-medium transition-all ${
+                      batchApproved.value === true
+                        ? 'bg-green-50 border-green-400 text-green-700 ring-2 ring-green-200'
+                        : 'border-slate-300 text-slate-500 hover:border-green-300'
+                    }`}
+                  >
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                    </svg>
+                    通过
+                  </button>
+                  <button
+                    onClick$={() => (batchApproved.value = false)}
+                    class={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border text-sm font-medium transition-all ${
+                      batchApproved.value === false
+                        ? 'bg-red-50 border-red-400 text-red-700 ring-2 ring-red-200'
+                        : 'border-slate-300 text-slate-500 hover:border-red-300'
+                    }`}
+                  >
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                    驳回
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(batchApproved.value === false || batchAction.value === 'correct') && (
+              <div class="mb-4">
+                <label class="block text-sm font-medium text-slate-800 mb-1.5">
+                  {batchApproved.value === false ? '异常原因' : '整改说明'}
+                </label>
+                <textarea
+                  value={batchExceptionReason.value}
+                  onInput$={(e) => (batchExceptionReason.value = (e.target as HTMLTextAreaElement).value)}
+                  placeholder={batchApproved.value === false ? '请输入驳回原因...' : '请输入整改说明...'}
+                  rows={3}
+                  class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent resize-y"
+                />
+              </div>
+            )}
+
+            <div class="flex gap-3">
+              <button
+                onClick$={closeBatchModal}
+                class="flex-1 px-4 py-2.5 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                取消
+              </button>
+              <button
+                onClick$={submitBatchAction}
+                disabled={batchLoading.value || (batchAction.value !== 'correct' && batchApproved.value === null)}
+                class="flex-1 px-4 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {batchLoading.value ? '提交中...' : `确认${batchActionLabel.value}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {batchResults.value && (
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick$={closeBatchResults}>

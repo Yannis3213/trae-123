@@ -52,6 +52,7 @@ export interface AuditTrailRow {
   from_status: OrderStatus;
   to_status: OrderStatus;
   remark: string;
+  exception_reason: string;
   created_at: string;
 }
 
@@ -95,6 +96,7 @@ export interface AuditTrailDTO {
   fromStatus: OrderStatus;
   toStatus: OrderStatus;
   remark: string;
+  exceptionReason: string;
   createdAt: string;
 }
 
@@ -240,6 +242,7 @@ export function auditRowToDTO(row: AuditTrailRow): AuditTrailDTO {
     fromStatus: row.from_status,
     toStatus: row.to_status,
     remark: row.remark,
+    exceptionReason: row.exception_reason,
     createdAt: row.created_at,
   };
 }

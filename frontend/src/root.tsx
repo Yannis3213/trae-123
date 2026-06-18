@@ -1,5 +1,5 @@
 import { component$ } from '@builder.io/qwik';
-import { QwikCity, RouterOutlet, RouterHead } from '@builder.io/qwik-city';
+import { QwikCityProvider, RouterOutlet, RouterHead } from '@builder.io/qwik-city';
 import { useAuthProvider } from './stores/auth-store';
 
 import './global.css';
@@ -8,7 +8,7 @@ export default component$(() => {
   useAuthProvider();
 
   return (
-    <QwikCity>
+    <QwikCityProvider>
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -20,6 +20,6 @@ export default component$(() => {
       <body lang="zh-CN">
         <RouterOutlet />
       </body>
-    </QwikCity>
+    </QwikCityProvider>
   );
 });

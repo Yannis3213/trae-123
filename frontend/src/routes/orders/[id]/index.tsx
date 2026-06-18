@@ -43,6 +43,7 @@ interface AuditTrailDTO {
   fromStatus: OrderStatus;
   toStatus: OrderStatus;
   remark: string;
+  exceptionReason: string;
   createdAt: string;
 }
 
@@ -583,7 +584,7 @@ export default component$(() => {
                           <span class={`px-1.5 py-0.5 rounded text-xs ${STATUS_COLORS[trail.toStatus]}`}>{STATUS_LABELS[trail.toStatus]}</span>
                         </div>
                       </td>
-                      <td class="py-2 px-3 text-slate-500 max-w-xs truncate">{trail.remark || '-'}</td>
+                      <td class="py-2 px-3 text-slate-500 max-w-xs truncate">{trail.remark || '-'}{trail.exceptionReason ? <span class="block text-xs text-red-500">异常: {trail.exceptionReason}</span> : ''}</td>
                     </tr>
                   ))}
                 </tbody>

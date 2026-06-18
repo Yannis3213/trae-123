@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS audit_trails (
     from_status TEXT NOT NULL,
     to_status TEXT NOT NULL,
     remark TEXT DEFAULT '',
+    exception_reason TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (order_id) REFERENCES rectification_orders(id)
 );
@@ -93,13 +94,13 @@ INSERT OR IGNORE INTO operation_logs (id, order_id, operator_id, operator_name, 
 `;
 
 const SEED_AUDIT = `
-INSERT OR IGNORE INTO audit_trails (id, order_id, action, actor_role, actor_name, from_status, to_status, remark, created_at) VALUES
-    ('a1', 'o2', '补正', 'clerk', '张登记', 'pending', 'pending', '登记员上传证据并填写整改内容', '2026-06-18 09:30:00'),
-    ('a2', 'o2', '办理', 'supervisor', '李审核', 'pending', 'inspecting', '审核主管审核通过推进到核验中', '2026-06-19 10:15:00'),
-    ('a3', 'o3', '补正', 'clerk', '张登记', 'pending', 'pending', '登记员上传限位器更换照片', '2026-06-15 14:00:00'),
-    ('a4', 'o3', '办理', 'supervisor', '李审核', 'pending', 'inspecting', '审核主管提交核验', '2026-06-16 11:00:00'),
-    ('a5', 'o3', '复查销项', 'supervisor', '李审核', 'inspecting', 'completed', '复查通过', '2026-06-18 16:30:00'),
-    ('a6', 'o4', '驳回', 'supervisor', '李审核', 'pending', 'failed', '证据不足，需补充照片', '2026-06-17 09:00:00');
+INSERT OR IGNORE INTO audit_trails (id, order_id, action, actor_role, actor_name, from_status, to_status, remark, exception_reason, created_at) VALUES
+    ('a1', 'o2', '补正', 'clerk', '张登记', 'pending', 'pending', '登记员上传证据并填写整改内容', '', '2026-06-18 09:30:00'),
+    ('a2', 'o2', '办理', 'supervisor', '李审核', 'pending', 'inspecting', '审核主管审核通过推进到核验中', '', '2026-06-19 10:15:00'),
+    ('a3', 'o3', '补正', 'clerk', '张登记', 'pending', 'pending', '登记员上传限位器更换照片', '', '2026-06-15 14:00:00'),
+    ('a4', 'o3', '办理', 'supervisor', '李审核', 'pending', 'inspecting', '审核主管提交核验', '', '2026-06-16 11:00:00'),
+    ('a5', 'o3', '复查销项', 'supervisor', '李审核', 'inspecting', 'completed', '复查通过', '', '2026-06-18 16:30:00'),
+    ('a6', 'o4', '驳回', 'supervisor', '李审核', 'pending', 'failed', '证据不足，需补充照片', '证据不足，需补充照片', '2026-06-17 09:00:00');
 `;
 
 export function initDatabase(): void {

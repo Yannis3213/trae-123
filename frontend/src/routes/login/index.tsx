@@ -9,6 +9,16 @@ const ACCOUNTS = [
   { username: 'manager1', password: 'manager123', role: 'manager' as UserRole, label: '建筑施工项目部复核负责人' },
 ];
 
+interface LoginResponse {
+  token: string;
+  user: {
+    id: string;
+    username: string;
+    role: string;
+    displayName: string;
+  };
+}
+
 export default component$(() => {
   const auth = useAuth();
   const nav = useNavigate();
@@ -23,14 +33,14 @@ export default component$(() => {
     const account = ACCOUNTS[selectedAccount.value];
 
     try {
-      const result = await apiPost('/auth/login', null, {
+      const result = await apiPost<LoginResponse>('/auth/login', null, {
         username: account.username,
         password: password.value || account.password,
       });
       auth.token = result.data.token;
       auth.userId = result.data.user.id;
       auth.username = result.data.user.username;
-      auth.role = result.data.user.role;
+      auth.role = result.data.user.role as UserRole;
       auth.displayName = result.data.user.displayName;
       localStorage.setItem('auth_data', JSON.stringify({
         token: result.data.token,

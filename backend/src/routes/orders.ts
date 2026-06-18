@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { OrderService } from '../services/order-service.js';
 import { authMiddleware } from '../middleware/auth.js';
-import { ApiResponse, OrderStatus, WarningLevel, UserRole } from '../types.js';
+import { ApiResponse, OrderStatus, WarningLevel, UserRole, BatchResponse, RectificationOrderDTO, PaginatedResponse } from '../types.js';
 
 const orders = new Hono();
 const orderService = new OrderService();
@@ -26,7 +26,7 @@ orders.get('/', async (c) => {
     pageSize,
   });
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<PaginatedResponse<RectificationOrderDTO>>>({
     success: true,
     data: result,
     message: '',
@@ -54,7 +54,7 @@ orders.post('/', authMiddleware(['clerk']), async (c) => {
     assigneeId: auth.userId,
   });
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<RectificationOrderDTO>>({
     success: true,
     data: order,
     message: '安全整改单创建成功',
@@ -63,12 +63,13 @@ orders.post('/', authMiddleware(['clerk']), async (c) => {
 });
 
 orders.get('/batch', async (c) => {
+  const auth = c.get('auth');
   return c.json<ApiResponse<null>>({
     success: false,
     data: null,
     message: '请使用 POST 方法进行批量操作',
-    currentRole: c.get('auth').role,
-  });
+    currentRole: auth.role,
+  }, 405);
 });
 
 orders.post('/batch', async (c) => {
@@ -114,6 +115,15 @@ orders.post('/batch', async (c) => {
     }, 403);
   }
 
+  if (!body.versions || typeof body.versions !== 'object') {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 versions 字段，请提供每张单据的最新版本号',
+      currentRole: auth.role,
+    }, 400);
+  }
+
   const results = orderService.batchOperation(
     body.orderIds,
     action,
@@ -127,7 +137,7 @@ orders.post('/batch', async (c) => {
   const successCount = results.filter(r => r.success).length;
   const failCount = results.filter(r => !r.success).length;
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<BatchResponse>>({
     success: true,
     data: {
       results,
@@ -142,6 +152,15 @@ orders.post('/batch', async (c) => {
 orders.get('/:id', async (c) => {
   const auth = c.get('auth');
   const id = c.req.param('id');
+  if (!id) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少安全整改单ID',
+      currentRole: auth.role,
+    }, 400);
+  }
+
   const order = orderService.getOrderById(id);
 
   if (!order) {
@@ -153,7 +172,7 @@ orders.get('/:id', async (c) => {
     }, 404);
   }
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<RectificationOrderDTO>>({
     success: true,
     data: order,
     message: '',
@@ -164,7 +183,24 @@ orders.get('/:id', async (c) => {
 orders.put('/:id/correct', authMiddleware(['clerk']), async (c) => {
   const auth = c.get('auth');
   const id = c.req.param('id');
+  if (!id) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少安全整改单ID',
+      currentRole: auth.role,
+    }, 400);
+  }
+
   const body = await c.req.json();
+  if (body.version === undefined || body.version === null) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 version 字段，请提供单据当前版本号',
+      currentRole: auth.role,
+    }, 400);
+  }
 
   const result = orderService.correctOrder(id, auth.userId, auth.displayName, auth.role, {
     evidence: body.evidence,
@@ -182,9 +218,9 @@ orders.put('/:id/correct', authMiddleware(['clerk']), async (c) => {
     }, 400);
   }
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<RectificationOrderDTO>>({
     success: true,
-    data: result.order,
+    data: result.order!,
     message: '补正成功',
     currentRole: auth.role,
   });
@@ -193,7 +229,32 @@ orders.put('/:id/correct', authMiddleware(['clerk']), async (c) => {
 orders.put('/:id/process', authMiddleware(['supervisor']), async (c) => {
   const auth = c.get('auth');
   const id = c.req.param('id');
+  if (!id) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少安全整改单ID',
+      currentRole: auth.role,
+    }, 400);
+  }
+
   const body = await c.req.json();
+  if (body.version === undefined || body.version === null) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 version 字段，请提供单据当前版本号',
+      currentRole: auth.role,
+    }, 400);
+  }
+  if (body.approved === undefined || body.approved === null) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 approved 字段，请选择通过或驳回',
+      currentRole: auth.role,
+    }, 400);
+  }
 
   const result = orderService.processOrder(id, auth.userId, auth.displayName, auth.role, {
     approved: body.approved,
@@ -210,9 +271,9 @@ orders.put('/:id/process', authMiddleware(['supervisor']), async (c) => {
     }, 400);
   }
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<RectificationOrderDTO>>({
     success: true,
-    data: result.order,
+    data: result.order!,
     message: result.order!.status === 'inspecting' ? '审核通过，已推进到核验中' : '审核驳回',
     currentRole: auth.role,
   });
@@ -221,7 +282,32 @@ orders.put('/:id/process', authMiddleware(['supervisor']), async (c) => {
 orders.put('/:id/inspect', authMiddleware(['supervisor']), async (c) => {
   const auth = c.get('auth');
   const id = c.req.param('id');
+  if (!id) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少安全整改单ID',
+      currentRole: auth.role,
+    }, 400);
+  }
+
   const body = await c.req.json();
+  if (body.version === undefined || body.version === null) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 version 字段，请提供单据当前版本号',
+      currentRole: auth.role,
+    }, 400);
+  }
+  if (body.passed === undefined || body.passed === null) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 passed 字段，请选择合格或不合格',
+      currentRole: auth.role,
+    }, 400);
+  }
 
   const result = orderService.inspectOrder(id, auth.userId, auth.displayName, auth.role, {
     passed: body.passed,
@@ -238,9 +324,9 @@ orders.put('/:id/inspect', authMiddleware(['supervisor']), async (c) => {
     }, 400);
   }
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<RectificationOrderDTO>>({
     success: true,
-    data: result.order,
+    data: result.order!,
     message: result.order!.status === 'completed' ? '复查销项通过，核验完成' : '复查销项不通过',
     currentRole: auth.role,
   });
@@ -249,7 +335,32 @@ orders.put('/:id/inspect', authMiddleware(['supervisor']), async (c) => {
 orders.put('/:id/review', authMiddleware(['manager']), async (c) => {
   const auth = c.get('auth');
   const id = c.req.param('id');
+  if (!id) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少安全整改单ID',
+      currentRole: auth.role,
+    }, 400);
+  }
+
   const body = await c.req.json();
+  if (body.version === undefined || body.version === null) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 version 字段，请提供单据当前版本号',
+      currentRole: auth.role,
+    }, 400);
+  }
+  if (body.archived === undefined || body.archived === null) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 archived 字段，请选择归档或退回',
+      currentRole: auth.role,
+    }, 400);
+  }
 
   const result = orderService.reviewOrder(id, auth.userId, auth.displayName, auth.role, {
     archived: body.archived,
@@ -266,9 +377,9 @@ orders.put('/:id/review', authMiddleware(['manager']), async (c) => {
     }, 400);
   }
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<RectificationOrderDTO>>({
     success: true,
-    data: result.order,
+    data: result.order!,
     message: result.order!.status === 'archived' ? '复核归档成功' : '已退回核验中',
     currentRole: auth.role,
   });
@@ -277,7 +388,32 @@ orders.put('/:id/review', authMiddleware(['manager']), async (c) => {
 orders.put('/:id/confirm', authMiddleware(['manager']), async (c) => {
   const auth = c.get('auth');
   const id = c.req.param('id');
+  if (!id) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少安全整改单ID',
+      currentRole: auth.role,
+    }, 400);
+  }
+
   const body = await c.req.json();
+  if (body.version === undefined || body.version === null) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 version 字段，请提供单据当前版本号',
+      currentRole: auth.role,
+    }, 400);
+  }
+  if (body.confirmed === undefined || body.confirmed === null) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少 confirmed 字段，请选择确认或驳回',
+      currentRole: auth.role,
+    }, 400);
+  }
 
   const result = orderService.confirmOrder(id, auth.userId, auth.displayName, auth.role, {
     confirmed: body.confirmed,
@@ -294,9 +430,9 @@ orders.put('/:id/confirm', authMiddleware(['manager']), async (c) => {
     }, 400);
   }
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<RectificationOrderDTO>>({
     success: true,
-    data: result.order,
+    data: result.order!,
     message: result.order!.status === 'archived' ? '业主确认归档成功' : '业主退回',
     currentRole: auth.role,
   });
@@ -305,11 +441,19 @@ orders.put('/:id/confirm', authMiddleware(['manager']), async (c) => {
 orders.get('/:id/logs', async (c) => {
   const auth = c.get('auth');
   const id = c.req.param('id');
+  if (!id) {
+    return c.json<ApiResponse<null>>({
+      success: false,
+      data: null,
+      message: '缺少安全整改单ID',
+      currentRole: auth.role,
+    }, 400);
+  }
 
   const logs = orderService.getOperationLogs(id);
   const trails = orderService.getAuditTrails(id);
 
-  return c.json<ApiResponse<any>>({
+  return c.json<ApiResponse<{ operationLogs: typeof logs; auditTrails: typeof trails }>>({
     success: true,
     data: {
       operationLogs: logs,
