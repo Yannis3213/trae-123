@@ -2,17 +2,22 @@ use rocket::form::{Form, FromForm};
 use rocket::fs::TempFile;
 use rocket::serde::json::Json;
 use rocket::{post, State};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::sync::Mutex;
 
 use crate::auth;
-use crate::db;
 use crate::models;
 
 #[derive(FromForm)]
 pub struct ImportUploadForm<'f> {
     file: TempFile<'f>,
+}
+
+fn is_valid_complaint_no_format(no: &str) -> bool {
+    let re = regex::Regex::new(r"^CP-\d{4}-\d{3}$").unwrap();
+    re.is_match(no)
 }
 
 #[post("/upload", data = "<form>")]
@@ -45,7 +50,7 @@ pub async fn upload(
 
     lock.execute(
         "INSERT INTO import_batches (batch_no, operator_id, source_file) VALUES (?1, ?2, ?3)",
-        rusqlite::params![batch_no, user_id, file_name],
+        rusqlite::params![batch_no, user_id, &file_path],
     )
     .map_err(|e| (rocket::http::Status::InternalServerError, e.to_string()))?;
 
@@ -59,6 +64,7 @@ pub async fn upload(
     let mut passed_count: i64 = 0;
     let mut failed_count: i64 = 0;
     let mut errors: Vec<serde_json::Value> = Vec::new();
+    let mut seen_in_batch: HashSet<String> = HashSet::new();
 
     for (idx, line_result) in reader.lines().enumerate() {
         let line = match line_result {
@@ -124,6 +130,41 @@ pub async fn upload(
             continue;
         }
 
+        if seen_in_batch.contains(&complaint_no) {
+            failed_count += 1;
+            lock.execute(
+                "INSERT INTO import_errors (batch_id, row_number, field_name, error_type, error_detail, original_value) VALUES (?1, ?2, 'complaint_no', 'duplicate', ?3, ?4)",
+                rusqlite::params![batch_id, row_number, "Duplicate within batch", complaint_no],
+            )
+            .ok();
+            errors.push(serde_json::json!({
+                "row": row_number,
+                "error_type": "duplicate",
+                "field": "complaint_no",
+                "detail": "Duplicate within batch",
+                "original_value": complaint_no
+            }));
+            continue;
+        }
+        seen_in_batch.insert(complaint_no.clone());
+
+        if !is_valid_complaint_no_format(&complaint_no) {
+            failed_count += 1;
+            lock.execute(
+                "INSERT INTO import_errors (batch_id, row_number, field_name, error_type, error_detail, original_value) VALUES (?1, ?2, 'complaint_no', 'mismatch', ?3, ?4)",
+                rusqlite::params![batch_id, row_number, "complaint_no format mismatch (expected CP-YYYY-NNN)", complaint_no],
+            )
+            .ok();
+            errors.push(serde_json::json!({
+                "row": row_number,
+                "error_type": "mismatch",
+                "field": "complaint_no",
+                "detail": "complaint_no format mismatch (expected CP-YYYY-NNN)",
+                "original_value": complaint_no
+            }));
+            continue;
+        }
+
         let existing: i64 = lock
             .query_row(
                 "SELECT COUNT(*) FROM complaints WHERE complaint_no = ?1",
@@ -136,14 +177,14 @@ pub async fn upload(
             failed_count += 1;
             lock.execute(
                 "INSERT INTO import_errors (batch_id, row_number, field_name, error_type, error_detail, original_value) VALUES (?1, ?2, 'complaint_no', 'duplicate', ?3, ?4)",
-                rusqlite::params![batch_id, row_number, "complaint_no already exists", complaint_no],
+                rusqlite::params![batch_id, row_number, "complaint_no already exists in database", complaint_no],
             )
             .ok();
             errors.push(serde_json::json!({
                 "row": row_number,
                 "error_type": "duplicate",
                 "field": "complaint_no",
-                "detail": "complaint_no already exists",
+                "detail": "complaint_no already exists in database",
                 "original_value": complaint_no
             }));
             continue;
@@ -176,29 +217,111 @@ pub fn confirm(
 ) -> Result<Json<serde_json::Value>, (rocket::http::Status, String)> {
     let lock = conn.lock().expect("DB lock failed");
 
-    let batch: Option<(String, i64, i64, String)> = lock
+    let batch: Option<(String, i64, String)> = lock
         .query_row(
-            "SELECT batch_no, passed_count, operator_id, status FROM import_batches WHERE id = ?1",
+            "SELECT batch_no, operator_id, source_file FROM import_batches WHERE id = ?1 AND status = 'pending'",
             rusqlite::params![req.batch_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .ok();
 
-    let (batch_no, _passed_count, operator_id, status) = batch
-        .ok_or((rocket::http::Status::NotFound, "Batch not found".to_string()))?;
-
-    if status != "pending" {
-        return Err((
-            rocket::http::Status::BadRequest,
-            format!("Batch status is '{}', not pending", status),
-        ));
-    }
+    let (batch_no, operator_id, source_file) = batch
+        .ok_or((rocket::http::Status::NotFound, "Batch not found or already confirmed".to_string()))?;
 
     if operator_id != user.0.id {
-        return Err((
-            rocket::http::Status::Forbidden,
-            "Only the batch creator can confirm".to_string(),
-        ));
+        return Err((rocket::http::Status::Forbidden, "Only the batch creator can confirm".to_string()));
+    }
+
+    let file = fs::File::open(&source_file)
+        .map_err(|e| (rocket::http::Status::InternalServerError, format!("Failed to open source file: {}", e)))?;
+    let reader = BufReader::new(file);
+
+    let mut imported_count: i64 = 0;
+    let mut seen_in_batch: HashSet<String> = HashSet::new();
+
+    for (idx, line_result) in reader.lines().enumerate() {
+        let line = match line_result {
+            Ok(l) => l,
+            Err(_) => continue,
+        };
+
+        if idx == 0 {
+            continue;
+        }
+
+        let fields: Vec<&str> = line.split(',').collect();
+        if fields.len() < 2 {
+            continue;
+        }
+
+        let complaint_no = fields[0].trim().to_string();
+        let title = fields[1].trim().to_string();
+
+        if complaint_no.is_empty() || title.is_empty() {
+            continue;
+        }
+
+        if seen_in_batch.contains(&complaint_no) {
+            continue;
+        }
+        seen_in_batch.insert(complaint_no.clone());
+
+        if !is_valid_complaint_no_format(&complaint_no) {
+            continue;
+        }
+
+        let existing: i64 = lock
+            .query_row(
+                "SELECT COUNT(*) FROM complaints WHERE complaint_no = ?1",
+                rusqlite::params![complaint_no],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+
+        if existing > 0 {
+            continue;
+        }
+
+        let complaint_type = fields.get(2).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| v.to_string());
+        let complaint_content = fields.get(3).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| v.to_string());
+        let occurrence_date = fields.get(4).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| v.to_string());
+        let store_name = fields.get(5).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| v.to_string());
+        let customer_name = fields.get(6).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| v.to_string());
+        let customer_contact = fields.get(7).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| v.to_string());
+
+        lock.execute(
+            "INSERT INTO complaints (complaint_no, title, status, creator_id, batch_no, source) VALUES (?1, ?2, 'draft', ?3, ?4, '批量导入')",
+            rusqlite::params![complaint_no, title, operator_id, batch_no],
+        )
+        .map_err(|e| (rocket::http::Status::InternalServerError, e.to_string()))?;
+
+        let complaint_id = lock.last_insert_rowid();
+
+        lock.execute(
+            "INSERT INTO complaint_handling (complaint_id, complaint_type, complaint_content, occurrence_date, store_name, customer_name, customer_contact) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![complaint_id, complaint_type, complaint_content, occurrence_date, store_name, customer_name, customer_contact],
+        )
+        .ok();
+
+        lock.execute(
+            "INSERT INTO compensation_registration (complaint_id) VALUES (?1)",
+            rusqlite::params![complaint_id],
+        )
+        .ok();
+
+        lock.execute(
+            "INSERT INTO return_visit_closure (complaint_id) VALUES (?1)",
+            rusqlite::params![complaint_id],
+        )
+        .ok();
+
+        lock.execute(
+            "INSERT INTO audit_trail (complaint_id, operator_id, action, from_status, to_status, audit_note) VALUES (?1, ?2, 'import', NULL, 'draft', ?3)",
+            rusqlite::params![complaint_id, operator_id, format!("Batch import: {}", batch_no)],
+        )
+        .ok();
+
+        imported_count += 1;
     }
 
     lock.execute(
@@ -210,6 +333,7 @@ pub fn confirm(
     Ok(Json(serde_json::json!({
         "success": true,
         "batch_id": req.batch_id,
-        "batch_no": batch_no
+        "batch_no": batch_no,
+        "imported_count": imported_count
     })))
 }

@@ -25,8 +25,13 @@ pub async fn upload(
 ) -> Result<Json<models::Attachment>, (rocket::http::Status, String)> {
     {
         let lock = conn.lock().expect("DB lock failed");
-        let _complaint = db::query_complaint_by_id(&lock, id)
+        let complaint = db::query_complaint_by_id(&lock, id)
             .ok_or((rocket::http::Status::NotFound, "Complaint not found".to_string()))?;
+
+        if complaint.status == "archived" {
+            db::insert_audit_trail(&lock, id, user.0.id, "attachment_blocked", None, None, None, Some("Attempted to upload attachment to archived complaint"));
+            return Err((rocket::http::Status::BadRequest, "Cannot upload attachments to archived complaints".to_string()));
+        }
     }
 
     let file_name = form
@@ -89,12 +94,20 @@ pub async fn upload(
 
 #[delete("/<id>/attachments/<attachment_id>")]
 pub fn delete(
-    _user: auth::AuthUser,
+    user: auth::AuthUser,
     id: i64,
     attachment_id: i64,
     conn: &State<Mutex<rusqlite::Connection>>,
 ) -> Result<Json<serde_json::Value>, (rocket::http::Status, String)> {
     let lock = conn.lock().expect("DB lock failed");
+
+    let complaint = db::query_complaint_by_id(&lock, id)
+        .ok_or((rocket::http::Status::NotFound, "Complaint not found".to_string()))?;
+
+    if complaint.status == "archived" {
+        db::insert_audit_trail(&lock, id, user.0.id, "attachment_blocked", None, None, None, Some("Attempted to delete attachment from archived complaint"));
+        return Err((rocket::http::Status::BadRequest, "Cannot delete attachments from archived complaints".to_string()));
+    }
 
     let mut stmt = lock
         .prepare("SELECT id, complaint_id, uploader_id, file_name, file_path, file_type, file_size, category, created_at FROM attachments WHERE id = ?1 AND complaint_id = ?2")

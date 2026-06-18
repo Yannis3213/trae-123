@@ -173,7 +173,8 @@ fn seed_data(conn: &Connection) {
             (1, 'CP-2024-001', '某门店食品质量问题', 'archived', 3, 1, '2024-12-31', 'BATCH-001', '线下台账', '2024-01-15 10:00:00', '2024-03-20 14:30:00'),
             (2, 'CP-2024-002', '某门店服务态度投诉', 'under_review', 2, 1, '2024-12-15', 'BATCH-001', '线下台账', '2024-02-10 09:00:00', '2024-02-20 16:00:00'),
             (3, 'CP-2024-003', '某门店卫生问题投诉', 'submitted', 2, 1, '2024-06-01', 'BATCH-002', '批量导入', '2024-03-01 11:30:00', '2024-03-01 11:30:00'),
-            (4, 'CP-2024-004', '某门店退款纠纷', 'returned', 1, 1, '2024-12-20', 'BATCH-002', '批量导入', '2024-04-05 08:00:00', '2024-05-10 12:00:00');
+            (4, 'CP-2024-004', '某门店退款纠纷', 'returned', 1, 1, '2024-12-20', 'BATCH-002', '批量导入', '2024-04-05 08:00:00', '2024-05-10 12:00:00'),
+            (5, 'CP-2024-005', '某门店价格欺诈投诉', 'under_review', 2, 1, '2024-12-30', 'BATCH-003', '线下台账', '2024-05-15 10:00:00', '2024-06-01 09:00:00');
         ",
     )
     .expect("Failed to seed complaints");
@@ -184,7 +185,8 @@ fn seed_data(conn: &Connection) {
             (1, 1, '食品安全', '顾客在食品中发现异物，导致身体不适', '2024-01-14', '朝阳区旗舰店', '熟食拼盘', '赵先生', '13800138001', '全额退款并赔偿医药费，对门店进行整改', '2024-01-15 10:00:00', '2024-01-20 15:00:00'),
             (2, 2, '服务质量', '店员态度恶劣，拒绝提供退换货服务', '2024-02-09', '海淀区学院路店', NULL, '钱女士', '13900139002', '加强员工培训，给予顾客补偿', '2024-02-10 09:00:00', '2024-02-15 11:00:00'),
             (3, 3, '环境卫生', '门店卫生条件差，地面油腻，操作台脏乱', '2024-02-28', '西城区西单店', NULL, '孙先生', '13700137003', NULL, '2024-03-01 11:30:00', '2024-03-01 11:30:00'),
-            (4, 4, '退款问题', '顾客要求退款但门店拒绝，引发纠纷', '2024-04-04', '东城区王府井店', '外卖套餐', '李先生', '13600136004', '协调退款事宜', '2024-04-05 08:00:00', '2024-04-08 10:00:00');
+            (4, 4, '退款问题', '顾客要求退款但门店拒绝，引发纠纷', '2024-04-04', '东城区王府井店', '外卖套餐', '李先生', '13600136004', '协调退款事宜', '2024-04-05 08:00:00', '2024-04-08 10:00:00'),
+            (5, 5, '价格问题', '门店标价与实际收费不一致，存在价格欺诈嫌疑', '2024-05-14', '丰台区方庄店', '套餐A', '周先生', '13500135005', '核实价格差异，按规定赔偿差价', '2024-05-15 10:00:00', '2024-05-15 10:00:00');
         ",
     )
     .expect("Failed to seed complaint_handling");
@@ -193,7 +195,10 @@ fn seed_data(conn: &Connection) {
         "
         INSERT INTO compensation_registration (id, complaint_id, compensation_type, compensation_amount, compensation_reason, approval_status, verifier, verified_at, created_at, updated_at) VALUES
             (1, 1, '现金赔偿', 500.00, '食品质量问题赔偿', 'approved', '审核主管-李四', '2024-01-25 10:00:00', '2024-01-15 10:00:00', '2024-01-25 10:00:00'),
-            (2, 2, '优惠券', NULL, '服务态度投诉补偿', NULL, NULL, NULL, '2024-02-10 09:00:00', '2024-02-10 09:00:00');
+            (2, 2, '优惠券', NULL, '服务态度投诉补偿', NULL, NULL, NULL, '2024-02-10 09:00:00', '2024-02-10 09:00:00'),
+            (3, 3, '整改通知', 0, '卫生问题需整改', 'pending', NULL, NULL, '2024-03-01 11:30:00', '2024-03-01 11:30:00'),
+            (4, 4, '退款', 299.00, '退还顾客购买金额', 'pending', NULL, NULL, '2024-04-05 08:00:00', '2024-04-08 10:00:00'),
+            (5, 5, '差价赔偿', 50.00, '价格差异赔偿', 'approved', '审核主管-李四', '2024-05-25 10:00:00', '2024-05-15 10:00:00', '2024-05-25 10:00:00');
         ",
     )
     .expect("Failed to seed compensation_registration");
@@ -201,7 +206,8 @@ fn seed_data(conn: &Connection) {
     conn.execute_batch(
         "
         INSERT INTO return_visit_closure (id, complaint_id, visit_method, visit_result, customer_satisfaction, closure_evidence, visited_by, visited_at, created_at, updated_at) VALUES
-            (1, 1, '电话回访', '顾客表示满意', '满意', '回访录音', '客诉登记员-张三', '2024-02-01 14:00:00', '2024-01-15 10:00:00', '2024-02-01 14:00:00');
+            (1, 1, '电话回访', '顾客表示满意', '满意', '回访录音', '客诉登记员-张三', '2024-02-01 14:00:00', '2024-01-15 10:00:00', '2024-02-01 14:00:00'),
+            (2, 5, '电话回访', '顾客要求进一步赔偿', NULL, '回访记录-部分', '客诉登记员-张三', '2024-05-28 14:00:00', '2024-05-15 10:00:00', '2024-05-28 14:00:00');
         ",
     )
     .expect("Failed to seed return_visit_closure");
@@ -225,6 +231,50 @@ fn seed_data(conn: &Connection) {
         ",
     )
     .expect("Failed to seed audit_trail");
+
+    conn.execute_batch(
+        "
+        INSERT INTO audit_trail (complaint_id, operator_id, action, from_status, to_status, opinion, audit_note, created_at) VALUES
+            (2, 2, 'approve_blocked', 'under_review', NULL, '尝试审批但补偿登记不完整', '补偿金额未填写，无法通过审批', '2024-02-22 10:00:00'),
+            (3, 2, 'overdue_action', 'submitted', NULL, NULL, '已超过截止时间2024-06-01，尚未处理', '2024-06-02 09:00:00'),
+            (4, 1, 'update_handling', NULL, NULL, NULL, 'Updated complaint handling data', '2024-04-26 10:00:00'),
+            (5, 1, 'submit', 'draft', 'submitted', '提交价格欺诈投诉', NULL, '2024-05-16 09:00:00'),
+            (5, 2, 'process', 'submitted', 'under_review', '开始处理价格欺诈问题', NULL, '2024-05-20 10:00:00'),
+            (5, 2, 'approve_blocked', 'under_review', NULL, '尝试审批但回访关闭不完整', '顾客满意度未填写，无法归档', '2024-06-01 08:30:00'),
+            (5, 1, 'update_handling', NULL, NULL, NULL, 'Updated complaint handling data during review', '2024-05-22 14:00:00');
+        ",
+    )
+    .expect("Failed to seed additional audit_trail");
+
+    conn.execute_batch(
+        "
+        INSERT INTO attachments (complaint_id, uploader_id, file_name, file_path, file_type, file_size, category, created_at) VALUES
+            (1, 1, '异物照片.jpg', 'data/uploads/异物照片.jpg', 'jpg', 256000, 'handling', '2024-01-15 11:00:00'),
+            (1, 2, '赔偿协议.pdf', 'data/uploads/赔偿协议.pdf', 'pdf', 128000, 'compensation', '2024-01-25 10:00:00'),
+            (1, 3, '回访录音.mp3', 'data/uploads/回访录音.mp3', 'mp3', 512000, 'visit', '2024-02-01 14:00:00'),
+            (1, 1, '医药费收据.jpg', 'data/uploads/医药费收据.jpg', 'jpg', 180000, 'handling', '2024-01-16 09:30:00'),
+            (2, 1, '监控截图.png', 'data/uploads/监控截图.png', 'png', 320000, 'handling', '2024-02-10 10:00:00'),
+            (2, 2, '培训记录.pdf', 'data/uploads/培训记录.pdf', 'pdf', 96000, 'compensation', '2024-02-18 11:00:00'),
+            (3, 1, '卫生检查照片1.jpg', 'data/uploads/卫生检查照片1.jpg', 'jpg', 290000, 'handling', '2024-03-01 12:30:00'),
+            (3, 1, '卫生检查照片2.jpg', 'data/uploads/卫生检查照片2.jpg', 'jpg', 310000, 'handling', '2024-03-01 12:30:00'),
+            (4, 1, '购买凭证.jpg', 'data/uploads/购买凭证.jpg', 'jpg', 150000, 'handling', '2024-04-05 09:00:00'),
+            (4, 2, '退款申请表.pdf', 'data/uploads/退款申请表.pdf', 'pdf', 88000, 'compensation', '2024-04-10 11:00:00'),
+            (5, 1, '价格标签照片.jpg', 'data/uploads/价格标签照片.jpg', 'jpg', 220000, 'handling', '2024-05-15 11:00:00'),
+            (5, 1, '消费小票.jpg', 'data/uploads/消费小票.jpg', 'jpg', 175000, 'handling', '2024-05-15 11:30:00'),
+            (5, 2, '差价赔偿凭证.pdf', 'data/uploads/差价赔偿凭证.pdf', 'pdf', 92000, 'compensation', '2024-05-25 10:30:00');
+        ",
+    )
+    .expect("Failed to seed attachments");
+
+    conn.execute_batch(
+        "
+        INSERT INTO import_batches (id, batch_no, operator_id, total_count, passed_count, failed_count, source_file, status, created_at) VALUES
+            (1, 'BATCH-001', 1, 2, 2, 0, '客诉台账批次1.csv', 'confirmed', '2024-01-10 09:00:00'),
+            (2, 'BATCH-002', 1, 2, 2, 0, '客诉台账批次2.csv', 'confirmed', '2024-02-28 14:00:00'),
+            (3, 'BATCH-003', 1, 1, 1, 0, '客诉台账批次3.csv', 'pending', '2024-05-14 16:00:00');
+        ",
+    )
+    .expect("Failed to seed import_batches");
 }
 
 pub fn query_user_by_username(conn: &Connection, username: &str) -> Option<models::User> {

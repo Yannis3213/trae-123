@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Upload, FileText, X } from 'lucide-react';
+import { Upload, FileText, X, Save } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
 import StatusBadge from '@/components/StatusBadge';
 import StepBar from '@/components/StepBar';
@@ -16,6 +16,8 @@ import type {
   ComplaintDetail,
   TriCheckResult,
   AuditTrailEntry,
+  CompensationRegistration,
+  ReturnVisitClosure,
 } from '@/lib/types';
 
 interface DetailData {
@@ -28,6 +30,8 @@ interface DetailData {
   attachments: ComplaintDetail['attachments'];
 }
 
+const inputClass = 'w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[#1652f0] focus:border-transparent';
+
 export default function ComplaintDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -39,6 +43,12 @@ export default function ComplaintDetailPage() {
   const [showOpinion, setShowOpinion] = useState(false);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [uploadCategory, setUploadCategory] = useState('evidence');
+
+  const [compForm, setCompForm] = useState<Partial<CompensationRegistration>>({});
+  const [compSaving, setCompSaving] = useState(false);
+
+  const [visitForm, setVisitForm] = useState<Partial<ReturnVisitClosure>>({});
+  const [visitSaving, setVisitSaving] = useState(false);
 
   const { data, loading, refresh } = useFetch<DetailData>(async () => {
     const [detail, tc, at] = await Promise.all([
@@ -64,6 +74,9 @@ export default function ComplaintDetailPage() {
   const triCheck = data?.triCheck ?? null;
   const auditTrail = data?.auditTrail ?? [];
   const attachments = data?.attachments ?? [];
+
+  const canEditCompensation = role === 'reviewer' && complaint?.status === 'under_review';
+  const canEditVisit = role === 'archiver' && complaint?.status === 'under_archive';
 
   const handleAction = async (action: string) => {
     if (!complaint) return;
@@ -102,6 +115,32 @@ export default function ComplaintDetailPage() {
       refresh();
     } catch (err) {
       alert(err instanceof Error ? err.message : '删除失败');
+    }
+  };
+
+  const handleSaveCompensation = async () => {
+    setCompSaving(true);
+    try {
+      await api.put(`/api/complaints/${id}/compensation`, compForm);
+      setCompForm({});
+      refresh();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '保存失败');
+    } finally {
+      setCompSaving(false);
+    }
+  };
+
+  const handleSaveVisit = async () => {
+    setVisitSaving(true);
+    try {
+      await api.put(`/api/complaints/${id}/return_visit`, visitForm);
+      setVisitForm({});
+      refresh();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '保存失败');
+    } finally {
+      setVisitSaving(false);
     }
   };
 
@@ -161,6 +200,9 @@ export default function ComplaintDetailPage() {
 
   const statusActions = getStatusActions();
 
+  const compData = { ...compensation, ...compForm };
+  const visitData = { ...visit, ...visitForm };
+
   return (
     <ProtectedRoute>
       <div className="flex min-h-screen">
@@ -194,13 +236,21 @@ export default function ComplaintDetailPage() {
               title="补偿登记"
               complete={triCheck?.compensation_registration?.complete ?? false}
               fields={triCheck?.compensation_registration?.fields ?? []}
-              editable={role === 'reviewer' && complaint.status === 'under_review'}
+              editable={canEditCompensation}
+              onEdit={() => {
+                const el = document.getElementById('compensation-section');
+                el?.scrollIntoView({ behavior: 'smooth' });
+              }}
             />
             <TriCheckCard
               title="回访关闭"
               complete={triCheck?.return_visit_closure?.complete ?? false}
               fields={triCheck?.return_visit_closure?.fields ?? []}
-              editable={role === 'archiver' && complaint.status === 'under_archive'}
+              editable={canEditVisit}
+              onEdit={() => {
+                const el = document.getElementById('visit-section');
+                el?.scrollIntoView({ behavior: 'smooth' });
+              }}
             />
           </div>
 
@@ -220,30 +270,230 @@ export default function ComplaintDetailPage() {
             </div>
           )}
 
-          {compensation && (
-            <div className="bg-white border border-gray-200 rounded-lg shadow-sm p-5 mb-4">
-              <h3 className="font-semibold text-gray-800 mb-3">补偿登记信息</h3>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
-                <div><span className="text-gray-500">补偿类型:</span> {compensation.compensation_type}</div>
-                <div><span className="text-gray-500">补偿金额:</span> {compensation.compensation_amount ?? '-'}</div>
-                <div><span className="text-gray-500">审批状态:</span> {compensation.approval_status}</div>
-                <div className="col-span-full"><span className="text-gray-500">补偿原因:</span> {compensation.compensation_reason}</div>
+          <div id="compensation-section" className="bg-white border border-gray-200 rounded-lg shadow-sm p-5 mb-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-semibold text-gray-800">补偿登记信息</h3>
+              {canEditCompensation && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">可编辑</span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  补偿类型{canEditCompensation && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
+                {canEditCompensation ? (
+                  <select
+                    value={compData.compensation_type || ''}
+                    onChange={(e) => setCompForm((p) => ({ ...p, compensation_type: e.target.value }))}
+                    className={inputClass}
+                  >
+                    <option value="">请选择</option>
+                    <option value="退款">退款</option>
+                    <option value="换货">换货</option>
+                    <option value="赔偿">赔偿</option>
+                    <option value="优惠券">优惠券</option>
+                    <option value="现金赔偿">现金赔偿</option>
+                    <option value="整改通知">整改通知</option>
+                    <option value="其他">其他</option>
+                  </select>
+                ) : (
+                  <p className="text-sm text-gray-800">{compensation?.compensation_type || '-'}</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  补偿金额{canEditCompensation && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
+                {canEditCompensation ? (
+                  <input
+                    type="number"
+                    value={compData.compensation_amount ?? ''}
+                    onChange={(e) => setCompForm((p) => ({ ...p, compensation_amount: e.target.value ? Number(e.target.value) : null }))}
+                    className={inputClass}
+                    min="0"
+                    step="0.01"
+                    placeholder="请输入金额"
+                  />
+                ) : (
+                  <p className="text-sm text-gray-800">{compensation?.compensation_amount != null ? `¥${compensation.compensation_amount}` : '-'}</p>
+                )}
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  补偿原因{canEditCompensation && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
+                {canEditCompensation ? (
+                  <textarea
+                    value={compData.compensation_reason || ''}
+                    onChange={(e) => setCompForm((p) => ({ ...p, compensation_reason: e.target.value }))}
+                    className={`${inputClass} min-h-[60px]`}
+                    placeholder="请输入补偿原因"
+                  />
+                ) : (
+                  <p className="text-sm text-gray-800">{compensation?.compensation_reason || '-'}</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">审批状态</label>
+                {canEditCompensation ? (
+                  <select
+                    value={compData.approval_status || ''}
+                    onChange={(e) => setCompForm((p) => ({ ...p, approval_status: e.target.value }))}
+                    className={inputClass}
+                  >
+                    <option value="">请选择</option>
+                    <option value="pending">待审批</option>
+                    <option value="approved">已审批</option>
+                    <option value="rejected">已拒绝</option>
+                  </select>
+                ) : (
+                  <p className="text-sm text-gray-800">{compensation?.approval_status || '-'}</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">核验人</label>
+                {canEditCompensation ? (
+                  <input
+                    type="text"
+                    value={compData.verifier || ''}
+                    onChange={(e) => setCompForm((p) => ({ ...p, verifier: e.target.value }))}
+                    className={inputClass}
+                    placeholder="核验人姓名"
+                  />
+                ) : (
+                  <p className="text-sm text-gray-800">{compensation?.verifier || '-'}</p>
+                )}
               </div>
             </div>
-          )}
+            {canEditCompensation && (
+              <div className="flex justify-end mt-4">
+                <button
+                  onClick={handleSaveCompensation}
+                  disabled={compSaving}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1652f0] text-white rounded-md text-sm hover:bg-[#1244cc] disabled:opacity-50"
+                >
+                  <Save size={14} />
+                  {compSaving ? '保存中...' : '保存补偿登记'}
+                </button>
+              </div>
+            )}
+          </div>
 
-          {visit && (
-            <div className="bg-white border border-gray-200 rounded-lg shadow-sm p-5 mb-4">
-              <h3 className="font-semibold text-gray-800 mb-3">回访关闭信息</h3>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
-                <div><span className="text-gray-500">回访方式:</span> {visit.visit_method}</div>
-                <div><span className="text-gray-500">回访结果:</span> {visit.visit_result}</div>
-                <div><span className="text-gray-500">顾客满意度:</span> {visit.customer_satisfaction}</div>
-                <div><span className="text-gray-500">回访人:</span> {visit.visited_by || '-'}</div>
-                <div className="col-span-full"><span className="text-gray-500">关闭证据:</span> {visit.closure_evidence}</div>
+          <div id="visit-section" className="bg-white border border-gray-200 rounded-lg shadow-sm p-5 mb-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-semibold text-gray-800">回访关闭信息</h3>
+              {canEditVisit && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">可编辑</span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  回访方式{canEditVisit && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
+                {canEditVisit ? (
+                  <select
+                    value={visitData.visit_method || ''}
+                    onChange={(e) => setVisitForm((p) => ({ ...p, visit_method: e.target.value }))}
+                    className={inputClass}
+                  >
+                    <option value="">请选择</option>
+                    <option value="电话">电话</option>
+                    <option value="电话回访">电话回访</option>
+                    <option value="短信">短信</option>
+                    <option value="邮件">邮件</option>
+                    <option value="上门">上门</option>
+                  </select>
+                ) : (
+                  <p className="text-sm text-gray-800">{visit?.visit_method || '-'}</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  回访结果{canEditVisit && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
+                {canEditVisit ? (
+                  <select
+                    value={visitData.visit_result || ''}
+                    onChange={(e) => setVisitForm((p) => ({ ...p, visit_result: e.target.value }))}
+                    className={inputClass}
+                  >
+                    <option value="">请选择</option>
+                    <option value="满意">满意</option>
+                    <option value="顾客表示满意">顾客表示满意</option>
+                    <option value="一般">一般</option>
+                    <option value="不满意">不满意</option>
+                    <option value="顾客要求进一步赔偿">顾客要求进一步赔偿</option>
+                  </select>
+                ) : (
+                  <p className="text-sm text-gray-800">{visit?.visit_result || '-'}</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  顾客满意度{canEditVisit && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
+                {canEditVisit ? (
+                  <select
+                    value={visitData.customer_satisfaction || ''}
+                    onChange={(e) => setVisitForm((p) => ({ ...p, customer_satisfaction: e.target.value }))}
+                    className={inputClass}
+                  >
+                    <option value="">请选择</option>
+                    <option value="非常满意">非常满意</option>
+                    <option value="满意">满意</option>
+                    <option value="一般">一般</option>
+                    <option value="不满意">不满意</option>
+                    <option value="非常不满意">非常不满意</option>
+                  </select>
+                ) : (
+                  <p className="text-sm text-gray-800">{visit?.customer_satisfaction || '-'}</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">回访人</label>
+                {canEditVisit ? (
+                  <input
+                    type="text"
+                    value={visitData.visited_by || ''}
+                    onChange={(e) => setVisitForm((p) => ({ ...p, visited_by: e.target.value }))}
+                    className={inputClass}
+                    placeholder="回访人姓名"
+                  />
+                ) : (
+                  <p className="text-sm text-gray-800">{visit?.visited_by || '-'}</p>
+                )}
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  关闭证据{canEditVisit && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
+                {canEditVisit ? (
+                  <textarea
+                    value={visitData.closure_evidence || ''}
+                    onChange={(e) => setVisitForm((p) => ({ ...p, closure_evidence: e.target.value }))}
+                    className={`${inputClass} min-h-[60px]`}
+                    placeholder="请输入关闭证据"
+                  />
+                ) : (
+                  <p className="text-sm text-gray-800">{visit?.closure_evidence || '-'}</p>
+                )}
               </div>
             </div>
-          )}
+            {canEditVisit && (
+              <div className="flex justify-end mt-4">
+                <button
+                  onClick={handleSaveVisit}
+                  disabled={visitSaving}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1652f0] text-white rounded-md text-sm hover:bg-[#1244cc] disabled:opacity-50"
+                >
+                  <Save size={14} />
+                  {visitSaving ? '保存中...' : '保存回访关闭'}
+                </button>
+              </div>
+            )}
+          </div>
 
           {statusActions.length > 0 && (
             <div className="bg-white border border-gray-200 rounded-lg shadow-sm p-5 mb-4">
@@ -302,18 +552,18 @@ export default function ComplaintDetailPage() {
                     onChange={(e) => setUploadCategory(e.target.value)}
                     className="px-2 py-1 border border-gray-300 rounded text-sm"
                   >
-                    <option value="evidence">证据</option>
                     <option value="handling">处理记录</option>
                     <option value="compensation">补偿材料</option>
                     <option value="visit">回访记录</option>
-                    <option value="other">其他</option>
                   </select>
                 </div>
-                <label className="flex items-center gap-1.5 px-3 py-1 border border-gray-300 rounded text-sm text-gray-700 hover:bg-gray-50 cursor-pointer">
-                  <Upload size={14} />
-                  上传文件
-                  <input type="file" multiple className="hidden" onChange={handleFileUpload} />
-                </label>
+                {complaint.status !== 'archived' && (
+                  <label className="flex items-center gap-1.5 px-3 py-1 border border-gray-300 rounded text-sm text-gray-700 hover:bg-gray-50 cursor-pointer">
+                    <Upload size={14} />
+                    上传文件
+                    <input type="file" multiple className="hidden" onChange={handleFileUpload} />
+                  </label>
+                )}
               </div>
               {attachments.length === 0 ? (
                 <p className="text-sm text-gray-400">暂无附件</p>
@@ -323,14 +573,16 @@ export default function ComplaintDetailPage() {
                     <div key={att.id} className="flex items-center gap-2 text-sm p-2 bg-gray-50 rounded">
                       <FileText size={14} className="text-gray-400" />
                       <span className="flex-1 text-gray-700 truncate">{att.file_name}</span>
-                      <span className="text-xs text-gray-400">{(att.file_size / 1024).toFixed(1)}KB</span>
+                      <span className="text-xs text-gray-400">{att.file_size ? (att.file_size / 1024).toFixed(1) : '?'}KB</span>
                       <span className="text-xs text-gray-400">{att.category}</span>
-                      <button
-                        onClick={() => handleDeleteAttachment(att.id)}
-                        className="text-red-400 hover:text-red-600"
-                      >
-                        <X size={14} />
-                      </button>
+                      {complaint.status !== 'archived' && (
+                        <button
+                          onClick={() => handleDeleteAttachment(att.id)}
+                          className="text-red-400 hover:text-red-600"
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

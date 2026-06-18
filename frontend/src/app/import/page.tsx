@@ -90,11 +90,11 @@ export default function ImportPage() {
           >
             <FileSpreadsheet size={48} className="mx-auto text-gray-400 mb-4" />
             <p className="text-gray-600 mb-2">拖放文件到此处，或点击选择文件</p>
-            <p className="text-sm text-gray-400 mb-4">支持 .xlsx, .xls 格式</p>
+            <p className="text-sm text-gray-400 mb-4">支持 .csv, .xlsx, .xls 格式</p>
             <label className="inline-flex items-center gap-2 px-4 py-2 bg-[#1652f0] text-white rounded-md text-sm cursor-pointer hover:bg-[#1244cc]">
               <Upload size={16} />
               选择文件
-              <input type="file" accept=".xlsx,.xls" className="hidden" onChange={handleFileSelect} />
+              <input type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={handleFileSelect} />
             </label>
           </div>
 

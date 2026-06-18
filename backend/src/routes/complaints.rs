@@ -53,6 +53,22 @@ pub fn list(
         param_idx += 1;
     }
 
+    match user.0.role.as_str() {
+        "registrar" => {
+            where_clauses.push(format!("c.creator_id = ?{}", param_idx));
+            param_values.push(Box::new(user.0.id));
+            param_idx += 1;
+        }
+        "reviewer" => {
+            where_clauses.push(format!("c.status IN (?{}, ?{}, ?{})", param_idx, param_idx + 1, param_idx + 2));
+            param_values.push(Box::new("submitted".to_string()));
+            param_values.push(Box::new("under_review".to_string()));
+            param_values.push(Box::new("returned".to_string()));
+            param_idx += 3;
+        }
+        _ => {}
+    }
+
     let where_str = where_clauses.join(" AND ");
 
     let count_sql = format!("SELECT COUNT(*) FROM complaints c WHERE {}", where_str);
@@ -150,7 +166,7 @@ pub fn create(
 
 #[get("/<id>")]
 pub fn get(
-    _user: auth::AuthUser,
+    user: auth::AuthUser,
     id: i64,
     conn: &State<Mutex<rusqlite::Connection>>,
 ) -> Result<Json<models::ComplaintDetail>, (rocket::http::Status, String)> {
@@ -158,6 +174,16 @@ pub fn get(
 
     let complaint = db::query_complaint_by_id(&lock, id)
         .ok_or((rocket::http::Status::NotFound, "Complaint not found".to_string()))?;
+
+    match user.0.role.as_str() {
+        "registrar" if complaint.creator_id != user.0.id => {
+            return Err((rocket::http::Status::Forbidden, "You can only view your own complaints".to_string()));
+        }
+        "reviewer" if !["submitted", "under_review", "returned"].contains(&complaint.status.as_str()) => {
+            return Err((rocket::http::Status::Forbidden, "You can only view submitted/under_review/returned complaints".to_string()));
+        }
+        _ => {}
+    }
 
     let handling = db::query_handling_by_complaint_id(&lock, id);
     let compensation = db::query_compensation_by_complaint_id(&lock, id);
@@ -218,7 +244,7 @@ pub fn update(
 
 #[put("/<id>/handling", data = "<req>")]
 pub fn update_handling(
-    _user: auth::AuthUser,
+    user: auth::RegistrarUser,
     id: i64,
     req: Json<models::UpdateHandlingRequest>,
     conn: &State<Mutex<rusqlite::Connection>>,
@@ -232,6 +258,14 @@ pub fn update_handling(
         return Err((
             rocket::http::Status::BadRequest,
             "Can only edit handling for draft or returned complaints".to_string(),
+        ));
+    }
+
+    if complaint.creator_id != user.0.id {
+        db::insert_audit_trail(&lock, id, user.0.id, "update_handling_blocked", None, None, None, Some("Non-creator attempted to update handling"));
+        return Err((
+            rocket::http::Status::Forbidden,
+            "Only the creator can update handling data".to_string(),
         ));
     }
 
@@ -251,6 +285,8 @@ pub fn update_handling(
     )
     .map_err(|e| (rocket::http::Status::InternalServerError, e.to_string()))?;
 
+    db::insert_audit_trail(&lock, id, user.0.id, "update_handling", None, None, None, Some("Updated complaint handling data"));
+
     let handling = db::query_handling_by_complaint_id(&lock, id)
         .ok_or((rocket::http::Status::InternalServerError, "Failed to fetch handling".to_string()))?;
 
@@ -259,15 +295,31 @@ pub fn update_handling(
 
 #[put("/<id>/compensation", data = "<req>")]
 pub fn update_compensation(
-    _user: auth::AuthUser,
+    user: auth::ReviewerUser,
     id: i64,
     req: Json<models::UpdateCompensationRequest>,
     conn: &State<Mutex<rusqlite::Connection>>,
 ) -> Result<Json<models::CompensationRegistration>, (rocket::http::Status, String)> {
     let lock = conn.lock().expect("DB lock failed");
 
-    let _complaint = db::query_complaint_by_id(&lock, id)
+    let complaint = db::query_complaint_by_id(&lock, id)
         .ok_or((rocket::http::Status::NotFound, "Complaint not found".to_string()))?;
+
+    if complaint.status != "under_review" {
+        db::insert_audit_trail(&lock, id, user.0.id, "update_compensation_blocked", Some(&complaint.status), None, None, Some("Attempted to update compensation on non-under_review complaint"));
+        return Err((
+            rocket::http::Status::Forbidden,
+            "Can only update compensation for under_review complaints".to_string(),
+        ));
+    }
+
+    if complaint.assignee_id != Some(user.0.id) {
+        db::insert_audit_trail(&lock, id, user.0.id, "update_compensation_blocked", Some(&complaint.status), None, None, Some(&format!("Non-assignee attempted to update compensation: user_id={}", user.0.id)));
+        return Err((
+            rocket::http::Status::Forbidden,
+            "You are not the assigned reviewer for this complaint".to_string(),
+        ));
+    }
 
     lock.execute(
         "UPDATE compensation_registration SET compensation_type = COALESCE(?1, compensation_type), compensation_amount = COALESCE(?2, compensation_amount), compensation_reason = COALESCE(?3, compensation_reason), approval_status = COALESCE(?4, approval_status), verifier = COALESCE(?5, verifier), verified_at = COALESCE(?6, verified_at), updated_at = datetime('now') WHERE complaint_id = ?7",
@@ -283,6 +335,8 @@ pub fn update_compensation(
     )
     .map_err(|e| (rocket::http::Status::InternalServerError, e.to_string()))?;
 
+    db::insert_audit_trail(&lock, id, user.0.id, "update_compensation", None, None, None, Some("Updated compensation registration data"));
+
     let comp = db::query_compensation_by_complaint_id(&lock, id)
         .ok_or((rocket::http::Status::InternalServerError, "Failed to fetch compensation".to_string()))?;
 
@@ -291,15 +345,31 @@ pub fn update_compensation(
 
 #[put("/<id>/return_visit", data = "<req>")]
 pub fn update_return_visit(
-    _user: auth::AuthUser,
+    user: auth::ArchiverUser,
     id: i64,
     req: Json<models::UpdateReturnVisitRequest>,
     conn: &State<Mutex<rusqlite::Connection>>,
 ) -> Result<Json<models::ReturnVisitClosure>, (rocket::http::Status, String)> {
     let lock = conn.lock().expect("DB lock failed");
 
-    let _complaint = db::query_complaint_by_id(&lock, id)
+    let complaint = db::query_complaint_by_id(&lock, id)
         .ok_or((rocket::http::Status::NotFound, "Complaint not found".to_string()))?;
+
+    if complaint.status != "under_archive" {
+        db::insert_audit_trail(&lock, id, user.0.id, "update_return_visit_blocked", Some(&complaint.status), None, None, Some("Attempted to update return visit on non-under_archive complaint"));
+        return Err((
+            rocket::http::Status::Forbidden,
+            "Can only update return visit for under_archive complaints".to_string(),
+        ));
+    }
+
+    if complaint.assignee_id != Some(user.0.id) {
+        db::insert_audit_trail(&lock, id, user.0.id, "update_return_visit_blocked", Some(&complaint.status), None, None, Some(&format!("Non-assignee attempted to update return visit: user_id={}", user.0.id)));
+        return Err((
+            rocket::http::Status::Forbidden,
+            "You are not the assigned archiver for this complaint".to_string(),
+        ));
+    }
 
     lock.execute(
         "UPDATE return_visit_closure SET visit_method = COALESCE(?1, visit_method), visit_result = COALESCE(?2, visit_result), customer_satisfaction = COALESCE(?3, customer_satisfaction), closure_evidence = COALESCE(?4, closure_evidence), visited_by = COALESCE(?5, visited_by), visited_at = COALESCE(?6, visited_at), updated_at = datetime('now') WHERE complaint_id = ?7",
@@ -314,6 +384,8 @@ pub fn update_return_visit(
         ],
     )
     .map_err(|e| (rocket::http::Status::InternalServerError, e.to_string()))?;
+
+    db::insert_audit_trail(&lock, id, user.0.id, "update_return_visit", None, None, None, Some("Updated return visit closure data"));
 
     let rv = db::query_return_visit_by_complaint_id(&lock, id)
         .ok_or((rocket::http::Status::InternalServerError, "Failed to fetch return visit".to_string()))?;
