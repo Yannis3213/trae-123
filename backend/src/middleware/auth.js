@@ -2,19 +2,19 @@ const db = require('../config/database');
 
 const ROLE_PERMISSIONS = {
   customer_service: {
-    stages: ['registration'],
-    actions: ['create', 'submit', 'supplement', 'update'],
-    statuses: ['pending_accept', 'supplement_needed']
+    stages: ['registration', 'verification'],
+    actions: ['create', 'submit', 'supplement', 'update', 'complete_supplement', 'upload_attachment'],
+    statuses: ['pending_accept', 'supplement_needed', 'accepted']
   },
   engineering_supervisor: {
-    stages: ['verification'],
-    actions: ['accept', 'review', 'inspect', 'supplement', 'update'],
-    statuses: ['accepted', 'under_review', 'inspecting', 'supplement_needed']
+    stages: ['verification', 'registration'],
+    actions: ['accept', 'review', 'inspect', 'supplement', 'update', 'submit', 'upload_attachment'],
+    statuses: ['accepted', 'under_review', 'inspecting', 'supplement_needed', 'pending_accept']
   },
   park_manager: {
-    stages: ['review'],
-    actions: ['pass', 'reject', 'archive', 'review', 'update'],
-    statuses: ['passed', 'archived', 'rejected']
+    stages: ['review', 'verification'],
+    actions: ['pass', 'reject', 'archive', 'review', 'update', 'upload_attachment'],
+    statuses: ['passed', 'archived', 'rejected', 'accepted']
   }
 };
 
@@ -50,7 +50,7 @@ function roleMiddleware(...allowedRoles) {
 
     if (!allowedRoles.includes(currentUser.role)) {
       ctx.status = 403;
-      ctx.body = { code: 403, message: '权限不足，当前角色无此操作权限' };
+      ctx.body = { code: 403, message: `权限不足，${getRoleName(currentUser.role)}无此操作权限` };
       return;
     }
 
@@ -66,11 +66,28 @@ function stagePermissionMiddleware(ctx, next) {
     const order = db.prepare('SELECT current_stage, status FROM decoration_orders WHERE id = ?').get(id);
     if (order) {
       const permissions = ROLE_PERMISSIONS[currentUser.role];
-      if (!permissions.stages.includes(order.current_stage)) {
+
+      let canHandle = permissions.stages.includes(order.current_stage);
+
+      if (!canHandle && order.status === 'supplement_needed') {
+        if (currentUser.role === 'customer_service') {
+          canHandle = true;
+        }
+      }
+
+      if (!canHandle && order.status === 'pending_accept' && currentUser.role === 'engineering_supervisor') {
+        canHandle = true;
+      }
+
+      if (!canHandle && order.status === 'accepted' && currentUser.role === 'park_manager') {
+        canHandle = false;
+      }
+
+      if (!canHandle) {
         ctx.status = 403;
         ctx.body = {
           code: 403,
-          message: `当前岗位(${getRoleName(currentUser.role)})无法处理该环节(${getStageName(order.current_stage)})的施工单`
+          message: `当前岗位(${getRoleName(currentUser.role)})无法处理该环节(${getStageName(order.current_stage)})状态为${getStatusName(order.status)}的施工单`
         };
         return;
       }

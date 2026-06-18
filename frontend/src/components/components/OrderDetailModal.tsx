@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../AppContext';
 import { decorationApi, type DecorationOrder, type ProcessRecord, type ExceptionReason, type Attachment } from '../api';
+import AttachmentUploader from './AttachmentUploader';
 
 interface OrderDetailModalProps {
   order: DecorationOrder;
   onClose: () => void;
   onUpdated: () => void;
+  onAttachmentUploaded?: () => void;
   showToast: (type: 'success' | 'error' | 'info', message: string) => void;
 }
 
@@ -53,10 +55,7 @@ function StatusFlow({ order }: { order: DecorationOrder }) {
 }
 
 function BasicInfoSection({
-  order,
-  onUpdate,
-  canEdit,
-  showToast,
+  order, onUpdate, canEdit, showToast,
 }: {
   order: DecorationOrder;
   onUpdate: () => void;
@@ -67,7 +66,7 @@ function BasicInfoSection({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => { setForm(order); setEditing(false); }, [order.id]);
+  useEffect(() => { setForm(order); setEditing(false); }, [order.id, order]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -172,20 +171,19 @@ function BasicInfoSection({
 }
 
 function StageSection({
-  title,
-  icon,
-  stageKey,
-  records,
-  attachments,
-  showUpload,
-  children,
+  title, icon, stageKey, records, attachments, orderId, canEdit,
+  currentUserId, onAttachmentUploaded, showToast, children,
 }: {
   title: string;
   icon: string;
   stageKey: 'registration' | 'verification' | 'review';
   records: ProcessRecord[];
   attachments: Attachment[];
-  showUpload?: boolean;
+  orderId: number;
+  canEdit: boolean;
+  currentUserId?: number;
+  onAttachmentUploaded: () => void;
+  showToast: OrderDetailModalProps['showToast'];
   children?: React.ReactNode;
 }) {
   const stageRecords = records.filter(r => r.stage === stageKey);
@@ -195,10 +193,30 @@ function StageSection({
     <div className="detail-section">
       <div className="detail-section-title">{icon} {title}</div>
       {children}
+
       <div style={{ marginTop: 12 }}>
-        <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--text-secondary)', marginBottom: 8 }}>📝 处理记录（{stageRecords.length}）</div>
+        <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--text-secondary)', marginBottom: 8 }}>
+          📎 附件/证据材料（{stageAttachments.length}）
+        </div>
+        <AttachmentUploader
+          orderId={orderId}
+          stage={stageKey}
+          attachments={stageAttachments}
+          canUpload={canEdit}
+          currentUserId={currentUserId}
+          onUploaded={onAttachmentUploaded}
+          showToast={showToast}
+        />
+      </div>
+
+      <div style={{ marginTop: 16 }}>
+        <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--text-secondary)', marginBottom: 8 }}>
+          📝 处理记录（{stageRecords.length}）
+        </div>
         {stageRecords.length === 0 ? (
-          <div style={{ padding: '16px', textAlign: 'center', color: 'var(--text-muted)', background: '#f8fafc', borderRadius: 6 }}>暂无处理记录</div>
+          <div style={{ padding: '16px', textAlign: 'center', color: 'var(--text-muted)', background: '#f8fafc', borderRadius: 6 }}>
+            暂无处理记录
+          </div>
         ) : (
           <div className="timeline">
             {stageRecords.map(r => (
@@ -221,38 +239,40 @@ function StageSection({
           </div>
         )}
       </div>
-      {showUpload && (
-        <div style={{ marginTop: 12 }}>
-          <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--text-secondary)', marginBottom: 8 }}>
-            📎 附件/证据材料（{stageAttachments.length}）
-          </div>
-          {stageAttachments.length === 0 ? (
-            <div style={{ padding: '12px', textAlign: 'center', color: 'var(--text-muted)', background: '#f8fafc', borderRadius: 6, fontSize: 12 }}>
-              暂无上传的附件
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {stageAttachments.map(a => (
-                <div key={a.id} style={{ padding: '8px 12px', background: '#f8fafc', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <div>
-                    <span style={{ marginRight: 8 }}>📄</span>
-                    <span style={{ fontWeight: 500 }}>{a.file_name}</span>
-                    {a.evidence_type && <span className="badge badge-accepted" style={{ marginLeft: 8 }}>{a.evidence_type}</span>}
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{a.uploaded_by_name} · {a.created_at}</div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }
 
-function RegistrationSection({ order, canEdit, showToast, onUpdate }: any) {
+function RegistrationSection({ order, canEdit, onAttachmentUploaded, showToast, onUpdate, currentUserId }: any) {
   const records = order.process_records || [];
   const attachments = order.attachments || [];
+  const { currentUser } = useApp();
+  const [loading, setLoading] = useState(false);
+  const [supplementNote, setSupplementNote] = useState('');
+
+  const isSupplementNeeded = order.status === 'supplement_needed';
+  const isCs = currentUser?.role === 'customer_service';
+  const canCompleteSupplement = isCs && isSupplementNeeded;
+
+  const handleCompleteSupplement = async () => {
+    setLoading(true);
+    try {
+      const res: any = await decorationApi.completeSupplement(order.id, {
+        supplement_note: supplementNote || undefined,
+      });
+      if (res.code === 200) {
+        showToast('success', res.message || '补正完成');
+        setSupplementNote('');
+        onUpdate();
+        onAttachmentUploaded();
+      }
+    } catch (err: any) {
+      showToast('error', err.response?.data?.message || '操作失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <StageSection
       title="装修施工新增（登记环节结果）"
@@ -260,28 +280,43 @@ function RegistrationSection({ order, canEdit, showToast, onUpdate }: any) {
       stageKey="registration"
       records={records}
       attachments={attachments}
-      showUpload
+      orderId={order.id}
+      canEdit={canEdit}
+      currentUserId={currentUserId}
+      onAttachmentUploaded={onAttachmentUploaded}
+      showToast={showToast}
     >
+      {isSupplementNeeded && (
+        <div className="alert alert-warning" style={{ marginBottom: 12 }}>
+          ⚠️ 当前为<strong>待补正</strong>状态。企业客服需补充材料或信息，完成后点击「补正完成」交回工程主管重新核验。
+        </div>
+      )}
       {canEdit && (
         <div className="alert alert-info">
-          💡 <strong>企业客服</strong>在此环节可编辑基础信息、上传施工单相关材料，完成登记工作。如发现问题，工程主管会退回补正。
+          💡 <strong>企业客服</strong>在此环节上传登记材料、编辑基础信息；如工程主管标注了异常，补正完成后点击下方按钮重新提交。
+        </div>
+      )}
+      {canCompleteSupplement && (
+        <div style={{ padding: 12, border: '1px solid var(--warning)', borderRadius: 8, background: '#fffbeb', marginTop: 12 }}>
+          <div className="form-group">
+            <label className="form-label">补正说明（可选）</label>
+            <textarea
+              className="form-control form-textarea"
+              value={supplementNote}
+              onChange={(e) => setSupplementNote(e.target.value)}
+              placeholder="说明已补正哪些内容，上传了哪些材料等"
+            />
+          </div>
+          <button className="btn btn-success" onClick={handleCompleteSupplement} disabled={loading}>
+            {loading ? '提交中...' : '✅ 补正完成，提交工程主管核验'}
+          </button>
         </div>
       )}
     </StageSection>
   );
 }
 
-function VerificationSection({
-  order,
-  canEdit,
-  showToast,
-  onUpdate,
-}: {
-  order: DecorationOrder;
-  canEdit: boolean;
-  showToast: OrderDetailModalProps['showToast'];
-  onUpdate: () => void;
-}) {
+function VerificationSection({ order, canEdit, showToast, onUpdate, onAttachmentUploaded, currentUserId }: any) {
   const records = order.process_records || [];
   const attachments = order.attachments || [];
   const { currentUser } = useApp();
@@ -291,13 +326,13 @@ function VerificationSection({
   const [reviewContent, setReviewContent] = useState('');
   const [evidenceDesc, setEvidenceDesc] = useState('');
 
-  const registrationRecords = records.filter(r => r.stage === 'registration');
-  const registrationAttachments = attachments.filter(a => a.stage === 'registration');
+  const registrationRecords = records.filter((r: ProcessRecord) => r.stage === 'registration');
+  const registrationAttachments = attachments.filter((a: Attachment) => a.stage === 'registration');
 
   const handleSubmitReview = async () => {
     setLoading(true);
     try {
-      const res = await decorationApi.submitReview(order.id, {
+      const res: any = await decorationApi.submitReview(order.id, {
         review_content: reviewContent || undefined,
         evidence_description: evidenceDesc || undefined,
       });
@@ -306,6 +341,7 @@ function VerificationSection({
         setReviewContent('');
         setEvidenceDesc('');
         onUpdate();
+        onAttachmentUploaded();
       }
     } catch (err: any) {
       showToast('error', err.response?.data?.message || '提交失败');
@@ -321,9 +357,8 @@ function VerificationSection({
     }
     setLoading(true);
     try {
-      const res = await decorationApi.markSupplement(order.id, {
-        ...supplementForm,
-        supplement_stage: 'verification',
+      const res: any = await decorationApi.markSupplement(order.id, {
+        ...supplementForm, supplement_stage: 'verification',
       });
       if (res.code === 200) {
         showToast('success', res.message || '已标注补正');
@@ -339,6 +374,22 @@ function VerificationSection({
   };
 
   const canSubmitReview = canEdit && ['accepted', 'under_review', 'inspecting', 'supplement_needed'].includes(order.status);
+  const canAccept = canEdit && order.status === 'pending_accept';
+
+  const handleAccept = async () => {
+    setLoading(true);
+    try {
+      const res: any = await decorationApi.acceptOrder(order.id);
+      if (res.code === 200) {
+        showToast('success', res.message || '接单成功');
+        onUpdate();
+      }
+    } catch (err: any) {
+      showToast('error', err.response?.data?.message || '操作失败');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <StageSection
@@ -347,7 +398,11 @@ function VerificationSection({
       stageKey="verification"
       records={records}
       attachments={attachments}
-      showUpload
+      orderId={order.id}
+      canEdit={canEdit}
+      currentUserId={currentUserId}
+      onAttachmentUploaded={onAttachmentUploaded}
+      showToast={showToast}
     >
       <div style={{ marginBottom: 12, padding: 12, background: '#f8fafc', borderRadius: 8 }}>
         <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: 'var(--text-secondary)' }}>
@@ -360,15 +415,16 @@ function VerificationSection({
         )}
         {registrationAttachments.length > 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {registrationAttachments.map(a => (
+            {registrationAttachments.map((a: Attachment) => (
               <div key={a.id} style={{ padding: '6px 10px', background: 'white', border: '1px solid var(--border)', borderRadius: 4, fontSize: 12 }}>
                 📄 {a.file_name} <span style={{ color: 'var(--text-muted)' }}>· {a.uploaded_by_name}</span>
+                {a.evidence_type && <span className="badge badge-accepted" style={{ marginLeft: 6 }}>{a.evidence_type}</span>}
               </div>
             ))}
           </div>
         ) : (
           <div style={{ fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>
-            上一环节未上传附件，请在核验时注意提醒或根据基础信息核验。
+            上一环节未上传附件，请在核验时根据基础信息核验，必要时通知客服补正。
           </div>
         )}
       </div>
@@ -376,16 +432,23 @@ function VerificationSection({
       {canEdit && (
         <>
           <div className="alert alert-info">
-            💡 <strong>工程主管</strong>需核验登记材料完整性、现场巡检确认，核验通过后提交园区经理复核；发现问题标注异常并通知企业客服补正。
+            💡 <strong>工程主管</strong>需核验登记材料、上传现场证据；核验通过可提交复核，发现问题标注异常通知企业客服补正。
           </div>
+          {canAccept && (
+            <div style={{ marginBottom: 12 }}>
+              <button className="btn btn-primary" onClick={handleAccept} disabled={loading}>
+                {loading ? '接单中...' : '📥 接单并开始核验'}
+              </button>
+            </div>
+          )}
           <div className="form-row" style={{ marginTop: 12 }}>
             <div className="form-group" style={{ gridColumn: '1 / -1' }}>
-              <label className="form-label">核验说明 / 证据描述</label>
+              <label className="form-label">核验说明 / 现场证据描述</label>
               <textarea
                 className="form-control form-textarea"
                 value={evidenceDesc}
                 onChange={(e) => setEvidenceDesc(e.target.value)}
-                placeholder="填写核验过程中的现场证据、检查点、照片说明等"
+                placeholder="核验过程中的现场证据、检查点、照片描述等"
               />
             </div>
             <div className="form-group" style={{ gridColumn: '1 / -1' }}>
@@ -394,11 +457,11 @@ function VerificationSection({
                 className="form-control form-textarea"
                 value={reviewContent}
                 onChange={(e) => setReviewContent(e.target.value)}
-                placeholder="提交给园区经理的复核意见，说明核验结论"
+                placeholder="提交给园区经理的复核意见"
               />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
             <button
               className="btn btn-warning"
               onClick={() => setShowSupplement(true)}
@@ -439,8 +502,7 @@ function VerificationSection({
                   <div className="form-group">
                     <label className="form-label">异常编码</label>
                     <input
-                      type="text"
-                      className="form-control"
+                      type="text" className="form-control"
                       value={supplementForm.reason_code}
                       onChange={(e) => setSupplementForm({ ...supplementForm, reason_code: e.target.value })}
                       placeholder="如：DOC-001"
@@ -471,32 +533,24 @@ function VerificationSection({
   );
 }
 
-function ReviewSection({
-  order,
-  canEdit,
-  showToast,
-  onUpdate,
-}: {
-  order: DecorationOrder;
-  canEdit: boolean;
-  showToast: OrderDetailModalProps['showToast'];
-  onUpdate: () => void;
-}) {
+function ReviewSection({ order, canEdit, showToast, onUpdate, onAttachmentUploaded, currentUserId }: any) {
   const records = order.process_records || [];
   const attachments = order.attachments || [];
   const [loading, setLoading] = useState(false);
   const [archiveNote, setArchiveNote] = useState('');
 
-  const verificationRecords = records.filter(r => r.stage === 'verification');
+  const verificationRecords = records.filter((r: ProcessRecord) => r.stage === 'verification');
+  const verificationAttachments = attachments.filter((a: Attachment) => a.stage === 'verification');
 
   const handleFinalPass = async () => {
     setLoading(true);
     try {
-      const res = await decorationApi.finalPass(order.id, { archive_note: archiveNote || undefined });
+      const res: any = await decorationApi.finalPass(order.id, { archive_note: archiveNote || undefined });
       if (res.code === 200) {
         showToast('success', res.message || '复核归档成功');
         setArchiveNote('');
         onUpdate();
+        onAttachmentUploaded();
       }
     } catch (err: any) {
       showToast('error', err.response?.data?.message || '操作失败');
@@ -512,19 +566,31 @@ function ReviewSection({
       stageKey="review"
       records={records}
       attachments={attachments}
-      showUpload
+      orderId={order.id}
+      canEdit={canEdit}
+      currentUserId={currentUserId}
+      onAttachmentUploaded={onAttachmentUploaded}
+      showToast={showToast}
     >
       <div style={{ marginBottom: 12, padding: 12, background: '#f8fafc', borderRadius: 8 }}>
         <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: 'var(--text-secondary)' }}>
           📦 <strong>上一环节（核验）提交结果</strong> - 园区经理复核参考
         </div>
+        {verificationAttachments.length > 0 && (
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
+            核验附件：{verificationAttachments.length} 份
+          </div>
+        )}
         {verificationRecords.length > 0 ? (
           <div className="timeline" style={{ fontSize: 12 }}>
-            {verificationRecords.map(r => (
+            {verificationRecords.map((r: ProcessRecord) => (
               <div key={r.id} className="timeline-item process">
                 <div className="timeline-time">{r.created_at} · {r.operator_name}</div>
                 <div className="timeline-title">{r.action}</div>
                 {r.content && <div className="timeline-desc">{r.content}</div>}
+                {r.evidence_description && (
+                  <div style={{ marginTop: 4, fontSize: 12, color: 'var(--success)' }}>📎 {r.evidence_description}</div>
+                )}
               </div>
             ))}
           </div>
@@ -536,7 +602,7 @@ function ReviewSection({
       {canEdit && order.status === 'passed' && (
         <>
           <div className="alert alert-success">
-            ✅ <strong>园区经理</strong>复核全部材料、核验记录和现场巡检结果后，确认通过进行归档。
+            ✅ <strong>园区经理</strong>复核全部材料、核验记录与现场巡检结果后，通过即可归档。
           </div>
           <div className="form-group" style={{ marginTop: 12 }}>
             <label className="form-label">归档意见 / 复核说明</label>
@@ -544,7 +610,7 @@ function ReviewSection({
               className="form-control form-textarea"
               value={archiveNote}
               onChange={(e) => setArchiveNote(e.target.value)}
-              placeholder="填写最终复核结论、巡检确认意见等"
+              placeholder="最终复核结论、巡检确认意见"
             />
           </div>
           <div style={{ marginTop: 12 }}>
@@ -555,24 +621,19 @@ function ReviewSection({
         </>
       )}
       {order.status === 'archived' && (
-        <div className="alert alert-success">
-          🎉 此装修施工单已完成全流程并归档。
-        </div>
+        <div className="alert alert-success">🎉 此装修施工单已完成全流程并归档。</div>
       )}
     </StageSection>
   );
 }
 
-function ExceptionsSection({ order, canEdit }: { order: DecorationOrder; canEdit: boolean }) {
+function ExceptionsSection({ order }: { order: DecorationOrder }) {
   const exceptions = order.exceptions || [];
-
   return (
     <div className="detail-section">
       <div className="detail-section-title">⚠️ 异常原因记录（{exceptions.length}）</div>
       {exceptions.length === 0 ? (
-        <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>
-          暂无异常记录 ✅
-        </div>
+        <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>暂无异常记录 ✅</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {exceptions.map(e => (
@@ -612,17 +673,15 @@ function ExceptionsSection({ order, canEdit }: { order: DecorationOrder; canEdit
   );
 }
 
-function AuditSection({ orderId }: { orderId: number }) {
+function AuditSection({ orderId, refreshKey }: { orderId: number; refreshKey?: number }) {
   const [timelineData, setTimelineData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
   const loadTimeline = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await decorationApi.getOrderTimeline(orderId);
-      if (res.code === 200 && res.data) {
-        setTimelineData(res.data);
-      }
+      const res: any = await decorationApi.getOrderTimeline(orderId);
+      if (res.code === 200 && res.data) setTimelineData(res.data);
     } catch (err) {
       console.error(err);
     } finally {
@@ -630,7 +689,7 @@ function AuditSection({ orderId }: { orderId: number }) {
     }
   }, [orderId]);
 
-  useEffect(() => { loadTimeline(); }, [loadTimeline]);
+  useEffect(() => { loadTimeline(); }, [loadTimeline, refreshKey]);
 
   return (
     <div className="detail-section">
@@ -701,27 +760,34 @@ function AuditSection({ orderId }: { orderId: number }) {
   );
 }
 
-export default function OrderDetailModal({ order, onClose, onUpdated, showToast }: OrderDetailModalProps) {
+export default function OrderDetailModal({ order, onClose, onUpdated, onAttachmentUploaded, showToast }: OrderDetailModalProps) {
   const { currentUser } = useApp();
   const [activeTab, setActiveTab] = useState<ActiveTab>('basic');
   const [refreshedOrder, setRefreshedOrder] = useState(order);
+  const [refreshAuditKey, setRefreshAuditKey] = useState(0);
 
-  useEffect(() => { setRefreshedOrder(order); }, [order.id]);
+  useEffect(() => { setRefreshedOrder(order); }, [order.id, order]);
 
-  const handleRefresh = async () => {
+  const handleRefresh = useCallback(async () => {
     try {
-      const res = await decorationApi.getOrder(order.id);
+      const res: any = await decorationApi.getOrder(order.id);
       if (res.code === 200 && res.data) {
         setRefreshedOrder(res.data);
+        setRefreshAuditKey(k => k + 1);
         onUpdated();
       }
-    } catch (err: any) {
+    } catch (_) {
       showToast('error', '刷新失败');
     }
-  };
+  }, [order.id, onUpdated, showToast]);
+
+  const handleAttachmentUploaded = useCallback(() => {
+    handleRefresh();
+    onAttachmentUploaded?.();
+  }, [handleRefresh, onAttachmentUploaded]);
 
   const canEditBasic = !!currentUser && (
-    (currentUser.role === 'customer_service' && refreshedOrder.current_stage === 'registration') ||
+    (currentUser.role === 'customer_service' && ['registration', 'verification'].includes(refreshedOrder.current_stage)) ||
     (currentUser.role === 'engineering_supervisor' && refreshedOrder.current_stage === 'verification') ||
     (currentUser.role === 'park_manager' && refreshedOrder.current_stage === 'review')
   );
@@ -749,7 +815,7 @@ export default function OrderDetailModal({ order, onClose, onUpdated, showToast 
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button className="btn btn-sm" onClick={handleRefresh}>🔄</button>
+            <button className="btn btn-sm" onClick={handleRefresh}>🔄 刷新</button>
             <button className="modal-close" onClick={onClose}>×</button>
           </div>
         </div>
@@ -773,32 +839,38 @@ export default function OrderDetailModal({ order, onClose, onUpdated, showToast 
           {activeTab === 'registration' && (
             <RegistrationSection
               order={refreshedOrder}
-              canEdit={currentUser?.role === 'customer_service' && refreshedOrder.current_stage === 'registration'}
+              canEdit={currentUser?.role === 'customer_service'}
               showToast={showToast}
               onUpdate={handleRefresh}
+              onAttachmentUploaded={handleAttachmentUploaded}
+              currentUserId={currentUser?.id}
             />
           )}
           {activeTab === 'verification' && (
             <VerificationSection
               order={refreshedOrder}
-              canEdit={currentUser?.role === 'engineering_supervisor' && refreshedOrder.current_stage === 'verification'}
+              canEdit={currentUser?.role === 'engineering_supervisor'}
               showToast={showToast}
               onUpdate={handleRefresh}
+              onAttachmentUploaded={handleAttachmentUploaded}
+              currentUserId={currentUser?.id}
             />
           )}
           {activeTab === 'review' && (
             <ReviewSection
               order={refreshedOrder}
-              canEdit={currentUser?.role === 'park_manager' && refreshedOrder.current_stage === 'review'}
+              canEdit={currentUser?.role === 'park_manager'}
               showToast={showToast}
               onUpdate={handleRefresh}
+              onAttachmentUploaded={handleAttachmentUploaded}
+              currentUserId={currentUser?.id}
             />
           )}
           {activeTab === 'exceptions' && (
-            <ExceptionsSection order={refreshedOrder} canEdit={canEditBasic} />
+            <ExceptionsSection order={refreshedOrder} />
           )}
           {activeTab === 'audit' && (
-            <AuditSection orderId={refreshedOrder.id} />
+            <AuditSection orderId={refreshedOrder.id} refreshKey={refreshAuditKey} />
           )}
         </div>
         <div className="modal-footer">

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppProvider, useApp } from './AppContext';
 import { decorationApi, type DecorationOrder } from './api';
@@ -22,6 +22,7 @@ function AppContent() {
   const [showImport, setShowImport] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const loadVersion = useRef(0);
 
   const showToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
     setToast({ type, message });
@@ -49,6 +50,25 @@ function AppContent() {
       setLoading(false);
     }
   }, [currentUser, filters, showToast]);
+
+  const refreshDetail = useCallback(async () => {
+    if (!selectedOrder) return;
+    try {
+      const res = await decorationApi.getOrder(selectedOrder.id);
+      if (res.code === 200 && res.data) {
+        setSelectedOrder(res.data);
+      }
+    } catch (err: any) {
+      showToast('error', err.response?.data?.message || '刷新详情失败');
+    }
+  }, [selectedOrder?.id, showToast]);
+
+  useEffect(() => {
+    if (currentUser) {
+      loadVersion.current += 1;
+      loadOrders();
+    }
+  }, [currentUser?.id, filters.status, filters.keyword, filters.park_name, loadOrders, currentUser]);
 
   const openDetail = async (order: DecorationOrder) => {
     try {
@@ -92,14 +112,23 @@ function AppContent() {
             setShowDetail(false);
             setSelectedOrder(null);
           }}
-          onUpdated={loadOrders}
+          onUpdated={() => {
+            loadOrders();
+            refreshDetail();
+          }}
+          onAttachmentUploaded={refreshDetail}
           showToast={showToast}
         />
       )}
       {showImport && (
         <ImportModal
-          onClose={() => setShowImport(false)}
-          onImported={loadOrders}
+          onClose={() => {
+          setShowImport(false);
+        }}
+          onImported={() => {
+            loadOrders();
+            if (showDetail) refreshDetail();
+          }}
           showToast={showToast}
         />
       )}

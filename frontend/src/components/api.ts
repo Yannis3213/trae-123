@@ -203,4 +203,27 @@ export const decorationApi = {
     api.get<any, ApiResponse<any>>('/api/audit/logs', { params }),
   getOrderTimeline: (orderId: number) =>
     api.get<any, ApiResponse<any>>(`/api/audit/order/${orderId}/timeline`),
+  listAttachments: (orderId: number, stage?: string) =>
+    api.get<any, ApiResponse<Attachment[]>>(`/api/orders/${orderId}/attachments`, { params: { stage } }),
+  uploadAttachment: (orderId: number, formData: FormData) => {
+    const stored = localStorage.getItem('decoration_current_user');
+    const headers: Record<string, string> = {};
+    if (stored) {
+      try {
+        const user = JSON.parse(stored);
+        if (user.id && user.username) {
+          headers['X-User-Id'] = String(user.id);
+          headers['X-Username'] = user.username;
+        }
+      } catch { /* ignore */ }
+    }
+    return axios.post(`${API_BASE}/api/orders/${orderId}/attachments`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data', ...headers },
+      timeout: 60000,
+    }).then(r => r.data);
+  },
+  deleteAttachment: (orderId: number, attId: number) =>
+    api.delete<any, ApiResponse<any>>(`/api/orders/${orderId}/attachments/${attId}`),
+  completeSupplement: (orderId: number, data?: { resolution_note?: string; supplement_note?: string }) =>
+    api.post<any, ApiResponse<any>>(`/api/orders/${orderId}/complete-supplement`, data),
 };

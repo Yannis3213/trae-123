@@ -424,6 +424,22 @@ router.post('/retry/:detail_id', async (ctx) => {
         orderNo
       );
       result = 'overwrite';
+
+      writeProcessRecord({
+        orderId: existing.id,
+        stage: 'registration',
+        action: '重试导入-覆盖更新',
+        actionType: 'update',
+        user: currentUser,
+        content: `导入记录ID ${detail.import_record_id}，第 ${detail.row_index} 行重试覆盖成功`
+      });
+
+      writeAuditLog({
+        orderId: existing.id,
+        user: currentUser,
+        action: '重试导入覆盖',
+        actionDetail: `导入记录ID ${detail.import_record_id}，第 ${detail.row_index} 行重试覆盖成功`
+      });
     } else {
       const insertRes = db.prepare(`
         INSERT INTO decoration_orders (
@@ -449,6 +465,15 @@ router.post('/retry/:detail_id', async (ctx) => {
         actionType: 'create',
         user: currentUser,
         content: `导入记录ID ${detail.import_record_id}，第 ${detail.row_index} 行重试成功`
+      });
+
+      writeAuditLog({
+        orderId: insertRes.lastInsertRowid,
+        user: currentUser,
+        action: '重试导入创建',
+        actionDetail: `导入记录ID ${detail.import_record_id}，施工单 ${orderNo} 重试创建成功`,
+        newStatus: 'pending_accept',
+        newStage: 'registration'
       });
     }
   } catch (err) {
