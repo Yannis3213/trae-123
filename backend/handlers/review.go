@@ -363,11 +363,21 @@ func AddCorrection(c *fiber.Ctx) error {
 		return c.Status(403).JSON(fiber.Map{"error": "只有调度主管或运营经理才能发起退回补正"})
 	}
 
-	if initiatedRole == models.RoleDispatcher && review.CurrentRole != models.RoleDispatcher {
-		return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是调度主管，无法发起退回补正"})
+	if initiatedRole == models.RoleDispatcher {
+		if review.Status != models.StatusPending {
+			return c.Status(400).JSON(fiber.Map{"error": "调度主管仅能对「待审核」状态的单据发起退回补正"})
+		}
+		if review.CurrentRole != models.RoleDispatcher {
+			return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是调度主管，无法发起退回补正"})
+		}
 	}
-	if initiatedRole == models.RoleOperations && review.CurrentRole != models.RoleOperations {
-		return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是运营经理，无法发起退回补正"})
+	if initiatedRole == models.RoleOperations {
+		if review.Status != models.StatusApproved {
+			return c.Status(400).JSON(fiber.Map{"error": "运营经理仅能对「审核通过」状态的单据发起退回补正"})
+		}
+		if review.CurrentRole != models.RoleOperations {
+			return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是运营经理，无法发起退回补正"})
+		}
 	}
 
 	exceptionType := req.ExceptionType

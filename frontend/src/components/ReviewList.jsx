@@ -70,10 +70,10 @@ export default function ReviewList({ reviews, filters, setFilters, onSelect, use
             <tr>
               <th>审核单号</th>
               <th>司机姓名</th>
-              <th>司机档案号</th>
               <th>车牌号</th>
               <th>状态</th>
               <th>异常标记</th>
+              <th>异常说明</th>
               <th>证照审核</th>
               <th>派车限制</th>
               <th>当前处理人</th>
@@ -87,19 +87,31 @@ export default function ReviewList({ reviews, filters, setFilters, onSelect, use
             {list.map((r) => {
               const days = getDaysLeft(r.due_date)
               const isMyTask = r.current_role === user.role
+              const corrections = r.corrections || []
+              const allResolved = corrections.length > 0 && corrections.every(c => c.is_resolved)
+              const hasResolvedReturn = allResolved && ['退回补正', '缺材料', '状态冲突'].includes(r.exception) && r.current_role === 'customer_service'
               return (
                 <tr key={r.id} style={{
                   background: isMyTask && r.status !== '已同步' ? '#f0f9ff' : 'inherit',
                 }}>
                   <td style={{ fontFamily: 'monospace', color: '#3b82f6' }}>{r.review_no}</td>
-                  <td><strong>{r.driver_name}</strong></td>
-                  <td style={{ fontFamily: 'monospace' }}>{r.driver_id}</td>
+                  <td>
+                    <strong>{r.driver_name}</strong>
+                    {hasResolvedReturn && (
+                      <span className="badge" style={{ marginLeft: '6px', background: '#dbeafe', color: '#1d4ed8', fontSize: '10px', padding: '1px 6px' }}>
+                        补正完成待重提
+                      </span>
+                    )}
+                  </td>
                   <td>{r.vehicle_plate || '-'}</td>
                   <td>
                     <span className={`badge ${STATUS_BADGE[r.status]}`}>{r.status}</span>
                   </td>
                   <td>
                     <span className={`badge ${EXCEPTION_BADGE[r.exception]}`}>{r.exception}</span>
+                  </td>
+                  <td style={{ fontSize: '12px', color: '#6b7280', maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.exception_reason || ''}>
+                    {r.exception_reason || '-'}
                   </td>
                   <td style={{ color: getLicenseColor(r.license_status), fontWeight: 500 }}>
                     {r.license_status}

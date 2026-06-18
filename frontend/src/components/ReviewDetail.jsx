@@ -71,17 +71,37 @@ export default function ReviewDetail({ review, onClose, user, onUpdate }) {
   const canVerify = isDispatcher && review.status === '待审核' && isCurrentRoleDispatcher && !hasUnresolvedCorrections
   const canReturnDispatcher = isDispatcher && review.status === '待审核' && isCurrentRoleDispatcher
   const canReturnOperations = isOperations && review.status === '审核通过' && isCurrentRoleOperations
-  const canReturn = canReturnDispatcher || canReturnOperations
   const canArchive = isOperations && review.status === '审核通过' && isCurrentRoleOperations
   const canResolveCorrection = isCustomerService && (review.exception === '退回补正' || review.exception === '缺材料' || review.exception === '状态冲突') && isCurrentRoleCustomerService
   const canResubmit = isCustomerService && (review.exception === '退回补正' || review.exception === '缺材料' || review.exception === '状态冲突') && isCurrentRoleCustomerService && !hasUnresolvedCorrections
   const canAddEvidence = review.status !== '已同步'
 
   const verifyDisabledReason = () => {
-    if (review.status !== '待审核') return '非待审核状态'
     if (!isDispatcher) return '非调度主管'
+    if (review.status !== '待审核') return '非待审核状态'
     if (!isCurrentRoleDispatcher) return '当前处理岗位不是调度主管'
     if (hasUnresolvedCorrections) return '存在未完成的补正项'
+    return ''
+  }
+
+  const returnDispatcherDisabledReason = () => {
+    if (!isDispatcher) return '非调度主管'
+    if (review.status !== '待审核') return '调度仅能对「待审核」状态退回'
+    if (!isCurrentRoleDispatcher) return '当前处理岗位不是调度主管'
+    return ''
+  }
+
+  const returnOperationsDisabledReason = () => {
+    if (!isOperations) return '非运营经理'
+    if (review.status !== '审核通过') return '运营仅能对「审核通过」状态退回'
+    if (!isCurrentRoleOperations) return '当前处理岗位不是运营经理'
+    return ''
+  }
+
+  const archiveDisabledReason = () => {
+    if (!isOperations) return '非运营经理'
+    if (review.status !== '审核通过') return '非审核通过状态'
+    if (!isCurrentRoleOperations) return '当前处理岗位不是运营经理'
     return ''
   }
 
@@ -573,7 +593,7 @@ export default function ReviewDetail({ review, onClose, user, onUpdate }) {
           )}
 
           <div className="action-bar">
-            {isDispatcher && review.status !== '已同步' && (
+            {isDispatcher && (
               <>
                 <button
                   className="btn btn-success"
@@ -584,52 +604,68 @@ export default function ReviewDetail({ review, onClose, user, onUpdate }) {
                   ✓ 核验通过
                   {!canVerify && verifyDisabledReason() && <span style={{ fontSize: '10px', marginLeft: '4px', opacity: 0.7 }}>（{verifyDisabledReason()}）</span>}
                 </button>
-                {canReturnDispatcher && (
-                  <button
-                    className="btn btn-warning"
-                    onClick={() => { setAction('return'); setCorrectionContent(''); setCorrectionRemark('') }}
-                    title="退回给客服补正"
-                  >
-                    ↩️ 退回补正
-                  </button>
-                )}
+                <button
+                  className="btn btn-warning"
+                  onClick={() => { setAction('return'); setCorrectionContent(''); setCorrectionRemark('') }}
+                  disabled={!canReturnDispatcher}
+                  title={returnDispatcherDisabledReason() || '退回给客服补正'}
+                >
+                  ↩️ 退回补正
+                  {!canReturnDispatcher && returnDispatcherDisabledReason() && <span style={{ fontSize: '10px', marginLeft: '4px', opacity: 0.7 }}>（{returnDispatcherDisabledReason()}）</span>}
+                </button>
               </>
             )}
-            {isOperations && review.status !== '已同步' && (
+            {isOperations && (
               <>
-                {canArchive && (
-                  <button className="btn btn-primary" style={{ background: '#10b981' }} onClick={() => { setAction('archive'); setFormData({ ...formData, remark: '' }) }}>
-                    📦 复核归档
-                  </button>
-                )}
-                {canReturnOperations && (
-                  <button
-                    className="btn btn-warning"
-                    onClick={() => { setAction('return'); setCorrectionContent(''); setCorrectionRemark('') }}
-                    title="复核阶段退回给客服补正，状态将回退为待审核"
-                  >
-                    ↩️ 复核退回补正
-                  </button>
-                )}
+                <button
+                  className="btn btn-primary"
+                  style={{ background: canArchive ? '#10b981' : '#94a3b8' }}
+                  onClick={() => { setAction('archive'); setFormData({ ...formData, remark: '' }) }}
+                  disabled={!canArchive}
+                  title={archiveDisabledReason() || '复核归档，同步至派车系统'}
+                >
+                  📦 复核归档
+                  {!canArchive && archiveDisabledReason() && <span style={{ fontSize: '10px', marginLeft: '4px', opacity: 0.7 }}>（{archiveDisabledReason()}）</span>}
+                </button>
+                <button
+                  className="btn btn-warning"
+                  onClick={() => { setAction('return'); setCorrectionContent(''); setCorrectionRemark('') }}
+                  disabled={!canReturnOperations}
+                  title={returnOperationsDisabledReason() || '复核阶段退回给客服补正，状态将回退为待审核'}
+                >
+                  ↩️ 复核退回补正
+                  {!canReturnOperations && returnOperationsDisabledReason() && <span style={{ fontSize: '10px', marginLeft: '4px', opacity: 0.7 }}>（{returnOperationsDisabledReason()}）</span>}
+                </button>
               </>
             )}
             {isCustomerService && (
-              <button
-                className="btn btn-primary"
-                style={{ background: canResubmit ? '#06b6d4' : '#94a3b8' }}
-                onClick={() => { setAction('resubmit'); setResubmitRemark('') }}
-                disabled={!canResubmit}
-                title={resubmitDisabledReason() || '补正完成后重新提交给调度核验'}
-              >
-                🔄 重新提交
-                {!canResubmit && resubmitDisabledReason() && <span style={{ fontSize: '10px', marginLeft: '4px', opacity: 0.8 }}>（{resubmitDisabledReason()}）</span>}
-              </button>
+              <>
+                <button
+                  className="btn btn-primary"
+                  style={{ background: canResubmit ? '#06b6d4' : '#94a3b8' }}
+                  onClick={() => { setAction('resubmit'); setResubmitRemark('') }}
+                  disabled={!canResubmit}
+                  title={resubmitDisabledReason() || '补正完成后重新提交给调度核验'}
+                >
+                  🔄 重新提交
+                  {!canResubmit && resubmitDisabledReason() && <span style={{ fontSize: '10px', marginLeft: '4px', opacity: 0.8 }}>（{resubmitDisabledReason()}）</span>}
+                </button>
+                {canResolveCorrection && allCorrections.some(c => !c.is_resolved) && (
+                  <span className="badge badge-returned" style={{ padding: '6px 10px', fontSize: '12px' }}>
+                    {pendingCorrections.length} 项待补正
+                  </span>
+                )}
+              </>
             )}
-            {canAddEvidence && (
-              <button className="btn btn-secondary" onClick={() => { setAction('evidence'); setEvidenceFileName(''); setEvidenceRemark('') }}>
-                📎 补充证据
-              </button>
-            )}
+            <button
+              className="btn btn-secondary"
+              onClick={() => { setAction('evidence'); setEvidenceFileName(''); setEvidenceRemark('') }}
+              disabled={!canAddEvidence}
+              title={!canAddEvidence ? '已同步的单据无法补充证据' : '补充证据材料'}
+            >
+              📎 补充证据
+              {!canAddEvidence && <span style={{ fontSize: '10px', marginLeft: '4px', opacity: 0.7 }}>（已归档）</span>}
+            </button>
           </div>
         </div>
 
