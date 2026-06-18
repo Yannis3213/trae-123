@@ -258,7 +258,7 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
 
   const transitions = getAvailableTransitions();
   const canAddCorrection = currentUser?.role === 'registrar' && order.status === 'returned';
-  const canEditEvidence = currentUser?.role === 'registrar' && order.status !== 'archived';
+  const canEditEvidence = currentUser?.role === 'registrar' && order.status === 'returned';
   const canApprove = currentUser?.role === 'supervisor' && (order.status === 'pending_submit' || order.status === 'resubmitted');
   const canArchive = currentUser?.role === 'reviewer' && order.status === 'approved';
 

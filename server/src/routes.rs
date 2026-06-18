@@ -222,13 +222,13 @@ fn transition_status(
 ) -> Json<serde_json::Value> {
     let conn = db.lock().unwrap();
 
-    let current: Result<(String, String), _> = conn.query_row(
-        "SELECT status, stage FROM arbitration_work_orders WHERE id = ?1",
+    let current: Result<(String, String, String), _> = conn.query_row(
+        "SELECT status, stage, current_handler_id FROM arbitration_work_orders WHERE id = ?1",
         &[id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     );
 
-    let (current_status, current_stage) = match current {
+    let (current_status, current_stage, current_handler_id) = match current {
         Ok(s) => s,
         Err(_) => return Json(serde_json::json!({ "success": false, "error": "工单不存在" })),
     };
@@ -264,6 +264,13 @@ fn transition_status(
         return Json(serde_json::json!({
             "success": false,
             "error": error_msg
+        }));
+    }
+
+    if current_handler_id != req.operator_id {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": "仅当前处理人可执行状态流转"
         }));
     }
 
@@ -708,7 +715,7 @@ fn update_evidence(
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i32>(4)? != 0)),
     );
 
-    let (current_status, _current_stage, _handler_id, _handler_role, was_missing) = match current {
+    let (current_status, _current_stage, current_handler_id, _handler_role, was_missing) = match current {
         Ok(s) => s,
         Err(_) => return Json(serde_json::json!({ "success": false, "error": "工单不存在" })),
     };
@@ -717,6 +724,13 @@ fn update_evidence(
         return Json(serde_json::json!({
             "success": false,
             "error": "工单已归档，不可编辑证据材料"
+        }));
+    }
+
+    if current_status != "returned" {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": format!("当前状态「{}」不可补正证据材料，仅已退回状态可操作", status_label(&current_status))
         }));
     }
 
@@ -739,10 +753,17 @@ fn update_evidence(
         return Json(serde_json::json!({ "success": false, "error": "操作人不存在" }));
     }
 
-    if operator_role != "registrar" && current_status == "returned" {
+    if operator_role != "registrar" {
         return Json(serde_json::json!({
             "success": false,
             "error": "仅仲裁登记员可在退回状态下补正证据材料"
+        }));
+    }
+
+    if current_handler_id != req.operator_id {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": "仅当前处理人可补正证据材料"
         }));
     }
 
@@ -821,13 +842,13 @@ fn approve_work_order(
 ) -> Json<serde_json::Value> {
     let conn = db.lock().unwrap();
 
-    let current: Result<(String, String), _> = conn.query_row(
-        "SELECT status, stage FROM arbitration_work_orders WHERE id = ?1",
+    let current: Result<(String, String, String), _> = conn.query_row(
+        "SELECT status, stage, current_handler_id FROM arbitration_work_orders WHERE id = ?1",
         &[id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     );
 
-    let (current_status, _current_stage) = match current {
+    let (current_status, _current_stage, current_handler_id) = match current {
         Ok(s) => s,
         Err(_) => return Json(serde_json::json!({ "success": false, "error": "工单不存在" })),
     };
@@ -855,6 +876,13 @@ fn approve_work_order(
         return Json(serde_json::json!({
             "success": false,
             "error": "仅仲裁审核主管可办理通过"
+        }));
+    }
+
+    if current_handler_id != req.operator_id {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": "仅当前处理人可办理通过"
         }));
     }
 
@@ -956,13 +984,13 @@ fn archive_work_order(
 ) -> Json<serde_json::Value> {
     let conn = db.lock().unwrap();
 
-    let current: Result<(String, String), _> = conn.query_row(
-        "SELECT status, stage FROM arbitration_work_orders WHERE id = ?1",
+    let current: Result<(String, String, String), _> = conn.query_row(
+        "SELECT status, stage, current_handler_id FROM arbitration_work_orders WHERE id = ?1",
         &[id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     );
 
-    let (current_status, _current_stage) = match current {
+    let (current_status, _current_stage, current_handler_id) = match current {
         Ok(s) => s,
         Err(_) => return Json(serde_json::json!({ "success": false, "error": "工单不存在" })),
     };
@@ -990,6 +1018,13 @@ fn archive_work_order(
         return Json(serde_json::json!({
             "success": false,
             "error": "仅B2B复核负责人可执行归档操作"
+        }));
+    }
+
+    if current_handler_id != req.operator_id {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": "仅当前处理人可执行归档操作"
         }));
     }
 

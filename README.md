@@ -28,7 +28,7 @@ cargo run
 
 1. 创建 `b2b_arbitration.db`（若不存在）
 2. 建表：`users`、`arbitration_work_orders`、`status_flow_log`、`audit_notes`、`version_control`
-3. 写入种子数据（演示账号 + 7 条演示工单 + 流转日志 + 审计备注 + 版本快照）
+3. 写入种子数据（演示账号 + 9 条演示工单 + 流转日志 + 审计备注 + 版本快照）
 
 ### 启动前端
 
@@ -66,7 +66,8 @@ npm run dev
 1. **正常流转工单**（`ARB-2026-003`）：交付延迟争议，已从「待提交」→「已退回」→「重新提交」，进入办理阶段
 2. **差异工单**（`ARB-2026-001`、`ARB-2026-004`、`ARB-2026-007`）：批量导入值与线上记录不一致，详情页展示差异字段对比表
 3. **逾期/缺证工单**（`ARB-2026-002`、`ARB-2026-005`）：已退回且逾期，缺少证据，需补正后重新提交
-4. **归档工单**（`ARB-2026-006`）：已完成全部流转进入归档阶段，含完整版本历史
+4. **审核通过工单**（`ARB-2026-006`、`ARB-2026-008`）：主管已审核通过，进入归档阶段，等待复核负责人确认
+5. **已归档工单**（`ARB-2026-009`）：已完成全部流转（待提交→已退回→重新提交→审核通过→已归档），含完整版本历史和审计记录
 
 ## 功能说明
 
@@ -85,20 +86,67 @@ npm run dev
 | `pending_submit` | 待提交 | 新建或导入后的初始状态 |
 | `returned` | 已退回 | 审核不通过，需补正 |
 | `resubmitted` | 重新提交 | 补正后重新提交 |
+| `approved` | 审核通过 | 主管审核通过，进入归档阶段 |
+| `archived` | 已归档 | 复核确认归档，流程结束 |
 
 ### 状态流转规则
 
 - 待提交 → 已退回（仲裁审核主管 / B2B复核负责人操作）
 - 已退回 → 重新提交（仲裁登记员补正提交，即**补正入口**）
 - 重新提交 → 已退回（仲裁审核主管 / B2B复核负责人操作）
+- 待提交 → 审核通过（仲裁审核主管操作，即**办理通过**）
+- 重新提交 → 审核通过（仲裁审核主管操作，即**办理通过**）
+- 审核通过 → 已退回（B2B复核负责人操作，复核退回）
+- 审核通过 → 已归档（B2B复核负责人操作，即**归档确认**）
+- 已归档：不可变更状态
 
-### 补正入口
+### 补正到归档完整链路
 
-当工单状态为「已退回」时，仲裁登记员可在工单详情页点击「补正提交」按钮，填写补正备注后重新提交。系统会：
+#### 1. 补正阶段（仲裁登记员 + 已退回状态）
 
-- 记录状态流转日志（`status_flow_log`）
-- 自动创建审计备注（`audit_notes`，类型 `status_change`）
-- 新增版本快照（`version_control`）
+当工单状态为「已退回」时，仲裁登记员（必须是当前处理人）可进行以下操作：
+
+- **编辑补正材料**：在工单详情页点击「编辑补正」按钮，进入编辑模式，可修改售后仲裁、证据收集、赔付确认三个字段
+- **保存补正**：点击「保存补正」，系统会：
+  - 更新证据材料字段
+  - 自动计算 `missing_evidence` 标记（证据收集为空时标记为缺证）
+  - 记录审计备注（`audit_notes`，类型 `correction`）
+  - 新增版本快照（`version_control`）
+- **补正提交**：点击「补正提交」，状态流转为「重新提交」，系统会：
+  - 记录状态流转日志（`status_flow_log`）
+  - 自动创建审计备注（`audit_notes`，类型 `status_change`）
+  - 新增版本快照（`version_control`）
+  - 自动分配下一处理人为仲裁审核主管，阶段变为「办理」
+
+#### 2. 办理阶段（仲裁审核主管 + 待提交/重新提交状态）
+
+当工单状态为「待提交」或「重新提交」时，仲裁审核主管（必须是当前处理人）可进行以下操作：
+
+- **审核通过**：点击「审核通过」，状态流转为「审核通过」，系统会：
+  - 记录状态流转日志（`status_flow_log`）
+  - 创建审核通过备注（`audit_notes`，类型 `approve_note`）
+  - 创建阶段变更备注（`audit_notes`，类型 `stage_change`）
+  - 新增版本快照（`version_control`）
+  - 自动分配下一处理人为B2B复核负责人，阶段变为「归档」
+- **退回工单**：状态流转为「已退回」，重新进入补正阶段
+
+#### 3. 归档阶段（B2B复核负责人 + 审核通过状态）
+
+当工单状态为「审核通过」时，B2B复核负责人（必须是当前处理人）可进行以下操作：
+
+- **归档确认**：点击「归档确认」，状态流转为「已归档」，流程结束，系统会：
+  - 记录状态流转日志（`status_flow_log`）
+  - 创建归档备注（`audit_notes`，类型 `archive_note`）
+  - 创建阶段变更备注（`audit_notes`，类型 `stage_change`）
+  - 新增版本快照（`version_control`）
+- **复核退回**：状态流转为「已退回」，重新进入补正阶段
+
+#### 权限控制规则
+
+所有操作均需通过**三重校验**：
+1. **角色校验**：操作人角色必须与操作匹配（如只有 supervisor 可审核通过）
+2. **当前处理人校验**：操作人必须是工单的当前处理人
+3. **状态校验**：工单状态必须允许该操作（如只有 returned 状态可补正）
 
 ### 差异字段展示
 
@@ -127,13 +175,72 @@ npm run dev
 | POST | `/api/login` | 用户登录 |
 | GET | `/api/work-orders` | 工单列表（支持 role/status/stage/keyword 筛选） |
 | GET | `/api/work-orders/:id` | 工单详情（含差异字段、流转日志、审计备注、版本历史） |
-| POST | `/api/work-orders/:id/transition` | 状态流转 |
+| POST | `/api/work-orders/:id/transition` | 状态流转（退回、补正提交等通用流转） |
+| POST | `/api/work-orders/:id/update-evidence` | **补正材料保存**（仲裁登记员 + 已退回状态） |
+| POST | `/api/work-orders/:id/approve` | **办理通过**（仲裁审核主管 + 待提交/重新提交状态） |
+| POST | `/api/work-orders/:id/archive` | **归档确认**（B2B复核负责人 + 审核通过状态） |
 | POST | `/api/work-orders/batch-import` | 批量导入 |
 | GET | `/api/work-orders/:id/flow-logs` | 流转日志 |
 | GET | `/api/work-orders/:id/audit-notes` | 审计备注 |
 | POST | `/api/work-orders/:id/audit-notes` | 添加审计备注 |
 | GET | `/api/work-orders/:id/versions` | 版本历史 |
 | GET | `/api/health` | 健康检查 |
+
+### 新增接口详情
+
+#### 1. 补正材料保存
+
+```
+POST /api/work-orders/:id/update-evidence
+Content-Type: application/json
+
+{
+  "after_sale_arbitration": "售后仲裁内容（可选）",
+  "evidence_collection": "证据收集内容（可选，为空时自动标记缺证）",
+  "compensation_confirm": "赔付确认内容（可选）",
+  "operator_id": "操作人ID",
+  "remark": "补正备注（可选）"
+}
+```
+
+**权限校验**：
+- 操作人角色必须是 `registrar`（仲裁登记员）
+- 操作人必须是工单当前处理人
+- 工单状态必须是 `returned`（已退回）
+
+#### 2. 办理通过
+
+```
+POST /api/work-orders/:id/approve
+Content-Type: application/json
+
+{
+  "operator_id": "操作人ID",
+  "remark": "审核备注（可选）"
+}
+```
+
+**权限校验**：
+- 操作人角色必须是 `supervisor`（仲裁审核主管）
+- 操作人必须是工单当前处理人
+- 工单状态必须是 `pending_submit` 或 `resubmitted`
+
+#### 3. 归档确认
+
+```
+POST /api/work-orders/:id/archive
+Content-Type: application/json
+
+{
+  "operator_id": "操作人ID",
+  "remark": "归档备注（可选）"
+}
+```
+
+**权限校验**：
+- 操作人角色必须是 `reviewer`（B2B复核负责人）
+- 操作人必须是工单当前处理人
+- 工单状态必须是 `approved`（审核通过）
 
 ## 项目结构
 
