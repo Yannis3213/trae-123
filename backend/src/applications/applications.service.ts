@@ -39,6 +39,33 @@ export interface UpdateApplicationDto {
   exceptionType?: ExceptionType;
 }
 
+export interface DispatchDto {
+  handlerId: number;
+}
+
+export interface ReturnForCorrectionDto {
+  reason: string;
+}
+
+export interface MarkOverdueDto {
+  reason?: string;
+}
+
+export interface SubmitCorrectionDto {
+  correctionNotes?: string;
+  exceptionType?: ExceptionType;
+}
+
+export interface VerifyCompleteDto {
+  actualReturnDate?: string;
+  deductionAmount?: number;
+  deductionItems?: string;
+  roomInspectionNotes?: string;
+  evidenceFiles?: string;
+  exceptionType?: ExceptionType;
+  exceptionReason?: string;
+}
+
 export interface QueryFilter {
   status?: ApplicationStatus;
   handlerId?: number;
@@ -50,6 +77,22 @@ export interface QueryFilter {
   exceptionType?: ExceptionType;
   keyword?: string;
 }
+
+const RENTAL_STAFF_ALLOWED_FIELDS = [
+  'tenantName', 'tenantPhone', 'roomNo', 'scheduledReturnDate',
+  'deadline', 'priority', 'depositAmount', 'evidenceFiles',
+  'correctionNotes', 'exceptionReason'
+];
+
+const MAINTENANCE_STAFF_ALLOWED_FIELDS = [
+  'actualReturnDate', 'deductionAmount', 'deductionItems',
+  'roomInspectionNotes', 'evidenceFiles', 'exceptionType',
+  'exceptionReason', 'correctionNotes'
+];
+
+const STORE_MANAGER_ALLOWED_FIELDS = [
+  'actualRefundAmount', 'exceptionType', 'exceptionReason'
+];
 
 const VALID_STATUSES: ApplicationStatus[] = ['pending_dispatch', 'processing', 'closed'];
 const VALID_EXCEPTIONS: ExceptionType[] = ['normal', 'missing_evidence', 'overdue', 'returned_for_correction', 'status_conflict'];
@@ -148,44 +191,44 @@ export class ApplicationsService {
     const app = await this.findOne(id);
     const oldValue = { ...app };
 
+    if ((dto as any).status !== undefined) {
+      throw new ForbiddenException('不能通过通用更新接口修改状态，请使用专门的状态流转接口');
+    }
+
+    let allowedFields: string[] = [];
     if (user.role === 'rental_staff') {
       if (app.status === 'closed') throw new ForbiddenException('已关闭的申请不可修改');
-      const allowed = ['tenantName', 'tenantPhone', 'roomNo', 'scheduledReturnDate', 'deadline', 'priority',
-        'depositAmount', 'evidenceFiles', 'correctionNotes', 'exceptionReason'];
-      for (const k of Object.keys(dto)) {
-        if (!allowed.includes(k)) {
-          throw new ForbiddenException(`租务专员不能修改字段: ${k}`);
-        }
-      }
+      allowedFields = RENTAL_STAFF_ALLOWED_FIELDS;
     } else if (user.role === 'maintenance_staff') {
       if (app.status === 'closed') throw new ForbiddenException('已关闭的申请不可修改');
       if (app.handlerId && app.handlerId !== user.id) {
         throw new ForbiddenException('只能处理自己负责的申请');
       }
-      const allowed = ['actualReturnDate', 'deductionAmount', 'deductionItems', 'roomInspectionNotes',
-        'evidenceFiles', 'exceptionType', 'exceptionReason', 'correctionNotes'];
-      for (const k of Object.keys(dto)) {
-        if (!allowed.includes(k)) {
-          throw new ForbiddenException(`维修协调员不能修改字段: ${k}`);
-        }
-      }
+      allowedFields = MAINTENANCE_STAFF_ALLOWED_FIELDS;
     } else if (user.role === 'store_manager') {
-      const allowed = ['actualRefundAmount', 'exceptionType', 'exceptionReason'];
-      for (const k of Object.keys(dto)) {
-        if (!allowed.includes(k)) {
-          throw new ForbiddenException(`门店经理不能修改字段: ${k}`);
-        }
+      allowedFields = STORE_MANAGER_ALLOWED_FIELDS;
+    }
+
+    for (const k of Object.keys(dto)) {
+      if (!allowedFields.includes(k)) {
+        const roleLabel = user.role === 'rental_staff' ? '租务专员'
+          : user.role === 'maintenance_staff' ? '维修协调员'
+          : '门店经理';
+        throw new ForbiddenException(`${roleLabel}不能修改字段: ${k}`);
       }
     }
 
-    if (dto.status !== undefined) {
-      if (!VALID_STATUSES.includes(dto.status as any)) throw new BadRequestException('状态值无效');
-    }
     if (dto.priority !== undefined && !VALID_PRIORITIES.includes(dto.priority)) {
       throw new BadRequestException('优先级无效');
     }
     if (dto.exceptionType !== undefined && !VALID_EXCEPTIONS.includes(dto.exceptionType)) {
       throw new BadRequestException('异常类型无效');
+    }
+    if (dto.deductionAmount !== undefined && Number(dto.deductionAmount) < 0) {
+      throw new BadRequestException('扣款金额不能为负数');
+    }
+    if (dto.depositAmount !== undefined && Number(dto.depositAmount) < 0) {
+      throw new BadRequestException('押金金额不能为负数');
     }
 
     Object.assign(app, dto);
@@ -282,39 +325,36 @@ export class ApplicationsService {
     return this.findOne(id);
   }
 
-  async close(id: number, user: User): Promise<RentReturnApplication> {
-    if (user.role !== 'store_manager') {
-      throw new ForbiddenException('只有门店经理可以关闭申请');
+  async submitCorrection(id: number, dto: SubmitCorrectionDto, user: User): Promise<RentReturnApplication> {
+    if (user.role !== 'rental_staff') {
+      throw new ForbiddenException('只有租务专员可以提交补正');
     }
     const app = await this.findOne(id);
-    if (app.exceptionType === 'overdue') {
-      throw new BadRequestException('逾期单据不能直接关闭，需先处理异常并更新异常类型');
+    if (app.status === 'closed') {
+      throw new BadRequestException('已关闭的申请不可提交补正');
     }
-    if (app.exceptionType === 'returned_for_correction') {
-      throw new BadRequestException('申请处于退回补正状态，请租务专员补正后再复核关闭');
+    if (app.exceptionType !== 'returned_for_correction' && app.exceptionType !== 'missing_evidence') {
+      throw new BadRequestException('当前状态不需要补正');
     }
-    if (app.exceptionType === 'missing_evidence') {
-      throw new BadRequestException('缺少证据，请先补充证据后再关闭');
-    }
-    if (app.exceptionType === 'status_conflict') {
-      throw new BadRequestException('存在状态冲突，请先解决冲突后再关闭');
-    }
-    if (!app.actualReturnDate) {
-      throw new BadRequestException('请先填写实际退租日期');
-    }
-    if (!app.deductionItems && app.deductionAmount > 0) {
-      throw new BadRequestException('有扣款金额时请填写扣款明细');
+    if (dto.exceptionType && !VALID_EXCEPTIONS.includes(dto.exceptionType)) {
+      throw new BadRequestException('异常类型无效');
     }
     const oldValue = { ...app };
-    app.status = 'closed';
-    app.reviewerId = user.id;
-    if (app.actualRefundAmount === 0 && app.depositAmount >= 0) {
-      app.actualRefundAmount = app.depositAmount - app.deductionAmount;
+    if (dto.correctionNotes !== undefined) {
+      app.correctionNotes = dto.correctionNotes;
+    }
+    if (dto.exceptionType) {
+      app.exceptionType = dto.exceptionType;
+    } else {
+      app.exceptionType = 'normal';
+    }
+    if (!app.exceptionReason && dto.exceptionType === 'normal') {
+      app.exceptionReason = null;
     }
     const saved = await this.appRepository.save(app);
     await this.logsService.create({
-      action: '复核关闭',
-      description: '门店经理复核通过，关闭申请',
+      action: '提交补正',
+      description: `租务专员提交补正。补正说明：${dto.correctionNotes || '无'}，异常状态变更为：${app.exceptionType}`,
       oldValue,
       newValue: saved,
       operatorId: user.id,
@@ -323,21 +363,160 @@ export class ApplicationsService {
     return this.findOne(id);
   }
 
-  async batchClose(ids: number[], user: User): Promise<{ success: number[]; failed: { id: number; reason: string }[] }> {
+  async verifyComplete(id: number, dto: VerifyCompleteDto, user: User): Promise<RentReturnApplication> {
+    if (user.role !== 'maintenance_staff') {
+      throw new ForbiddenException('只有维修协调员可以提交核验结果');
+    }
+    const app = await this.findOne(id);
+    if (app.status === 'closed') {
+      throw new BadRequestException('已关闭的申请不可核验');
+    }
+    if (app.status !== 'processing') {
+      throw new BadRequestException('当前状态不可核验，需为"处理中"状态');
+    }
+    if (app.handlerId && app.handlerId !== user.id) {
+      throw new ForbiddenException('只能处理自己负责的申请');
+    }
+
+    for (const k of Object.keys(dto)) {
+      if (!MAINTENANCE_STAFF_ALLOWED_FIELDS.includes(k)) {
+        throw new ForbiddenException(`维修协调员不能修改字段: ${k}`);
+      }
+    }
+    if (dto.exceptionType && !VALID_EXCEPTIONS.includes(dto.exceptionType)) {
+      throw new BadRequestException('异常类型无效');
+    }
+    if (dto.deductionAmount !== undefined && Number(dto.deductionAmount) < 0) {
+      throw new BadRequestException('扣款金额不能为负数');
+    }
+
+    const oldValue = { ...app };
+    Object.assign(app, dto);
+    const saved = await this.appRepository.save(app);
+
+    const changes: string[] = [];
+    for (const k of Object.keys(dto)) {
+      if ((oldValue as any)[k] !== (dto as any)[k]) {
+        changes.push(`${k}`);
+      }
+    }
+    await this.logsService.create({
+      action: '查房核验完成',
+      description: `维修协调员提交核验结果，更新字段：${changes.join(', ') || '无'}`,
+      oldValue,
+      newValue: saved,
+      operatorId: user.id,
+      applicationId: id,
+    });
+    return this.findOne(id);
+  }
+
+  async close(id: number, user: User): Promise<RentReturnApplication> {
+    if (user.role !== 'store_manager') {
+      throw new ForbiddenException('只有门店经理可以关闭申请');
+    }
+    const app = await this.findOne(id);
+
+    const failReasons: string[] = [];
+    if (app.status === 'closed') {
+      failReasons.push('申请已处于关闭状态');
+    }
+    if (app.exceptionType === 'overdue') {
+      failReasons.push('逾期单据不能直接关闭，需先处理异常并更新异常类型');
+    }
+    if (app.exceptionType === 'returned_for_correction') {
+      failReasons.push('申请处于退回补正状态，请租务专员补正后再复核关闭');
+    }
+    if (app.exceptionType === 'missing_evidence') {
+      failReasons.push('缺少证据，请先补充证据后再关闭');
+    }
+    if (app.exceptionType === 'status_conflict') {
+      failReasons.push('存在状态冲突，请先解决冲突后再关闭');
+    }
+    if (!app.actualReturnDate) {
+      failReasons.push('请先填写实际退租日期');
+    }
+    if (!app.deductionItems && app.deductionAmount > 0) {
+      failReasons.push('有扣款金额时请填写扣款明细');
+    }
+
+    if (failReasons.length > 0) {
+      await this.logsService.create({
+        action: '复核关闭失败',
+        description: `关闭失败原因：${failReasons.join('；')}`,
+        oldValue: { status: app.status, exceptionType: app.exceptionType },
+        newValue: null,
+        operatorId: user.id,
+        applicationId: id,
+      });
+      throw new BadRequestException(failReasons.join('；'));
+    }
+
+    const oldValue = { ...app };
+    app.status = 'closed';
+    app.reviewerId = user.id;
+    if (!app.actualRefundAmount || Number(app.actualRefundAmount) === 0) {
+      app.actualRefundAmount = Number(app.depositAmount) - Number(app.deductionAmount);
+    }
+    const saved = await this.appRepository.save(app);
+    await this.logsService.create({
+      action: '复核关闭',
+      description: `门店经理复核通过，关闭申请。实退押金：¥${saved.actualRefundAmount}`,
+      oldValue,
+      newValue: saved,
+      operatorId: user.id,
+      applicationId: id,
+    });
+    return this.findOne(id);
+  }
+
+  async batchClose(ids: number[], user: User): Promise<{
+    total: number;
+    success: number[];
+    failed: { id: number; applicationNo?: string; reason: string }[];
+    skipped: { id: number; applicationNo?: string; reason: string }[];
+  }> {
     if (user.role !== 'store_manager') {
       throw new ForbiddenException('只有门店经理可以批量关闭');
     }
     const success: number[] = [];
-    const failed: { id: number; reason: string }[] = [];
+    const failed: { id: number; applicationNo?: string; reason: string }[] = [];
+    const skipped: { id: number; applicationNo?: string; reason: string }[] = [];
+
+    const apps = await this.appRepository.findByIds(ids);
+    const appMap = new Map(apps.map(a => [a.id, a]));
+
     for (const id of ids) {
+      const app = appMap.get(id);
+      if (!app) {
+        failed.push({ id, reason: '申请不存在' });
+        continue;
+      }
+      if (app.exceptionType === 'overdue') {
+        skipped.push({ id, applicationNo: app.applicationNo, reason: '逾期单据自动排除，不能批量关闭' });
+        continue;
+      }
+      if (app.status === 'closed') {
+        skipped.push({ id, applicationNo: app.applicationNo, reason: '已关闭的申请自动跳过' });
+        continue;
+      }
       try {
         await this.close(id, user);
         success.push(id);
       } catch (e: any) {
-        failed.push({ id, reason: e.message });
+        failed.push({ id, applicationNo: app.applicationNo, reason: e.message });
       }
     }
-    return { success, failed };
+
+    await this.logsService.create({
+      action: '批量复核关闭',
+      description: `共 ${ids.length} 笔，成功 ${success.length} 笔，失败 ${failed.length} 笔，跳过 ${skipped.length} 笔（逾期自动排除）`,
+      oldValue: { ids, total: ids.length },
+      newValue: { success, failed, skipped },
+      operatorId: user.id,
+    });
+
+    return { total: ids.length, success, failed, skipped };
   }
 
   async getStats(user: User) {

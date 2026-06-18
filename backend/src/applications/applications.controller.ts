@@ -1,8 +1,18 @@
-import { Controller, Get, Post, Put, Body, Param, UseGuards, Request, Query, Delete } from '@nestjs/common';
+import { Controller, Get, Post, Put, Body, Param, UseGuards, Request, Query } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
-import { ApplicationsService, CreateApplicationDto, UpdateApplicationDto, QueryFilter } from './applications.service';
+import {
+  ApplicationsService,
+  CreateApplicationDto,
+  UpdateApplicationDto,
+  QueryFilter,
+  DispatchDto,
+  ReturnForCorrectionDto,
+  MarkOverdueDto,
+  SubmitCorrectionDto,
+  VerifyCompleteDto,
+} from './applications.service';
 import { UserRole } from '../entities/user.entity';
 
 @Controller('applications')
@@ -37,18 +47,32 @@ export class ApplicationsController {
   }
 
   @Post(':id/dispatch')
-  dispatch(@Param('id') id: string, @Body() body: { handlerId: number }, @Request() req) {
-    return this.applicationsService.dispatch(Number(id), body.handlerId, req.user);
+  @Roles('rental_staff' as UserRole, 'store_manager' as UserRole)
+  dispatch(@Param('id') id: string, @Body() dto: DispatchDto, @Request() req) {
+    return this.applicationsService.dispatch(Number(id), dto.handlerId, req.user);
   }
 
   @Post(':id/return')
-  returnForCorrection(@Param('id') id: string, @Body() body: { reason: string }, @Request() req) {
-    return this.applicationsService.returnForCorrection(Number(id), body.reason, req.user);
+  @Roles('maintenance_staff' as UserRole, 'store_manager' as UserRole)
+  returnForCorrection(@Param('id') id: string, @Body() dto: ReturnForCorrectionDto, @Request() req) {
+    return this.applicationsService.returnForCorrection(Number(id), dto.reason, req.user);
   }
 
   @Post(':id/overdue')
-  markOverdue(@Param('id') id: string, @Body() body: { reason?: string }, @Request() req) {
-    return this.applicationsService.markOverdue(Number(id), body.reason || '', req.user);
+  markOverdue(@Param('id') id: string, @Body() dto: MarkOverdueDto, @Request() req) {
+    return this.applicationsService.markOverdue(Number(id), dto.reason || '', req.user);
+  }
+
+  @Post(':id/submit-correction')
+  @Roles('rental_staff' as UserRole)
+  submitCorrection(@Param('id') id: string, @Body() dto: SubmitCorrectionDto, @Request() req) {
+    return this.applicationsService.submitCorrection(Number(id), dto, req.user);
+  }
+
+  @Post(':id/verify-complete')
+  @Roles('maintenance_staff' as UserRole)
+  verifyComplete(@Param('id') id: string, @Body() dto: VerifyCompleteDto, @Request() req) {
+    return this.applicationsService.verifyComplete(Number(id), dto, req.user);
   }
 
   @Post(':id/close')

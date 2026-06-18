@@ -77,6 +77,18 @@ export const api = {
       body: JSON.stringify({ reason }),
       authToken: token,
     }),
+  submitCorrection: (token: string, id: number, data: any) =>
+    apiRequest<any>(`/applications/${id}/submit-correction`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+      authToken: token,
+    }),
+  verifyComplete: (token: string, id: number, data: any) =>
+    apiRequest<any>(`/applications/${id}/verify-complete`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+      authToken: token,
+    }),
   close: (token: string, id: number) =>
     apiRequest<any>(`/applications/${id}/close`, {
       method: 'POST',

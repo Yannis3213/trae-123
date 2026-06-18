@@ -244,15 +244,36 @@ export default component$(() => {
 
         {batchAction.value?.success && (
           <div class="alert alert-success">
-            批量关闭完成：成功 {batchAction.value.result.success.length} 项，
-            失败 {batchAction.value.result.failed.length} 项
-            {batchAction.value.result.failed.length > 0 && (
-              <ul style={{ marginTop: '8px' }}>
-                {batchAction.value.result.failed.map((f: any) => (
-                  <li>申请 #{f.id}: {f.reason}</li>
-                ))}
-              </ul>
+            <div style={{ fontWeight: 600, marginBottom: '6px' }}>
+              批量关闭完成（共 {batchAction.value.result.total} 笔）
+            </div>
+            <div>✅ 成功：{batchAction.value.result.success.length} 项</div>
+            {batchAction.value.result.skipped?.length > 0 && (
+              <div style={{ marginTop: '4px' }}>
+                ⚠️ 自动跳过（逾期单据）：{batchAction.value.result.skipped.length} 项
+                <ul style={{ marginTop: '4px', paddingLeft: '20px' }}>
+                  {batchAction.value.result.skipped.slice(0, 5).map((f: any) => (
+                    <li>{f.applicationNo || `#${f.id}`}：{f.reason}</li>
+                  ))}
+                  {batchAction.value.result.skipped.length > 5 && (
+                    <li>... 等共 {batchAction.value.result.skipped.length} 项</li>
+                  )}
+                </ul>
+              </div>
             )}
+            {batchAction.value.result.failed?.length > 0 && (
+              <div style={{ marginTop: '4px' }}>
+                ❌ 失败：{batchAction.value.result.failed.length} 项
+                <ul style={{ marginTop: '4px', paddingLeft: '20px' }}>
+                  {batchAction.value.result.failed.slice(0, 5).map((f: any) => (
+                    <li>{f.applicationNo || `#${f.id}`}：{f.reason}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div style={{ fontSize: '12px', marginTop: '8px', color: '#8c8c8c' }}>
+              注：逾期单据不会被批量关闭，需逐条处理异常后再关闭。所有操作已写入日志。
+            </div>
           </div>
         )}
         {batchAction.value && !batchAction.value.success && (
