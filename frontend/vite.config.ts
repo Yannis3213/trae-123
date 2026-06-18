@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 import viteReact from '@vitejs/plugin-react'
-import { TanStackRouterVite } from '@tanstack/router-plugin/vite'
+import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -16,13 +16,9 @@ export default defineConfig({
       '~': path.resolve(__dirname, 'src'),
     },
   },
-  define: {
-    __API_BASE__: JSON.stringify(process.env.VITE_API_BASE || 'http://localhost:8002'),
-  },
   plugins: [
-    TanStackRouterVite({
-      routesDirectory: 'src/routes',
-      generatedRouteTree: 'src/routeTree.gen.ts',
+    tanstackStart({
+      srcDirectory: 'app',
     }),
     viteReact(),
   ],

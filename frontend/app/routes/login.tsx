@@ -1,7 +1,7 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router"
 import { useState, useEffect } from "react"
-import { useAuth } from "../store/auth"
-import { cls } from "../utils/cls"
+import { useAuth } from "~/store/auth"
+import { cls } from "~/utils/cls"
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,

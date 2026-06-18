@@ -1,11 +1,11 @@
 import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router"
 import { useEffect, useMemo, useState } from "react"
-import { useRequireAuth } from "../../hooks/useRequireAuth"
+import { useRequireAuth } from "~/hooks/useRequireAuth"
 import {
   listOrders,
   listUsers,
   type QueryParams,
-} from "../../api"
+} from "~/api"
 import type {
   RepairOrderListItem,
   OrderStatus,
@@ -13,16 +13,16 @@ import type {
   WarningLevel,
   User,
   Role,
-} from "../../types"
+} from "~/types"
 import {
   STATUS_LABEL,
   PRIORITY_LABEL,
   WARNING_LABEL,
   ROLE_LABEL,
-} from "../../types"
-import { StatusBadge, PriorityBadge, WarningBadge } from "../../components/Badges"
-import { fmtDate, countdownText } from "../../utils/date"
-import { cls } from "../../utils/cls"
+} from "~/types"
+import { StatusBadge, PriorityBadge, WarningBadge } from "~/components/Badges"
+import { fmtDate, countdownText } from "~/utils/date"
+import { cls } from "~/utils/cls"
 
 type OrdersSearch = {
   page?: number

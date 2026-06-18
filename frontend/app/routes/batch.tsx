@@ -1,12 +1,12 @@
 import { createFileRoute, Link, useSearch, useRouter } from "@tanstack/react-router"
 import { useEffect, useMemo, useState } from "react"
-import { useRequireAuth } from "../hooks/useRequireAuth"
+import { useRequireAuth } from "~/hooks/useRequireAuth"
 import {
   listOrders,
   batchAction,
   listUsers,
   type QueryParams,
-} from "../api"
+} from "~/api"
 import type {
   RepairOrderListItem,
   BatchResult,
@@ -15,11 +15,11 @@ import type {
   Priority,
   User,
   Role,
-} from "../types"
-import { STATUS_LABEL, PRIORITY_LABEL, ROLE_LABEL, ERROR_TYPE_LABEL } from "../types"
-import { StatusBadge, PriorityBadge, WarningBadge } from "../components/Badges"
-import { fmtDate, countdownText } from "../utils/date"
-import { cls } from "../utils/cls"
+} from "~/types"
+import { STATUS_LABEL, PRIORITY_LABEL, ROLE_LABEL, ERROR_TYPE_LABEL } from "~/types"
+import { StatusBadge, PriorityBadge, WarningBadge } from "~/components/Badges"
+import { fmtDate, countdownText } from "~/utils/date"
+import { cls } from "~/utils/cls"
 
 type BatchSearch = {
   ids?: number[]

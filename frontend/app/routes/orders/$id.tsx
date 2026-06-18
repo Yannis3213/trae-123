@@ -1,27 +1,27 @@
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router"
 import { useEffect, useMemo, useState } from "react"
-import { useRequireAuth } from "../../hooks/useRequireAuth"
+import { useRequireAuth } from "~/hooks/useRequireAuth"
 import {
   getOrderDetail,
   updateOrder,
   listUsers,
   type UpdateOrderReq,
-} from "../../api"
+} from "~/api"
 import type {
   RepairOrderDetail,
   OrderStatus,
   Priority,
   User,
-} from "../../types"
+} from "~/types"
 import {
   STATUS_LABEL,
   PRIORITY_LABEL,
   ROLE_LABEL,
   ERROR_TYPE_LABEL,
-} from "../../types"
-import { StatusBadge, PriorityBadge, WarningBadge } from "../../components/Badges"
-import { fmtDate, countdownText } from "../../utils/date"
-import { cls } from "../../utils/cls"
+} from "~/types"
+import { StatusBadge, PriorityBadge, WarningBadge } from "~/components/Badges"
+import { fmtDate, countdownText } from "~/utils/date"
+import { cls } from "~/utils/cls"
 
 export const Route = createFileRoute("/orders/$id")({
   component: OrderDetailPage,

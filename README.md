@@ -8,7 +8,7 @@
 
 | 层   | 技术                           | 端口  |
 | ---- | ------------------------------ | ----- |
-| 前端 | Vite SPA + TanStack Router + React 18 + TS | 3002  |
+| 前端 | TanStack Start + Vite + React 18 + TS | 3002  |
 | 后端 | Python 3.11 + FastAPI          | 8002  |
 | 存储 | SQLite（本地文件，零依赖部署） | -     |
 | 样式 | Tailwind CSS                   | -     |
@@ -252,7 +252,7 @@ seed 代码：[`backend/seed.py`](backend/seed.py)
 - [x] 失败样例覆盖：缺材料、逾期、退回、并发冲突
 - [x] 到期预警三档（正常 / 临期 / 逾期），超时落到责任人
 - [x] 刷新后列表 / 详情 / 统计 / 操作记录一致
-- [x] 技术栈：Vite SPA + TanStack Router 前端 + FastAPI + SQLite 后端（本地）
+- [x] 技术栈：TanStack Start + Vite 前端 + FastAPI + SQLite 后端（本地）
 - [x] README 说明：SQLite seed、演示账号、四类演示数据、补正入口
 - [x] 端口约定：前端 3002、后端 8002
 - [x] CORS 白名单 & API 基址同步填写

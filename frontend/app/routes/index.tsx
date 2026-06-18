@@ -1,11 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
-import { useRequireAuth } from "../hooks/useRequireAuth"
-import { getDashboardStats } from "../api"
-import type { DashboardStats, Role } from "../types"
-import { ROLE_LABEL } from "../types"
-import { useAuth } from "../store/auth"
-import { cls } from "../utils/cls"
+import { useRequireAuth } from "~/hooks/useRequireAuth"
+import { getDashboardStats } from "~/api"
+import type { DashboardStats, Role } from "~/types"
+import { ROLE_LABEL } from "~/types"
+import { useAuth } from "~/store/auth"
+import { cls } from "~/utils/cls"
 
 export const Route = createFileRoute("/")({
   component: DashboardPage,

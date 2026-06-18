@@ -1,10 +1,10 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router"
 import { useState } from "react"
-import { useRequireAuth } from "../../hooks/useRequireAuth"
-import { createOrder } from "../../api"
-import type { Priority } from "../../types"
-import { PRIORITY_LABEL } from "../../types"
-import { fmtDate } from "../../utils/date"
+import { useRequireAuth } from "~/hooks/useRequireAuth"
+import { createOrder } from "~/api"
+import type { Priority } from "~/types"
+import { PRIORITY_LABEL } from "~/types"
+import { fmtDate } from "~/utils/date"
 
 export const Route = createFileRoute("/orders/create")({
   component: CreateOrderPage,
