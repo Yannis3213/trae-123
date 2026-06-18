@@ -24,6 +24,30 @@ export const ACTION_MAP = {
   correct: { label: '补正', type: 'warning' },
   resubmit: { label: '重新提交', type: 'primary' },
   confirm: { label: '确认完成', type: 'primary' },
+  stage_booking_to_sorting: { label: '推进至分拣入库', type: 'default' },
+  stage_sorting_to_sales: { label: '推进至销售交接', type: 'default' },
+  stage_change: { label: '阶段推进', type: 'default' },
+}
+
+export const API_PATHS = {
+  login: '/auth/login',
+  me: '/auth/me',
+  tasks: '/tasks',
+  taskDetail: (id) => `/tasks/${id}`,
+  taskAuditNotes: (id) => `/tasks/${id}/audit-notes`,
+  actions: {
+    verify: '/tasks/actions/verify',
+    return: '/tasks/actions/return',
+    correct: '/tasks/actions/correct',
+    resubmit: '/tasks/actions/resubmit',
+    confirm: '/tasks/actions/confirm',
+    stage: '/tasks/actions/stage',
+    batchImport: '/tasks/actions/batch-import',
+    exportDownload: '/tasks/actions/export/download',
+  },
+  statistics: '/statistics',
+  notifications: '/notifications',
+  notificationRead: (id) => `/notifications/${id}/read`,
 }
 
 export const SOURCE_MAP = {

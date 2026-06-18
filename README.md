@@ -134,20 +134,45 @@ npm run dev
 
 ## 主要 API
 
+### 任务与动作接口
+
+所有动作类接口统一使用 `/tasks/actions/*` 主路径（避免与 `/tasks/{task_id}` 动态路由冲突），同时提供 `/tasks/ops/*` 作为兼容别名。
+
+| 方法 | 主路径 | 别名路径 | 说明 | 权限 |
+|------|--------|----------|------|------|
+| GET | `/api/tasks` | - | 任务列表（支持 status/stage/source/keyword 筛选） | 所有登录用户 |
+| GET | `/api/tasks/{id}` | - | 任务详情（含差异字段、处理记录、审计备注、异常原因） | 所有登录用户 |
+| POST | `/api/tasks` | - | 创建任务 | 塘口管理员 |
+| POST | `/api/tasks/actions/verify` | `/api/tasks/ops/verify` | 批量核验通过/失败 | 水质工程师 / 基地负责人 |
+| POST | `/api/tasks/actions/return` | `/api/tasks/ops/return` | 退回（需退回意见+上一处理人结果） | 水质工程师 / 基地负责人 |
+| POST | `/api/tasks/actions/correct` | `/api/tasks/ops/correct` | 补正（需补正原因+上一处理人结果+修改字段） | 塘口管理员 |
+| POST | `/api/tasks/actions/resubmit` | `/api/tasks/ops/resubmit` | 重新提交（强制校验：补正原因+退回意见+上一处理人结果） | 塘口管理员 |
+| POST | `/api/tasks/actions/confirm` | `/api/tasks/ops/confirm` | 基地负责人确认完成（需 sales 阶段+销售交接证据） | 基地负责人 |
+| POST | `/api/tasks/actions/stage` | `/api/tasks/ops/stage` | 推进阶段（booking → sorting → sales，逐阶段前进） | 塘口管理员 |
+| POST | `/api/tasks/actions/batch-import` | `/api/tasks/ops/batch-import` | 批量导入 Excel/CSV | 塘口管理员 |
+| GET | `/api/tasks/actions/export/download` | `/api/tasks/ops/export/download` | 导出 Excel | 所有登录用户 |
+
+### 辅助接口
+
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/api/auth/login` | 登录 |
 | GET | `/api/auth/me` | 当前用户 |
-| GET | `/api/tasks` | 任务列表（支持 status/stage/source/keyword 筛选） |
-| GET | `/api/tasks/{id}` | 任务详情（含差异字段、处理记录、审计备注、异常原因） |
-| POST | `/api/tasks` | 创建任务 |
-| POST | `/api/tasks/verify` | 批量核验通过/失败 |
-| POST | `/api/tasks/return` | 退回（需退回意见+上一处理人结果） |
-| POST | `/api/tasks/correct` | 补正（需补正原因+上一处理人结果+修改字段） |
-| POST | `/api/tasks/resubmit` | 重新提交（强制校验：补正原因+退回意见+上一处理人结果） |
-| POST | `/api/tasks/confirm` | 基地负责人确认完成 |
-| POST | `/api/tasks/stage` | 推进阶段（booking → sorting → sales） |
-| POST | `/api/tasks/batch-import` | 批量导入 Excel/CSV |
-| GET | `/api/tasks/export/download` | 导出 Excel |
 | GET | `/api/statistics` | 统计数据 |
 | GET | `/api/notifications` | 通知列表 |
+| POST | `/api/notifications/{id}/read` | 标记通知已读 |
+| POST | `/api/tasks/{id}/audit-notes` | 添加审计备注 |
+
+### 动作类型枚举（处理记录 action 字段）
+
+| 动作值 | 说明 |
+|--------|------|
+| `submit` | 提交（创建任务） |
+| `verify_pass` | 核验通过 |
+| `verify_fail` | 核验失败 |
+| `return` | 退回 |
+| `correct` | 补正 |
+| `resubmit` | 重新提交 |
+| `confirm` | 确认完成 |
+| `stage_booking_to_sorting` | 阶段推进：捕捞预约 → 分拣入库 |
+| `stage_sorting_to_sales` | 阶段推进：分拣入库 → 销售交接 |

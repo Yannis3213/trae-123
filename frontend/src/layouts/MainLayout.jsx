@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons'
 import { useNavigate, useLocation, Outlet } from 'react-router-dom'
 import { getUser, removeToken, getToken } from '../utils/auth.js'
-import { ROLE_MAP } from '../utils/constants.js'
+import { ROLE_MAP, API_PATHS } from '../utils/constants.js'
 import { getMe } from '../api/index.js'
 import StatisticsPanel from '../components/StatisticsPanel.jsx'
 import NotificationPanel from '../components/NotificationPanel.jsx'
@@ -44,7 +44,7 @@ function MainLayout() {
   }, [])
 
   const handleExport = () => {
-    window.open('/api/tasks/actions/export/download', '_blank')
+    window.open(`/api${API_PATHS.actions.exportDownload}`, '_blank')
   }
 
   const menuItems = [

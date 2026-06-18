@@ -59,7 +59,10 @@ ACTION_LABELS = {
     'return': '退回',
     'correct': '补正',
     'resubmit': '重新提交',
-    'confirm': '确认',
+    'confirm': '确认完成',
+    'stage_booking_to_sorting': '推进至分拣入库',
+    'stage_sorting_to_sales': '推进至销售交接',
+    'stage_change': '阶段推进',
 }
 
 
@@ -291,6 +294,7 @@ def update_task(request, task_id: int, payload: FishingTaskUpdateSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/ops/verify', response=FishingTaskListResponse)
 @api.post('/tasks/actions/verify', response=FishingTaskListResponse)
 def verify_tasks(request, payload: VerifySchema):
     user = _require_user(request)
@@ -352,6 +356,7 @@ def verify_tasks(request, payload: VerifySchema):
     return {'items': results, 'total': len(results)}
 
 
+@api.post('/tasks/ops/return', response=FishingTaskSchema)
 @api.post('/tasks/actions/return', response=FishingTaskSchema)
 def return_task(request, payload: ReturnSchema):
     user = _require_user(request)
@@ -393,6 +398,7 @@ def return_task(request, payload: ReturnSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/ops/correct', response=FishingTaskSchema)
 @api.post('/tasks/actions/correct', response=FishingTaskSchema)
 def correct_task(request, payload: CorrectSchema):
     user = _require_user(request)
@@ -442,6 +448,7 @@ def correct_task(request, payload: CorrectSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/ops/resubmit', response=FishingTaskSchema)
 @api.post('/tasks/actions/resubmit', response=FishingTaskSchema)
 def resubmit_task(request, payload: ResubmitSchema):
     user = _require_user(request)
@@ -491,6 +498,7 @@ def resubmit_task(request, payload: ResubmitSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/ops/confirm', response=FishingTaskSchema)
 @api.post('/tasks/actions/confirm', response=FishingTaskSchema)
 def confirm_task(request, payload: ConfirmSchema):
     user = _require_user(request)
@@ -540,6 +548,7 @@ def confirm_task(request, payload: ConfirmSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/ops/stage', response=FishingTaskSchema)
 @api.post('/tasks/actions/stage', response=FishingTaskSchema)
 def update_task_stage(request, payload: StageUpdateSchema):
     user = _require_user(request)
@@ -610,8 +619,9 @@ def update_task_stage(request, payload: StageUpdateSchema):
             stage_detail_parts.append(f'销售交接人：{payload.sales_operator}')
     stage_remark = '；'.join(stage_detail_parts)
 
+    stage_action = f'stage_{old_stage}_to_{payload.stage}'
     _create_processing_record(
-        task, 'submit', user,
+        task, stage_action, user,
         remark=stage_remark,
         from_status=old_status, to_status='pending_verify',
         from_stage=old_stage, to_stage=payload.stage,
@@ -630,6 +640,7 @@ def update_task_stage(request, payload: StageUpdateSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/ops/batch-import', response=BatchImportResponse)
 @api.post('/tasks/actions/batch-import', response=BatchImportResponse)
 def batch_import(request, file: UploadedFile = File(...)):
     user = _require_user(request)
@@ -701,6 +712,7 @@ def batch_import(request, file: UploadedFile = File(...)):
     }
 
 
+@api.get('/tasks/ops/export/download')
 @api.get('/tasks/actions/export/download')
 def export_tasks(request, status: Optional[str] = None, stage: Optional[str] = None):
     user = _require_user(request)

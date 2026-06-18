@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { message } from 'antd'
 import { getToken, removeToken } from '../utils/auth.js'
+import { API_PATHS } from '../utils/constants.js'
 
 const request = axios.create({
   baseURL: '/api',
@@ -41,25 +42,25 @@ request.interceptors.response.use(
   }
 )
 
-export const login = (data) => request.post('/auth/login', data)
-export const getMe = () => request.get('/auth/me')
+export const login = (data) => request.post(API_PATHS.login, data)
+export const getMe = () => request.get(API_PATHS.me)
 
-export const getTasks = (params) => request.get('/tasks', { params })
-export const getTaskDetail = (id) => request.get(`/tasks/${id}`)
-export const createTask = (data) => request.post('/tasks', data)
-export const updateTask = (id, data) => request.put(`/tasks/${id}`, data)
-export const verifyTasks = (data) => request.post('/tasks/actions/verify', data)
-export const returnTask = (data) => request.post('/tasks/actions/return', data)
-export const correctTask = (data) => request.post('/tasks/actions/correct', data)
-export const resubmitTask = (data) => request.post('/tasks/actions/resubmit', data)
-export const confirmTask = (data) => request.post('/tasks/actions/confirm', data)
-export const advanceStage = (data) => request.post('/tasks/actions/stage', data)
-export const batchImportTasks = (formData, config) => request.post('/tasks/actions/batch-import', formData, config)
-export const exportTasks = () => '/api/tasks/actions/export/download'
+export const getTasks = (params) => request.get(API_PATHS.tasks, { params })
+export const getTaskDetail = (id) => request.get(API_PATHS.taskDetail(id))
+export const createTask = (data) => request.post(API_PATHS.tasks, data)
+export const updateTask = (id, data) => request.put(API_PATHS.taskDetail(id), data)
+export const verifyTasks = (data) => request.post(API_PATHS.actions.verify, data)
+export const returnTask = (data) => request.post(API_PATHS.actions.return, data)
+export const correctTask = (data) => request.post(API_PATHS.actions.correct, data)
+export const resubmitTask = (data) => request.post(API_PATHS.actions.resubmit, data)
+export const confirmTask = (data) => request.post(API_PATHS.actions.confirm, data)
+export const advanceStage = (data) => request.post(API_PATHS.actions.stage, data)
+export const batchImportTasks = (formData, config) => request.post(API_PATHS.actions.batchImport, formData, config)
+export const exportTasks = () => `/api${API_PATHS.actions.exportDownload}`
 
-export const getStatistics = () => request.get('/statistics')
+export const getStatistics = () => request.get(API_PATHS.statistics)
 
-export const getNotifications = (params) => request.get('/notifications', { params })
-export const markNotificationRead = (id) => request.post(`/notifications/${id}/read`)
+export const getNotifications = (params) => request.get(API_PATHS.notifications, { params })
+export const markNotificationRead = (id) => request.post(API_PATHS.notificationRead(id))
 
 export default request
