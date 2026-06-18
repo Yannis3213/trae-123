@@ -1,0 +1,25 @@
+import { component$ } from '@builder.io/qwik';
+import { QwikCity, RouterOutlet, RouterHead } from '@builder.io/qwik-city';
+import { useAuthProvider } from './stores/auth-store';
+
+import './global.css';
+
+export default component$(() => {
+  useAuthProvider();
+
+  return (
+    <QwikCity>
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
+        <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+        <RouterHead />
+      </head>
+      <body lang="zh-CN">
+        <RouterOutlet />
+      </body>
+    </QwikCity>
+  );
+});
