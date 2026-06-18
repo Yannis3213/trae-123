@@ -11,7 +11,7 @@ import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { useAuth } from '../hooks/useAuth'
 import { getEvents, batchProcess } from '../api'
-import { BaggageEvent, BatchProcessResponse, QUEUE_TYPE_MAP, STATUS_OPTIONS } from '../types'
+import { BaggageEvent, BatchProcessResponse, BatchResultItem, QUEUE_TYPE_MAP, STATUS_OPTIONS } from '../types'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -442,13 +442,13 @@ const BatchProcess = () => {
                   title: '事件单号',
                   dataIndex: 'event_no',
                   key: 'event_no',
-                  width: 130
+                  width: 120
                 },
                 {
                   title: '处理结果',
                   dataIndex: 'success',
                   key: 'success',
-                  width: 100,
+                  width: 80,
                   render: (success: boolean) => success 
                     ? <Tag color="green">成功</Tag> 
                     : <Tag color="red">失败</Tag>
@@ -457,9 +457,36 @@ const BatchProcess = () => {
                   title: '失败原因',
                   dataIndex: 'fail_reason',
                   key: 'fail_reason',
-                  width: 120,
+                  width: 90,
                   render: (reason: string) => reason 
                     ? <Tag color={failReasonColorMap[reason] || 'default'}>{reason}</Tag> 
+                    : '-'
+                },
+                {
+                  title: '回退队列',
+                  dataIndex: 'rollback_queue',
+                  key: 'rollback_queue',
+                  width: 110,
+                  render: (queue: string) => queue 
+                    ? <Tag color="purple">{queue}</Tag> 
+                    : '-'
+                },
+                {
+                  title: '补正责任人',
+                  dataIndex: 'correction_handler',
+                  key: 'correction_handler',
+                  width: 110,
+                  render: (handler: string, record: BatchResultItem) => handler 
+                    ? `${handler}${record.correction_handler_role ? `(${record.correction_handler_role})` : ''}` 
+                    : '-'
+                },
+                {
+                  title: '异常原因',
+                  dataIndex: 'abnormal_reason',
+                  key: 'abnormal_reason',
+                  width: 100,
+                  render: (reason: string) => reason 
+                    ? <Tag color="volcano">{reason}</Tag> 
                     : '-'
                 },
                 {

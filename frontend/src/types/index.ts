@@ -30,6 +30,10 @@ export interface BaggageEvent {
   updated_at: string
   is_overdue: boolean
   queue_type: string
+  rollback_queue?: string
+  correction_handler?: string
+  correction_handler_role?: string
+  abnormal_reason?: string
 }
 
 export interface AuditTrail {
@@ -51,6 +55,10 @@ export interface BatchResultItem {
   success: boolean
   fail_reason?: string
   fail_detail?: string
+  rollback_queue?: string
+  correction_handler?: string
+  correction_handler_role?: string
+  abnormal_reason?: string
 }
 
 export interface BatchProcessResponse {

@@ -38,6 +38,10 @@ class BaggageEvent(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     is_overdue = Column(Boolean, default=False)
     queue_type = Column(String(20), nullable=False)
+    rollback_queue = Column(String(20))
+    correction_handler = Column(String(50))
+    correction_handler_role = Column(String(20))
+    abnormal_reason = Column(String(50))
 
 class AuditTrail(Base):
     __tablename__ = "audit_trails"
@@ -62,6 +66,10 @@ class BatchResult(Base):
     success = Column(Boolean, nullable=False)
     fail_reason = Column(String(50))
     fail_detail = Column(Text)
+    rollback_queue = Column(String(20))
+    correction_handler = Column(String(50))
+    abnormal_reason = Column(String(50))
     operator = Column(String(50), nullable=False)
     operator_role = Column(String(20), nullable=False)
+    audit_remark = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)

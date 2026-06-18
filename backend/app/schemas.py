@@ -61,6 +61,10 @@ class BaggageEventResponse(BaseModel):
     updated_at: datetime
     is_overdue: bool
     queue_type: str
+    rollback_queue: Optional[str] = None
+    correction_handler: Optional[str] = None
+    correction_handler_role: Optional[str] = None
+    abnormal_reason: Optional[str] = None
     class Config:
         from_attributes = True
 
@@ -93,6 +97,10 @@ class BatchResultItem(BaseModel):
     success: bool
     fail_reason: Optional[str] = None
     fail_detail: Optional[str] = None
+    rollback_queue: Optional[str] = None
+    correction_handler: Optional[str] = None
+    correction_handler_role: Optional[str] = None
+    abnormal_reason: Optional[str] = None
 
 class BatchProcessResponse(BaseModel):
     batch_no: str

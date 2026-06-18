@@ -167,6 +167,21 @@ const EventDetail = () => {
               <Descriptions.Item label="行李描述" span={2}>
                 {event.baggage_description || '-'}
               </Descriptions.Item>
+              {event.rollback_queue && (
+                <Descriptions.Item label="驳回回退队列">
+                  <Tag color="purple">{event.rollback_queue}</Tag>
+                </Descriptions.Item>
+              )}
+              {event.correction_handler && (
+                <Descriptions.Item label="补正责任人">
+                  {event.correction_handler} ({event.correction_handler_role})
+                </Descriptions.Item>
+              )}
+              {event.abnormal_reason && (
+                <Descriptions.Item label="异常原因" span={event.rollback_queue && event.correction_handler ? 2 : 1}>
+                  <Tag color="volcano">{event.abnormal_reason}</Tag>
+                </Descriptions.Item>
+              )}
             </Descriptions>
           </Card>
 
