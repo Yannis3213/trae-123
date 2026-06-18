@@ -4,7 +4,7 @@ import {
   Entity,
   PrimaryGeneratedColumn,
 } from 'typeorm';
-import { ImportRecordStatus } from '../../common/enums/application.enum';
+import { ImportRecordStatus, AuditType, ExceptionType } from '../../common/enums/application.enum';
 
 @Entity('import_batches')
 export class ImportBatch {
@@ -77,8 +77,8 @@ export class AuditLog {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ length: 50 })
-  auditType: string;
+  @Column({ type: 'varchar', length: 50, default: AuditType.OTHER })
+  auditType: AuditType;
 
   @Column({ length: 36, nullable: true })
   relatedId: string;
@@ -90,7 +90,7 @@ export class AuditLog {
   actionDetail: string;
 
   @Column({ type: 'simple-json', nullable: true })
-  changedData: Record<string, any>;
+  changedData: Record<string, any> & { exceptionType?: ExceptionType };
 
   @Column({ length: 36, nullable: true })
   operatorId: string;

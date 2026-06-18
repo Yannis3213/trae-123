@@ -274,13 +274,16 @@ export interface ImportRecordItem {
   createdAt: string;
 }
 
+export type ExceptionType = 'ATTACHMENT_MISSING' | 'RETURN' | 'OVERDUE' | 'CONFLICT' | 'BATCH_FAIL' | 'OTHER';
+export type AuditType = 'EXCEPTION' | 'BATCH_ADVANCE' | 'IMPORT' | 'OTHER';
+
 export interface AuditLogItem {
   id: string;
-  auditType: string;
+  auditType: AuditType;
   relatedId: string | null;
   relatedBatchId: string | null;
   actionDetail: string | null;
-  changedData: Record<string, any> | null;
+  changedData: Record<string, any> & { exceptionType?: ExceptionType } | null;
   operatorId: string | null;
   operatorName: string | null;
   operatorRole: string | null;

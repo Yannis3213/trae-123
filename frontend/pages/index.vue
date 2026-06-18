@@ -100,12 +100,12 @@
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="filterForm.status" placeholder="全部状态" clearable style="width: 160px">
+          <el-select v-model="filterForm.statuses" placeholder="可推进状态" clearable style="width: 160px">
             <el-option
-              v-for="(label, key) in StatusDisplayMap"
-              :key="key"
-              :label="label"
-              :value="key"
+              v-for="s in advanceableStatuses"
+              :key="s"
+              :label="StatusDisplayMap[s] || s"
+              :value="s"
             />
           </el-select>
         </el-form-item>
@@ -361,7 +361,7 @@ const filterForm = reactive({
   keyword: '',
   livestockType: '',
   farmName: '',
-  status: '' as ApplicationStatus | '',
+  statuses: '' as ApplicationStatus | '',
 });
 
 const pagination = reactive({
@@ -419,7 +419,7 @@ const loadList = async () => {
     if (filterForm.keyword) params.keyword = filterForm.keyword;
     if (filterForm.livestockType) params.livestockType = filterForm.livestockType;
     if (filterForm.farmName) params.farmName = filterForm.farmName;
-    if (filterForm.status) params.status = filterForm.status;
+    if (filterForm.statuses) params.statuses = filterForm.statuses;
 
     const res = await api.get<PageResult<SlaughterApplicationItem>>('/applications', params);
     list.value = res.list || [];
@@ -455,7 +455,7 @@ const handleReset = () => {
   filterForm.keyword = '';
   filterForm.livestockType = '';
   filterForm.farmName = '';
-  filterForm.status = '';
+  filterForm.statuses = '';
   pagination.page = 1;
   loadList();
 };

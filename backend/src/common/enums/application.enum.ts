@@ -166,3 +166,28 @@ export const ImportStatusDisplayMap: Record<ImportRecordStatus, string> = {
   [ImportRecordStatus.FAILED]: '失败',
   [ImportRecordStatus.PARTIAL]: '部分成功',
 };
+
+export enum ExceptionType {
+  ATTACHMENT_MISSING = 'ATTACHMENT_MISSING',
+  RETURN = 'RETURN',
+  OVERDUE = 'OVERDUE',
+  CONFLICT = 'CONFLICT',
+  BATCH_FAIL = 'BATCH_FAIL',
+  OTHER = 'OTHER',
+}
+
+export enum AuditType {
+  EXCEPTION = 'EXCEPTION',
+  BATCH_ADVANCE = 'BATCH_ADVANCE',
+  IMPORT = 'IMPORT',
+  OTHER = 'OTHER',
+}
+
+export const ExceptionTypeDisplayMap: Record<ExceptionType, string> = {
+  [ExceptionType.ATTACHMENT_MISSING]: '缺附件',
+  [ExceptionType.RETURN]: '退回',
+  [ExceptionType.OVERDUE]: '逾期',
+  [ExceptionType.CONFLICT]: '并发冲突',
+  [ExceptionType.BATCH_FAIL]: '批量失败',
+  [ExceptionType.OTHER]: '其他',
+};

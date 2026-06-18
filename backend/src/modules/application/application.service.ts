@@ -15,6 +15,8 @@ import {
   StatusDisplayMap,
   RoleActionStatusMap,
   RoleAdvanceableStatuses,
+  ExceptionType,
+  AuditType,
 } from '../../common/enums/application.enum';
 import { UserRole, RoleDisplayMap } from '../../common/enums/role.enum';
 import { AuditLog } from '../import/import.entity';
@@ -31,7 +33,7 @@ interface ListParams {
   keyword?: string;
   livestockType?: string;
   farmName?: string;
-  status?: ApplicationStatus;
+  statuses?: string | ApplicationStatus[];
   page?: number;
   pageSize?: number;
 }
@@ -65,13 +67,44 @@ export class ApplicationService {
   // 按分组+筛选条件查询申请单列表，分页返回
   // ============================================================
   async list(params: ListParams, user: User) {
-    const { group, keyword, livestockType, farmName, status, page = 1, pageSize = 20 } = params;
+    const { group, keyword, livestockType, farmName, statuses, page = 1, pageSize = 20 } = params;
+
+    const allowedStatuses = RoleAdvanceableStatuses[user.role] || [];
+
+    let filterStatuses: ApplicationStatus[] = [];
+
+    // 1. 解析传入的 statuses 参数
+    if (statuses) {
+      if (typeof statuses === 'string') {
+        filterStatuses = statuses.split(',').map((s) => s.trim()).filter(Boolean) as ApplicationStatus[];
+      } else {
+        filterStatuses = statuses.filter(Boolean) as ApplicationStatus[];
+      }
+    }
+
+    // 2. 越权检查：用户传入的状态必须全部在 allowedStatuses 范围内
+    if (filterStatuses.length > 0) {
+      const invalidStatuses = filterStatuses.filter((s) => !allowedStatuses.includes(s));
+      if (invalidStatuses.length > 0) {
+        throw new BadRequestException(
+          `越权状态筛选：当前角色【${RoleDisplayMap[user.role]}】仅允许筛选状态: ${allowedStatuses.map((s) => StatusDisplayMap[s]).join('、')}，非法状态: ${invalidStatuses.join('、')}`,
+        );
+      }
+    }
+
+    // 3. 默认只查询当前角色可推进的状态（未指定 group 且未指定 statuses 时）
+    const effectiveStatuses =
+      filterStatuses.length > 0
+        ? filterStatuses
+        : group && GroupStatusMap[group]
+          ? GroupStatusMap[group].filter((s) => allowedStatuses.includes(s))
+          : allowedStatuses;
 
     const qb = this.appRepo.createQueryBuilder('app');
 
-    // 按 ListGroup 过滤对应状态集合
-    if (group && GroupStatusMap[group]) {
-      qb.andWhere('app.status IN (:...statuses)', { statuses: GroupStatusMap[group] });
+    // 按有效状态过滤
+    if (effectiveStatuses.length > 0) {
+      qb.andWhere('app.status IN (:...statuses)', { statuses: effectiveStatuses });
     }
 
     // 饲养员仅可查看自己创建的申请单
@@ -99,10 +132,6 @@ export class ApplicationService {
       qb.andWhere('app.farmName LIKE :farmName', { farmName: `%${farmName}%` });
     }
 
-    if (status) {
-      qb.andWhere('app.status = :status', { status });
-    }
-
     qb.orderBy('app.createdAt', 'DESC');
     qb.skip((page - 1) * pageSize).take(pageSize);
 
@@ -113,7 +142,7 @@ export class ApplicationService {
       total,
       page,
       pageSize,
-      advanceableStatuses: RoleAdvanceableStatuses[user.role] || [],
+      advanceableStatuses: allowedStatuses,
       actionMap: RoleActionStatusMap[user.role] || [],
     };
   }
@@ -340,7 +369,15 @@ export class ApplicationService {
       }
 
       this.validateRoleAndStatus(app, ActionType.FEEDER_SUBMIT, user);
-      await this.detectConflict(id, app.version, queryRunner);
+
+      // 并发冲突检测（独立事务持久化异常）
+      try {
+        await this.detectConflict(id, app.version, queryRunner);
+      } catch (conflictErr) {
+        const reason = conflictErr instanceof Error ? conflictErr.message : '并发冲突';
+        await this.persistException(app, ActionType.FEEDER_SUBMIT, app.status, null, user, reason, ExceptionType.CONFLICT);
+        throw conflictErr;
+      }
 
       // 补正基础字段
       if (data.livestockType !== undefined) app.livestockType = data.livestockType;
@@ -362,7 +399,7 @@ export class ApplicationService {
       const missing = await this.validateRequiredAttachments(id, ApplicationStatus.FEEDER_SUBMITTED, queryRunner);
       if (missing.length > 0) {
         const reason = `缺少必填附件: ${missing.join('、')}`;
-        await this.persistException(queryRunner, app, ActionType.FEEDER_SUBMIT, app.status, null, user, reason, 'ATTACHMENT_MISSING');
+        await this.persistException(app, ActionType.FEEDER_SUBMIT, app.status, null, user, reason, ExceptionType.ATTACHMENT_MISSING);
         throw new BadRequestException(reason);
       }
 
@@ -406,7 +443,15 @@ export class ApplicationService {
       }
 
       this.validateRoleAndStatus(app, ActionType.VET_PICKUP, user);
-      await this.detectConflict(id, app.version, queryRunner);
+
+      // 并发冲突检测
+      try {
+        await this.detectConflict(id, app.version, queryRunner);
+      } catch (conflictErr) {
+        const reason = conflictErr instanceof Error ? conflictErr.message : '并发冲突';
+        await this.persistException(app, ActionType.VET_PICKUP, app.status, null, user, reason, ExceptionType.CONFLICT);
+        throw conflictErr;
+      }
 
       const fromStatus = app.status;
       app.status = ApplicationStatus.VET_REVIEWING;
@@ -449,7 +494,15 @@ export class ApplicationService {
       }
 
       this.validateRoleAndStatus(app, ActionType.VET_QUARANTINE_PASS, user);
-      await this.detectConflict(id, app.version, queryRunner);
+
+      // 并发冲突检测
+      try {
+        await this.detectConflict(id, app.version, queryRunner);
+      } catch (conflictErr) {
+        const reason = conflictErr instanceof Error ? conflictErr.message : '并发冲突';
+        await this.persistException(app, ActionType.VET_QUARANTINE_PASS, app.status, null, user, reason, ExceptionType.CONFLICT);
+        throw conflictErr;
+      }
 
       // 校验必填附件：检疫报告 + 现场照片
       const missing = await this.validateRequiredAttachments(
@@ -459,7 +512,7 @@ export class ApplicationService {
       );
       if (missing.length > 0) {
         const reason = `缺少必填附件: ${missing.join('、')}`;
-        await this.persistException(queryRunner, app, ActionType.VET_QUARANTINE_PASS, app.status, null, user, reason, 'ATTACHMENT_MISSING');
+        await this.persistException(app, ActionType.VET_QUARANTINE_PASS, app.status, null, user, reason, ExceptionType.ATTACHMENT_MISSING);
         throw new BadRequestException(reason);
       }
 
@@ -506,17 +559,25 @@ export class ApplicationService {
       }
 
       this.validateRoleAndStatus(app, ActionType.VET_RETURN, user);
-      await this.detectConflict(id, app.version, queryRunner);
+
+      // 并发冲突检测
+      try {
+        await this.detectConflict(id, app.version, queryRunner);
+      } catch (conflictErr) {
+        const conflictReason = conflictErr instanceof Error ? conflictErr.message : '并发冲突';
+        await this.persistException(app, ActionType.VET_RETURN, app.status, null, user, conflictReason, ExceptionType.CONFLICT);
+        throw conflictErr;
+      }
 
       if (!reason?.trim()) {
         throw new BadRequestException('退回原因不能为空');
       }
 
+      const fromStatus = app.status;
+
       app.rejectReason = reason;
       app.currentHandler = null;
       app.updatedBy = user.id;
-
-      const fromStatus = app.status;
       app.status = ApplicationStatus.VET_RETURNED;
       await queryRunner.manager.save(app);
 
@@ -530,17 +591,19 @@ export class ApplicationService {
         `兽医退回: ${reason}`,
       );
 
-      const audit = new AuditLog();
-      audit.auditType = 'EXCEPTION';
-      audit.relatedId = app.id;
-      audit.actionDetail = `申请单 ${app.applicationNo} 兽医退回: ${reason}`;
-      audit.changedData = { actionType: ActionType.VET_RETURN, fromStatus, toStatus: ApplicationStatus.VET_RETURNED, exceptionType: 'RETURN', reason };
-      audit.operatorId = user.id;
-      audit.operatorName = user.realName;
-      audit.operatorRole = user.role;
-      await queryRunner.manager.save(AuditLog, audit);
-
       await queryRunner.commitTransaction();
+
+      // 退回原因独立持久化（独立事务，不受主事务影响）
+      await this.persistException(
+        app,
+        ActionType.VET_RETURN,
+        fromStatus,
+        ApplicationStatus.VET_RETURNED,
+        user,
+        reason,
+        ExceptionType.RETURN,
+      );
+
       return app;
     } catch (err) {
       await queryRunner.rollbackTransaction();
@@ -565,7 +628,15 @@ export class ApplicationService {
       }
 
       this.validateRoleAndStatus(app, ActionType.MANAGER_PICKUP, user);
-      await this.detectConflict(id, app.version, queryRunner);
+
+      // 并发冲突检测
+      try {
+        await this.detectConflict(id, app.version, queryRunner);
+      } catch (conflictErr) {
+        const reason = conflictErr instanceof Error ? conflictErr.message : '并发冲突';
+        await this.persistException(app, ActionType.MANAGER_PICKUP, app.status, null, user, reason, ExceptionType.CONFLICT);
+        throw conflictErr;
+      }
 
       const fromStatus = app.status;
       app.status = ApplicationStatus.MANAGER_REVIEWING;
@@ -608,7 +679,15 @@ export class ApplicationService {
       }
 
       this.validateRoleAndStatus(app, ActionType.MANAGER_SALES_CONFIRM, user);
-      await this.detectConflict(id, app.version, queryRunner);
+
+      // 并发冲突检测
+      try {
+        await this.detectConflict(id, app.version, queryRunner);
+      } catch (conflictErr) {
+        const reason = conflictErr instanceof Error ? conflictErr.message : '并发冲突';
+        await this.persistException(app, ActionType.MANAGER_SALES_CONFIRM, app.status, null, user, reason, ExceptionType.CONFLICT);
+        throw conflictErr;
+      }
 
       // 校验销售合同附件
       const missing = await this.validateRequiredAttachments(
@@ -618,7 +697,7 @@ export class ApplicationService {
       );
       if (missing.length > 0) {
         const reason = `缺少必填附件: ${missing.join('、')}`;
-        await this.persistException(queryRunner, app, ActionType.MANAGER_SALES_CONFIRM, app.status, null, user, reason, 'ATTACHMENT_MISSING');
+        await this.persistException(app, ActionType.MANAGER_SALES_CONFIRM, app.status, null, user, reason, ExceptionType.ATTACHMENT_MISSING);
         throw new BadRequestException(reason);
       }
 
@@ -664,13 +743,21 @@ export class ApplicationService {
       }
 
       this.validateRoleAndStatus(app, ActionType.MANAGER_COMPLETE, user);
-      await this.detectConflict(id, app.version, queryRunner);
+
+      // 并发冲突检测
+      try {
+        await this.detectConflict(id, app.version, queryRunner);
+      } catch (conflictErr) {
+        const reason = conflictErr instanceof Error ? conflictErr.message : '并发冲突';
+        await this.persistException(app, ActionType.MANAGER_COMPLETE, app.status, null, user, reason, ExceptionType.CONFLICT);
+        throw conflictErr;
+      }
 
       // 校验出库单附件
       const missing = await this.validateRequiredAttachments(id, ApplicationStatus.COMPLETED, queryRunner);
       if (missing.length > 0) {
         const reason = `缺少必填附件: ${missing.join('、')}`;
-        await this.persistException(queryRunner, app, ActionType.MANAGER_COMPLETE, app.status, null, user, reason, 'ATTACHMENT_MISSING');
+        await this.persistException(app, ActionType.MANAGER_COMPLETE, app.status, null, user, reason, ExceptionType.ATTACHMENT_MISSING);
         throw new BadRequestException(reason);
       }
 
@@ -717,17 +804,25 @@ export class ApplicationService {
       }
 
       this.validateRoleAndStatus(app, ActionType.MANAGER_RETURN, user);
-      await this.detectConflict(id, app.version, queryRunner);
+
+      // 并发冲突检测
+      try {
+        await this.detectConflict(id, app.version, queryRunner);
+      } catch (conflictErr) {
+        const conflictReason = conflictErr instanceof Error ? conflictErr.message : '并发冲突';
+        await this.persistException(app, ActionType.MANAGER_RETURN, app.status, null, user, conflictReason, ExceptionType.CONFLICT);
+        throw conflictErr;
+      }
 
       if (!reason?.trim()) {
         throw new BadRequestException('退回原因不能为空');
       }
 
+      const fromStatus = app.status;
+
       app.rejectReason = reason;
       app.currentHandler = null;
       app.updatedBy = user.id;
-
-      const fromStatus = app.status;
       app.status = ApplicationStatus.MANAGER_RETURNED;
       await queryRunner.manager.save(app);
 
@@ -741,17 +836,19 @@ export class ApplicationService {
         `场长退回: ${reason}`,
       );
 
-      const audit = new AuditLog();
-      audit.auditType = 'EXCEPTION';
-      audit.relatedId = app.id;
-      audit.actionDetail = `申请单 ${app.applicationNo} 场长退回: ${reason}`;
-      audit.changedData = { actionType: ActionType.MANAGER_RETURN, fromStatus, toStatus: ApplicationStatus.MANAGER_RETURNED, exceptionType: 'RETURN', reason };
-      audit.operatorId = user.id;
-      audit.operatorName = user.realName;
-      audit.operatorRole = user.role;
-      await queryRunner.manager.save(AuditLog, audit);
-
       await queryRunner.commitTransaction();
+
+      // 退回原因独立持久化（独立事务，不受主事务影响）
+      await this.persistException(
+        app,
+        ActionType.MANAGER_RETURN,
+        fromStatus,
+        ApplicationStatus.MANAGER_RETURNED,
+        user,
+        reason,
+        ExceptionType.RETURN,
+      );
+
       return app;
     } catch (err) {
       await queryRunner.rollbackTransaction();
@@ -871,37 +968,27 @@ export class ApplicationService {
           await innerRunner.rollbackTransaction();
           const reason = innerErr instanceof Error ? innerErr.message : '未知错误';
 
-          const logRunner = this.dataSource.createQueryRunner();
-          await logRunner.connect();
-          await logRunner.startTransaction();
-          try {
-            const log = new ApplicationLog();
-            log.applicationId = id;
-            log.actionType = ActionType.BATCH_ADVANCE;
-            log.fromStatus = null;
-            log.toStatus = null;
-            log.operatorRole = user.role;
-            log.operatorId = user.id;
-            log.operatorName = user.realName;
-            log.remark = `批量操作失败: ${action}`;
-            log.exceptionDetail = `[BATCH_FAIL] ${reason}`;
-            await logRunner.manager.save(log);
+          // 查询申请单用于持久化异常
+          const app = await this.appRepo.findOne({ where: { id } });
+          if (app) {
+            // 判断异常类型
+            let exceptionType: ExceptionType = ExceptionType.BATCH_FAIL;
+            if (reason.includes('缺少必填附件')) exceptionType = ExceptionType.ATTACHMENT_MISSING;
+            else if (reason.includes('并发冲突') || reason.includes('版本号')) exceptionType = ExceptionType.CONFLICT;
+            else if (reason.includes('退回')) exceptionType = ExceptionType.RETURN;
+            else if (reason.includes('逾期')) exceptionType = ExceptionType.OVERDUE;
 
-            const audit = new AuditLog();
-            audit.auditType = 'BATCH_ADVANCE';
-            audit.relatedId = id;
-            audit.actionDetail = `批量推进失败 - ${action}: ${reason}`;
-            audit.changedData = { action, ids, exceptionType: 'BATCH_FAIL', reason };
-            audit.operatorId = user.id;
-            audit.operatorName = user.realName;
-            audit.operatorRole = user.role;
-            await logRunner.manager.save(AuditLog, audit);
-
-            await logRunner.commitTransaction();
-          } catch {
-            await logRunner.rollbackTransaction();
-          } finally {
-            await logRunner.release();
+            // 独立事务持久化异常（申请单+操作记录+审计三写）
+            await this.persistException(
+              app,
+              action,
+              app.status,
+              null,
+              user,
+              reason,
+              exceptionType,
+              AuditType.BATCH_ADVANCE,
+            );
           }
 
           failedIds.push({ id, reason });
@@ -943,23 +1030,31 @@ export class ApplicationService {
       await queryRunner.connect();
       await queryRunner.startTransaction();
 
+      const systemUser: User = {
+        id: 'system',
+        username: 'system',
+        realName: '系统',
+        role: UserRole.FARM_MANAGER,
+      };
+
       try {
-        await this.detectConflict(app.id, app.version, queryRunner);
+        // 并发冲突检测
+        try {
+          await this.detectConflict(app.id, app.version, queryRunner);
+        } catch (conflictErr) {
+          const conflictReason = conflictErr instanceof Error ? conflictErr.message : '并发冲突';
+          await this.persistException(app, ActionType.OVERDUE_MARK, app.status, null, systemUser, conflictReason, ExceptionType.CONFLICT);
+          throw conflictErr;
+        }
 
         const fromStatus = app.status;
+        const reason = `申请单已逾期，原定截止时间: ${app.deadline?.toISOString() || '未知'}`;
+
         app.status = ApplicationStatus.OVERDUE;
         app.isOverdue = true;
-        app.hasException = true;
-        app.exceptionReason = `申请单已逾期，原定截止时间: ${app.deadline?.toISOString() || '未知'}`;
+        app.exceptionReason = reason;
         app.currentHandler = null;
         await queryRunner.manager.save(app);
-
-        const systemUser: User = {
-          id: 'system',
-          username: 'system',
-          realName: '系统',
-          role: UserRole.FARM_MANAGER,
-        };
 
         await this.createLog(
           queryRunner,
@@ -968,20 +1063,22 @@ export class ApplicationService {
           fromStatus,
           ApplicationStatus.OVERDUE,
           systemUser,
-          app.exceptionReason,
+          reason,
         );
 
-        const audit = new AuditLog();
-        audit.auditType = 'EXCEPTION';
-        audit.relatedId = app.id;
-        audit.actionDetail = `申请单 ${app.applicationNo} 逾期自动标记: ${app.exceptionReason}`;
-        audit.changedData = { fromStatus, toStatus: ApplicationStatus.OVERDUE, exceptionType: 'OVERDUE', deadline: app.deadline };
-        audit.operatorId = 'system';
-        audit.operatorName = '系统';
-        audit.operatorRole = UserRole.FARM_MANAGER;
-        await queryRunner.manager.save(AuditLog, audit);
-
         await queryRunner.commitTransaction();
+
+        // 逾期原因独立持久化（独立事务）
+        await this.persistException(
+          app,
+          ActionType.OVERDUE_MARK,
+          fromStatus,
+          ApplicationStatus.OVERDUE,
+          systemUser,
+          reason,
+          ExceptionType.OVERDUE,
+        );
+
         markedCount++;
       } catch (err) {
         await queryRunner.rollbackTransaction();
@@ -1007,41 +1104,55 @@ export class ApplicationService {
 
   // ============================================================
   // 异常三写辅助：申请单 exceptionReason + 操作日志 exceptionDetail + 审计日志
+  // 使用独立事务，确保即使主事务回滚，异常记录仍然持久化
   // ============================================================
   private async persistException(
-    queryRunner: QueryRunner,
     app: SlaughterApplication,
     actionType: ActionType,
     fromStatus: ApplicationStatus | null,
     toStatus: ApplicationStatus | null,
     user: User,
     reason: string,
-    exceptionType: 'ATTACHMENT_MISSING' | 'RETURN' | 'OVERDUE' | 'CONFLICT' | 'OTHER' = 'OTHER',
+    exceptionType: ExceptionType = ExceptionType.OTHER,
+    auditType: AuditType = AuditType.EXCEPTION,
   ): Promise<void> {
-    app.exceptionReason = reason;
-    app.hasException = true;
-    await queryRunner.manager.save(app);
+    const logRunner = this.dataSource.createQueryRunner();
+    await logRunner.connect();
+    await logRunner.startTransaction();
 
-    const log = new ApplicationLog();
-    log.applicationId = app.id;
-    log.actionType = actionType;
-    log.fromStatus = fromStatus;
-    log.toStatus = toStatus;
-    log.operatorRole = user.role;
-    log.operatorId = user.id;
-    log.operatorName = user.realName;
-    log.remark = reason;
-    log.exceptionDetail = `[${exceptionType}] ${reason}`;
-    await queryRunner.manager.save(ApplicationLog, log);
+    try {
+      app.exceptionReason = reason;
+      app.hasException = true;
+      await logRunner.manager.save(app);
 
-    const audit = new AuditLog();
-    audit.auditType = 'EXCEPTION';
-    audit.relatedId = app.id;
-    audit.actionDetail = `申请单 ${app.applicationNo} 异常: [${exceptionType}] ${reason}`;
-    audit.changedData = { actionType, fromStatus, toStatus, exceptionType, reason, applicationNo: app.applicationNo };
-    audit.operatorId = user.id;
-    audit.operatorName = user.realName;
-    audit.operatorRole = user.role;
-    await queryRunner.manager.save(AuditLog, audit);
+      const log = new ApplicationLog();
+      log.applicationId = app.id;
+      log.actionType = actionType;
+      log.fromStatus = fromStatus;
+      log.toStatus = toStatus;
+      log.operatorRole = user.role;
+      log.operatorId = user.id;
+      log.operatorName = user.realName;
+      log.remark = reason;
+      log.exceptionDetail = `[${exceptionType}] ${reason}`;
+      await logRunner.manager.save(ApplicationLog, log);
+
+      const audit = new AuditLog();
+      audit.auditType = auditType;
+      audit.relatedId = app.id;
+      audit.actionDetail = `申请单 ${app.applicationNo} 异常: [${exceptionType}] ${reason}`;
+      audit.changedData = { actionType, fromStatus, toStatus, exceptionType, reason, applicationNo: app.applicationNo };
+      audit.operatorId = user.id;
+      audit.operatorName = user.realName;
+      audit.operatorRole = user.role;
+      await logRunner.manager.save(AuditLog, audit);
+
+      await logRunner.commitTransaction();
+    } catch (err) {
+      await logRunner.rollbackTransaction();
+      throw err;
+    } finally {
+      await logRunner.release();
+    }
   }
 }

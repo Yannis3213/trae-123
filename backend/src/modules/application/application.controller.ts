@@ -29,12 +29,12 @@ export class ApplicationController {
   }
 
   @Get()
-  @ApiOperation({ summary: '出栏申请单列表查询' })
+  @ApiOperation({ summary: '出栏申请单列表查询（statuses多状态筛选，逗号分隔）' })
   @ApiQuery({ name: 'group', enum: ListGroup, required: false })
   @ApiQuery({ name: 'keyword', required: false, description: '关键词（申请单号/场名/批次号）' })
   @ApiQuery({ name: 'livestockType', required: false, description: '畜禽类型' })
   @ApiQuery({ name: 'farmName', required: false, description: '场名' })
-  @ApiQuery({ name: 'status', required: false, description: '状态' })
+  @ApiQuery({ name: 'statuses', required: false, description: '状态筛选，逗号分隔多值（仅允许当前角色可推进状态）' })
   @ApiQuery({ name: 'page', required: false, description: '页码', type: 'number' })
   @ApiQuery({ name: 'pageSize', required: false, description: '每页数量', type: 'number' })
   async list(
@@ -42,14 +42,14 @@ export class ApplicationController {
     @Query('keyword') keyword?: string,
     @Query('livestockType') livestockType?: string,
     @Query('farmName') farmName?: string,
-    @Query('status') status?: any,
+    @Query('statuses') statuses?: string,
     @Query('page') page?: number,
     @Query('pageSize') pageSize?: number,
     @Req() req?: any,
   ) {
     const user = this.transformUser(req);
     return this.applicationService.list(
-      { group, keyword, livestockType, farmName, status, page, pageSize },
+      { group, keyword, livestockType, farmName, statuses, page, pageSize },
       user,
     );
   }
