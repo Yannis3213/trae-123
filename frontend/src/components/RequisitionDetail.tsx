@@ -97,22 +97,32 @@ export default function RequisitionDetail({ id }) {
     }
   };
 
+  const canUpload = () => {
+    if (!user || !requisition) return false;
+    if (requisition.status === '已完成') return false;
+    if (user.role === '收样员') return requisition.applicant_id === user.id;
+    if (user.role === '检测工程师') return requisition.current_handler_id === user.id;
+    if (user.role === '实验室主任') return true;
+    return false;
+  };
+
   const getActions = () => {
     if (!user || !requisition) return [];
     const actions = [];
-    if (user.role === '收样员') {
-      if (requisition.status === '待提交') actions.push({ label: '提交', action: 'submit', color: '#2563eb' });
-      if (requisition.status === '重新提交') actions.push({ label: '提交', action: 'submit', color: '#2563eb' });
-      if (requisition.status === '已退回') actions.push({ label: '重新提交', action: 'resubmit', color: '#7c3aed' });
+    const r = requisition;
+    if (user.role === '收样员' && r.applicant_id === user.id) {
+      if (['待提交', '重新提交'].includes(r.status)) actions.push({ label: '提交', action: 'submit', color: '#2563eb' });
+      if (r.status === '已退回') actions.push({ label: '重新提交', action: 'resubmit', color: '#7c3aed' });
+      if (r.status === '待提交' && r.return_reason) actions.push({ label: '重新提交', action: 'resubmit', color: '#7c3aed' });
     }
-    if (user.role === '检测工程师') {
-      if (requisition.status === '处理中') {
+    if (user.role === '检测工程师' && r.current_handler_id === user.id) {
+      if (r.status === '处理中') {
         actions.push({ label: '处理完成', action: 'process', color: '#16a34a' });
-        actions.push({ label: '退回', action: 'return', color: '#dc2626' });
+        actions.push({ label: '退回', action: 'return', color: '#ea580c' });
       }
     }
     if (user.role === '实验室主任') {
-      if (requisition.status === '待复核') {
+      if (r.status === '待复核') {
         actions.push({ label: '审批通过', action: 'approve', color: '#16a34a' });
         actions.push({ label: '审批驳回', action: 'reject', color: '#dc2626' });
         actions.push({ label: '退回处理', action: 'return', color: '#ea580c' });
@@ -211,9 +221,11 @@ export default function RequisitionDetail({ id }) {
             ))}
           </div>
         )}
-        <div>
-          <input type="file" onChange={handleUpload} style={{ fontSize: '14px' }} />
-        </div>
+        {canUpload() && (
+          <div>
+            <input type="file" onChange={handleUpload} style={{ fontSize: '14px' }} />
+          </div>
+        )}
       </div>
 
       {actions.length > 0 && (

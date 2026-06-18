@@ -31,6 +31,9 @@ function generateOrderNo(db) {
 app.post('/import', async (c) => {
   const db = getDb();
   const user = c.get('user');
+  if (user.role !== '收样员') {
+    return c.json({ error: `权限不足：${user.role}不能批量导入领用单，仅收样员可导入` }, 403);
+  }
   const items = await c.req.json();
 
   if (!Array.isArray(items) || items.length === 0) {

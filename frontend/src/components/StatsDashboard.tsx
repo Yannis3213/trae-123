@@ -45,6 +45,14 @@ export default function StatsDashboard() {
   if (error) return <p style={{ color: '#dc2626', textAlign: 'center', padding: '80px' }}>{error}</p>;
   if (!overview) return null;
 
+  const user = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('currentUser') || 'null') : null;
+  const scopeText = (() => {
+    if (overview.scope === '收样员') return `收样员 · 我的申请（${overview.total} 单）`;
+    if (overview.scope === '检测工程师') return `检测工程师 · 分配给我（${overview.total} 单）`;
+    if (overview.scope === '实验室主任') return `实验室主任 · 全局（${overview.total} 单）`;
+    return `全部（${overview.total} 单）`;
+  })();
+
   const { total = 0, byStatus = {}, byPriority = {}, byException = {}, pendingSafetyReview = 0, pendingDeduction = 0 } = overview;
 
   const pending = (byStatus['待提交'] || 0) + (byStatus['处理中'] || 0) + (byStatus['待复核'] || 0) + (byStatus['重新提交'] || 0);
@@ -56,6 +64,13 @@ export default function StatsDashboard() {
 
   return (
     <div>
+      <div style={{ backgroundColor: '#eef2ff', border: '1px solid #c7d2fe', borderRadius: '8px', padding: '10px 16px', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <span style={{ fontSize: '18px' }}>📊</span>
+        <div>
+          <div style={{ fontSize: '14px', fontWeight: 600, color: '#3730a3' }}>统计范围：{scopeText}</div>
+          <div style={{ fontSize: '12px', color: '#6366f1' }}>{user?.name && `当前账号：${user.name}（${user.role}）`}</div>
+        </div>
+      </div>
       <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginBottom: '20px' }}>
         <div style={{ ...cardStyle, borderLeft: '4px solid #2563eb' }}>
           <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '8px' }}>领用单总数</div>

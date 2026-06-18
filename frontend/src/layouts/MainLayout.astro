@@ -24,7 +24,7 @@ const { currentPath = '' } = Astro.props;
         <a href="/requisitions" class:list={["nav-item", { active: currentPath === "/requisitions" || currentPath.startsWith("/requisitions/") }]}>
           <span class="nav-icon">📋</span> 领用单列表
         </a>
-        <a href="/batch" class:list={["nav-item", { active: currentPath === "/batch" }]}>
+        <a href="/batch" id="navBatch" class:list={["nav-item", { active: currentPath === "/batch" }]}>
           <span class="nav-icon">📦</span> 批量导入
         </a>
         <a href="/audit" class:list={["nav-item", { active: currentPath === "/audit" }]}>
@@ -61,6 +61,10 @@ const { currentPath = '' } = Astro.props;
           localStorage.removeItem('currentUser');
           window.location.href = '/';
         });
+        if (user.role !== '收样员') {
+          var navBatch = document.getElementById('navBatch');
+          if (navBatch) navBatch.style.display = 'none';
+        }
       }
       var menuToggle = document.getElementById('menuToggle');
       var sidebar = document.getElementById('sidebar');
