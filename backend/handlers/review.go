@@ -38,6 +38,14 @@ func updateReviewLastAction(review *models.DriverReview, action, operator string
 	database.DB.Save(review)
 }
 
+func hasUnresolvedCorrections(reviewID uint) bool {
+	var count int64
+	database.DB.Model(&models.Correction{}).
+		Where("review_id = ? AND is_resolved = ?", reviewID, false).
+		Count(&count)
+	return count > 0
+}
+
 func GetReviews(c *fiber.Ctx) error {
 	status := c.Query("status")
 	exception := c.Query("exception")
@@ -227,6 +235,15 @@ func UpdateReviewStatus(c *fiber.Ctx) error {
 			if opRole != models.RoleDispatcher {
 				return c.Status(403).JSON(fiber.Map{"error": "只有调度主管才能执行核验通过"})
 			}
+			if review.CurrentRole != models.RoleDispatcher {
+				return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是调度主管，无法核验通过，请先完成补正并重新提交"})
+			}
+			if review.CurrentRole == models.RoleCustomerService {
+				return c.Status(400).JSON(fiber.Map{"error": "审核单已退回客服补正，请先补正完成后重新提交"})
+			}
+			if hasUnresolvedCorrections(review.ID) {
+				return c.Status(400).JSON(fiber.Map{"error": "存在未完成的补正项，请先完成所有补正后再核验通过"})
+			}
 		}
 		if req.Status == string(models.StatusSynced) {
 			if review.Status != models.StatusApproved {
@@ -234,6 +251,9 @@ func UpdateReviewStatus(c *fiber.Ctx) error {
 			}
 			if opRole != models.RoleOperations {
 				return c.Status(403).JSON(fiber.Map{"error": "只有运营经理才能执行归档同步"})
+			}
+			if review.CurrentRole != models.RoleOperations {
+				return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是运营经理，无法归档同步"})
 			}
 		}
 		review.Status = models.ReviewStatus(req.Status)
@@ -339,6 +359,13 @@ func AddCorrection(c *fiber.Ctx) error {
 		return c.Status(403).JSON(fiber.Map{"error": "只有调度主管或运营经理才能发起退回补正"})
 	}
 
+	if initiatedRole == models.RoleDispatcher && review.CurrentRole != models.RoleDispatcher {
+		return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是调度主管，无法发起退回补正"})
+	}
+	if initiatedRole == models.RoleOperations && review.CurrentRole != models.RoleOperations {
+		return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是运营经理，无法发起退回补正"})
+	}
+
 	exceptionType := req.ExceptionType
 	if exceptionType == "" {
 		exceptionType = "退回补正"
@@ -411,9 +438,18 @@ func ResolveCorrection(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "补正记录不存在"})
 	}
 
+	var review models.DriverReview
+	if err := database.DB.First(&review, correction.ReviewID).Error; err != nil {
+		return c.Status(404).JSON(fiber.Map{"error": "审核单不存在"})
+	}
+
 	resolvedRole := models.UserRole(req.ResolvedRole)
 	if resolvedRole != models.RoleCustomerService {
 		return c.Status(403).JSON(fiber.Map{"error": "只有客服专员才能处理补正"})
+	}
+
+	if review.CurrentRole != models.RoleCustomerService {
+		return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是客服专员，无法处理补正"})
 	}
 
 	now := time.Now()
@@ -425,9 +461,6 @@ func ResolveCorrection(c *fiber.Ctx) error {
 	if err := database.DB.Save(&correction).Error; err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "解决补正失败"})
 	}
-
-	var review models.DriverReview
-	database.DB.First(&review, correction.ReviewID)
 
 	addAudit(review.ID, models.AuditCorrection, fmt.Sprintf("补正处理：%s", req.Remark),
 		req.ResolvedBy, resolvedRole,
@@ -468,8 +501,16 @@ func ResubmitReview(c *fiber.Ctx) error {
 		return c.Status(403).JSON(fiber.Map{"error": "只有客服专员才能重新提交"})
 	}
 
-	if review.Exception != models.ExceptionReturned && review.Exception != models.ExceptionMissingDocs {
-		return c.Status(400).JSON(fiber.Map{"error": "只有退回补正或缺材料状态才能重新提交"})
+	if review.CurrentRole != models.RoleCustomerService {
+		return c.Status(400).JSON(fiber.Map{"error": "当前处理岗位不是客服专员，无法重新提交"})
+	}
+
+	if review.Exception != models.ExceptionReturned && review.Exception != models.ExceptionMissingDocs && review.Exception != models.ExceptionConflict {
+		return c.Status(400).JSON(fiber.Map{"error": "只有退回补正、缺材料或状态冲突状态才能重新提交"})
+	}
+
+	if hasUnresolvedCorrections(review.ID) {
+		return c.Status(400).JSON(fiber.Map{"error": "存在未完成的补正项，请先完成所有补正后再重新提交"})
 	}
 
 	oldHandler := review.CurrentHandler
