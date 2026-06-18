@@ -38,6 +38,13 @@ api.interceptors.response.use(
       localStorage.removeItem('user');
       window.location.href = '/login';
     }
+    if (error.response?.data?.error) {
+      error.message = error.response.data.error;
+    } else if (error.response?.status === 403) {
+      error.message = '无权限访问该资源';
+    } else if (error.response?.status === 404) {
+      error.message = '资源不存在';
+    }
     return Promise.reject(error);
   }
 );

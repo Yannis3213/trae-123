@@ -21,6 +21,7 @@ const OrderDetail: React.FC = () => {
   const [attachments, setAttachments] = useState<DeviationAttachment[]>([]);
   const [trajectories, setTrajectories] = useState<ProcessingTrajectory[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'basic' | 'attachments' | 'trajectory' | 'evidence'>('basic');
 
   const [warnings, setWarnings] = useState<DeviationWarning[]>([]);
@@ -42,11 +43,13 @@ const OrderDetail: React.FC = () => {
   const [evidenceType, setEvidenceType] = useState<'warning' | 'review' | 'compensation'>('warning');
   const [evidenceDetail, setEvidenceDetail] = useState<any>(null);
   const [evidenceDetailLoading, setEvidenceDetailLoading] = useState(false);
+  const [evidenceDetailError, setEvidenceDetailError] = useState<string | null>(null);
 
   const fetchData = async () => {
     if (!id) return;
     
     setLoading(true);
+    setError(null);
     try {
       const orderId = parseInt(id);
       const [orderRes, attachmentsRes, trajectoriesRes] = await Promise.all([
@@ -57,9 +60,9 @@ const OrderDetail: React.FC = () => {
       setOrder(orderRes.data);
       setAttachments(attachmentsRes.data);
       setTrajectories(trajectoriesRes.data);
-    } catch (error) {
-      console.error('获取订单详情失败:', error);
-      alert('获取订单详情失败');
+    } catch (err: any) {
+      console.error('获取订单详情失败:', err);
+      setError(err.message || '获取订单详情失败');
     } finally {
       setLoading(false);
     }
@@ -184,6 +187,7 @@ const OrderDetail: React.FC = () => {
     setEvidenceType(type);
     setShowEvidenceModal(true);
     setEvidenceDetail(null);
+    setEvidenceDetailError(null);
     setEvidenceDetailLoading(true);
 
     try {
@@ -196,9 +200,9 @@ const OrderDetail: React.FC = () => {
         res = await compensationApi.getDetail(evidenceId);
       }
       setEvidenceDetail(res.data);
-    } catch (error) {
-      console.error('获取证据详情失败:', error);
-      alert('获取证据详情失败');
+    } catch (err: any) {
+      console.error('获取证据详情失败:', err);
+      setEvidenceDetailError(err.message || '获取证据详情失败');
     } finally {
       setEvidenceDetailLoading(false);
     }
@@ -218,6 +222,21 @@ const OrderDetail: React.FC = () => {
       <div className="container">
         <div className="card" style={{ textAlign: 'center', padding: '60px' }}>
           加载中...
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="container">
+        <div className="card" style={{ textAlign: 'center', padding: '60px' }}>
+          <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔒</div>
+          <h3 style={{ marginBottom: '8px', color: '#ff4d4f' }}>访问受限</h3>
+          <p style={{ color: '#666', marginBottom: '20px' }}>{error}</p>
+          <button className="btn btn-primary" onClick={() => navigate('/orders')}>
+            返回列表
+          </button>
         </div>
       </div>
     );
@@ -596,6 +615,11 @@ const OrderDetail: React.FC = () => {
             <div className="modal-body">
               {evidenceDetailLoading ? (
                 <div style={{ textAlign: 'center', padding: '40px' }}>加载中...</div>
+              ) : evidenceDetailError ? (
+                <div style={{ textAlign: 'center', padding: '40px' }}>
+                  <div style={{ fontSize: '36px', marginBottom: '12px' }}>⚠️</div>
+                  <p style={{ color: '#ff4d4f', margin: 0 }}>{evidenceDetailError}</p>
+                </div>
               ) : evidenceDetail ? (
                 <div>
                   {evidenceType === 'warning' && (
