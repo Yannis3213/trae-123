@@ -10,6 +10,7 @@ import { CreateInspectionDto } from './dto/create-inspection.dto';
 import { UpdateStatusDto } from './dto/update-status.dto';
 import { UpdateMatchingDto } from './dto/update-matching.dto';
 import { CorrectionDto } from './dto/correction.dto';
+import { InspectionOrderDetailDto, PermissionsDto, StatusActionDto } from './dto/inspection-order-detail.dto';
 
 @Injectable()
 export class InspectionService {
@@ -92,7 +93,7 @@ export class InspectionService {
     return { pending: [], inProgress: [], done: [] };
   }
 
-  async findOne(id: string, role: UserRole, userId: string): Promise<{ order: InspectionOrder; permissions: any }> {
+  async findOne(id: string, role: UserRole, userId: string): Promise<InspectionOrderDetailDto> {
     await this.updateWarningLevels();
 
     const order = await this.inspectionOrderRepository.findOne({
@@ -513,7 +514,7 @@ export class InspectionService {
     return map[role] || role;
   }
 
-  private buildPermissions(order: InspectionOrder, role: UserRole, userId: string): any {
+  private buildPermissions(order: InspectionOrder, role: UserRole, userId: string): PermissionsDto {
     const editableMatchingModules: string[] = [];
     if (order.status !== InspectionStatus.SYNCED) {
       if (role === UserRole.WAREHOUSE_KEEPER && order.createdById === userId) {
@@ -529,7 +530,7 @@ export class InspectionService {
       order.createdById === userId &&
       order.status === InspectionStatus.NEEDS_CORRECTION;
 
-    const availableStatusActions: Array<{ targetStatus: InspectionStatus; label: string }> = [];
+    const availableStatusActions: StatusActionDto[] = [];
     if (role === UserRole.TEMPERATURE_SUPERVISOR && order.status === InspectionStatus.PENDING_REVIEW) {
       availableStatusActions.push(
         { targetStatus: InspectionStatus.REVIEW_PASSED, label: '审核通过' },

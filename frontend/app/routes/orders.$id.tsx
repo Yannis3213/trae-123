@@ -2,7 +2,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "@remi
 import { json, redirect } from "@remix-run/node";
 import { Form, Link, useActionData, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
 import { useState } from "react";
-import { apiRequest, type InspectionOrder, type InspectionOrderDetailResponse, type LoginResponse, type Permissions, type SourceModule } from "~/api";
+import { apiRequest, type Attachment, type InspectionOrder, type InspectionOrderDetailResponse, type LoginResponse, type Permissions, type SourceModule } from "~/api";
 import { requireUserSession } from "~/session.server";
 
 export const meta: MetaFunction = () => {
@@ -27,6 +27,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 interface ActionData {
   success?: boolean;
   error?: string;
+  message?: string;
 }
 
 export async function action({ request, params }: ActionFunctionArgs) {
@@ -125,7 +126,7 @@ interface MatchingModuleProps {
   title: string;
   sourceModule: SourceModule;
   matched: boolean;
-  attachments: any[];
+  attachments: Attachment[];
   orderId: string;
   disabled?: boolean;
 }
@@ -389,10 +390,6 @@ export default function OrderDetail() {
   const [evidenceUrls, setEvidenceUrls] = useState("");
   const [abnormalReason, setAbnormalReason] = useState("");
   const [alertMsg, setAlertMsg] = useState<string | null>(null);
-
-  const isWarehouseKeeper = user.role === "warehouse_keeper";
-  const isTemperatureSupervisor = user.role === "temperature_supervisor";
-  const isWarehouseManager = user.role === "warehouse_manager";
 
   function canEditMatching(sourceModule: string): boolean {
     return permissions.editableMatchingModules.includes(sourceModule);
