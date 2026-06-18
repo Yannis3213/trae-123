@@ -198,7 +198,7 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
             InspectionStatus::PendingSign,
             None,
             Some("退回补正：消防通道宽度不达标"),
-            Some(&supervisor_id),
+            None,
             None,
             Some("已补正：重新测量消防通道宽度，上传整改照片"),
         ),

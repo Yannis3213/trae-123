@@ -359,8 +359,6 @@ pub async fn transition_status(
     let now_str = now.to_rfc3339();
 
     let submitted_at_s = inspection.submitted_at.map(|d| d.to_rfc3339());
-    let handled_at_s = inspection.handled_at.map(|d| d.to_rfc3339());
-    let reviewed_at_s = inspection.reviewed_at.map(|d| d.to_rfc3339());
 
     let (handled_by, reviewed_by, submitted_at, handled_at, reviewed_at): (
         Option<String>,
@@ -368,41 +366,48 @@ pub async fn transition_status(
         Option<String>,
         Option<String>,
         Option<String>,
-    ) = match (&auth.role, &to_status) {
-        (UserRole::Clerk, InspectionStatus::PendingSign) => (
+    ) = match (&auth.role, &from_status, &to_status) {
+        (UserRole::Clerk, InspectionStatus::ExceptionReturn, InspectionStatus::PendingSign) => (
+            None,
+            None,
+            Some(now_str.clone()),
+            None,
+            None,
+        ),
+        (UserRole::Clerk, _, InspectionStatus::PendingSign) => (
             inspection.handled_by.clone(),
             inspection.reviewed_by.clone(),
             Some(now_str.clone()),
-            handled_at_s,
-            reviewed_at_s,
+            inspection.handled_at.map(|d| d.to_rfc3339()),
+            inspection.reviewed_at.map(|d| d.to_rfc3339()),
         ),
-        (UserRole::Supervisor, InspectionStatus::ExceptionReturn) => (
+        (UserRole::Supervisor, _, InspectionStatus::ExceptionReturn) => (
             Some(auth.user_id.clone()),
             inspection.reviewed_by.clone(),
             submitted_at_s,
             Some(now_str.clone()),
-            reviewed_at_s,
+            inspection.reviewed_at.map(|d| d.to_rfc3339()),
         ),
-        (UserRole::Supervisor, InspectionStatus::PendingSign) => (
+        (UserRole::Supervisor, _, InspectionStatus::PendingSign) => (
             Some(auth.user_id.clone()),
             inspection.reviewed_by.clone(),
             submitted_at_s,
             Some(now_str.clone()),
-            reviewed_at_s,
+            inspection.reviewed_at.map(|d| d.to_rfc3339()),
         ),
-        (UserRole::StationChief, InspectionStatus::SignCompleted) => (
+        (UserRole::StationChief, _, InspectionStatus::SignCompleted) => (
             inspection.handled_by.clone(),
             Some(auth.user_id.clone()),
             submitted_at_s,
-            handled_at_s,
+            inspection.handled_at.map(|d| d.to_rfc3339()),
             Some(now_str.clone()),
         ),
         _ => (
             inspection.handled_by.clone(),
             inspection.reviewed_by.clone(),
             submitted_at_s,
-            handled_at_s,
-            reviewed_at_s,
+            inspection.handled_at.map(|d| d.to_rfc3339()),
+            inspection.reviewed_at.map(|d| d.to_rfc3339()),
         ),
     };
 
@@ -413,11 +418,11 @@ pub async fn transition_status(
             evidence = COALESCE(?, evidence),
             exception_reason = COALESCE(?, exception_reason),
             correction_note = COALESCE(?, correction_note),
-            handled_by = COALESCE(?, handled_by),
-            reviewed_by = COALESCE(?, reviewed_by),
+            handled_by = ?,
+            reviewed_by = ?,
             submitted_at = COALESCE(?, submitted_at),
-            handled_at = COALESCE(?, handled_at),
-            reviewed_at = COALESCE(?, reviewed_at),
+            handled_at = ?,
+            reviewed_at = ?,
             updated_at = ?
         WHERE id = ?
         "#,
