@@ -82,12 +82,34 @@ class AuditTrailOut(Schema):
     created_at: datetime
 
 
+class BatchItemOut(Schema):
+    id: uuid.UUID
+    form_number: str
+    form_id: Optional[uuid.UUID]
+    operator_id: Optional[uuid.UUID]
+    operator_name: Optional[str]
+    success: bool
+    error_reason: str
+    version: int
+    audit_remark: str
+    from_status: str
+    to_status: str
+    created_at: datetime
+
+
 class BatchResultOut(Schema):
+    id: uuid.UUID
     batch_id: str
-    total: int
+    operation: str
+    operation_display: str
+    operator_id: Optional[uuid.UUID]
+    operator_name: Optional[str]
+    total_count: int
     success_count: int
     fail_count: int
-    failures: list[dict]
+    remark: str
+    items: list[BatchItemOut]
+    created_at: datetime
 
 
 class ErrorResponse(Schema):
