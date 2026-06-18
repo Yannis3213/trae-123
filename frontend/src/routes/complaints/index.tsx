@@ -1,8 +1,8 @@
 import { createEffect, createSignal, For, onMount } from "solid-js";
 import { A, useNavigate, useSearchParams } from "@solidjs/router";
-import AppLayout, { activeLine, setActiveLine } from "../components/AppLayout";
-import { api } from "../api";
-import type { Complaint, ComplaintStatus, BusinessLine } from "../types";
+import AppLayout, { activeLine, setActiveLine } from "../../components/AppLayout";
+import { api } from "../../api";
+import type { Complaint, ComplaintStatus, BusinessLine } from "../../types";
 
 const BUSINESS_LINES: (BusinessLine | "all")[] = ["all", "群众投诉", "科室转办", "回复销项"];
 const LINE_NAMES: Record<string, string> = {

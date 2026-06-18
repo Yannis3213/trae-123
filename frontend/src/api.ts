@@ -123,14 +123,20 @@ export const api = {
   getComplaintDetail: (id: number | string) =>
     request<ComplaintDetailResponse>("GET", `/complaints/${id}`),
 
+  getAvailableTransitions: (id: number | string) =>
+    request<TransitionsResponse>("GET", `/complaints/${id}/transitions`),
+
   updateComplaintStatus: (
     id: number | string,
     payload: {
+      from_status: string;
       target_status: string;
       action?: string;
       remark?: string;
-      operator: string;
-      operator_role: string;
+      operator?: string;
+      operator_role?: string;
+      exception_type?: string;
+      exception_desc?: string;
     }
   ) => request<any>("PATCH", `/complaints/${id}/status`, payload),
 

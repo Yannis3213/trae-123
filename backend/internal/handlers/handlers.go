@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -18,17 +19,40 @@ import (
 
 func generateToken(userID int64, role models.UserRole) string {
 	r := rand.New(rand.NewSource(time.Now().UnixNano()))
-	return fmt.Sprintf("%d-%s-%s-%d", userID, role, uuid.New().String()[:8], r.Int63())
+	prefix := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("uid=%d", userID)))
+	return fmt.Sprintf("%s.%s.%d", prefix, uuid.New().String()[:16], r.Int63n(1000000))
 }
 
-func parseToken(c *gin.Context) bool {
-	auth := c.GetHeader("Authorization")
-	if auth == "" || !strings.HasPrefix(auth, "Bearer ") {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录或登录已过期"})
-		c.Abort()
-		return false
+func parseUserIDFromToken(token string) (int64, bool) {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return 0, false
 	}
-	return true
+	decoded, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return 0, false
+	}
+	s := string(decoded)
+	if !strings.HasPrefix(s, "uid=") {
+		return 0, false
+	}
+	var uid int64
+	_, err = fmt.Sscanf(s[4:], "%d", &uid)
+	if err != nil || uid <= 0 {
+		return 0, false
+	}
+	return uid, true
+}
+
+type currentUserKey struct{}
+
+func GetCurrentUser(c *gin.Context) *models.User {
+	v, ok := c.Get("current_user")
+	if !ok {
+		return nil
+	}
+	u, _ := v.(*models.User)
+	return u
 }
 
 func Login(c *gin.Context) {
@@ -438,6 +462,12 @@ func roleName(role models.UserRole) string {
 }
 
 func UpdateComplaintStatus(c *gin.Context) {
+	u := GetCurrentUser(c)
+	if u == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录或登录已过期"})
+		return
+	}
+
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
@@ -450,12 +480,11 @@ func UpdateComplaintStatus(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误: " + err.Error()})
 		return
 	}
-	if req.Operator == "" || req.OperatorRole == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "操作人和角色必填"})
-		return
-	}
 
-	role := models.UserRole(req.OperatorRole)
+	req.Operator = u.RealName
+	req.OperatorRole = string(u.Role)
+	role := u.Role
+
 	can, rule := CanTransition(req.FromStatus, req.TargetStatus, role)
 	if !can {
 		c.JSON(http.StatusForbidden, gin.H{
@@ -596,13 +625,13 @@ func UpdateComplaintStatus(c *gin.Context) {
 }
 
 func GetAvailableTransitionsAPI(c *gin.Context) {
-	idStr := c.Param("id")
-	role := models.UserRole(c.Query("role"))
-	if role == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 role 参数"})
+	u := GetCurrentUser(c)
+	if u == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录或登录已过期"})
 		return
 	}
 
+	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的ID"})
@@ -622,7 +651,7 @@ func GetAvailableTransitionsAPI(c *gin.Context) {
 		return
 	}
 
-	rules := GetAvailableTransitions(curStatus, role)
+	rules := GetAvailableTransitions(curStatus, u.Role)
 	result := make([]gin.H, 0, len(rules))
 	for _, r := range rules {
 		result = append(result, gin.H{
@@ -639,13 +668,19 @@ func GetAvailableTransitionsAPI(c *gin.Context) {
 		"complaint_id":   id,
 		"complaint_no":   compNo,
 		"current_status": curStatus,
-		"role":           role,
-		"role_name":      roleName(role),
+		"role":           u.Role,
+		"role_name":      u.RoleName,
 		"transitions":    result,
 	})
 }
 
 func BatchImport(c *gin.Context) {
+	u := GetCurrentUser(c)
+	if u == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录或登录已过期"})
+		return
+	}
+
 	var records []models.ImportRecord
 	if err := c.ShouldBindJSON(&records); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "导入数据格式错误: " + err.Error()})
@@ -663,6 +698,16 @@ func BatchImport(c *gin.Context) {
 		source = "手动批量导入"
 	}
 
+	importUserName := u.RealName
+	importUserRole := string(u.Role)
+	importUserRoleName := u.RoleName
+	currentHandlerName := u.RealName
+	if u.Role == models.RoleWindowClerk {
+		currentHandlerName = u.RealName
+	} else if u.Role == models.RoleApprovalClerk {
+		currentHandlerName = u.RealName
+	}
+
 	tx, err := database.DB.Begin()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "开启事务失败"})
@@ -671,9 +716,9 @@ func BatchImport(c *gin.Context) {
 	defer tx.Rollback()
 
 	res, err := tx.Exec(`
-		INSERT INTO import_batches (batch_no, source, import_user, total_count, success_count, duplicate_count, diff_count, remark)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, batchNo, source, "张敏", len(records), 0, 0, 0, "API批量导入")
+		INSERT INTO import_batches (batch_no, source, import_user, total_count, success_count, duplicate_count, diff_count, failed_count, remark)
+		VALUES (?, ?, ?, ?, 0, 0, 0, 0, ?)
+	`, batchNo, source, importUserName, len(records), fmt.Sprintf("API批量导入(%s)", importUserRoleName))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "批次创建失败"})
 		return
@@ -751,7 +796,6 @@ func BatchImport(c *gin.Context) {
 			line = models.LinePublicComplaint
 		}
 
-		curHandler := "张敏"
 		status := models.StatusPendingConfirm
 
 		_, err = tx.Exec(`
@@ -763,7 +807,7 @@ func BatchImport(c *gin.Context) {
 		`,
 			r.ComplaintNo, r.Title, r.Content, line, status,
 			r.ComplainantName, r.ComplainantPhone, r.ComplainantAddress, source,
-			batchID, batchNo, r.Department, curHandler, deadline,
+			batchID, batchNo, r.Department, currentHandlerName, deadline,
 		)
 		if err != nil {
 			detail.Status = "失败"
@@ -779,14 +823,15 @@ func BatchImport(c *gin.Context) {
 		_, _ = tx.Exec(`
 			INSERT INTO process_records (complaint_id, business_line, action, from_status, to_status, operator, operator_role, remark)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, newID, line, "批量导入", "", status, "张敏", "window_clerk",
-			fmt.Sprintf("批次%s，第%d行，来源%s", batchNo, r.LineNo, source))
+		`, newID, line, "批量导入", "", status, importUserName, importUserRole,
+			fmt.Sprintf("批次%s，第%d行，来源%s，导入人%s", batchNo, r.LineNo, source, importUserName))
 
 		_, _ = tx.Exec(`
 			INSERT INTO audit_remarks (complaint_id, audit_status, audit_content, auditor, auditor_role, is_key_track)
 			VALUES (?, ?, ?, ?, ?, ?)
-		`, newID, status, fmt.Sprintf("批量导入创建，来源%s，批次号%s，承诺%s天内办结。待窗口受理员核验身份与诉求真实性。", source, batchNo, daysLimit),
-			"张敏", "窗口受理员", 0)
+		`, newID, status, fmt.Sprintf("批量导入创建，来源%s，批次号%s，导入人%s(%s)，承诺%s天内办结。待窗口受理员核验身份与诉求真实性。",
+			source, batchNo, importUserName, importUserRoleName, daysLimit),
+			importUserName, importUserRoleName, 0)
 
 		detail.Status = "成功"
 		detail.Reason = "已入库，状态：待确认"
@@ -795,8 +840,8 @@ func BatchImport(c *gin.Context) {
 	}
 
 	_, _ = tx.Exec(`
-		UPDATE import_batches SET total_count = ?, success_count = ?, duplicate_count = ?, diff_count = ? WHERE id = ?
-	`, result.TotalCount, result.SuccessCount, result.DuplicateCount, result.DiffCount, batchID)
+		UPDATE import_batches SET total_count = ?, success_count = ?, duplicate_count = ?, diff_count = ?, failed_count = ? WHERE id = ?
+	`, result.TotalCount, result.SuccessCount, result.DuplicateCount, result.DiffCount, result.FailedCount, batchID)
 
 	if err = tx.Commit(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "提交事务失败: " + err.Error()})
@@ -808,7 +853,7 @@ func BatchImport(c *gin.Context) {
 
 func GetBatchList(c *gin.Context) {
 	rows, err := database.DB.Query(`
-		SELECT id, batch_no, source, import_user, total_count, success_count, duplicate_count, diff_count, remark, created_at
+		SELECT id, batch_no, source, import_user, total_count, success_count, duplicate_count, diff_count, failed_count, remark, created_at
 		FROM import_batches ORDER BY created_at DESC LIMIT 50
 	`)
 	if err != nil {
@@ -823,7 +868,7 @@ func GetBatchList(c *gin.Context) {
 		var remark sql.NullString
 		var createdAt string
 		rows.Scan(&b.ID, &b.BatchNo, &b.Source, &b.ImportUser, &b.TotalCount,
-			&b.SuccessCount, &b.DuplicateCount, &b.DiffCount, &remark, &createdAt)
+			&b.SuccessCount, &b.DuplicateCount, &b.DiffCount, &b.FailedCount, &remark, &createdAt)
 		b.Remark = remark.String
 		b.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", createdAt)
 		list = append(list, b)
@@ -925,7 +970,7 @@ func GetDepartments(c *gin.Context) {
 
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.URL.Path == "/api/login" || c.Request.URL.Path == "/api/stats" {
+		if c.Request.URL.Path == "/api/login" {
 			c.Next()
 			return
 		}
@@ -935,6 +980,24 @@ func AuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		token := strings.TrimPrefix(auth, "Bearer ")
+		uid, ok := parseUserIDFromToken(token)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "登录凭证无效"})
+			c.Abort()
+			return
+		}
+		var u models.User
+		err := database.DB.QueryRow(
+			"SELECT id, username, real_name, role, role_name, created_at FROM users WHERE id = ?",
+			uid,
+		).Scan(&u.ID, &u.Username, &u.RealName, &u.Role, &u.RoleName, &u.CreatedAt)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "登录用户不存在"})
+			c.Abort()
+			return
+		}
+		c.Set("current_user", &u)
 		c.Next()
 	}
 }

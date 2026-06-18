@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, onMount } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
-import AppLayout, { currentUser } from "../components/AppLayout";
-import { api } from "../api";
+import AppLayout, { currentUser } from "../../components/AppLayout";
+import { api } from "../../api";
 import type {
   Complaint,
   Attachment,

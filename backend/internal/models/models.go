@@ -50,16 +50,17 @@ type User struct {
 }
 
 type ImportBatch struct {
-	ID            int64     `json:"id"`
-	BatchNo       string    `json:"batch_no"`
-	Source        string    `json:"source"`
-	ImportUser    string    `json:"import_user"`
-	TotalCount    int       `json:"total_count"`
-	SuccessCount  int       `json:"success_count"`
-	DuplicateCount int      `json:"duplicate_count"`
-	DiffCount     int       `json:"diff_count"`
-	Remark        string    `json:"remark"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID             int64     `json:"id"`
+	BatchNo        string    `json:"batch_no"`
+	Source         string    `json:"source"`
+	ImportUser     string    `json:"import_user"`
+	TotalCount     int       `json:"total_count"`
+	SuccessCount   int       `json:"success_count"`
+	DuplicateCount int       `json:"duplicate_count"`
+	DiffCount      int       `json:"diff_count"`
+	FailedCount    int       `json:"failed_count"`
+	Remark         string    `json:"remark"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type Complaint struct {

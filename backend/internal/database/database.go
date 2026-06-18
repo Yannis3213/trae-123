@@ -96,6 +96,7 @@ func createTables() error {
 			success_count INTEGER NOT NULL DEFAULT 0,
 			duplicate_count INTEGER NOT NULL DEFAULT 0,
 			diff_count INTEGER NOT NULL DEFAULT 0,
+			failed_count INTEGER NOT NULL DEFAULT 0,
 			remark TEXT,
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
