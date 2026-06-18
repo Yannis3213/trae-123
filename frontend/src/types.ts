@@ -153,6 +153,7 @@ export interface ImportBatch {
   success_count: number;
   duplicate_count: number;
   diff_count: number;
+  failed_count: number;
   remark?: string;
   created_at: string;
 }

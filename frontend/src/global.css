@@ -1417,6 +1417,8 @@ table.data-table tbody tr:hover {
 .batch-stat.duplicate .batch-stat-num { color: #6d28d9; }
 .batch-stat.diff { background: #fef3c7; }
 .batch-stat.diff .batch-stat-num { color: #b45309; }
+.batch-stat.failed { background: #fee2e2; }
+.batch-stat.failed .batch-stat-num { color: #b91c1c; }
 
 /* Toast */
 .toast {

@@ -85,6 +85,12 @@ export default function BatchesPage() {
                       <div class="batch-stat-label">差异</div>
                     </div>
                   )}
+                  {b.failed_count > 0 && (
+                    <div class="batch-stat failed">
+                      <div class="batch-stat-num">{b.failed_count}</div>
+                      <div class="batch-stat-label">失败</div>
+                    </div>
+                  )}
                 </div>
                 <A href={`/complaints?batch=${encodeURIComponent(b.batch_no)}`} class="btn-secondary" style="text-decoration: none;">
                   查看投诉单 →

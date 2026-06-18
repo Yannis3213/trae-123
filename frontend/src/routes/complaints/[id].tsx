@@ -132,11 +132,6 @@ export default function ComplaintDetail() {
       showToast("error", "参数不完整", "请选择要执行的动作");
       return;
     }
-    const user = currentUser();
-    if (!user) {
-      showToast("error", "未登录", "请重新登录");
-      return;
-    }
     if (trans.needs_exception_type && !exceptionDesc()) {
       showToast("error", "参数不完整", "请填写异常原因描述");
       return;
@@ -148,8 +143,6 @@ export default function ComplaintDetail() {
         target_status: trans.to_status,
         action: trans.action,
         remark: remarkText() || undefined,
-        operator: user.real_name,
-        operator_role: user.role,
         exception_type: trans.needs_exception_type ? exceptionType() : undefined,
         exception_desc: trans.needs_exception_type ? exceptionDesc() : undefined,
       });

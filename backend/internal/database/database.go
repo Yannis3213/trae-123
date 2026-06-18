@@ -188,6 +188,39 @@ func createTables() error {
 			return fmt.Errorf("执行SQL失败 [%s]: %w", stmt[:50], err)
 		}
 	}
+
+	if err := migrateSchema(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func migrateSchema() error {
+	alterStmts := []struct {
+		table  string
+		column string
+		def    string
+	}{
+		{"import_batches", "failed_count", "INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, a := range alterStmts {
+		var cnt int
+		DB.QueryRow(fmt.Sprintf(
+			"SELECT COUNT(*) FROM pragma_table_info('%s') WHERE name = '%s'",
+			a.table, a.column,
+		)).Scan(&cnt)
+		if cnt == 0 {
+			_, err := DB.Exec(fmt.Sprintf(
+				"ALTER TABLE %s ADD COLUMN %s %s",
+				a.table, a.column, a.def,
+			))
+			if err != nil {
+				return fmt.Errorf("迁移表%s加列%s失败: %w", a.table, a.column, err)
+			}
+			log.Printf("迁移：已为表 %s 增加列 %s", a.table, a.column)
+		}
+	}
 	return nil
 }
 
@@ -222,20 +255,27 @@ func seedInitialData() error {
 	}
 
 	batches := []struct {
-		BatchNo    string
-		Source     string
-		ImportUser string
+		BatchNo         string
+		Source          string
+		ImportUser      string
+		TotalCount      int
+		SuccessCount    int
+		DuplicateCount  int
+		DiffCount       int
+		FailedCount     int
+		Remark          string
 	}{
-		{"BATCH-2026-0615-001", "政务服务网投诉渠道", "张敏"},
-		{"BATCH-2026-0615-002", "12345市民热线转办", "张敏"},
-		{"BATCH-2026-0617-001", "来访现场登记", "张敏"},
-		{"BATCH-2026-0618-001", "政务APP反馈模块", "张敏"},
+		{"BATCH-2026-0615-001", "政务服务网投诉渠道", "张敏", 4, 4, 0, 0, 0, "演示数据批次-政务网"},
+		{"BATCH-2026-0615-002", "12345市民热线转办", "张敏", 3, 3, 0, 0, 0, "演示数据批次-12345热线"},
+		{"BATCH-2026-0617-001", "来访现场登记", "张敏", 3, 3, 0, 0, 0, "演示数据批次-来访登记"},
+		{"BATCH-2026-0618-001", "政务APP反馈模块", "张敏", 3, 2, 0, 1, 0, "演示数据批次-政务APP(含1条差异)"},
 	}
 
 	for _, b := range batches {
 		_, err := DB.Exec(
-			"INSERT INTO import_batches (batch_no, source, import_user, total_count, success_count, duplicate_count, diff_count, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-			b.BatchNo, b.Source, b.ImportUser, 3, 3, 0, 0, "演示数据批次",
+			"INSERT INTO import_batches (batch_no, source, import_user, total_count, success_count, duplicate_count, diff_count, failed_count, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			b.BatchNo, b.Source, b.ImportUser,
+			b.TotalCount, b.SuccessCount, b.DuplicateCount, b.DiffCount, b.FailedCount, b.Remark,
 		)
 		if err != nil {
 			return err

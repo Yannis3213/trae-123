@@ -202,8 +202,8 @@ type StatusUpdateRequest struct {
 	TargetStatus  ComplaintStatus `json:"target_status" binding:"required"`
 	Action        string          `json:"action"`
 	Remark        string          `json:"remark"`
-	Operator      string          `json:"operator" binding:"required"`
-	OperatorRole  string          `json:"operator_role" binding:"required"`
+	Operator      string          `json:"operator"`
+	OperatorRole  string          `json:"operator_role"`
 	ExceptionType ExceptionType   `json:"exception_type"`
 	ExceptionDesc string          `json:"exception_desc"`
 }
