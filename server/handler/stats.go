@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"guide-dispatch-server/model"
 	"guide-dispatch-server/service"
 )
 
@@ -18,7 +19,7 @@ func NewStatsHandler(svc *service.Service) *StatsHandler {
 func (h *StatsHandler) GetStats(w http.ResponseWriter, r *http.Request) {
 	stats, err := h.svc.GetStats()
 	if err != nil {
-		http.Error(w, `{"error":"failed to get stats"}`, http.StatusInternalServerError)
+		model.WriteJSONError(w, model.NewInternalErrorResponse("failed to get stats"))
 		return
 	}
 

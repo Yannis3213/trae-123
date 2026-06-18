@@ -51,6 +51,42 @@
         </div>
       </div>
 
+      <div v-if="operationError" class="mb-6 p-4 rounded-lg border border-red-200 bg-red-50">
+        <div class="flex items-start justify-between mb-3">
+          <div class="flex items-center gap-2">
+            <svg class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <div>
+              <p class="text-sm font-medium text-red-800">{{ errorTitle }}</p>
+              <p class="text-xs text-red-600 mt-0.5">{{ errorSubtitle }}</p>
+            </div>
+          </div>
+          <button
+            class="text-red-400 hover:text-red-600 transition-colors"
+            @click="emit('clearError')"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div v-if="operationError.errors && operationError.errors.length > 0" class="space-y-1.5">
+          <p class="text-xs font-medium text-red-700">字段级错误：</p>
+          <ul class="pl-5 list-disc space-y-0.5">
+            <li v-for="fe in operationError.errors" :key="fe.field" class="text-xs text-red-600">
+              <span class="font-medium">{{ fe.field }}</span>：{{ fe.message }}
+            </li>
+          </ul>
+        </div>
+        <div v-if="operationError.message" class="text-xs text-red-700 mt-1">
+          {{ operationError.message }}
+        </div>
+        <p class="text-xs text-red-500 mt-3">
+          💡 失败原因已记录到下方「操作轨迹」，可向下查看详情
+        </p>
+      </div>
+
       <div class="border-b border-gray-200 mb-6">
         <nav class="flex -mb-px">
           <button
@@ -239,7 +275,7 @@
 </template>
 
 <script setup lang="ts">
-import type { DispatchDetailResponse } from '~/types'
+import type { DispatchDetailResponse, ApiErrorResponse } from '~/types'
 import { useAuthStore } from '~/stores/auth'
 import StatusBadge from '~/components/StatusBadge.vue'
 import ExpiryBadge from '~/components/ExpiryBadge.vue'
@@ -247,6 +283,7 @@ import AuditTimeline from '~/components/AuditTimeline.vue'
 
 const props = defineProps<{
   detail: DispatchDetailResponse
+  operationError: ApiErrorResponse | null
 }>()
 
 const emit = defineEmits<{
@@ -254,6 +291,7 @@ const emit = defineEmits<{
   review: []
   confirm: []
   return: []
+  clearError: []
 }>()
 
 const authStore = useAuthStore()
@@ -289,6 +327,32 @@ const showConfirmBtn = computed(() =>
 const showReturnBtn = computed(() => {
   if (props.detail.guide_dispatch.status !== 'under_review') return false
   return authStore.userRole === 'guide_supervisor' || authStore.userRole === 'ops_manager'
+})
+
+const errorTitle = computed(() => {
+  const map: Record<string, string> = {
+    validation_error: '字段校验失败',
+    auth_error: '认证失败',
+    permission_error: '权限不足',
+    state_conflict: '状态冲突',
+    not_found: '数据不存在',
+    internal_error: '系统错误',
+    business_error: '操作异常'
+  }
+  return map[props.operationError?.type || ''] || '操作失败'
+})
+
+const errorSubtitle = computed(() => {
+  const map: Record<string, string> = {
+    validation_error: '请检查并修正以下字段后重试',
+    auth_error: '登录状态已失效，请重新登录',
+    permission_error: '当前账号不具备该操作权限',
+    state_conflict: '派单状态已变化，无法执行该操作',
+    not_found: '派单数据不存在或已被删除',
+    internal_error: '系统异常，请稍后重试或联系管理员',
+    business_error: '请求参数有误，请检查后重试'
+  }
+  return map[props.operationError?.type || ''] || '请查看下方详细原因'
 })
 
 function handleSubmit() { emit('submit') }

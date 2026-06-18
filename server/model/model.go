@@ -1,6 +1,10 @@
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+)
 
 type FieldError struct {
 	Field   string `json:"field"`
@@ -190,4 +194,91 @@ type StatsResponse struct {
 type Claims struct {
 	UserID int64  `json:"user_id"`
 	Role   string `json:"role"`
+}
+
+type ErrorResponse struct {
+	Code    int          `json:"code"`
+	Error   string       `json:"error"`
+	Type    string       `json:"type"`
+	Errors  []FieldError `json:"errors,omitempty"`
+	Message string       `json:"message,omitempty"`
+}
+
+const (
+	ErrTypeValidation = "validation_error"
+	ErrTypeAuth       = "auth_error"
+	ErrTypePermission = "permission_error"
+	ErrTypeState      = "state_conflict"
+	ErrTypeNotFound   = "not_found"
+	ErrTypeInternal   = "internal_error"
+	ErrTypeBusiness   = "business_error"
+)
+
+func NewValidationErrorResponse(errors []FieldError) *ErrorResponse {
+	return &ErrorResponse{
+		Code:   http.StatusBadRequest,
+		Error:  "validation failed",
+		Type:   ErrTypeValidation,
+		Errors: errors,
+	}
+}
+
+func NewAuthErrorResponse(msg string) *ErrorResponse {
+	return &ErrorResponse{
+		Code:    http.StatusUnauthorized,
+		Error:   "unauthorized",
+		Type:    ErrTypeAuth,
+		Message: msg,
+	}
+}
+
+func NewPermissionErrorResponse(msg string) *ErrorResponse {
+	return &ErrorResponse{
+		Code:    http.StatusForbidden,
+		Error:   "permission denied",
+		Type:    ErrTypePermission,
+		Message: msg,
+	}
+}
+
+func NewStateConflictResponse(msg string) *ErrorResponse {
+	return &ErrorResponse{
+		Code:    http.StatusConflict,
+		Error:   "state conflict",
+		Type:    ErrTypeState,
+		Message: msg,
+	}
+}
+
+func NewBusinessErrorResponse(msg string) *ErrorResponse {
+	return &ErrorResponse{
+		Code:    http.StatusBadRequest,
+		Error:   "bad request",
+		Type:    ErrTypeBusiness,
+		Message: msg,
+	}
+}
+
+func NewNotFoundResponse(msg string) *ErrorResponse {
+	return &ErrorResponse{
+		Code:    http.StatusNotFound,
+		Error:   "not found",
+		Type:    ErrTypeNotFound,
+		Message: msg,
+	}
+}
+
+func NewInternalErrorResponse(msg string) *ErrorResponse {
+	return &ErrorResponse{
+		Code:    http.StatusInternalServerError,
+		Error:   "internal error",
+		Type:    ErrTypeInternal,
+		Message: msg,
+	}
+}
+
+func WriteJSONError(w http.ResponseWriter, resp *ErrorResponse) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.Code)
+	json.NewEncoder(w).Encode(resp)
 }

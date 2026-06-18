@@ -1,6 +1,33 @@
 import { useAuthStore } from '~/stores/auth'
+import type { ApiErrorResponse } from '~/types'
 
 type FetchOptions = Parameters<typeof $fetch>[1]
+
+export function extractApiError(e: any): ApiErrorResponse | null {
+  const data = e?.response?._data
+  if (!data) return null
+  if (typeof data === 'string') {
+    try {
+      return JSON.parse(data) as ApiErrorResponse
+    } catch {
+      return { code: 500, error: 'unknown', type: 'internal_error', message: data }
+    }
+  }
+  if (data.error || data.code || data.type) {
+    return data as ApiErrorResponse
+  }
+  return null
+}
+
+export function formatApiError(e: any): string {
+  const err = extractApiError(e)
+  if (!err) return '操作失败'
+  if (err.errors && err.errors.length > 0) {
+    return err.errors.map(fe => `${fe.field}: ${fe.message}`).join('；')
+  }
+  if (err.message) return err.message
+  return err.error || '操作失败'
+}
 
 export function useApi() {
   const config = useRuntimeConfig()

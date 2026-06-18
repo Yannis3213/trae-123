@@ -1,3 +1,13 @@
+export type ErrorType = 'validation_error' | 'auth_error' | 'permission_error' | 'state_conflict' | 'not_found' | 'internal_error' | 'business_error'
+
+export interface ApiErrorResponse {
+  code: number
+  error: string
+  type: ErrorType
+  errors?: FieldError[]
+  message?: string
+}
+
 export type DispatchStatus = 'pending_correction' | 'under_review' | 'completed'
 
 export type ExpiryStatus = 'normal' | 'approaching' | 'overdue'

@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -93,13 +92,9 @@ func RequireRole(roles ...string) func(http.Handler) http.Handler {
 }
 
 func writeUnauthorized(w http.ResponseWriter, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusUnauthorized)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	model.WriteJSONError(w, model.NewAuthErrorResponse(msg))
 }
 
 func writeForbidden(w http.ResponseWriter, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusForbidden)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	model.WriteJSONError(w, model.NewPermissionErrorResponse(msg))
 }

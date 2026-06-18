@@ -19,7 +19,7 @@
 <script setup lang="ts">
 import type { DispatchDetailResponse, FieldError } from '~/types'
 import DispatchForm from '~/components/DispatchForm.vue'
-import { useApi } from '~/composables/useApi'
+import { useApi, extractApiError, formatApiError } from '~/composables/useApi'
 
 const api = useApi()
 const route = useRoute()
@@ -65,9 +65,9 @@ async function handleUpdate(form: any, files: File[]) {
     }
     router.push(`/dispatch/${id}`)
   } catch (e: any) {
-    fieldErrors.value = e?.response?._data?.errors || []
+    fieldErrors.value = extractApiError(e)?.errors || []
     if (!fieldErrors.value.length) {
-      alert(e?.response?._data?.error || '操作失败')
+      alert(formatApiError(e))
     }
   }
 }

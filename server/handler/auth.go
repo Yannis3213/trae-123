@@ -20,19 +20,19 @@ func NewAuthHandler(svc *service.Service) *AuthHandler {
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req model.LoginRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
+		model.WriteJSONError(w, model.NewBusinessErrorResponse("invalid request body"))
 		return
 	}
 
 	user, err := h.svc.Login(req.Username, req.Password)
 	if err != nil {
-		http.Error(w, `{"error":"invalid credentials"}`, http.StatusUnauthorized)
+		model.WriteJSONError(w, model.NewAuthErrorResponse("invalid credentials"))
 		return
 	}
 
 	token, err := middleware.GenerateToken(user.ID, user.Role)
 	if err != nil {
-		http.Error(w, `{"error":"failed to generate token"}`, http.StatusInternalServerError)
+		model.WriteJSONError(w, model.NewInternalErrorResponse("failed to generate token"))
 		return
 	}
 
@@ -48,13 +48,13 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 func (h *AuthHandler) GetCurrentUser(w http.ResponseWriter, r *http.Request) {
 	claims, ok := r.Context().Value("claims").(*model.Claims)
 	if !ok {
-		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		model.WriteJSONError(w, model.NewAuthErrorResponse("unauthorized"))
 		return
 	}
 
 	user, err := h.svc.GetUserByID(claims.UserID)
 	if err != nil {
-		http.Error(w, `{"error":"user not found"}`, http.StatusNotFound)
+		model.WriteJSONError(w, model.NewNotFoundResponse("user not found"))
 		return
 	}
 
