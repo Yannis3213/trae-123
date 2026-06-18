@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException, NotFoundException, ConflictException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, QueryRunner, In, LessThan, Brackets } from 'typeorm';
+import { v4 as uuidv4 } from 'uuid';
 import { SlaughterApplication } from './application.entity';
 import { ApplicationAttachment } from './attachment.entity';
 import { ApplicationLog } from './log.entity';
@@ -11,6 +12,7 @@ import {
   AttachmentRequiredType,
   RequiredAttachmentsByStatus,
   ActionType,
+  ActionTypeDisplayMap,
   AttachmentDisplayMap,
   StatusDisplayMap,
   RoleActionStatusMap,

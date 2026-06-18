@@ -171,8 +171,8 @@
 
 <script setup lang="ts">
 import { Search, Refresh, Link, Tickets, Notebook, View } from '@element-plus/icons-vue';
-import type { AuditLogItem, AuditType as AuditTypeT } from '../types';
-import { RoleDisplayMap, UserRole, AuditTypeDisplayMap, AuditTypeTagMap, AuditType } from '../types';
+import type { AuditLogItem, AuditType } from '../types';
+import { RoleDisplayMap, UserRole, AuditTypeDisplayMap, AuditTypeTagMap, AuditTypes } from '../types';
 
 definePageMeta({ layout: 'default' });
 
@@ -181,7 +181,7 @@ const loading = ref(false);
 const list = ref<AuditLogItem[]>([]);
 
 const form = reactive({
-  auditType: '' as AuditTypeT | '',
+  auditType: '' as AuditType | '',
   operatorId: '',
   dateRange: [] as string[],
 });
@@ -192,18 +192,18 @@ const pagination = reactive({
   total: 0,
 });
 
-const auditCounts = reactive({
-  IMPORT: 0,
-  STATUS_CHANGE: 0,
-  BATCH_ADVANCE: 0,
-  EXCEPTION: 0,
+const auditCounts = reactive<Record<AuditType, number>>({
+  [AuditTypes.IMPORT]: 0,
+  [AuditTypes.STATUS_CHANGE]: 0,
+  [AuditTypes.BATCH_ADVANCE]: 0,
+  [AuditTypes.EXCEPTION]: 0,
 });
 
-const auditTypeOptions = [
-  { label: `${AuditTypeDisplayMap.IMPORT} (${AuditType.IMPORT})`, value: AuditType.IMPORT },
-  { label: `${AuditTypeDisplayMap.STATUS_CHANGE} (${AuditType.STATUS_CHANGE})`, value: AuditType.STATUS_CHANGE },
-  { label: `${AuditTypeDisplayMap.BATCH_ADVANCE} (${AuditType.BATCH_ADVANCE})`, value: AuditType.BATCH_ADVANCE },
-  { label: `${AuditTypeDisplayMap.EXCEPTION} (${AuditType.EXCEPTION})`, value: AuditType.EXCEPTION },
+const auditTypeOptions: { label: string; value: AuditType }[] = [
+  { label: `${AuditTypeDisplayMap[AuditTypes.IMPORT]} (${AuditTypes.IMPORT})`, value: AuditTypes.IMPORT },
+  { label: `${AuditTypeDisplayMap[AuditTypes.STATUS_CHANGE]} (${AuditTypes.STATUS_CHANGE})`, value: AuditTypes.STATUS_CHANGE },
+  { label: `${AuditTypeDisplayMap[AuditTypes.BATCH_ADVANCE]} (${AuditTypes.BATCH_ADVANCE})`, value: AuditTypes.BATCH_ADVANCE },
+  { label: `${AuditTypeDisplayMap[AuditTypes.EXCEPTION]} (${AuditTypes.EXCEPTION})`, value: AuditTypes.EXCEPTION },
 ];
 
 const auditTypeLabel = (t?: string) => {
@@ -246,10 +246,10 @@ const loadList = async () => {
     list.value = res?.list || res?.data?.list || res || [];
     pagination.total = res?.total || res?.data?.total || list.value.length || 0;
 
-    auditCounts.IMPORT = list.value.filter(l => l.auditType === AuditType.IMPORT).length;
-    auditCounts.STATUS_CHANGE = list.value.filter(l => l.auditType === AuditType.STATUS_CHANGE).length;
-    auditCounts.BATCH_ADVANCE = list.value.filter(l => l.auditType === AuditType.BATCH_ADVANCE).length;
-    auditCounts.EXCEPTION = list.value.filter(l => l.auditType === AuditType.EXCEPTION).length;
+    auditCounts[AuditTypes.IMPORT] = list.value.filter(l => l.auditType === AuditTypes.IMPORT).length;
+    auditCounts[AuditTypes.STATUS_CHANGE] = list.value.filter(l => l.auditType === AuditTypes.STATUS_CHANGE).length;
+    auditCounts[AuditTypes.BATCH_ADVANCE] = list.value.filter(l => l.auditType === AuditTypes.BATCH_ADVANCE).length;
+    auditCounts[AuditTypes.EXCEPTION] = list.value.filter(l => l.auditType === AuditTypes.EXCEPTION).length;
   } finally {
     loading.value = false;
   }

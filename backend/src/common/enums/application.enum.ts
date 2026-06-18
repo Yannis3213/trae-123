@@ -132,6 +132,24 @@ export enum ActionType {
   CONFLICT_DETECTED = 'CONFLICT_DETECTED',
 }
 
+export const ActionTypeDisplayMap: Record<ActionType, string> = {
+  [ActionType.IMPORT]: '批量导入',
+  [ActionType.CORRECT]: '补正',
+  [ActionType.FEEDER_SUBMIT]: '饲养员提交',
+  [ActionType.VET_PICKUP]: '兽医领取',
+  [ActionType.VET_QUARANTINE_PASS]: '检疫通过',
+  [ActionType.VET_RETURN]: '兽医退回',
+  [ActionType.MANAGER_PICKUP]: '场长领取',
+  [ActionType.MANAGER_SALES_CONFIRM]: '销售确认',
+  [ActionType.MANAGER_COMPLETE]: '办结',
+  [ActionType.MANAGER_RETURN]: '场长退回',
+  [ActionType.REJECT]: '驳回',
+  [ActionType.OVERDUE_MARK]: '逾期标记',
+  [ActionType.UPLOAD_ATTACHMENT]: '上传附件',
+  [ActionType.BATCH_ADVANCE]: '批量推进',
+  [ActionType.CONFLICT_DETECTED]: '并发冲突检测',
+};
+
 export const RoleActionStatusMap: Record<string, { action: ActionType; label: string; fromStatuses: ApplicationStatus[] }[]> = {
   FEEDER: [
     { action: ActionType.FEEDER_SUBMIT, label: '补正并提交', fromStatuses: [ApplicationStatus.IMPORTED, ApplicationStatus.PENDING_CORRECTION, ApplicationStatus.VET_RETURNED, ApplicationStatus.MANAGER_RETURNED] },
