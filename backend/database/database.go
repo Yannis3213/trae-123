@@ -389,6 +389,70 @@ func Seed() {
 		Remark: "补办的新证件，有效期至2027年", CreatedAt: now,
 	})
 
+	r9 := models.DriverReview{
+		ReviewNo:        fmt.Sprintf("DR%s009", now.Format("20060102")),
+		DriverID:        "DRV009",
+		DriverName:      "运营退回补正-黄伟明",
+		Phone:           "13800138009",
+		IDCardNo:        "110101198709099012",
+		VehiclePlate:    "京J90123",
+		Status:          models.StatusPending,
+		Exception:       models.ExceptionReturned,
+		LicenseStatus:   "待复核",
+		DispatchLimit:   "临时限制",
+		CurrentHandler:  "客服专员-张三",
+		CurrentRole:     models.RoleCustomerService,
+		SubmittedAt:     &now,
+		DueDate:         now.AddDate(0, 0, 4),
+		ExceptionReason: "运营复核发现从业资格证有效期填写错误，需重新核实",
+		CreatedBy:       "客服专员-张三",
+		CreatedRole:     models.RoleCustomerService,
+		LastAction:      "复核退回补正",
+		LastOperator:    "运营经理-王五",
+		LastActionAt:    &now,
+	}
+	DB.Create(&r9)
+	addAuditLog(r9.ID, models.AuditSubmit, "客服提交司机审核单", "客服专员-张三", models.RoleCustomerService,
+		"", "待审核", "", "调度主管-李四", "正常", "初次提交", now.AddDate(0, 0, -12))
+	addAuditLog(r9.ID, models.AuditApprove, "核验通过，流转运营经理", "调度主管-李四", models.RoleDispatcher,
+		"待审核", "审核通过", "调度主管-李四", "运营经理-王五", "正常", "证照齐全，核验通过", now.AddDate(0, 0, -5))
+	addAuditLog(r9.ID, models.AuditReturn, "复核阶段退回补正：从业资格证有效期填写错误", "运营经理-王五", models.RoleOperations,
+		"审核通过", "待审核", "运营经理-王五", "客服专员-张三", "退回补正", "请重新核实从业资格证有效期并提交正确证明", now)
+	DB.Create(&models.StatusHistory{ReviewID: r9.ID, ToStatus: models.StatusPending, Operator: "客服专员-张三", OperatorRole: models.RoleCustomerService, Remark: "提交审核单", CreatedAt: now.AddDate(0, 0, -12)})
+	DB.Create(&models.StatusHistory{ReviewID: r9.ID, FromStatus: models.StatusPending, ToStatus: models.StatusApproved, Operator: "调度主管-李四", OperatorRole: models.RoleDispatcher, Remark: "核验通过", CreatedAt: now.AddDate(0, 0, -5)})
+	DB.Create(&models.StatusHistory{ReviewID: r9.ID, FromStatus: models.StatusApproved, ToStatus: models.StatusPending, Operator: "运营经理-王五", OperatorRole: models.RoleOperations, Remark: "复核退回补正：从业资格证有效期填写错误", CreatedAt: now})
+	correction9 := models.Correction{
+		ReviewID: r9.ID, Content: "重新核实从业资格证有效期，提交正确的证件扫描件", ExceptionType: "退回补正",
+		InitiatedBy: "运营经理-王五", InitiatedRole: models.RoleOperations,
+		ReturnTo: "客服专员-张三", ReturnRole: models.RoleCustomerService,
+		IsResolved:    true,
+		ResolvedBy:    "客服专员-张三",
+		ResolveRemark: "已重新核实并上传正确的从业资格证，有效期至2026年12月",
+		Remark:        "原证件有效期录入错误，正确应为2026年12月",
+		CreatedAt:     now.AddDate(0, 0, -2),
+	}
+	nowPtr9 := now
+	correction9.ResolvedAt = &nowPtr9
+	DB.Create(&correction9)
+	DB.Create(&models.Evidence{
+		ReviewID: r9.ID, EvidenceType: "驾驶证", FileName: "driver_license_009.jpg",
+		UploadedBy: "客服专员-张三", UploadedRole: models.RoleCustomerService, CreatedAt: now.AddDate(0, 0, -12),
+	})
+	DB.Create(&models.Evidence{
+		ReviewID: r9.ID, EvidenceType: "道路运输证", FileName: "road_transport_009.jpg",
+		UploadedBy: "客服专员-张三", UploadedRole: models.RoleCustomerService, CreatedAt: now.AddDate(0, 0, -12),
+	})
+	DB.Create(&models.Evidence{
+		ReviewID: r9.ID, EvidenceType: "从业资格证（原）", FileName: "qualification_009_old.jpg",
+		UploadedBy: "客服专员-张三", UploadedRole: models.RoleCustomerService,
+		Remark: "原提交证件，有效期录入错误", CreatedAt: now.AddDate(0, 0, -12),
+	})
+	DB.Create(&models.Evidence{
+		ReviewID: r9.ID, EvidenceType: "从业资格证（新）", FileName: "qualification_009_new.jpg",
+		UploadedBy: "客服专员-张三", UploadedRole: models.RoleCustomerService,
+		Remark: "重新上传的正确证件，有效期至2026年12月", CreatedAt: now,
+	})
+
 	DB.Create(&models.Evidence{
 		ReviewID: r1.ID, EvidenceType: "驾驶证", FileName: "driver_license_001.jpg",
 		UploadedBy: "客服专员-张三", UploadedRole: models.RoleCustomerService, CreatedAt: now.AddDate(0, 0, -3),
@@ -402,5 +466,5 @@ func Seed() {
 		UploadedBy: "客服专员-张三", UploadedRole: models.RoleCustomerService, CreatedAt: now.AddDate(0, 0, -3),
 	})
 
-	log.Println("Database seeded successfully with 8 reviews, full correction workflow")
+	log.Println("Database seeded successfully with 9 reviews, full correction workflow")
 }

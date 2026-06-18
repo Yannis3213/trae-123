@@ -354,6 +354,10 @@ func AddCorrection(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "审核单不存在"})
 	}
 
+	if review.Status == models.StatusSynced {
+		return c.Status(400).JSON(fiber.Map{"error": "已同步的单据无法退回补正"})
+	}
+
 	initiatedRole := models.UserRole(req.InitiatedRole)
 	if initiatedRole != models.RoleDispatcher && initiatedRole != models.RoleOperations {
 		return c.Status(403).JSON(fiber.Map{"error": "只有调度主管或运营经理才能发起退回补正"})
@@ -386,7 +390,9 @@ func AddCorrection(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": "创建补正失败"})
 	}
 
+	oldStatus := review.Status
 	oldHandler := review.CurrentHandler
+
 	review.Exception = models.ReviewException(exceptionType)
 	review.ExceptionReason = req.Content
 	if req.ExceptionReason != "" {
@@ -394,11 +400,18 @@ func AddCorrection(c *fiber.Ctx) error {
 	}
 	review.CurrentHandler = req.ReturnTo
 	review.CurrentRole = models.UserRole(req.ReturnRole)
+
+	if oldStatus == models.StatusApproved {
+		review.Status = models.StatusPending
+		review.LicenseStatus = "待复核"
+		review.VerifiedAt = nil
+	}
+
 	database.DB.Save(&review)
 
 	history := models.StatusHistory{
 		ReviewID:     review.ID,
-		FromStatus:   review.Status,
+		FromStatus:   oldStatus,
 		ToStatus:     review.Status,
 		Operator:     req.InitiatedBy,
 		OperatorRole: initiatedRole,
@@ -406,13 +419,22 @@ func AddCorrection(c *fiber.Ctx) error {
 	}
 	database.DB.Create(&history)
 
-	addAudit(review.ID, models.AuditReturn, fmt.Sprintf("退回补正：%s", req.Content),
+	detail := fmt.Sprintf("退回补正：%s", req.Content)
+	if oldStatus == models.StatusApproved {
+		detail = "复核阶段退回补正：" + req.Content
+	}
+
+	addAudit(review.ID, models.AuditReturn, detail,
 		req.InitiatedBy, initiatedRole,
-		string(review.Status), string(review.Status),
+		string(oldStatus), string(review.Status),
 		oldHandler, req.ReturnTo,
 		exceptionType, req.Remark)
 
-	updateReviewLastAction(&review, "退回补正", req.InitiatedBy)
+	actionName := "退回补正"
+	if oldStatus == models.StatusApproved {
+		actionName = "复核退回补正"
+	}
+	updateReviewLastAction(&review, actionName, req.InitiatedBy)
 
 	return c.JSON(fiber.Map{
 		"message": "补正已添加",

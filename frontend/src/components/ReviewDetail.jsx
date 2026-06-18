@@ -69,7 +69,9 @@ export default function ReviewDetail({ review, onClose, user, onUpdate }) {
   const hasUnresolvedCorrections = pendingCorrections.length > 0
 
   const canVerify = isDispatcher && review.status === '待审核' && isCurrentRoleDispatcher && !hasUnresolvedCorrections
-  const canReturn = (isDispatcher || isOperations) && review.status !== '已同步' && isCurrentHandler
+  const canReturnDispatcher = isDispatcher && review.status === '待审核' && isCurrentRoleDispatcher
+  const canReturnOperations = isOperations && review.status === '审核通过' && isCurrentRoleOperations
+  const canReturn = canReturnDispatcher || canReturnOperations
   const canArchive = isOperations && review.status === '审核通过' && isCurrentRoleOperations
   const canResolveCorrection = isCustomerService && (review.exception === '退回补正' || review.exception === '缺材料' || review.exception === '状态冲突') && isCurrentRoleCustomerService
   const canResubmit = isCustomerService && (review.exception === '退回补正' || review.exception === '缺材料' || review.exception === '状态冲突') && isCurrentRoleCustomerService && !hasUnresolvedCorrections
@@ -443,7 +445,14 @@ export default function ReviewDetail({ review, onClose, user, onUpdate }) {
 
           {action === 'return' && (
             <div className="detail-section" style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '8px', padding: '16px' }}>
-              <h3 style={{ color: '#b91c1c' }}>↩️ 退回补正（流转客服专员）</h3>
+              <h3 style={{ color: '#b91c1c' }}>
+                ↩️ {isOperations ? '复核退回补正' : '退回补正'}（流转客服专员）
+              </h3>
+              {isOperations && (
+                <div style={{ background: '#fefce8', padding: '8px 12px', borderRadius: '6px', marginBottom: '12px', fontSize: '13px', color: '#92400e' }}>
+                  ⚠️ 复核阶段退回补正将使状态从「审核通过」回退为「待审核」，补正完成后需重新走完整核验流程
+                </div>
+              )}
               <div className="detail-grid">
                 <div className="form-group">
                   <label>异常类型</label>
@@ -472,7 +481,7 @@ export default function ReviewDetail({ review, onClose, user, onUpdate }) {
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '12px' }}>
                 <button className="btn btn-warning" onClick={submitReturn} disabled={submitting}>
-                  {submitting ? '提交中...' : '确认退回补正'}
+                  {submitting ? '提交中...' : `确认${isOperations ? '复核退回' : '退回'}补正`}
                 </button>
                 <button className="btn btn-secondary" onClick={() => setAction(null)}>取消</button>
               </div>
@@ -575,20 +584,34 @@ export default function ReviewDetail({ review, onClose, user, onUpdate }) {
                   ✓ 核验通过
                   {!canVerify && verifyDisabledReason() && <span style={{ fontSize: '10px', marginLeft: '4px', opacity: 0.7 }}>（{verifyDisabledReason()}）</span>}
                 </button>
-                <button
-                  className="btn btn-warning"
-                  onClick={() => { setAction('return'); setCorrectionContent(''); setCorrectionRemark('') }}
-                  disabled={!canReturn}
-                  title={canReturn ? '退回给客服补正' : '当前处理岗位不匹配或已归档'}
-                >
-                  ↩️ 退回补正
-                </button>
+                {canReturnDispatcher && (
+                  <button
+                    className="btn btn-warning"
+                    onClick={() => { setAction('return'); setCorrectionContent(''); setCorrectionRemark('') }}
+                    title="退回给客服补正"
+                  >
+                    ↩️ 退回补正
+                  </button>
+                )}
               </>
             )}
-            {canArchive && (
-              <button className="btn btn-primary" style={{ background: '#10b981' }} onClick={() => { setAction('archive'); setFormData({ ...formData, remark: '' }) }}>
-                📦 复核归档
-              </button>
+            {isOperations && review.status !== '已同步' && (
+              <>
+                {canArchive && (
+                  <button className="btn btn-primary" style={{ background: '#10b981' }} onClick={() => { setAction('archive'); setFormData({ ...formData, remark: '' }) }}>
+                    📦 复核归档
+                  </button>
+                )}
+                {canReturnOperations && (
+                  <button
+                    className="btn btn-warning"
+                    onClick={() => { setAction('return'); setCorrectionContent(''); setCorrectionRemark('') }}
+                    title="复核阶段退回给客服补正，状态将回退为待审核"
+                  >
+                    ↩️ 复核退回补正
+                  </button>
+                )}
+              </>
             )}
             {isCustomerService && (
               <button
