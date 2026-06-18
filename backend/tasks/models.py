@@ -113,10 +113,13 @@ class ProcessingRecord(models.Model):
         ('return', '退回'),
         ('correct', '补正'),
         ('resubmit', '重新提交'),
-        ('confirm', '确认'),
+        ('confirm', '确认完成'),
+        ('stage_booking_to_sorting', '推进至分拣入库'),
+        ('stage_sorting_to_sales', '推进至销售交接'),
+        ('stage_change', '阶段推进'),
     ]
     task = models.ForeignKey(FishingTask, on_delete=models.CASCADE, related_name='processing_records')
-    action = models.CharField(max_length=20, choices=ACTION_CHOICES, verbose_name='操作动作')
+    action = models.CharField(max_length=40, choices=ACTION_CHOICES, verbose_name='操作动作')
     from_status = models.CharField(max_length=20, choices=FishingTask.STATUS_CHOICES, blank=True, null=True)
     to_status = models.CharField(max_length=20, choices=FishingTask.STATUS_CHOICES, blank=True, null=True)
     from_stage = models.CharField(max_length=20, choices=FishingTask.STAGE_CHOICES, blank=True, null=True)

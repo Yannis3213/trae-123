@@ -245,18 +245,6 @@ def list_tasks(
     return {'items': items, 'total': total}
 
 
-@api.get('/tasks/{task_id}', response=FishingTaskSchema)
-def get_task(request, task_id: int):
-    _require_user(request)
-    task = get_object_or_404(
-        FishingTask.objects.select_related('created_by').prefetch_related(
-            'attachments', 'processing_records', 'audit_notes', 'exception_reasons'
-        ),
-        id=task_id
-    )
-    return _enrich_task(task)
-
-
 @api.post('/tasks', response=FishingTaskSchema)
 def create_task(request, payload: FishingTaskCreateSchema):
     user = _require_user(request)
@@ -280,20 +268,7 @@ def create_task(request, payload: FishingTaskCreateSchema):
     return _enrich_task(task)
 
 
-@api.put('/tasks/{task_id}', response=FishingTaskSchema)
-def update_task(request, task_id: int, payload: FishingTaskUpdateSchema):
-    user = _require_user(request)
-    task = get_object_or_404(FishingTask, id=task_id)
-    if user.role not in ['pond_admin', 'base_manager']:
-        raise HttpError(403, '无权修改任务')
-
-    data = payload.model_dump(exclude_unset=True)
-    for k, v in data.items():
-        setattr(task, k, v)
-    task.save()
-    return _enrich_task(task)
-
-
+@api.post('/tasks/verify', response=FishingTaskListResponse)
 @api.post('/tasks/ops/verify', response=FishingTaskListResponse)
 @api.post('/tasks/actions/verify', response=FishingTaskListResponse)
 def verify_tasks(request, payload: VerifySchema):
@@ -356,6 +331,7 @@ def verify_tasks(request, payload: VerifySchema):
     return {'items': results, 'total': len(results)}
 
 
+@api.post('/tasks/return', response=FishingTaskSchema)
 @api.post('/tasks/ops/return', response=FishingTaskSchema)
 @api.post('/tasks/actions/return', response=FishingTaskSchema)
 def return_task(request, payload: ReturnSchema):
@@ -398,6 +374,7 @@ def return_task(request, payload: ReturnSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/correct', response=FishingTaskSchema)
 @api.post('/tasks/ops/correct', response=FishingTaskSchema)
 @api.post('/tasks/actions/correct', response=FishingTaskSchema)
 def correct_task(request, payload: CorrectSchema):
@@ -448,6 +425,7 @@ def correct_task(request, payload: CorrectSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/resubmit', response=FishingTaskSchema)
 @api.post('/tasks/ops/resubmit', response=FishingTaskSchema)
 @api.post('/tasks/actions/resubmit', response=FishingTaskSchema)
 def resubmit_task(request, payload: ResubmitSchema):
@@ -498,6 +476,7 @@ def resubmit_task(request, payload: ResubmitSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/confirm', response=FishingTaskSchema)
 @api.post('/tasks/ops/confirm', response=FishingTaskSchema)
 @api.post('/tasks/actions/confirm', response=FishingTaskSchema)
 def confirm_task(request, payload: ConfirmSchema):
@@ -548,6 +527,7 @@ def confirm_task(request, payload: ConfirmSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/stage', response=FishingTaskSchema)
 @api.post('/tasks/ops/stage', response=FishingTaskSchema)
 @api.post('/tasks/actions/stage', response=FishingTaskSchema)
 def update_task_stage(request, payload: StageUpdateSchema):
@@ -640,6 +620,7 @@ def update_task_stage(request, payload: StageUpdateSchema):
     return _enrich_task(task)
 
 
+@api.post('/tasks/batch-import', response=BatchImportResponse)
 @api.post('/tasks/ops/batch-import', response=BatchImportResponse)
 @api.post('/tasks/actions/batch-import', response=BatchImportResponse)
 def batch_import(request, file: UploadedFile = File(...)):
@@ -712,6 +693,7 @@ def batch_import(request, file: UploadedFile = File(...)):
     }
 
 
+@api.get('/tasks/export/download')
 @api.get('/tasks/ops/export/download')
 @api.get('/tasks/actions/export/download')
 def export_tasks(request, status: Optional[str] = None, stage: Optional[str] = None):
@@ -750,6 +732,32 @@ def export_tasks(request, status: Optional[str] = None, stage: Optional[str] = N
     response = HttpResponse(buffer, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response['Content-Disposition'] = f'attachment; filename="fishing_tasks_{datetime.now().strftime("%Y%m%d%H%M%S")}.xlsx"'
     return response
+
+
+@api.get('/tasks/{task_id}', response=FishingTaskSchema)
+def get_task(request, task_id: int):
+    _require_user(request)
+    task = get_object_or_404(
+        FishingTask.objects.select_related('created_by').prefetch_related(
+            'attachments', 'processing_records', 'audit_notes', 'exception_reasons'
+        ),
+        id=task_id
+    )
+    return _enrich_task(task)
+
+
+@api.put('/tasks/{task_id}', response=FishingTaskSchema)
+def update_task(request, task_id: int, payload: FishingTaskUpdateSchema):
+    user = _require_user(request)
+    task = get_object_or_404(FishingTask, id=task_id)
+    if user.role not in ['pond_admin', 'base_manager']:
+        raise HttpError(403, '无权修改任务')
+
+    data = payload.model_dump(exclude_unset=True)
+    for k, v in data.items():
+        setattr(task, k, v)
+    task.save()
+    return _enrich_task(task)
 
 
 @api.get('/statistics', response=StatisticsSchema)

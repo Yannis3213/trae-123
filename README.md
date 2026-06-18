@@ -134,23 +134,37 @@ npm run dev
 
 ## 主要 API
 
+### 接口路径说明
+
+所有动作类接口同时提供三组路径，共用同一套业务逻辑和校验规则：
+
+| 路径前缀 | 说明 | 推荐场景 |
+|----------|------|----------|
+| `/tasks/actions/*` | **主路径**（推荐） | 新开发、生产环境，避免与 `/tasks/{task_id}` 动态路由冲突 |
+| `/tasks/xxx` | 旧路径（兼容） | 历史系统对接，`task_id` 为 int 类型时不会冲突 |
+| `/tasks/ops/*` | 别名路径 | 语义化短路径，与主路径等价 |
+
 ### 任务与动作接口
 
-所有动作类接口统一使用 `/tasks/actions/*` 主路径（避免与 `/tasks/{task_id}` 动态路由冲突），同时提供 `/tasks/ops/*` 作为兼容别名。
+| 方法 | 主路径 | 旧路径 | ops 别名 | 说明 | 角色权限 | 状态限制 |
+|------|--------|--------|----------|------|----------|----------|
+| GET | `/api/tasks` | - | - | 任务列表（支持 status/stage/source/keyword 筛选） | 所有登录用户 | - |
+| GET | `/api/tasks/{id}` | - | - | 任务详情（含差异字段、处理记录、审计备注、异常原因） | 所有登录用户 | - |
+| POST | `/api/tasks` | - | - | 创建任务 | 塘口管理员 | - |
+| POST | `/api/tasks/actions/verify` | `/api/tasks/verify` | `/api/tasks/ops/verify` | 批量核验通过/失败 | 水质工程师 / 基地负责人 | pending_verify |
+| POST | `/api/tasks/actions/return` | `/api/tasks/return` | `/api/tasks/ops/return` | 退回（需退回意见+上一处理人结果） | 水质工程师 / 基地负责人 | pending_verify → verify_failed |
+| POST | `/api/tasks/actions/correct` | `/api/tasks/correct` | `/api/tasks/ops/correct` | 补正（需补正原因+上一处理人结果+修改字段） | 塘口管理员 | verify_failed |
+| POST | `/api/tasks/actions/resubmit` | `/api/tasks/resubmit` | `/api/tasks/ops/resubmit` | 重新提交（强制校验：补正原因+退回意见+上一处理人结果） | 塘口管理员 | verify_failed → pending_verify |
+| POST | `/api/tasks/actions/confirm` | `/api/tasks/confirm` | `/api/tasks/ops/confirm` | 基地负责人确认完成（需 sales 阶段+销售交接证据） | 基地负责人 | pending_verify + sales 阶段 |
+| POST | `/api/tasks/actions/stage` | `/api/tasks/stage` | `/api/tasks/ops/stage` | 推进阶段（booking → sorting → sales，逐阶段前进） | 塘口管理员 | pending_verify，不可跨阶段 |
+| POST | `/api/tasks/actions/batch-import` | `/api/tasks/batch-import` | `/api/tasks/ops/batch-import` | 批量导入 Excel/CSV | 塘口管理员 | - |
+| GET | `/api/tasks/actions/export/download` | `/api/tasks/export/download` | `/api/tasks/ops/export/download` | 导出 Excel | 所有登录用户 | - |
 
-| 方法 | 主路径 | 别名路径 | 说明 | 权限 |
-|------|--------|----------|------|------|
-| GET | `/api/tasks` | - | 任务列表（支持 status/stage/source/keyword 筛选） | 所有登录用户 |
-| GET | `/api/tasks/{id}` | - | 任务详情（含差异字段、处理记录、审计备注、异常原因） | 所有登录用户 |
-| POST | `/api/tasks` | - | 创建任务 | 塘口管理员 |
-| POST | `/api/tasks/actions/verify` | `/api/tasks/ops/verify` | 批量核验通过/失败 | 水质工程师 / 基地负责人 |
-| POST | `/api/tasks/actions/return` | `/api/tasks/ops/return` | 退回（需退回意见+上一处理人结果） | 水质工程师 / 基地负责人 |
-| POST | `/api/tasks/actions/correct` | `/api/tasks/ops/correct` | 补正（需补正原因+上一处理人结果+修改字段） | 塘口管理员 |
-| POST | `/api/tasks/actions/resubmit` | `/api/tasks/ops/resubmit` | 重新提交（强制校验：补正原因+退回意见+上一处理人结果） | 塘口管理员 |
-| POST | `/api/tasks/actions/confirm` | `/api/tasks/ops/confirm` | 基地负责人确认完成（需 sales 阶段+销售交接证据） | 基地负责人 |
-| POST | `/api/tasks/actions/stage` | `/api/tasks/ops/stage` | 推进阶段（booking → sorting → sales，逐阶段前进） | 塘口管理员 |
-| POST | `/api/tasks/actions/batch-import` | `/api/tasks/ops/batch-import` | 批量导入 Excel/CSV | 塘口管理员 |
-| GET | `/api/tasks/actions/export/download` | `/api/tasks/ops/export/download` | 导出 Excel | 所有登录用户 |
+### 补正流程入口
+
+核验失败状态（verify_failed）下，塘口管理员有两个操作入口：
+- **补正**：修改任务字段后保存，状态仍为 verify_failed
+- **重新提交**：提交三项强制校验（补正原因、退回意见、上一处理人结果），状态转回 pending_verify
 
 ### 辅助接口
 
@@ -165,14 +179,15 @@ npm run dev
 
 ### 动作类型枚举（处理记录 action 字段）
 
-| 动作值 | 说明 |
-|--------|------|
-| `submit` | 提交（创建任务） |
-| `verify_pass` | 核验通过 |
-| `verify_fail` | 核验失败 |
-| `return` | 退回 |
-| `correct` | 补正 |
-| `resubmit` | 重新提交 |
-| `confirm` | 确认完成 |
-| `stage_booking_to_sorting` | 阶段推进：捕捞预约 → 分拣入库 |
-| `stage_sorting_to_sales` | 阶段推进：分拣入库 → 销售交接 |
+| 动作值 | 说明 | 触发角色 |
+|--------|------|----------|
+| `submit` | 提交（创建任务） | 塘口管理员 |
+| `verify_pass` | 核验通过 | 水质工程师 / 基地负责人 |
+| `verify_fail` | 核验失败 | 水质工程师 / 基地负责人 |
+| `return` | 退回 | 水质工程师 / 基地负责人 |
+| `correct` | 补正 | 塘口管理员 |
+| `resubmit` | 重新提交 | 塘口管理员 |
+| `confirm` | 确认完成 | 基地负责人 |
+| `stage_booking_to_sorting` | 阶段推进：捕捞预约 → 分拣入库 | 塘口管理员 |
+| `stage_sorting_to_sales` | 阶段推进：分拣入库 → 销售交接 | 塘口管理员 |
+| `stage_change` | 阶段推进（通用，兼容旧数据） | - |

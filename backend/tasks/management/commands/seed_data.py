@@ -97,7 +97,7 @@ class Command(BaseCommand):
             created_by=pond_admin,
         )
         ProcessingRecord.objects.create(
-            task=task2, action='submit', operator=pond_admin, operator_role='pond_admin',
+            task=task2, action='stage_booking_to_sorting', operator=pond_admin, operator_role='pond_admin',
             remark='推进至分拣入库', from_stage='booking', to_stage='sorting', to_status='pending_verify',
         )
         ProcessingRecord.objects.create(
@@ -141,7 +141,7 @@ class Command(BaseCommand):
             created_by=pond_admin,
         )
         ProcessingRecord.objects.create(
-            task=task3, action='submit', operator=pond_admin, operator_role='pond_admin',
+            task=task3, action='stage_sorting_to_sales', operator=pond_admin, operator_role='pond_admin',
             remark='推进至销售交接', from_stage='sorting', to_stage='sales', to_status='pending_verify',
         )
         ProcessingRecord.objects.create(
@@ -186,7 +186,7 @@ class Command(BaseCommand):
             remark='批量导入创建任务', to_status='pending_verify', to_stage='booking',
         )
         ProcessingRecord.objects.create(
-            task=task4, action='submit', operator=pond_admin, operator_role='pond_admin',
+            task=task4, action='stage_booking_to_sorting', operator=pond_admin, operator_role='pond_admin',
             remark='推进至分拣入库', from_stage='booking', to_stage='sorting', to_status='pending_verify',
         )
         ProcessingRecord.objects.create(
@@ -195,7 +195,7 @@ class Command(BaseCommand):
             from_status='pending_verify', to_status='pending_verify', to_stage='sorting',
         )
         ProcessingRecord.objects.create(
-            task=task4, action='submit', operator=pond_admin, operator_role='pond_admin',
+            task=task4, action='stage_sorting_to_sales', operator=pond_admin, operator_role='pond_admin',
             remark='推进至销售交接', from_stage='sorting', to_stage='sales', to_status='pending_verify',
         )
         ProcessingRecord.objects.create(
