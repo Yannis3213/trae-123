@@ -104,9 +104,7 @@ export class InspectionService {
       throw new NotFoundException('巡检单不存在');
     }
 
-    if (role === UserRole.WAREHOUSE_KEEPER && order.createdById !== userId) {
-      throw new ForbiddenException('无权查看该巡检单');
-    }
+    this.ensureCanView(order, role, userId);
 
     if (order.processingRecords) {
       order.processingRecords.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -199,6 +197,7 @@ export class InspectionService {
     const fromStatus = order.status;
 
     this.validateStatusTransition(fromStatus, dto.status, user.title);
+    this.ensureCanOperateOrder(order, user);
 
     if (dto.status !== InspectionStatus.NEEDS_CORRECTION && dto.status !== InspectionStatus.PENDING_REVIEW) {
       const canProceed = this.checkThreeWayMatch(order);
@@ -288,6 +287,8 @@ export class InspectionService {
       throw new NotFoundException('巡检单不存在');
     }
 
+    this.ensureCanEditMatching(order, user.role, user.id, dto.sourceModule);
+
     switch (dto.sourceModule) {
       case SourceModule.TEMPERATURE_INSPECTION:
         order.temperatureInspectionMatched = dto.matched;
@@ -349,6 +350,10 @@ export class InspectionService {
     const order = await this.inspectionOrderRepository.findOne({ where: { id } });
     if (!order) {
       throw new NotFoundException('巡检单不存在');
+    }
+
+    if (order.createdById !== user.id) {
+      throw new ForbiddenException('只能补正自己发起的巡检单');
     }
 
     if (order.status !== InspectionStatus.NEEDS_CORRECTION) {
@@ -417,8 +422,89 @@ export class InspectionService {
     const allowed = transitions[title] || [];
     const isValid = allowed.some((t) => t.from === from && t.to === to);
     if (!isValid) {
-      throw new ForbiddenException(`当前岗位[${title}]无权将巡检单从[${from}]变更为[${to}]`);
+      const roleName = this.getRoleDisplayName(title);
+      throw new ForbiddenException(`当前岗位[${roleName}]无权将巡检单从[${from}]变更为[${to}]`);
     }
+  }
+
+  private ensureCanView(order: InspectionOrder, role: UserRole, userId: string): void {
+    const visibleStatuses = this.getVisibleStatuses(role);
+    if (!visibleStatuses.includes(order.status as InspectionStatus)) {
+      const roleName = this.getRoleDisplayName(role);
+      throw new ForbiddenException(`当前岗位[${roleName}]无权查看状态为[${order.status}]的巡检单`);
+    }
+
+    if (role === UserRole.WAREHOUSE_KEEPER && order.createdById !== userId) {
+      throw new ForbiddenException('仓管员只能查看自己发起的巡检单');
+    }
+  }
+
+  private ensureCanOperateOrder(order: InspectionOrder, user: User): void {
+    if (user.role === UserRole.WAREHOUSE_KEEPER && order.createdById !== user.id) {
+      throw new ForbiddenException('仓管员只能操作自己发起的巡检单');
+    }
+
+    const visibleStatuses = this.getVisibleStatuses(user.role);
+    if (!visibleStatuses.includes(order.status as InspectionStatus)) {
+      const roleName = this.getRoleDisplayName(user.role);
+      throw new ForbiddenException(`当前岗位[${roleName}]无权操作状态为[${order.status}]的巡检单`);
+    }
+  }
+
+  private ensureCanEditMatching(order: InspectionOrder, role: UserRole, userId: string, sourceModule: SourceModule): void {
+    this.ensureCanView(order, role, userId);
+
+    const allowedModules = this.getMatchingModulesByRole(role);
+    if (!allowedModules.includes(sourceModule)) {
+      const roleName = this.getRoleDisplayName(role);
+      throw new ForbiddenException(`当前岗位[${roleName}]无权修改[${sourceModule}]模块的核对状态`);
+    }
+
+    if (role === UserRole.WAREHOUSE_KEEPER && order.createdById !== userId) {
+      throw new ForbiddenException('仓管员只能修改自己发起的巡检单的核对状态');
+    }
+
+    if (order.status === InspectionStatus.SYNCED) {
+      throw new ForbiddenException('已同步的巡检单不能修改核对状态');
+    }
+  }
+
+  private getVisibleStatuses(role: UserRole): InspectionStatus[] {
+    switch (role) {
+      case UserRole.WAREHOUSE_KEEPER:
+        return [InspectionStatus.PENDING_REVIEW, InspectionStatus.NEEDS_CORRECTION];
+      case UserRole.TEMPERATURE_SUPERVISOR:
+        return [InspectionStatus.PENDING_REVIEW, InspectionStatus.NEEDS_CORRECTION, InspectionStatus.REVIEW_PASSED];
+      case UserRole.WAREHOUSE_MANAGER:
+        return [InspectionStatus.REVIEW_PASSED, InspectionStatus.SYNCED];
+      default:
+        return [];
+    }
+  }
+
+  private getMatchingModulesByRole(role: UserRole): SourceModule[] {
+    switch (role) {
+      case UserRole.WAREHOUSE_KEEPER:
+        return [SourceModule.INSPECTION_REGISTRATION];
+      case UserRole.TEMPERATURE_SUPERVISOR:
+        return [SourceModule.TEMPERATURE_INSPECTION, SourceModule.DEVIATION_HANDLING];
+      case UserRole.WAREHOUSE_MANAGER:
+        return [];
+      default:
+        return [];
+    }
+  }
+
+  private getRoleDisplayName(role: UserRole | UserTitle): string {
+    const map: Record<string, string> = {
+      [UserRole.WAREHOUSE_KEEPER]: '温控巡检登记员（仓管员）',
+      [UserRole.TEMPERATURE_SUPERVISOR]: '温控巡检审核主管（温控主管）',
+      [UserRole.WAREHOUSE_MANAGER]: '冷链物流仓复核负责人（仓储经理）',
+      [UserTitle.REGISTRAR]: '温控巡检登记员',
+      [UserTitle.AUDITOR]: '温控巡检审核主管',
+      [UserTitle.REVIEWER]: '冷链物流仓复核负责人',
+    };
+    return map[role] || role;
   }
 
   async updateWarningLevels(): Promise<void> {

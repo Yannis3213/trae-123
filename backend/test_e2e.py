@@ -160,6 +160,60 @@ assert d["hasEvidence"] == True
 assert last_rec["fromStatus"] == "退回补正"
 assert last_rec["toStatus"] == "待审核"
 
+# 11. 权限边界专项测试
+print("\n1️⃣1️⃣  权限边界专项测试")
+
+# 11.1 详情权限：reviewer 查看待审核单（应403）
+print("\n   11.1 reviewer 查看待审核状态的单 → 应403")
+o_pending = [o for o in orders if o["orderNo"] == "WK202606150002"][0]
+r = requests.get(f"{API}/inspection/{o_pending['id']}", headers=auth_headers(rev_tok))
+print(f"        HTTP状态: {r.status_code}")
+print(f"        错误: {r.json().get('message', '无')}")
+assert r.status_code == 403, "reviewer看不了待审核的单"
+
+# 11.2 详情权限：registrar 查看已同步单（应403）
+print("\n   11.2 registrar 查看已同步状态的单 → 应403")
+rev_orders = requests.get(f"{API}/inspection", headers=auth_headers(rev_tok)).json()
+o_synced = [o for o in rev_orders if o["orderNo"] == "WK202606050006"][0]
+r = requests.get(f"{API}/inspection/{o_synced['id']}", headers=auth_headers(reg_tok))
+print(f"        HTTP状态: {r.status_code}")
+print(f"        错误: {r.json().get('message', '无')}")
+assert r.status_code == 403, "registrar看不了已同步的单"
+
+# 11.3 三方核对权限：registrar 尝试改温度巡检模块（应403）
+print("\n   11.3 registrar 修改温度巡检模块核对 → 应403")
+o7_detail = requests.get(f"{API}/inspection/{o7['id']}", headers=auth_headers(reg_tok)).json()
+r = requests.patch(f"{API}/inspection/{o7_detail['id']}/matching", headers=auth_headers(reg_tok), json={
+    "matched": True,
+    "sourceModule": "温度巡检"
+})
+print(f"        HTTP状态: {r.status_code}")
+print(f"        错误: {r.json().get('message', '无')}")
+assert r.status_code == 403, "registrar改不了温度巡检模块"
+
+# 11.4 三方核对权限：auditor 尝试改温控巡检单登记模块（应403）
+print("\n   11.4 auditor 修改温控巡检单登记模块核对 → 应403")
+r = requests.patch(f"{API}/inspection/{o7_detail['id']}/matching", headers=auth_headers(aud_tok), json={
+    "matched": True,
+    "sourceModule": "温控巡检单登记"
+})
+print(f"        HTTP状态: {r.status_code}")
+print(f"        错误: {r.json().get('message', '无')}")
+assert r.status_code == 403, "auditor改不了温控巡检单登记模块"
+
+# 11.5 三方核对权限：reviewer 尝试改任何模块（应403）
+print("\n   11.5 reviewer 修改温度巡检模块核对 → 应403")
+o4 = [o for o in orders if o["orderNo"] == "WK202606100004"][0]
+r = requests.patch(f"{API}/inspection/{o4['id']}/matching", headers=auth_headers(rev_tok), json={
+    "matched": True,
+    "sourceModule": "温度巡检"
+})
+print(f"        HTTP状态: {r.status_code}")
+print(f"        错误: {r.json().get('message', '无')}")
+assert r.status_code == 403, "reviewer改不了任何核对模块"
+
+print("\n   ✅ 全部 5 项权限边界测试通过！")
+
 print("\n" + "=" * 60)
 print("🎉 所有测试通过！温控巡检单办理闭环验证完成")
 print("=" * 60)
@@ -174,4 +228,7 @@ print("""
 ✅ 冲突拦截: 三方核对不匹配时状态推进被400拦截
 ✅ 补正闭环: 退回补正→提交补正→待审核 完整链路
 ✅ 数据一致: 刷新后服务端重新拉取，列表与详情一致
+✅ 详情权限边界: 超出可见状态范围返回403
+✅ 三方核对权限: 按角色限制可操作模块，越权返回403
+✅ 统一权限校验: 详情/三方核对/补正/状态变更均走统一校验
 """)

@@ -95,7 +95,9 @@ export async function apiRequest<T>(
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message || `请求失败: ${res.status}`);
+    const error = new Error(err.message || `请求失败: ${res.status}`) as Error & { status: number };
+    error.status = res.status;
+    throw error;
   }
 
   if (res.status === 204) return undefined as T;

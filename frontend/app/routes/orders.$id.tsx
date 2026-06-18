@@ -46,7 +46,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
         method: "PATCH",
         body: JSON.stringify({ status, remark, evidenceUrl, abnormalReason, sourceModule }),
       });
-      return json({ success: true });
+      return json({ success: true, message: "状态变更成功" });
     }
 
     if (actionType === "updateMatching") {
@@ -59,7 +59,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
         method: "PATCH",
         body: JSON.stringify({ matched, sourceModule, evidenceUrl, abnormalReason }),
       });
-      return json({ success: true });
+      return json({ success: true, message: `${sourceModule}核对状态已更新` });
     }
 
     if (actionType === "correction") {
@@ -74,12 +74,19 @@ export async function action({ request, params }: ActionFunctionArgs) {
         method: "PATCH",
         body: JSON.stringify({ correctionNote, evidenceUrls, abnormalReason }),
       });
-      return json({ success: true });
+      return json({ success: true, message: "补正提交成功，已重新进入待审核" });
     }
 
     return json({ error: "未知的操作类型" }, { status: 400 });
   } catch (err: any) {
-    return json({ error: err.message || "操作失败" }, { status: 400 });
+    const status = err.status || 400;
+    let message = err.message || "操作失败";
+    if (status === 403) {
+      message = `权限不足：${message}`;
+    } else if (status === 400) {
+      message = `操作无法执行：${message}`;
+    }
+    return json({ error: message }, { status: status >= 400 ? status : 400 });
   }
 }
 
@@ -379,6 +386,20 @@ export default function OrderDetail() {
   const isTemperatureSupervisor = user.role === "temperature_supervisor";
   const isWarehouseManager = user.role === "warehouse_manager";
 
+  function canEditMatching(sourceModule: string): boolean {
+    if (order.status === "已同步") return false;
+    if (isWarehouseKeeper) {
+      return sourceModule === "温控巡检单登记" && order.createdBy.id === user.id;
+    }
+    if (isTemperatureSupervisor) {
+      return sourceModule === "温度巡检" || sourceModule === "偏差处置";
+    }
+    if (isWarehouseManager) {
+      return false;
+    }
+    return false;
+  }
+
   const tempAttachments = order.attachments.filter((a) => a.sourceModule === "温度巡检");
   const deviationAttachments = order.attachments.filter((a) => a.sourceModule === "偏差处置");
   const registrationAttachments = order.attachments.filter((a) => a.sourceModule === "温控巡检单登记");
@@ -420,7 +441,7 @@ export default function OrderDetail() {
         <div className="alert alert-error">{actionData.error}</div>
       )}
       {actionData?.success && (
-        <div className="alert alert-success">操作成功</div>
+        <div className="alert alert-success">{actionData.message || "操作成功"}</div>
       )}
       {alertMsg && (
         <div className="alert alert-error">{alertMsg}</div>
@@ -508,6 +529,7 @@ export default function OrderDetail() {
             matched={order.temperatureInspectionMatched}
             attachments={tempAttachments}
             orderId={order.id}
+            disabled={!canEditMatching("温度巡检")}
           />
           <MatchingModule
             title="偏差处置"
@@ -515,6 +537,7 @@ export default function OrderDetail() {
             matched={order.deviationHandlingMatched}
             attachments={deviationAttachments}
             orderId={order.id}
+            disabled={!canEditMatching("偏差处置")}
           />
           <MatchingModule
             title="温控巡检单登记"
@@ -522,13 +545,14 @@ export default function OrderDetail() {
             matched={order.registrationMatched}
             attachments={registrationAttachments}
             orderId={order.id}
+            disabled={!canEditMatching("温控巡检单登记")}
           />
         </div>
       </div>
 
       <div className="card" style={{ padding: 20, marginBottom: 20 }}>
         <div className="section-title">状态流转</div>
-        {isWarehouseKeeper && order.status === "退回补正" && (
+        {isWarehouseKeeper && order.status === "退回补正" && order.createdBy.id === user.id && (
           <Form method="post" onSubmit={handleCorrectionSubmit}>
             <input type="hidden" name="action" value="correction" />
             <div className="form-row">
@@ -597,7 +621,7 @@ export default function OrderDetail() {
         )}
 
         {!(
-          (isWarehouseKeeper && order.status === "退回补正") ||
+          (isWarehouseKeeper && order.status === "退回补正" && order.createdBy.id === user.id) ||
           (isTemperatureSupervisor && order.status === "待审核") ||
           (isWarehouseManager && order.status === "审核通过")
         ) && (
