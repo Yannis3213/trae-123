@@ -308,20 +308,6 @@ def batch_process(
     success_count = 0
     fail_count = 0
 
-    has_overdue = any(
-        db.query(BaggageEvent).filter(
-            BaggageEvent.id == item.event_id,
-            BaggageEvent.is_overdue == True
-        ).first() is not None
-        for item in request.items
-    )
-
-    if has_overdue and request.action == "核验完成":
-        raise HTTPException(
-            status_code=400,
-            detail="逾期单据不能整批放行，请先单独处理逾期单据"
-        )
-
     for item in request.items:
         event = db.query(BaggageEvent).filter(BaggageEvent.id == item.event_id).first()
         if not event:
@@ -387,6 +373,7 @@ def batch_process(
             if not check_required_attachments(event):
                 fail_count += 1
                 event.abnormal_reason = "缺证据"
+                event.audit_remark = (event.audit_remark + "；" if event.audit_remark else "") + f"批量核验失败[{batch_no}]：缺证据，" + (request.remark or "需补充附件和处理结果")
                 rollback_info = ROLLBACK_MAP.get(event.queue_type, ("值机员队列", "张值机", "值机员"))
                 results.append(BatchResultItem(
                     event_id=item.event_id,
@@ -414,6 +401,51 @@ def batch_process(
                     audit_remark=request.remark
                 )
                 db.add(batch_result_fail)
+                add_audit_trail(
+                    db, event.id, event.event_no, current_user.real_name,
+                    current_user.role, "批量核验失败",
+                    event.status, event.status,
+                    f"批次号：{batch_no}；失败原因：缺证据；备注：{request.remark or '无'}"
+                )
+                continue
+
+            if event.is_overdue:
+                fail_count += 1
+                event.abnormal_reason = "逾期"
+                event.audit_remark = (event.audit_remark + "；" if event.audit_remark else "") + f"批量核验失败[{batch_no}]：逾期单据，" + (request.remark or "逾期不能核验完成，需先处理逾期问题")
+                rollback_info = ROLLBACK_MAP.get(event.queue_type, ("值机员队列", "张值机", "值机员"))
+                results.append(BatchResultItem(
+                    event_id=item.event_id,
+                    event_no=event.event_no,
+                    success=False,
+                    fail_reason="逾期",
+                    fail_detail="逾期单据不能核验完成，请先单独处理逾期问题",
+                    rollback_queue=event.queue_type,
+                    correction_handler=event.current_handler,
+                    correction_handler_role=event.current_handler_role,
+                    abnormal_reason="逾期"
+                ))
+                batch_result_fail = BatchResult(
+                    batch_no=batch_no,
+                    event_id=event.id,
+                    event_no=event.event_no,
+                    success=False,
+                    fail_reason="逾期",
+                    fail_detail="逾期单据不能核验完成，请先单独处理逾期问题",
+                    rollback_queue=event.queue_type,
+                    correction_handler=event.current_handler,
+                    abnormal_reason="逾期",
+                    operator=current_user.real_name,
+                    operator_role=current_user.role,
+                    audit_remark=request.remark
+                )
+                db.add(batch_result_fail)
+                add_audit_trail(
+                    db, event.id, event.event_no, current_user.real_name,
+                    current_user.role, "批量核验失败",
+                    event.status, event.status,
+                    f"批次号：{batch_no}；失败原因：逾期；备注：{request.remark or '无'}"
+                )
                 continue
 
         old_status = event.status

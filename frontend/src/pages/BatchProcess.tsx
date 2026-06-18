@@ -81,13 +81,9 @@ const BatchProcess = () => {
       return
     }
 
-    const hasOverdue = selectedRows.some(e => e.is_overdue)
-    if (hasOverdue && action === '核验完成') {
-      Modal.error({
-        title: '无法批量核验完成',
-        content: '选中的单据中包含逾期单据，逾期单据不能整批放行，请先单独处理逾期单据。',
-      })
-      return
+    const overdueCount = selectedRows.filter(e => e.is_overdue).length
+    if (overdueCount > 0 && action === '核验完成') {
+      message.warning(`选中单据中包含 ${overdueCount} 条逾期单据，批量处理时逾期项将单独失败，其余单据继续核验。`)
     }
 
     setBatchAction(action)
@@ -223,7 +219,9 @@ const BatchProcess = () => {
     '缺证据': 'orange',
     '越权': 'red',
     '旧版本': 'purple',
-    '状态冲突': 'magenta'
+    '状态冲突': 'magenta',
+    '逾期': 'volcano',
+    '事件单不存在': 'default'
   }
 
   return (
