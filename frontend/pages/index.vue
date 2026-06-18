@@ -331,9 +331,11 @@ import {
   StatusDisplayMap,
   StatusTagTypeMap,
   ListGroup,
+  ActionType,
   type SlaughterApplicationItem,
   type StatsResult,
   type PageResult,
+  type ActionMapItem,
 } from '../types';
 
 const api = useApi();
@@ -345,7 +347,12 @@ const stats = reactive<StatsResult>({
   reviewing: 0,
   completed: 0,
   total: 0,
+  advanceableStatuses: [],
+  actionMap: [],
 });
+
+const advanceableStatuses = ref<ApplicationStatus[]>([]);
+const actionMapItems = ref<ActionMapItem[]>([]);
 
 const activeTab = ref<ListGroup>(ListGroup.PENDING_CORRECTION);
 const activeGroup = ref<ListGroup | null>(null);
@@ -392,6 +399,8 @@ const loadStats = async () => {
   try {
     const res = await api.get<StatsResult>('/applications/stats');
     Object.assign(stats, res);
+    advanceableStatuses.value = res.advanceableStatuses || [];
+    actionMapItems.value = res.actionMap || [];
   } catch (e) {
     console.error('load stats error:', e);
   } finally {

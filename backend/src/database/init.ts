@@ -337,7 +337,67 @@ async function bootstrap() {
     console.log('✅ 初始化演示导入批次完成');
 
     console.log('🔄 初始化操作日志样例...');
+    const app1 = savedApps.find((a) => a.applicationNo === 'CL20240001')!;
+    const app2 = savedApps.find((a) => a.applicationNo === 'CL20240002')!;
+    const app3 = savedApps.find((a) => a.applicationNo === 'CL20240003')!;
+    const app6 = savedApps.find((a) => a.applicationNo === 'CL20240006')!;
+    const app7 = savedApps.find((a) => a.applicationNo === 'CL20240007')!;
+    const app11 = savedApps.find((a) => a.applicationNo === 'CL20240011')!;
+
     const demoLogs: Partial<ApplicationLog>[] = [
+      // === CL20240001: 已导入（正常，待饲养员提交） ===
+      { applicationId: app1.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: dayBefore },
+
+      // === CL20240002: 待补正（缺附件异常 → 补正尝试失败） ===
+      { applicationId: app2.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.PENDING_CORRECTION, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '批量导入（待补正）', exceptionDetail: '[ATTACHMENT_MISSING] 缺少必填字段: 场名为空', createdAt: dayBefore },
+      { applicationId: app2.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.PENDING_CORRECTION, toStatus: null, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '饲养员尝试提交但缺少健康证明附件', exceptionDetail: '[ATTACHMENT_MISSING] 缺少必填附件: 健康证明', createdAt: new Date(dayBefore.getTime() + 6 * 60 * 60 * 1000) },
+
+      // === CL20240003: 饲养员已提交（正常流转中） ===
+      { applicationId: app3.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: dayBefore },
+      { applicationId: app3.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.IMPORTED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '补正第1次并提交', createdAt: yesterday },
+
+      // === CL20240004: 兽医复核中（完整流转链路） ===
+      { applicationId: app4.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: dayBefore },
+      { applicationId: app4.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.IMPORTED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '补正第1次并提交', createdAt: dayBefore },
+      { applicationId: app4.id, actionType: ActionType.VET_PICKUP, fromStatus: ApplicationStatus.FEEDER_SUBMITTED, toStatus: ApplicationStatus.VET_REVIEWING, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医主管领取任务', createdAt: yesterday },
+
+      // === CL20240005: 检疫通过（待场长领取） ===
+      { applicationId: app5.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: dayBefore },
+      { applicationId: app5.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.IMPORTED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '补正第1次并提交', createdAt: dayBefore },
+      { applicationId: app5.id, actionType: ActionType.VET_PICKUP, fromStatus: ApplicationStatus.FEEDER_SUBMITTED, toStatus: ApplicationStatus.VET_REVIEWING, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医主管领取任务', createdAt: yesterday },
+      { applicationId: app5.id, actionType: ActionType.VET_QUARANTINE_PASS, fromStatus: ApplicationStatus.VET_REVIEWING, toStatus: ApplicationStatus.VET_QUARANTINE_PASS, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '检疫检测通过，上传检疫报告和现场照片', createdAt: yesterday },
+
+      // === CL20240006: 兽医退回（第2次退回，2次补正） ===
+      { applicationId: app6.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: dayBefore },
+      { applicationId: app6.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.IMPORTED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '补正第1次并提交', createdAt: dayBefore },
+      { applicationId: app6.id, actionType: ActionType.VET_PICKUP, fromStatus: ApplicationStatus.FEEDER_SUBMITTED, toStatus: ApplicationStatus.VET_REVIEWING, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医主管领取任务', createdAt: dayBefore },
+      { applicationId: app6.id, actionType: ActionType.VET_RETURN, fromStatus: ApplicationStatus.VET_REVIEWING, toStatus: ApplicationStatus.VET_RETURNED, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医退回: 检疫检测出异常指标，需重新送检', exceptionDetail: '[RETURN] 检疫检测出异常指标，请重新送检或调整出栏数量', createdAt: new Date(dayBefore.getTime() + 10 * 60 * 60 * 1000) },
+      { applicationId: app6.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.VET_RETURNED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '补正第2次并提交', createdAt: yesterday },
+      { applicationId: app6.id, actionType: ActionType.VET_PICKUP, fromStatus: ApplicationStatus.FEEDER_SUBMITTED, toStatus: ApplicationStatus.VET_REVIEWING, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医主管再次领取', createdAt: yesterday },
+      { applicationId: app6.id, actionType: ActionType.VET_RETURN, fromStatus: ApplicationStatus.VET_REVIEWING, toStatus: ApplicationStatus.VET_RETURNED, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医退回: 检疫检测出异常指标，请重新送检或调整出栏数量', exceptionDetail: '[RETURN] 检疫检测出异常指标，请重新送检或调整出栏数量', createdAt: new Date(yesterday.getTime() + 8 * 60 * 60 * 1000) },
+
+      // === CL20240007: 逾期（超期未处理） ===
+      { applicationId: app7.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: new Date(now.getTime() - 96 * 60 * 60 * 1000) },
+      { applicationId: app7.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.IMPORTED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '补正第1次并提交', createdAt: new Date(now.getTime() - 90 * 60 * 60 * 1000) },
+      { applicationId: app7.id, actionType: ActionType.VET_PICKUP, fromStatus: ApplicationStatus.FEEDER_SUBMITTED, toStatus: ApplicationStatus.VET_REVIEWING, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医主管领取任务', createdAt: new Date(now.getTime() - 80 * 60 * 60 * 1000) },
+      { applicationId: app7.id, actionType: ActionType.OVERDUE_MARK, fromStatus: ApplicationStatus.VET_REVIEWING, toStatus: ApplicationStatus.OVERDUE, operatorRole: UserRole.FARM_MANAGER, operatorId: 'system', operatorName: '系统', remark: '逾期未处理，超过办理时限48小时', exceptionDetail: '[OVERDUE] 逾期未处理，超过办理时限48小时', createdAt: overdueDate },
+
+      // === CL20240008: 场长复核中 ===
+      { applicationId: app8.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: dayBefore },
+      { applicationId: app8.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.IMPORTED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '补正第1次并提交', createdAt: dayBefore },
+      { applicationId: app8.id, actionType: ActionType.VET_PICKUP, fromStatus: ApplicationStatus.FEEDER_SUBMITTED, toStatus: ApplicationStatus.VET_REVIEWING, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医主管领取任务', createdAt: yesterday },
+      { applicationId: app8.id, actionType: ActionType.VET_QUARANTINE_PASS, fromStatus: ApplicationStatus.VET_REVIEWING, toStatus: ApplicationStatus.VET_QUARANTINE_PASS, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '检疫通过', createdAt: yesterday },
+      { applicationId: app8.id, actionType: ActionType.MANAGER_PICKUP, fromStatus: ApplicationStatus.VET_QUARANTINE_PASS, toStatus: ApplicationStatus.MANAGER_REVIEWING, operatorRole: UserRole.FARM_MANAGER, operatorId: manager.id, operatorName: manager.realName, remark: '场长领取任务', createdAt: new Date(now.getTime() - 12 * 60 * 60 * 1000) },
+
+      // === CL20240009: 销售确认（待办结） ===
+      { applicationId: app9.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: dayBefore },
+      { applicationId: app9.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.IMPORTED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '补正第1次并提交', createdAt: dayBefore },
+      { applicationId: app9.id, actionType: ActionType.VET_PICKUP, fromStatus: ApplicationStatus.FEEDER_SUBMITTED, toStatus: ApplicationStatus.VET_REVIEWING, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医主管领取任务', createdAt: yesterday },
+      { applicationId: app9.id, actionType: ActionType.VET_QUARANTINE_PASS, fromStatus: ApplicationStatus.VET_REVIEWING, toStatus: ApplicationStatus.VET_QUARANTINE_PASS, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '检疫通过', createdAt: yesterday },
+      { applicationId: app9.id, actionType: ActionType.MANAGER_PICKUP, fromStatus: ApplicationStatus.VET_QUARANTINE_PASS, toStatus: ApplicationStatus.MANAGER_REVIEWING, operatorRole: UserRole.FARM_MANAGER, operatorId: manager.id, operatorName: manager.realName, remark: '场长领取任务', createdAt: new Date(now.getTime() - 10 * 60 * 60 * 1000) },
+      { applicationId: app9.id, actionType: ActionType.MANAGER_SALES_CONFIRM, fromStatus: ApplicationStatus.MANAGER_REVIEWING, toStatus: ApplicationStatus.MANAGER_SALES_CONFIRMED, operatorRole: UserRole.FARM_MANAGER, operatorId: manager.id, operatorName: manager.realName, remark: '销售合同确认完成', createdAt: new Date(now.getTime() - 6 * 60 * 60 * 1000) },
+
+      // === CL20240010: 完整办结（全链路7步） ===
       { applicationId: app10.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: dayBefore },
       { applicationId: app10.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.IMPORTED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '饲养员提交材料', createdAt: dayBefore },
       { applicationId: app10.id, actionType: ActionType.VET_PICKUP, fromStatus: ApplicationStatus.FEEDER_SUBMITTED, toStatus: ApplicationStatus.VET_REVIEWING, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医主管领取任务', createdAt: yesterday },
@@ -345,6 +405,17 @@ async function bootstrap() {
       { applicationId: app10.id, actionType: ActionType.MANAGER_PICKUP, fromStatus: ApplicationStatus.VET_QUARANTINE_PASS, toStatus: ApplicationStatus.MANAGER_REVIEWING, operatorRole: UserRole.FARM_MANAGER, operatorId: manager.id, operatorName: manager.realName, remark: '场长领取任务', createdAt: new Date(yesterday.getTime() + 12 * 60 * 60 * 1000) },
       { applicationId: app10.id, actionType: ActionType.MANAGER_SALES_CONFIRM, fromStatus: ApplicationStatus.MANAGER_REVIEWING, toStatus: ApplicationStatus.MANAGER_SALES_CONFIRMED, operatorRole: UserRole.FARM_MANAGER, operatorId: manager.id, operatorName: manager.realName, remark: '销售合同确认完成', createdAt: new Date(now.getTime() - 6 * 60 * 60 * 1000) },
       { applicationId: app10.id, actionType: ActionType.MANAGER_COMPLETE, fromStatus: ApplicationStatus.MANAGER_SALES_CONFIRMED, toStatus: ApplicationStatus.COMPLETED, operatorRole: UserRole.FARM_MANAGER, operatorId: manager.id, operatorName: manager.realName, remark: '出库交接完成，申请单办结', createdAt: now },
+
+      // === CL20240011: 场长退回 ===
+      { applicationId: app11.id, actionType: ActionType.IMPORT, fromStatus: null, toStatus: ApplicationStatus.IMPORTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '通过批量导入创建申请单', createdAt: dayBefore },
+      { applicationId: app11.id, actionType: ActionType.FEEDER_SUBMIT, fromStatus: ApplicationStatus.IMPORTED, toStatus: ApplicationStatus.FEEDER_SUBMITTED, operatorRole: UserRole.FEEDER, operatorId: feeder.id, operatorName: feeder.realName, remark: '补正第1次并提交', createdAt: dayBefore },
+      { applicationId: app11.id, actionType: ActionType.VET_PICKUP, fromStatus: ApplicationStatus.FEEDER_SUBMITTED, toStatus: ApplicationStatus.VET_REVIEWING, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '兽医主管领取任务', createdAt: yesterday },
+      { applicationId: app11.id, actionType: ActionType.VET_QUARANTINE_PASS, fromStatus: ApplicationStatus.VET_REVIEWING, toStatus: ApplicationStatus.VET_QUARANTINE_PASS, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '检疫通过', createdAt: yesterday },
+      { applicationId: app11.id, actionType: ActionType.MANAGER_PICKUP, fromStatus: ApplicationStatus.VET_QUARANTINE_PASS, toStatus: ApplicationStatus.MANAGER_REVIEWING, operatorRole: UserRole.FARM_MANAGER, operatorId: manager.id, operatorName: manager.realName, remark: '场长领取任务', createdAt: new Date(yesterday.getTime() + 4 * 60 * 60 * 1000) },
+      { applicationId: app11.id, actionType: ActionType.MANAGER_RETURN, fromStatus: ApplicationStatus.MANAGER_REVIEWING, toStatus: ApplicationStatus.MANAGER_RETURNED, operatorRole: UserRole.FARM_MANAGER, operatorId: manager.id, operatorName: manager.realName, remark: '场长退回: 销售合同条款不清晰，请补充合同附件和出库单', exceptionDetail: '[RETURN] 销售合同条款不清晰，请补充合同附件和出库单', createdAt: new Date(yesterday.getTime() + 8 * 60 * 60 * 1000) },
+
+      // === 并发冲突样例日志 ===
+      { applicationId: app4.id, actionType: ActionType.CONFLICT_DETECTED, fromStatus: ApplicationStatus.VET_REVIEWING, toStatus: null, operatorRole: UserRole.VET_SUPERVISOR, operatorId: vet.id, operatorName: vet.realName, remark: '并发冲突检测', exceptionDetail: '[CONFLICT] 数据已被其他用户修改，请刷新后重试 (version mismatch)', createdAt: new Date(yesterday.getTime() + 2 * 60 * 60 * 1000) },
     ];
     await logRepo.save(demoLogs);
     console.log(`✅ 初始化 ${demoLogs.length} 条操作日志`);
@@ -354,6 +425,13 @@ async function bootstrap() {
       { auditType: 'BATCH_IMPORT', relatedBatchId: savedBatch.id, actionDetail: `批量导入${savedBatch.fileName}，成功${savedBatch.successCount}条，失败${savedBatch.failedCount}条`, changedData: { total: savedBatch.totalCount, success: savedBatch.successCount, failed: savedBatch.failedCount }, operatorId: feeder.id, operatorName: feeder.realName, operatorRole: UserRole.FEEDER, ipAddress: '192.168.1.100', createdAt: dayBefore },
       { auditType: 'STATUS_CHANGE', relatedId: app10.id, actionDetail: '出栏申请单状态流转: VET_QUARANTINE_PASS -> MANAGER_REVIEWING', changedData: { from: 'VET_QUARANTINE_PASS', to: 'MANAGER_REVIEWING' }, operatorId: manager.id, operatorName: manager.realName, operatorRole: UserRole.FARM_MANAGER, ipAddress: '192.168.1.101', createdAt: yesterday },
       { auditType: 'BATCH_ADVANCE', actionDetail: '批量推进5张申请单: CL20240004-CL20240008', changedData: { advancedIds: [app4.id, app5.id, app8.id, app9.id] }, operatorId: vet.id, operatorName: vet.realName, operatorRole: UserRole.VET_SUPERVISOR, ipAddress: '192.168.1.102', createdAt: yesterday },
+
+      // 异常审计日志
+      { auditType: 'EXCEPTION', relatedId: app2.id, actionDetail: `申请单 CL20240002 异常: [ATTACHMENT_MISSING] 缺少必填附件: 健康证明`, changedData: { actionType: 'FEEDER_SUBMIT', exceptionType: 'ATTACHMENT_MISSING', reason: '缺少必填附件: 健康证明' }, operatorId: feeder.id, operatorName: feeder.realName, operatorRole: UserRole.FEEDER, ipAddress: '192.168.1.100', createdAt: new Date(dayBefore.getTime() + 6 * 60 * 60 * 1000) },
+      { auditType: 'EXCEPTION', relatedId: app6.id, actionDetail: `申请单 CL20240006 兽医退回: 检疫检测出异常指标，请重新送检或调整出栏数量`, changedData: { actionType: 'VET_RETURN', fromStatus: 'VET_REVIEWING', toStatus: 'VET_RETURNED', exceptionType: 'RETURN', reason: '检疫检测出异常指标，请重新送检或调整出栏数量' }, operatorId: vet.id, operatorName: vet.realName, operatorRole: UserRole.VET_SUPERVISOR, ipAddress: '192.168.1.102', createdAt: new Date(dayBefore.getTime() + 10 * 60 * 60 * 1000) },
+      { auditType: 'EXCEPTION', relatedId: app7.id, actionDetail: `申请单 CL20240007 逾期自动标记: 逾期未处理，超过办理时限48小时`, changedData: { fromStatus: 'VET_REVIEWING', toStatus: 'OVERDUE', exceptionType: 'OVERDUE', deadline: overdueDate.toISOString() }, operatorId: 'system', operatorName: '系统', operatorRole: UserRole.FARM_MANAGER, ipAddress: '127.0.0.1', createdAt: overdueDate },
+      { auditType: 'EXCEPTION', relatedId: app11.id, actionDetail: `申请单 CL20240011 场长退回: 销售合同条款不清晰，请补充合同附件和出库单`, changedData: { actionType: 'MANAGER_RETURN', fromStatus: 'MANAGER_REVIEWING', toStatus: 'MANAGER_RETURNED', exceptionType: 'RETURN', reason: '销售合同条款不清晰，请补充合同附件和出库单' }, operatorId: manager.id, operatorName: manager.realName, operatorRole: UserRole.FARM_MANAGER, ipAddress: '192.168.1.101', createdAt: new Date(yesterday.getTime() + 8 * 60 * 60 * 1000) },
+      { auditType: 'EXCEPTION', relatedId: app4.id, actionDetail: `申请单 CL20240004 并发冲突: version mismatch`, changedData: { actionType: 'CONFLICT_DETECTED', exceptionType: 'CONFLICT', reason: '数据已被其他用户修改，请刷新后重试' }, operatorId: vet.id, operatorName: vet.realName, operatorRole: UserRole.VET_SUPERVISOR, ipAddress: '192.168.1.102', createdAt: new Date(yesterday.getTime() + 2 * 60 * 60 * 1000) },
     ];
     await auditRepo.save(demoAudits);
     console.log('✅ 初始化审计日志完成');

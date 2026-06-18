@@ -13,8 +13,11 @@ import {
   ActionType,
   AttachmentDisplayMap,
   StatusDisplayMap,
+  RoleActionStatusMap,
+  RoleAdvanceableStatuses,
 } from '../../common/enums/application.enum';
 import { UserRole, RoleDisplayMap } from '../../common/enums/role.enum';
+import { AuditLog } from '../import/import.entity';
 
 interface User {
   id: string;
@@ -53,6 +56,8 @@ export class ApplicationService {
     private readonly attachmentRepo: Repository<ApplicationAttachment>,
     @InjectRepository(ApplicationLog)
     private readonly logRepo: Repository<ApplicationLog>,
+    @InjectRepository(AuditLog)
+    private readonly auditRepo: Repository<AuditLog>,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -104,10 +109,12 @@ export class ApplicationService {
     const [items, total] = await qb.getManyAndCount();
 
     return {
-      items,
+      list: items,
       total,
       page,
       pageSize,
+      advanceableStatuses: RoleAdvanceableStatuses[user.role] || [],
+      actionMap: RoleActionStatusMap[user.role] || [],
     };
   }
 
@@ -136,6 +143,9 @@ export class ApplicationService {
       pendingCorrection: sumStatuses(GroupStatusMap[ListGroup.PENDING_CORRECTION]),
       reviewing: sumStatuses(GroupStatusMap[ListGroup.REVIEWING]),
       completed: sumStatuses(GroupStatusMap[ListGroup.COMPLETED]),
+      total: sumStatuses(GroupStatusMap[ListGroup.PENDING_CORRECTION]) + sumStatuses(GroupStatusMap[ListGroup.REVIEWING]) + sumStatuses(GroupStatusMap[ListGroup.COMPLETED]),
+      advanceableStatuses: RoleAdvanceableStatuses[user.role] || [],
+      actionMap: RoleActionStatusMap[user.role] || [],
     };
   }
 
@@ -352,18 +362,7 @@ export class ApplicationService {
       const missing = await this.validateRequiredAttachments(id, ApplicationStatus.FEEDER_SUBMITTED, queryRunner);
       if (missing.length > 0) {
         const reason = `缺少必填附件: ${missing.join('、')}`;
-        app.exceptionReason = reason;
-        app.hasException = true;
-        await queryRunner.manager.save(app);
-        await this.createLog(
-          queryRunner,
-          id,
-          ActionType.FEEDER_SUBMIT,
-          app.status,
-          null,
-          user,
-          reason,
-        );
+        await this.persistException(queryRunner, app, ActionType.FEEDER_SUBMIT, app.status, null, user, reason, 'ATTACHMENT_MISSING');
         throw new BadRequestException(reason);
       }
 
@@ -460,18 +459,7 @@ export class ApplicationService {
       );
       if (missing.length > 0) {
         const reason = `缺少必填附件: ${missing.join('、')}`;
-        app.exceptionReason = reason;
-        app.hasException = true;
-        await queryRunner.manager.save(app);
-        await this.createLog(
-          queryRunner,
-          id,
-          ActionType.VET_QUARANTINE_PASS,
-          app.status,
-          null,
-          user,
-          reason,
-        );
+        await this.persistException(queryRunner, app, ActionType.VET_QUARANTINE_PASS, app.status, null, user, reason, 'ATTACHMENT_MISSING');
         throw new BadRequestException(reason);
       }
 
@@ -541,6 +529,16 @@ export class ApplicationService {
         user,
         `兽医退回: ${reason}`,
       );
+
+      const audit = new AuditLog();
+      audit.auditType = 'EXCEPTION';
+      audit.relatedId = app.id;
+      audit.actionDetail = `申请单 ${app.applicationNo} 兽医退回: ${reason}`;
+      audit.changedData = { actionType: ActionType.VET_RETURN, fromStatus, toStatus: ApplicationStatus.VET_RETURNED, exceptionType: 'RETURN', reason };
+      audit.operatorId = user.id;
+      audit.operatorName = user.realName;
+      audit.operatorRole = user.role;
+      await queryRunner.manager.save(AuditLog, audit);
 
       await queryRunner.commitTransaction();
       return app;
@@ -620,18 +618,7 @@ export class ApplicationService {
       );
       if (missing.length > 0) {
         const reason = `缺少必填附件: ${missing.join('、')}`;
-        app.exceptionReason = reason;
-        app.hasException = true;
-        await queryRunner.manager.save(app);
-        await this.createLog(
-          queryRunner,
-          id,
-          ActionType.MANAGER_SALES_CONFIRM,
-          app.status,
-          null,
-          user,
-          reason,
-        );
+        await this.persistException(queryRunner, app, ActionType.MANAGER_SALES_CONFIRM, app.status, null, user, reason, 'ATTACHMENT_MISSING');
         throw new BadRequestException(reason);
       }
 
@@ -683,18 +670,7 @@ export class ApplicationService {
       const missing = await this.validateRequiredAttachments(id, ApplicationStatus.COMPLETED, queryRunner);
       if (missing.length > 0) {
         const reason = `缺少必填附件: ${missing.join('、')}`;
-        app.exceptionReason = reason;
-        app.hasException = true;
-        await queryRunner.manager.save(app);
-        await this.createLog(
-          queryRunner,
-          id,
-          ActionType.MANAGER_COMPLETE,
-          app.status,
-          null,
-          user,
-          reason,
-        );
+        await this.persistException(queryRunner, app, ActionType.MANAGER_COMPLETE, app.status, null, user, reason, 'ATTACHMENT_MISSING');
         throw new BadRequestException(reason);
       }
 
@@ -764,6 +740,16 @@ export class ApplicationService {
         user,
         `场长退回: ${reason}`,
       );
+
+      const audit = new AuditLog();
+      audit.auditType = 'EXCEPTION';
+      audit.relatedId = app.id;
+      audit.actionDetail = `申请单 ${app.applicationNo} 场长退回: ${reason}`;
+      audit.changedData = { actionType: ActionType.MANAGER_RETURN, fromStatus, toStatus: ApplicationStatus.MANAGER_RETURNED, exceptionType: 'RETURN', reason };
+      audit.operatorId = user.id;
+      audit.operatorName = user.realName;
+      audit.operatorRole = user.role;
+      await queryRunner.manager.save(AuditLog, audit);
 
       await queryRunner.commitTransaction();
       return app;
@@ -885,7 +871,6 @@ export class ApplicationService {
           await innerRunner.rollbackTransaction();
           const reason = innerErr instanceof Error ? innerErr.message : '未知错误';
 
-          // 失败时额外记录一条批量失败日志（独立事务）
           const logRunner = this.dataSource.createQueryRunner();
           await logRunner.connect();
           await logRunner.startTransaction();
@@ -899,8 +884,19 @@ export class ApplicationService {
             log.operatorId = user.id;
             log.operatorName = user.realName;
             log.remark = `批量操作失败: ${action}`;
-            log.exceptionDetail = reason;
+            log.exceptionDetail = `[BATCH_FAIL] ${reason}`;
             await logRunner.manager.save(log);
+
+            const audit = new AuditLog();
+            audit.auditType = 'BATCH_ADVANCE';
+            audit.relatedId = id;
+            audit.actionDetail = `批量推进失败 - ${action}: ${reason}`;
+            audit.changedData = { action, ids, exceptionType: 'BATCH_FAIL', reason };
+            audit.operatorId = user.id;
+            audit.operatorName = user.realName;
+            audit.operatorRole = user.role;
+            await logRunner.manager.save(AuditLog, audit);
+
             await logRunner.commitTransaction();
           } catch {
             await logRunner.rollbackTransaction();
@@ -975,6 +971,16 @@ export class ApplicationService {
           app.exceptionReason,
         );
 
+        const audit = new AuditLog();
+        audit.auditType = 'EXCEPTION';
+        audit.relatedId = app.id;
+        audit.actionDetail = `申请单 ${app.applicationNo} 逾期自动标记: ${app.exceptionReason}`;
+        audit.changedData = { fromStatus, toStatus: ApplicationStatus.OVERDUE, exceptionType: 'OVERDUE', deadline: app.deadline };
+        audit.operatorId = 'system';
+        audit.operatorName = '系统';
+        audit.operatorRole = UserRole.FARM_MANAGER;
+        await queryRunner.manager.save(AuditLog, audit);
+
         await queryRunner.commitTransaction();
         markedCount++;
       } catch (err) {
@@ -985,5 +991,57 @@ export class ApplicationService {
     }
 
     return { marked: markedCount };
+  }
+
+  // ============================================================
+  // 获取当前角色的可推进状态集合与动作映射
+  // ============================================================
+  getRoleActionMap(user: User) {
+    return {
+      role: user.role,
+      roleName: RoleDisplayMap[user.role],
+      advanceableStatuses: RoleAdvanceableStatuses[user.role] || [],
+      actionMap: RoleActionStatusMap[user.role] || [],
+    };
+  }
+
+  // ============================================================
+  // 异常三写辅助：申请单 exceptionReason + 操作日志 exceptionDetail + 审计日志
+  // ============================================================
+  private async persistException(
+    queryRunner: QueryRunner,
+    app: SlaughterApplication,
+    actionType: ActionType,
+    fromStatus: ApplicationStatus | null,
+    toStatus: ApplicationStatus | null,
+    user: User,
+    reason: string,
+    exceptionType: 'ATTACHMENT_MISSING' | 'RETURN' | 'OVERDUE' | 'CONFLICT' | 'OTHER' = 'OTHER',
+  ): Promise<void> {
+    app.exceptionReason = reason;
+    app.hasException = true;
+    await queryRunner.manager.save(app);
+
+    const log = new ApplicationLog();
+    log.applicationId = app.id;
+    log.actionType = actionType;
+    log.fromStatus = fromStatus;
+    log.toStatus = toStatus;
+    log.operatorRole = user.role;
+    log.operatorId = user.id;
+    log.operatorName = user.realName;
+    log.remark = reason;
+    log.exceptionDetail = `[${exceptionType}] ${reason}`;
+    await queryRunner.manager.save(ApplicationLog, log);
+
+    const audit = new AuditLog();
+    audit.auditType = 'EXCEPTION';
+    audit.relatedId = app.id;
+    audit.actionDetail = `申请单 ${app.applicationNo} 异常: [${exceptionType}] ${reason}`;
+    audit.changedData = { actionType, fromStatus, toStatus, exceptionType, reason, applicationNo: app.applicationNo };
+    audit.operatorId = user.id;
+    audit.operatorName = user.realName;
+    audit.operatorRole = user.role;
+    await queryRunner.manager.save(AuditLog, audit);
   }
 }

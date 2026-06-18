@@ -223,6 +223,21 @@ export interface StatsResult {
   reviewing: number;
   completed: number;
   total: number;
+  advanceableStatuses: ApplicationStatus[];
+  actionMap: ActionMapItem[];
+}
+
+export interface ActionMapItem {
+  action: ActionType;
+  label: string;
+  fromStatuses: ApplicationStatus[];
+}
+
+export interface RoleActionMapResult {
+  role: UserRole;
+  roleName: string;
+  advanceableStatuses: ApplicationStatus[];
+  actionMap: ActionMapItem[];
 }
 
 export interface BatchAdvanceResult {

@@ -132,6 +132,29 @@ export enum ActionType {
   CONFLICT_DETECTED = 'CONFLICT_DETECTED',
 }
 
+export const RoleActionStatusMap: Record<string, { action: ActionType; label: string; fromStatuses: ApplicationStatus[] }[]> = {
+  FEEDER: [
+    { action: ActionType.FEEDER_SUBMIT, label: '补正并提交', fromStatuses: [ApplicationStatus.IMPORTED, ApplicationStatus.PENDING_CORRECTION, ApplicationStatus.VET_RETURNED, ApplicationStatus.MANAGER_RETURNED] },
+  ],
+  VET_SUPERVISOR: [
+    { action: ActionType.VET_PICKUP, label: '领取', fromStatuses: [ApplicationStatus.FEEDER_SUBMITTED] },
+    { action: ActionType.VET_QUARANTINE_PASS, label: '检疫通过', fromStatuses: [ApplicationStatus.VET_REVIEWING] },
+    { action: ActionType.VET_RETURN, label: '退回', fromStatuses: [ApplicationStatus.VET_REVIEWING] },
+  ],
+  FARM_MANAGER: [
+    { action: ActionType.MANAGER_PICKUP, label: '领取', fromStatuses: [ApplicationStatus.VET_QUARANTINE_PASS] },
+    { action: ActionType.MANAGER_SALES_CONFIRM, label: '销售确认', fromStatuses: [ApplicationStatus.MANAGER_REVIEWING] },
+    { action: ActionType.MANAGER_COMPLETE, label: '办结', fromStatuses: [ApplicationStatus.MANAGER_SALES_CONFIRMED] },
+    { action: ActionType.MANAGER_RETURN, label: '退回', fromStatuses: [ApplicationStatus.MANAGER_REVIEWING, ApplicationStatus.MANAGER_SALES_CONFIRMED] },
+  ],
+};
+
+export const RoleAdvanceableStatuses: Record<string, ApplicationStatus[]> = {
+  FEEDER: [ApplicationStatus.IMPORTED, ApplicationStatus.PENDING_CORRECTION, ApplicationStatus.VET_RETURNED, ApplicationStatus.MANAGER_RETURNED],
+  VET_SUPERVISOR: [ApplicationStatus.FEEDER_SUBMITTED, ApplicationStatus.VET_REVIEWING],
+  FARM_MANAGER: [ApplicationStatus.VET_QUARANTINE_PASS, ApplicationStatus.MANAGER_REVIEWING, ApplicationStatus.MANAGER_SALES_CONFIRMED],
+};
+
 export enum ImportRecordStatus {
   SUCCESS = 'SUCCESS',
   FAILED = 'FAILED',

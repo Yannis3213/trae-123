@@ -356,7 +356,7 @@ export class ImportService {
     const [items, total] = await qb.getManyAndCount();
 
     return {
-      items,
+      list: items,
       total,
       page,
       pageSize,
@@ -422,7 +422,7 @@ export class ImportService {
     const [items, total] = await qb.getManyAndCount();
 
     return {
-      items,
+      list: items,
       total,
       page,
       pageSize,
@@ -465,7 +465,7 @@ export class ImportService {
     const [items, total] = await qb.getManyAndCount();
 
     return {
-      items,
+      list: items,
       total,
       page,
       pageSize,

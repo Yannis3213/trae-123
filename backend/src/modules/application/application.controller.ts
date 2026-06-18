@@ -55,10 +55,17 @@ export class ApplicationController {
   }
 
   @Get('stats')
-  @ApiOperation({ summary: '三个分组统计数量' })
+  @ApiOperation({ summary: '三个分组统计数量 + 当前角色可推进状态集合与动作映射' })
   async stats(@Req() req: any) {
     const user = this.transformUser(req);
     return this.applicationService.stats(user);
+  }
+
+  @Get('role-actions')
+  @ApiOperation({ summary: '获取当前角色的可推进状态集合与批量推进动作映射' })
+  async roleActions(@Req() req: any) {
+    const user = this.transformUser(req);
+    return this.applicationService.getRoleActionMap(user);
   }
 
   @Get(':id')

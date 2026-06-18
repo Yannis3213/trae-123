@@ -297,10 +297,12 @@ import {
   ApplicationStatus,
   StatusDisplayMap,
   StatusTagTypeMap,
-  UserRole,
   type SlaughterApplicationItem,
   type PageResult,
   type BatchAdvanceResult,
+  type ActionMapItem,
+  type RoleActionMapResult,
+  type StatsResult,
 } from '../types';
 
 const api = useApi();
@@ -308,100 +310,43 @@ const auth = useAuthStore();
 const router = useRouter();
 const tableRef = ref<any>(null);
 
-const roleActionConfig: Record<UserRole, Array<{
-  value: string;
-  label: string;
-  type: 'success' | 'primary';
-  statuses: ApplicationStatus[];
-  statusText: string;
-}>> = {
-  [UserRole.FEEDER]: [
-    {
-      value: 'FEEDER_SUBMIT',
-      label: '批量提交',
-      type: 'primary',
-      statuses: [
-        ApplicationStatus.IMPORTED,
-        ApplicationStatus.PENDING_CORRECTION,
-        ApplicationStatus.VET_RETURNED,
-        ApplicationStatus.MANAGER_RETURNED,
-      ],
-      statusText: '已导入/待补正/兽医退回/场长退回',
-    },
-  ],
-  [UserRole.VET_SUPERVISOR]: [
-    {
-      value: 'VET_PICKUP',
-      label: '批量领取',
-      type: 'primary',
-      statuses: [ApplicationStatus.FEEDER_SUBMITTED],
-      statusText: '饲养员已提交',
-    },
-    {
-      value: 'VET_QUARANTINE_PASS',
-      label: '批量检疫通过',
-      type: 'success',
-      statuses: [ApplicationStatus.VET_REVIEWING],
-      statusText: '兽医复核中',
-    },
-  ],
-  [UserRole.FARM_MANAGER]: [
-    {
-      value: 'MANAGER_PICKUP',
-      label: '批量领取',
-      type: 'primary',
-      statuses: [ApplicationStatus.VET_QUARANTINE_PASS],
-      statusText: '检疫通过',
-    },
-    {
-      value: 'MANAGER_SALES_CONFIRM',
-      label: '批量销售确认',
-      type: 'success',
-      statuses: [ApplicationStatus.MANAGER_REVIEWING],
-      statusText: '场长复核中',
-    },
-    {
-      value: 'MANAGER_COMPLETE',
-      label: '批量办结',
-      type: 'success',
-      statuses: [ApplicationStatus.MANAGER_SALES_CONFIRMED],
-      statusText: '销售确认',
-    },
-  ],
-};
+const advanceableStatuses = ref<ApplicationStatus[]>([]);
+const actionMapItems = ref<ActionMapItem[]>([]);
+
+const successActionTypes = ['VET_QUARANTINE_PASS', 'MANAGER_SALES_CONFIRM', 'MANAGER_COMPLETE'];
 
 const availableActions = computed(() => {
-  const role = auth.userRole as UserRole | undefined;
-  if (!role) return [];
-  return roleActionConfig[role] || [];
+  return actionMapItems.value.map((item) => {
+    const isSuccess = successActionTypes.includes(item.action);
+    return {
+      value: item.action,
+      label: `批量${item.label}`,
+      type: isSuccess ? 'success' as const : 'primary' as const,
+      statuses: item.fromStatuses,
+      statusText: item.fromStatuses.map((s) => StatusDisplayMap[s] || s).join('/'),
+    };
+  });
 });
 
 const availableStatusOptions = computed(() => {
   const map: Record<string, string> = {};
-  availableActions.value.forEach((a) => {
-    a.statuses.forEach((s) => {
-      map[s] = StatusDisplayMap[s] || s;
-    });
+  advanceableStatuses.value.forEach((s) => {
+    map[s] = StatusDisplayMap[s] || s;
   });
   return map;
 });
 
 const filterableStatuses = computed(() => {
-  const set = new Set<ApplicationStatus>();
-  availableActions.value.forEach((a) => {
-    a.statuses.forEach((s) => set.add(s));
-  });
-  return Array.from(set);
+  return advanceableStatuses.value;
 });
 
-const actionLabelMap: Record<string, string> = {
-  FEEDER_SUBMIT: '批量提交',
-  VET_PICKUP: '批量领取',
-  VET_QUARANTINE_PASS: '批量检疫通过',
-  MANAGER_PICKUP: '批量领取',
-  MANAGER_SALES_CONFIRM: '批量销售确认',
-  MANAGER_COMPLETE: '批量办结',
-};
+const actionLabelMap = computed(() => {
+  const map: Record<string, string> = {};
+  actionMapItems.value.forEach((item) => {
+    map[item.action] = `批量${item.label}`;
+  });
+  return map;
+});
 
 const filterForm = reactive({
   keyword: '',
@@ -437,6 +382,30 @@ const failedDetails = computed(() => {
 
 const statusTagType = (status: ApplicationStatus) => {
   return StatusTagTypeMap[status] || 'info';
+};
+
+const loadRoleActions = async () => {
+  try {
+    const res = await api.get<RoleActionMapResult>('/applications/role-actions');
+    advanceableStatuses.value = res.advanceableStatuses || [];
+    actionMapItems.value = res.actionMap || [];
+  } catch (e) {
+    console.error('load role-actions error:', e);
+  }
+};
+
+const loadStats = async () => {
+  try {
+    const res = await api.get<StatsResult>('/applications/stats');
+    if (!advanceableStatuses.value.length && res.advanceableStatuses?.length) {
+      advanceableStatuses.value = res.advanceableStatuses;
+    }
+    if (!actionMapItems.value.length && res.actionMap?.length) {
+      actionMapItems.value = res.actionMap;
+    }
+  } catch (e) {
+    console.error('load stats error:', e);
+  }
 };
 
 const loadList = async () => {
@@ -570,9 +539,10 @@ const handleBatchAdvance = async () => {
     if (tableRef.value) {
       tableRef.value.clearSelection();
     }
+    selectedRows.value = [];
     selectedAction.value = '';
 
-    loadList();
+    await Promise.all([loadList(), loadStats()]);
   } catch (err: any) {
     advancing.value = false;
     if (err !== 'cancel' && err !== undefined) {
@@ -585,14 +555,16 @@ const handleBatchAdvance = async () => {
 const handleClearAndRefresh = () => {
   advanceResult.value = null;
   selectedAction.value = '';
+  selectedRows.value = [];
   if (tableRef.value) {
     tableRef.value.clearSelection();
   }
-  loadList();
+  Promise.all([loadList(), loadStats()]);
 };
 
-onMounted(() => {
-  loadList();
+onMounted(async () => {
+  await loadRoleActions();
+  await Promise.all([loadStats(), loadList()]);
 });
 </script>
 
