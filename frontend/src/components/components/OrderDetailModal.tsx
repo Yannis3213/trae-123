@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../AppContext';
-import { decorationApi, type DecorationOrder, type ProcessRecord, type ExceptionReason, type Attachment } from '../api';
+import { decorationApi, type DecorationOrder, type ProcessRecord, type ExceptionReason, type Attachment, type ToastType } from '../api';
 import AttachmentUploader from './AttachmentUploader';
 
 interface OrderDetailModalProps {
@@ -8,7 +8,7 @@ interface OrderDetailModalProps {
   onClose: () => void;
   onUpdated: () => void;
   onAttachmentUploaded?: () => void;
-  showToast: (type: 'success' | 'error' | 'info', message: string) => void;
+  showToast: (type: ToastType, message: string) => void;
 }
 
 type ActiveTab = 'basic' | 'registration' | 'verification' | 'review' | 'audit' | 'exceptions';
@@ -365,6 +365,7 @@ function VerificationSection({ order, canEdit, showToast, onUpdate, onAttachment
         setShowSupplement(false);
         setSupplementForm({ reason_text: '', category: 'document', reason_code: '' });
         onUpdate();
+        onAttachmentUploaded();
       }
     } catch (err: any) {
       showToast('error', err.response?.data?.message || '操作失败');
@@ -383,6 +384,7 @@ function VerificationSection({ order, canEdit, showToast, onUpdate, onAttachment
       if (res.code === 200) {
         showToast('success', res.message || '接单成功');
         onUpdate();
+        onAttachmentUploaded();
       }
     } catch (err: any) {
       showToast('error', err.response?.data?.message || '操作失败');

@@ -48,7 +48,7 @@ export interface DecorationOrder {
 export interface Attachment {
   id: number;
   order_id: number;
-  stage: string;
+  stage: 'registration' | 'verification' | 'review';
   stage_name: string;
   file_name: string;
   file_path: string;
@@ -58,8 +58,11 @@ export interface Attachment {
   uploaded_by_name: string | null;
   evidence_type: string | null;
   description: string | null;
+  url: string;
   created_at: string;
 }
+
+export type ToastType = 'success' | 'error' | 'info' | 'warning';
 
 export interface ProcessRecord {
   id: number;

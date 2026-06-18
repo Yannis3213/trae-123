@@ -19,8 +19,13 @@ const ROLE_PERMISSIONS = {
 };
 
 function authMiddleware(ctx, next) {
-  const userId = ctx.headers['x-user-id'];
-  const username = ctx.headers['x-username'];
+  let userId = ctx.headers['x-user-id'];
+  let username = ctx.headers['x-username'];
+
+  if (!userId || !username) {
+    userId = ctx.query.uid;
+    username = ctx.query.uname;
+  }
 
   if (!userId || !username) {
     ctx.status = 401;

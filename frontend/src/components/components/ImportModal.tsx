@@ -1,11 +1,11 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
-import { decorationApi, type ImportResult } from '../api';
+import { decorationApi, type ImportResult, type ToastType } from '../api';
 
 interface ImportModalProps {
   onClose: () => void;
   onImported: () => void;
-  showToast: (type: 'success' | 'error' | 'info', message: string) => void;
+  showToast: (type: ToastType, message: string) => void;
 }
 
 type ImportMode = 'new' | 'overwrite' | 'skip_conflict';

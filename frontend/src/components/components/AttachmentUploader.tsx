@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { decorationApi, type Attachment } from '../api';
+import React, { useRef, useState, useMemo } from 'react';
+import { decorationApi, type Attachment, type ToastType } from '../api';
 
 interface AttachmentUploaderProps {
   orderId: number;
@@ -9,7 +9,7 @@ interface AttachmentUploaderProps {
   canDelete?: (att: Attachment) => boolean;
   currentUserId?: number;
   onUploaded: () => void;
-  showToast: (type: 'success' | 'error' | 'info', message: string) => void;
+  showToast: (type: ToastType, message: string) => void;
 }
 
 const EVIDENCE_TYPES = [
@@ -36,6 +36,22 @@ export default function AttachmentUploader({
   const [uploading, setUploading] = useState(false);
   const [evidenceType, setEvidenceType] = useState('other');
   const [description, setDescription] = useState('');
+
+  const authQuery = useMemo(() => {
+    const stored = localStorage.getItem('decoration_current_user');
+    if (!stored) return '';
+    try {
+      const u = JSON.parse(stored);
+      if (u.id && u.username) {
+        return `?uid=${encodeURIComponent(u.id)}&uname=${encodeURIComponent(u.username)}`;
+      }
+    } catch { /* ignore */ }
+    return '';
+  }, []);
+
+  const baseUrl = import.meta.env.DEV ? 'http://localhost:8005' : '';
+
+  const downloadUrl = (url: string) => baseUrl + url + authQuery;
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -84,19 +100,6 @@ export default function AttachmentUploader({
     } catch (err: any) {
       showToast('error', err.response?.data?.message || '删除失败');
     }
-  };
-
-  const downloadUrl = (url: string) => {
-    const stored = localStorage.getItem('decoration_current_user');
-    let headers = '';
-    if (stored) {
-      try {
-        const u = JSON.parse(stored);
-        headers = `?uid=${u.id}&uname=${encodeURIComponent(u.username)}`;
-      } catch { /* ignore */ }
-    }
-    const base = import.meta.env.DEV ? 'http://localhost:8005' : '';
-    return base + url + headers;
   };
 
   return (

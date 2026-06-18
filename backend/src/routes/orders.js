@@ -207,12 +207,28 @@ router.get('/:id/attachments', stagePermissionMiddleware, async (ctx) => {
 
 router.get('/attachments/:id/download', authMiddleware, async (ctx) => {
   const { id } = ctx.params;
+  const { currentUser } = ctx.state;
   const att = db.prepare('SELECT * FROM attachments WHERE id = ?').get(id);
   if (!att) {
     ctx.status = 404;
     ctx.body = { code: 404, message: '附件不存在' };
     return;
   }
+
+  const allowedStages = {
+    customer_service: ['registration', 'verification'],
+    engineering_supervisor: ['verification', 'registration', 'review'],
+    park_manager: ['review', 'verification', 'registration'],
+  };
+  if (!allowedStages[currentUser.role].includes(att.stage)) {
+    ctx.status = 403;
+    ctx.body = {
+      code: 403,
+      message: `${getRoleName(currentUser.role)}无权限查看【${getStageName(att.stage)}】环节的附件`
+    };
+    return;
+  }
+
   const filePath = att.file_path;
   if (!fs.existsSync(filePath)) {
     ctx.status = 404;

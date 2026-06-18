@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppProvider, useApp } from './AppContext';
-import { decorationApi, type DecorationOrder } from './api';
+import { decorationApi, type DecorationOrder, type ToastType } from './api';
 import Header from './components/Header';
 import FilterBar from './components/FilterBar';
 import WorkStages from './components/WorkStages';
@@ -21,10 +21,10 @@ function AppContent() {
   const [showDetail, setShowDetail] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [toast, setToast] = useState<{ type: ToastType; message: string } | null>(null);
   const loadVersion = useRef(0);
 
-  const showToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
+  const showToast = useCallback((type: ToastType, message: string) => {
     setToast({ type, message });
     setTimeout(() => setToast(null), 3000);
   }, []);
@@ -102,7 +102,7 @@ function AppContent() {
         orders={orders}
         loading={loading}
         onOpenDetail={openDetail}
-        onRefresh={loadOrders}
+        onRefresh={() => { loadOrders(); if (showDetail) refreshDetail(); }}
         showToast={showToast}
       />
       {showDetail && selectedOrder && (
@@ -145,7 +145,9 @@ function AppContent() {
           fontWeight: 500,
           boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
           background: toast.type === 'success' ? '#16a34a'
-            : toast.type === 'error' ? '#dc2626' : '#2563eb'
+            : toast.type === 'error' ? '#dc2626'
+            : toast.type === 'warning' ? '#f59e0b'
+            : '#2563eb'
         }}>
           {toast.message}
         </div>

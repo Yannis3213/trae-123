@@ -1,13 +1,13 @@
 import React from 'react';
 import { useApp } from '../AppContext';
-import { decorationApi, type DecorationOrder } from '../api';
+import { decorationApi, type DecorationOrder, type ToastType } from '../api';
 
 interface WorkStagesProps {
   orders: DecorationOrder[];
   loading: boolean;
   onOpenDetail: (order: DecorationOrder) => void;
   onRefresh: () => void;
-  showToast: (type: 'success' | 'error' | 'info', message: string) => void;
+  showToast: (type: ToastType, message: string) => void;
 }
 
 const STAGE_CONFIG = [
