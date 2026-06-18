@@ -327,51 +327,51 @@ class OrderController(Controller):
     @put("/{order_id:int}", tags=["交易核查单"])
     async def update_order(self, request: Request, db: Session, order_id: int, data: OrderUpdate) -> OrderDetail:
         user: User = request.state.current_user
-        o = db.query(VerificationOrder).filter(VerificationOrder.id == order_id).first()
-        if not o:
-            raise NotFoundException("交易核查单不存在")
+        o = self._get_order_or_404(db, order_id)
 
         if o.status == STATUS_CLOSED:
             raise PermissionDeniedException("交易核查单已归档关闭，不可再编辑")
 
+        can = allowed_actions(o, user)
+
         changed = False
         audit_remark = []
 
-        if user.role in (ROLE_MANAGER, ROLE_SUPERVISOR):
-            if data.client_name is not None and data.client_name != o.client_name:
-                o.client_name = data.client_name; changed = True; audit_remark.append(f"客户姓名→{data.client_name}")
-            if data.client_account is not None and data.client_account != o.client_account:
-                o.client_account = data.client_account; changed = True; audit_remark.append(f"资金账号→{data.client_account}")
-            if data.exception_type is not None and data.exception_type != o.exception_type:
-                o.exception_type = data.exception_type; changed = True; audit_remark.append(f"异常类型→{data.exception_type}")
-            if data.exception_reason is not None and data.exception_reason != o.exception_reason:
-                o.exception_reason = data.exception_reason; changed = True; audit_remark.append("异常说明已更新")
-            if data.evidence is not None and data.evidence != o.evidence:
-                o.evidence = data.evidence; changed = True; audit_remark.append("证据材料已更新")
+        basic_fields = [
+            ("client_name", "客户姓名", False),
+            ("client_account", "资金账号", False),
+            ("exception_type", "异常类型", False),
+            ("exception_reason", "异常说明", True),
+        ]
 
-        if user.role == ROLE_REGISTRAR:
-            if o.status != STATUS_PROCESSING:
-                raise PermissionDeniedException("登记员仅可在处理中状态编辑")
-            if o.current_handler_id != user.id:
-                raise PermissionDeniedException("当前非您处理，无法编辑")
-            if o.registrar_id != user.id:
-                raise PermissionDeniedException("您不是该核查单的登记员，无法编辑")
-            if data.registrar_remark is not None and data.registrar_remark != o.registrar_remark:
-                o.registrar_remark = data.registrar_remark; changed = True; audit_remark.append("理财顾问补正记录已更新")
-            if data.evidence is not None and data.evidence != o.evidence:
-                o.evidence = data.evidence; changed = True; audit_remark.append("证据材料已补正")
+        def _set_field(name, val, label, is_text, can_flag):
+            nonlocal changed
+            cur = getattr(o, name)
+            if val is not None and val != cur:
+                if can_flag not in can:
+                    label_cn = {"update_basic": "基础信息", "update_evidence": "证据材料",
+                                "update_registrar": "补正记录", "update_supervisor": "审核意见",
+                                "update_manager_remark": "复核意见"}[can_flag]
+                    role_label = ROLE_LABELS.get(user.role, user.role)
+                    raise PermissionDeniedException(
+                        f"当前身份（{role_label}）不可编辑{label_cn}，请确认您是该核查单的当前处理人或已流转至对应岗位"
+                    )
+                setattr(o, name, val)
+                changed = True
+                audit_remark.append(f"{label}已更新" if is_text else f"{label}→{val}")
 
-        if user.role == ROLE_SUPERVISOR:
-            if o.current_handler_id != user.id or o.supervisor_id != user.id:
-                raise PermissionDeniedException("当前非您审核，无法编辑合规意见")
-            if data.supervisor_remark is not None and data.supervisor_remark != o.supervisor_remark:
-                o.supervisor_remark = data.supervisor_remark; changed = True; audit_remark.append("合规专员审核意见已更新")
+        for name, label, is_text in basic_fields:
+            _set_field(name, getattr(data, name), label, is_text, "update_basic")
 
-        if user.role == ROLE_MANAGER:
-            if o.current_handler_id != user.id or o.manager_id != user.id:
-                raise PermissionDeniedException("当前非您复核，无法编辑经理意见")
-            if data.manager_remark is not None and data.manager_remark != o.manager_remark:
-                o.manager_remark = data.manager_remark; changed = True; audit_remark.append("营业部经理复核意见已更新")
+        _set_field("evidence", data.evidence, "证据材料", True, "update_evidence") if "update_evidence" in can else _set_field("evidence", data.evidence, "证据材料", True, "update_basic")
+
+        remark_fields = [
+            ("registrar_remark", "理财顾问补正记录", "update_registrar"),
+            ("supervisor_remark", "合规专员审核意见", "update_supervisor"),
+            ("manager_remark", "营业部经理复核意见", "update_manager_remark"),
+        ]
+        for name, label, can_flag in remark_fields:
+            _set_field(name, getattr(data, name), label, True, can_flag)
 
         if changed:
             o.version += 1
@@ -380,7 +380,7 @@ class OrderController(Controller):
                 db, o, user,
                 action="更新交易核查单",
                 from_status=o.status, to_status=o.status,
-                remark="；".join(audit_remark) if audit_remark else "更新基础信息",
+                remark="；".join(audit_remark),
             )
             db.commit()
             db.refresh(o)

@@ -209,11 +209,11 @@ class OrderDetailPage extends LitElement {
     const isSupervisor = u && u.role === 'supervisor';
     const isManager = u && u.role === 'manager';
 
-    const canEditBasic = (isManager || isSupervisor) && o && o.status !== '已关闭';
-    const canEditRegRemark = isRegistrar && this.has('update_registrar');
-    const canEditSupRemark = isSupervisor && this.has('update_supervisor');
-    const canEditMgrRemark = isManager && this.has('update_manager_remark');
-    const canEditEvidence = canEditBasic || canEditRegRemark;
+    const canEditBasic = !!o && this.has('update_basic');
+    const canEditEvidence = !!o && (this.has('update_evidence') || this.has('update_basic'));
+    const canEditRegRemark = this.has('update_registrar');
+    const canEditSupRemark = this.has('update_supervisor');
+    const canEditMgrRemark = this.has('update_manager_remark');
 
     return html`
       <div class="app-container">

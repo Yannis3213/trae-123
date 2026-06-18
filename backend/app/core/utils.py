@@ -65,17 +65,22 @@ def allowed_actions(order: VerificationOrder, user: User) -> List[str]:
     status = order.status
 
     if status == STATUS_PENDING:
-        if role in (ROLE_MANAGER, ROLE_SUPERVISOR):
+        if role == ROLE_MANAGER:
+            actions.append("assign")
+            actions.append("update_basic")
+        elif role == ROLE_SUPERVISOR:
             actions.append("assign")
 
     if status == STATUS_PROCESSING:
         if role == ROLE_REGISTRAR:
             if order.current_handler_id == user.id and order.registrar_id == user.id:
                 actions.append("update_registrar")
+                actions.append("update_evidence")
                 if not order.supervisor_id:
                     actions.append("submit_supervisor")
 
         if role == ROLE_SUPERVISOR:
+            actions.append("update_basic")
             if order.current_handler_id == user.id and order.supervisor_id == user.id:
                 actions.append("update_supervisor")
                 actions.append("reject_registrar")
@@ -83,6 +88,7 @@ def allowed_actions(order: VerificationOrder, user: User) -> List[str]:
                     actions.append("submit_manager")
 
         if role == ROLE_MANAGER:
+            actions.append("update_basic")
             if order.current_handler_id == user.id and order.manager_id == user.id:
                 actions.append("reject_supervisor")
                 actions.append("archive")

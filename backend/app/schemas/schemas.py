@@ -46,8 +46,6 @@ class OrderUpdate(BaseModel):
     registrar_remark: Optional[str] = None
     supervisor_remark: Optional[str] = None
     manager_remark: Optional[str] = None
-    registrar_id: Optional[int] = None
-    supervisor_id: Optional[int] = None
 
 
 class OrderAssign(BaseModel):
