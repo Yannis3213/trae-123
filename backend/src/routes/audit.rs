@@ -22,6 +22,9 @@ fn row_to_audit_log(row: &Row) -> Result<AuditLog, rusqlite::Error> {
         to_status: row.get("to_status")?,
         failure_reason: row.get("failure_reason")?,
         remark: row.get("remark")?,
+        correction_type: row.get("correction_type")?,
+        version_from: row.get("version_from")?,
+        version_to: row.get("version_to")?,
         created_at: DateTime::parse_from_rfc3339(&created_at_str)
             .map(|dt| dt.with_timezone(&Utc))
             .unwrap_or(Utc::now()),

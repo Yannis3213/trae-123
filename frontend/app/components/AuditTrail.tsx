@@ -1,6 +1,6 @@
 import { StatusBadge } from "~/components/StatusBadge";
 import type { AuditLog } from "~/types";
-import { RoleDisplay } from "~/types";
+import { RoleDisplay, CorrectionTypeDisplay } from "~/types";
 
 interface AuditTrailProps {
   logs: AuditLog[];
@@ -59,12 +59,25 @@ export function AuditTrail({ logs, title = "审计轨迹" }: AuditTrailProps) {
 
                     <div className="text-sm text-gray-700 mb-2">{log.action}</div>
 
-                    <div className="flex items-center gap-2 text-sm">
+                    <div className="flex items-center gap-2 text-sm flex-wrap">
                       <span className="text-gray-500">状态：</span>
                       <StatusBadge status={log.from_status} type="status" />
                       <span className="text-gray-400">→</span>
                       <StatusBadge status={log.to_status} type="status" />
+                      {log.version_from != null && log.version_to != null && (
+                        <span className="text-xs text-gray-400 ml-1">
+                          (V{log.version_from} → V{log.version_to})
+                        </span>
+                      )}
                     </div>
+
+                    {log.correction_type && (
+                      <div className="mt-2 text-sm">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800">
+                          {CorrectionTypeDisplay[log.correction_type] || log.correction_type}
+                        </span>
+                      </div>
+                    )}
 
                     {log.remark && (
                       <div className="mt-2 text-sm text-gray-600">

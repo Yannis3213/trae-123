@@ -34,6 +34,9 @@ fn row_to_ticket(row: &Row) -> Result<ProductionTicket, rusqlite::Error> {
         audit_remark: row.get("audit_remark")?,
         correction_required: row.get::<_, i32>("correction_required")? != 0,
         correction_note: row.get("correction_note")?,
+        last_correction_type: row.get("last_correction_type")?,
+        last_correction_operator: row.get("last_correction_operator")?,
+        last_correction_version: row.get("last_correction_version")?,
         created_at: DateTime::parse_from_rfc3339(&created_at_str)
             .map(|dt| dt.with_timezone(&Utc))
             .unwrap_or(Utc::now()),
@@ -145,6 +148,9 @@ fn add_audit_log(
     to_status: &str,
     failure_reason: Option<&str>,
     remark: Option<&str>,
+    correction_type: Option<&str>,
+    version_from: Option<i32>,
+    version_to: Option<i32>,
 ) -> Result<(), rusqlite::Error> {
     add_audit_log_str(
         conn,
@@ -157,6 +163,9 @@ fn add_audit_log(
         to_status,
         failure_reason,
         remark,
+        correction_type,
+        version_from,
+        version_to,
     )
 }
 
@@ -171,6 +180,9 @@ fn add_audit_log_str(
     to_status: &str,
     failure_reason: Option<&str>,
     remark: Option<&str>,
+    correction_type: Option<&str>,
+    version_from: Option<i32>,
+    version_to: Option<i32>,
 ) -> Result<(), rusqlite::Error> {
     let log_id = Uuid::new_v4();
     let now = Utc::now();
@@ -178,8 +190,9 @@ fn add_audit_log_str(
     conn.execute(
         "INSERT INTO audit_logs (
             id, ticket_id, ticket_no, operator, operator_role,
-            action, from_status, to_status, failure_reason, remark, created_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            action, from_status, to_status, failure_reason, remark,
+            correction_type, version_from, version_to, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             log_id.to_string(),
             ticket_id,
@@ -191,6 +204,9 @@ fn add_audit_log_str(
             to_status,
             failure_reason,
             remark,
+            correction_type,
+            version_from,
+            version_to,
             now.to_rfc3339(),
         ],
     )?;
@@ -204,6 +220,15 @@ fn get_next_handler(status: &str) -> &'static str {
         "under_review" => "quality_engineer",
         "completed" => "production_manager",
         _ => "material_clerk",
+    }
+}
+
+fn correction_type_for_role(role: &str) -> String {
+    match role {
+        "material_clerk" => "initial_correction".to_string(),
+        "quality_engineer" => "review_supplement".to_string(),
+        "production_manager" => "manager_remark".to_string(),
+        _ => "unknown".to_string(),
     }
 }
 
@@ -253,6 +278,7 @@ pub fn update_ticket(
     let mut new_remark = ticket.audit_remark.clone();
     let mut action = "更新工单".to_string();
     let from_status = ticket.status.clone();
+    let mut correction_type: Option<String> = None;
 
     if let Some(s) = &req.status {
         if TicketStatus::from_str(s).is_none() {
@@ -268,6 +294,9 @@ pub fn update_ticket(
                 &from_status,
                 Some(&reason),
                 req.remark.as_deref(),
+                None,
+                Some(ticket.version),
+                Some(ticket.version),
             );
             return Err(Json(reason));
         }
@@ -291,9 +320,13 @@ pub fn update_ticket(
                     &from_status,
                     Some(&reason),
                     req.remark.as_deref(),
+                    None,
+                    Some(ticket.version),
+                    Some(ticket.version),
                 );
                 return Err(Json(reason));
             }
+            correction_type = Some(correction_type_for_role(&req.operator_role));
             action = "补录信息".to_string();
             new_status = to_status;
         } else {
@@ -318,6 +351,9 @@ pub fn update_ticket(
                     &from_status,
                     Some(&reason),
                     req.remark.as_deref(),
+                    None,
+                    Some(ticket.version),
+                    Some(ticket.version),
                 );
                 return Err(Json(reason));
             }
@@ -334,6 +370,9 @@ pub fn update_ticket(
                     &from_status,
                     Some(&reason),
                     req.remark.as_deref(),
+                    None,
+                    Some(ticket.version),
+                    Some(ticket.version),
                 );
                 return Err(Json(reason));
             }
@@ -346,6 +385,7 @@ pub fn update_ticket(
     if let Some(note) = &req.correction_note {
         new_correction_note = Some(note.clone());
         if action == "更新工单" {
+            correction_type = Some(correction_type_for_role(&req.operator_role));
             action = "补录信息".to_string();
         }
     }
@@ -371,8 +411,14 @@ pub fn update_ticket(
                 &from_status,
                 Some(&reason),
                 req.remark.as_deref(),
+                None,
+                Some(ticket.version),
+                Some(ticket.version),
             );
             return Err(Json(reason));
+        }
+        if correction_type.is_none() {
+            correction_type = Some(correction_type_for_role(&req.operator_role));
         }
     }
 
@@ -380,10 +426,29 @@ pub fn update_ticket(
     let new_version = ticket.version + 1;
     let now = Utc::now();
 
+    let is_correction = action == "补录信息";
+    let new_correction_type = if is_correction {
+        correction_type.clone()
+    } else {
+        ticket.last_correction_type.clone()
+    };
+    let new_correction_operator = if is_correction {
+        Some(req.operator.clone())
+    } else {
+        ticket.last_correction_operator.clone()
+    };
+    let new_correction_version = if is_correction {
+        Some(new_version)
+    } else {
+        ticket.last_correction_version
+    };
+
     let update_result = conn.execute(
         "UPDATE production_tickets SET
             status = ?, current_handler = ?, version = ?,
-            audit_remark = ?, correction_note = ?, updated_at = ?
+            audit_remark = ?, correction_note = ?, updated_at = ?,
+            last_correction_type = ?, last_correction_operator = ?,
+            last_correction_version = ?
          WHERE id = ?",
         params![
             new_status,
@@ -392,6 +457,9 @@ pub fn update_ticket(
             new_remark,
             new_correction_note,
             now.to_rfc3339(),
+            new_correction_type,
+            new_correction_operator,
+            new_correction_version,
             id,
         ],
     );
@@ -409,6 +477,9 @@ pub fn update_ticket(
                 &new_status,
                 None,
                 req.remark.as_deref(),
+                correction_type.as_deref(),
+                Some(ticket.version),
+                Some(new_version),
             );
 
             let updated = conn.query_row(
@@ -432,6 +503,9 @@ pub fn update_ticket(
                 &ticket.status,
                 Some(&reason),
                 req.remark.as_deref(),
+                None,
+                Some(ticket.version),
+                Some(ticket.version),
             );
             Err(Json(reason))
         }
@@ -460,6 +534,9 @@ pub fn batch_update_tickets(
                 "未知",
                 Some("无效的目标状态"),
                 req.remark.as_deref(),
+                None,
+                None,
+                None,
             );
         }
         return Json(BatchUpdateResult {
@@ -508,6 +585,9 @@ pub fn batch_update_tickets(
                         &from_status,
                         Some(&reason),
                         req.remark.as_deref(),
+                        None,
+                        Some(ticket.version),
+                        Some(ticket.version),
                     );
                     failures.push(BatchFailure {
                         ticket_id: ticket.id,
@@ -529,6 +609,9 @@ pub fn batch_update_tickets(
                         &from_status,
                         Some(&reason),
                         req.remark.as_deref(),
+                        None,
+                        Some(ticket.version),
+                        Some(ticket.version),
                     );
                     failures.push(BatchFailure {
                         ticket_id: ticket.id,
@@ -569,6 +652,9 @@ pub fn batch_update_tickets(
                             &to_status,
                             None,
                             req.remark.as_deref(),
+                            None,
+                            Some(ticket.version),
+                            Some(new_version),
                         );
                         successes += 1;
                     }
@@ -585,6 +671,9 @@ pub fn batch_update_tickets(
                             &from_status,
                             Some(&reason),
                             req.remark.as_deref(),
+                            None,
+                            Some(ticket.version),
+                            Some(ticket.version),
                         );
                         failures.push(BatchFailure {
                             ticket_id: ticket.id,
@@ -607,6 +696,9 @@ pub fn batch_update_tickets(
                     "未知",
                     Some(&reason),
                     req.remark.as_deref(),
+                    None,
+                    None,
+                    None,
                 );
                 failures.push(BatchFailure {
                     ticket_id: *ticket_id,

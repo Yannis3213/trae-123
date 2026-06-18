@@ -15,6 +15,7 @@ import {
   ProcessModuleDisplay,
   WarningLevelDisplay,
   RoleDisplay,
+  CorrectionTypeDisplay,
   getAllowedActions,
   canEditCorrection,
 } from "~/types";
@@ -296,7 +297,7 @@ export default function TicketDetail() {
               <h2 className="text-lg font-semibold text-gray-900">补正信息</h2>
             </div>
             <div className="p-4">
-              <dl className="grid grid-cols-1 gap-4">
+              <dl className="grid grid-cols-2 gap-4">
                 <div>
                   <dt className="text-sm text-gray-500">是否需要补正</dt>
                   <dd className="mt-1 text-sm text-gray-900">
@@ -304,6 +305,12 @@ export default function TicketDetail() {
                   </dd>
                 </div>
                 <div>
+                  <dt className="text-sm text-gray-500">版本</dt>
+                  <dd className="mt-1 text-sm font-medium text-gray-900">
+                    V{ticket.version}
+                  </dd>
+                </div>
+                <div className="col-span-2">
                   <dt className="text-sm text-gray-500">补正备注</dt>
                   <dd className="mt-1 text-sm text-gray-900">
                     {ticket.correction_note || "无"}
@@ -315,6 +322,32 @@ export default function TicketDetail() {
                     {ticket.audit_remark || "无"}
                   </dd>
                 </div>
+                {ticket.last_correction_type && (
+                  <>
+                    <div>
+                      <dt className="text-sm text-gray-500">最近补录类型</dt>
+                      <dd className="mt-1">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800">
+                          {CorrectionTypeDisplay[ticket.last_correction_type] || ticket.last_correction_type}
+                        </span>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-sm text-gray-500">最近补录操作人</dt>
+                      <dd className="mt-1 text-sm text-gray-900">
+                        {ticket.last_correction_operator || "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-sm text-gray-500">补录版本变化</dt>
+                      <dd className="mt-1 text-sm text-gray-900">
+                        {ticket.last_correction_version
+                          ? `V${ticket.last_correction_version - 1} → V${ticket.last_correction_version}`
+                          : "—"}
+                      </dd>
+                    </div>
+                  </>
+                )}
               </dl>
             </div>
           </div>

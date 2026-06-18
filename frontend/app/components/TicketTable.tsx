@@ -3,6 +3,7 @@ import { StatusBadge } from "~/components/StatusBadge";
 import {
   ProcessModuleDisplay,
   RoleDisplay,
+  CorrectionTypeDisplay,
   getAllowedActions,
   canEditCorrection,
 } from "~/types";
@@ -103,6 +104,9 @@ export function TicketTable({
             <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
               版本
             </th>
+            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              最近补录
+            </th>
             {showActions && (
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 操作
@@ -114,7 +118,7 @@ export function TicketTable({
           {tickets.length === 0 ? (
             <tr>
               <td
-                colSpan={showCheckbox ? (showActions ? 12 : 11) : (showActions ? 11 : 10)}
+                colSpan={showCheckbox ? (showActions ? 13 : 12) : (showActions ? 12 : 11)}
                 className="px-4 py-8 text-center text-gray-500"
               >
                 暂无数据
@@ -178,6 +182,28 @@ export function TicketTable({
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
                   V{ticket.version}
+                </td>
+                <td className="px-4 py-3 text-sm">
+                  {ticket.last_correction_type ? (
+                    <div>
+                      <div className="flex items-center gap-1">
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800">
+                          {CorrectionTypeDisplay[ticket.last_correction_type] || ticket.last_correction_type}
+                        </span>
+                        <span className="text-gray-400">v{ticket.last_correction_version}</span>
+                      </div>
+                      <div className="text-xs text-gray-500 mt-0.5">
+                        {ticket.last_correction_operator}
+                      </div>
+                      {ticket.correction_note && (
+                        <div className="text-xs text-gray-400 mt-0.5 truncate max-w-[200px]" title={ticket.correction_note}>
+                          {ticket.correction_note}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-gray-300">—</span>
+                  )}
                 </td>
                 {showActions && (
                   <td className="px-4 py-3 whitespace-nowrap text-sm">

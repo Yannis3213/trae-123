@@ -36,6 +36,9 @@ export interface ProductionTicket {
   audit_remark: string | null;
   correction_required: boolean;
   correction_note: string | null;
+  last_correction_type: string | null;
+  last_correction_operator: string | null;
+  last_correction_version: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -51,6 +54,9 @@ export interface AuditLog {
   to_status: string;
   failure_reason: string | null;
   remark: string | null;
+  correction_type: string | null;
+  version_from: number | null;
+  version_to: number | null;
   created_at: string;
 }
 
@@ -135,6 +141,12 @@ export const RoleDisplay: Record<string, string> = {
   material_clerk: "物料员",
   quality_engineer: "品质工程师",
   production_manager: "生产经理",
+};
+
+export const CorrectionTypeDisplay: Record<string, string> = {
+  initial_correction: "初始补正",
+  review_supplement: "复核补录",
+  manager_remark: "经理备注",
 };
 
 export interface AllowedAction {

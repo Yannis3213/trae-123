@@ -160,6 +160,9 @@ pub struct ProductionTicket {
     pub audit_remark: Option<String>,
     pub correction_required: bool,
     pub correction_note: Option<String>,
+    pub last_correction_type: Option<String>,
+    pub last_correction_operator: Option<String>,
+    pub last_correction_version: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -176,6 +179,9 @@ pub struct AuditLog {
     pub to_status: String,
     pub failure_reason: Option<String>,
     pub remark: Option<String>,
+    pub correction_type: Option<String>,
+    pub version_from: Option<i32>,
+    pub version_to: Option<i32>,
     pub created_at: DateTime<Utc>,
 }
 

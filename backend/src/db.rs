@@ -29,6 +29,9 @@ pub fn init_db(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             audit_remark TEXT,
             correction_required INTEGER NOT NULL DEFAULT 0,
             correction_note TEXT,
+            last_correction_type TEXT,
+            last_correction_operator TEXT,
+            last_correction_version INTEGER,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )",
@@ -47,6 +50,9 @@ pub fn init_db(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             to_status TEXT NOT NULL,
             failure_reason TEXT,
             remark TEXT,
+            correction_type TEXT,
+            version_from INTEGER,
+            version_to INTEGER,
             created_at TEXT NOT NULL,
             FOREIGN KEY (ticket_id) REFERENCES production_tickets(id)
         )",
@@ -99,6 +105,9 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             "urgent",
             "BOM清单中缺少电容型号规格",
             true,
+            None::<String>,
+            None::<String>,
+            None::<i32>,
         ),
         (
             "SC-202606-002",
@@ -114,6 +123,9 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             "critical",
             "首件检验报告缺失，需补录焊接温度曲线",
             true,
+            None::<String>,
+            None::<String>,
+            None::<i32>,
         ),
         (
             "SC-202606-003",
@@ -127,8 +139,11 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             "王强",
             now + Duration::days(3),
             "attention",
-            "",
+            "品质工程师复核补录：耐压测试数据已补齐，需补充老化试验记录",
             false,
+            Some("review_supplement".to_string()),
+            Some("王强".to_string()),
+            Some(2),
         ),
         (
             "SC-202606-004",
@@ -144,6 +159,9 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             "normal",
             "",
             false,
+            None::<String>,
+            None::<String>,
+            None::<i32>,
         ),
         (
             "SC-202606-005",
@@ -159,6 +177,9 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             "normal",
             "已完成全部检验，合格入库",
             false,
+            None::<String>,
+            None::<String>,
+            None::<i32>,
         ),
         (
             "SC-202606-006",
@@ -174,6 +195,9 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             "critical",
             "入库数量与送检单不符，待核实",
             true,
+            None::<String>,
+            None::<String>,
+            None::<i32>,
         ),
         (
             "SC-202606-007",
@@ -187,8 +211,11 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             "吴峰",
             now + Duration::days(4),
             "attention",
-            "",
+            "品质工程师复核补录：阻抗测试报告已补录，待确认铜厚测量数据",
             false,
+            Some("review_supplement".to_string()),
+            Some("吴峰".to_string()),
+            Some(2),
         ),
         (
             "SC-202606-008",
@@ -204,6 +231,9 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             "normal",
             "抽检合格，批量放行",
             false,
+            None::<String>,
+            None::<String>,
+            None::<i32>,
         ),
     ];
 
@@ -221,16 +251,25 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
         warning_level,
         correction_note,
         correction_required,
+        last_correction_type,
+        last_correction_operator,
+        last_correction_version,
     ) in demo_tickets
     {
         let id = Uuid::new_v4();
+        let version: i32 = if last_correction_version.is_some() {
+            last_correction_version.unwrap()
+        } else {
+            1
+        };
         conn.execute(
             "INSERT INTO production_tickets (
                 id, ticket_no, product_name, product_model, batch_no,
                 quantity, process_module, status, current_handler, responsible_person,
                 deadline, warning_level, version, audit_remark, correction_required,
-                correction_note, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                correction_note, last_correction_type, last_correction_operator,
+                last_correction_version, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
             params![
                 id.to_string(),
                 ticket_no,
@@ -244,10 +283,13 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
                 responsible_person,
                 deadline.to_rfc3339(),
                 warning_level,
-                1,
+                version,
                 None::<String>,
                 if correction_required { 1 } else { 0 },
                 if correction_note.is_empty() { None } else { Some(correction_note) },
+                last_correction_type,
+                last_correction_operator,
+                last_correction_version,
                 now.to_rfc3339(),
                 now.to_rfc3339(),
             ],
@@ -257,8 +299,9 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
         conn.execute(
             "INSERT INTO audit_logs (
                 id, ticket_id, ticket_no, operator, operator_role,
-                action, from_status, to_status, failure_reason, remark, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                action, from_status, to_status, failure_reason, remark,
+                correction_type, version_from, version_to, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 log_id.to_string(),
                 id.to_string(),
@@ -270,9 +313,43 @@ pub fn seed_data(db_path: &str) -> Result<(), Box<dyn std::error::Error>> {
                 status,
                 None::<String>,
                 Some("系统初始化创建"),
+                None::<String>,
+                None::<i32>,
+                Some(1),
                 now.to_rfc3339(),
             ],
         )?;
+
+        if last_correction_type.is_some() {
+            let supplement_log_id = Uuid::new_v4();
+            let c_type = last_correction_type.as_deref().unwrap();
+            let c_operator = last_correction_operator.as_deref().unwrap();
+            let c_version = last_correction_version.unwrap();
+            let c_note = if correction_note.is_empty() { None } else { Some(correction_note) };
+            conn.execute(
+                "INSERT INTO audit_logs (
+                    id, ticket_id, ticket_no, operator, operator_role,
+                    action, from_status, to_status, failure_reason, remark,
+                    correction_type, version_from, version_to, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                params![
+                    supplement_log_id.to_string(),
+                    id.to_string(),
+                    ticket_no,
+                    c_operator,
+                    current_handler,
+                    "补录信息",
+                    "under_review",
+                    "under_review",
+                    None::<String>,
+                    c_note,
+                    c_type,
+                    Some(c_version - 1),
+                    Some(c_version),
+                    now.to_rfc3339(),
+                ],
+            )?;
+        }
     }
 
     Ok(())
