@@ -26,6 +26,7 @@ pub struct Complaint {
     pub source: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub is_overdue: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

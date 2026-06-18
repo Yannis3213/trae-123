@@ -240,7 +240,8 @@ fn seed_data(conn: &Connection) {
         "
         INSERT INTO audit_trail (complaint_id, operator_id, action, from_status, to_status, opinion, audit_note, created_at) VALUES
             (2, 2, 'approve_blocked', 'under_review', NULL, '尝试审批但补偿登记不完整', '补偿金额未填写，无法通过审批', '2024-02-22 10:00:00'),
-            (3, 2, 'overdue_action', 'submitted', NULL, NULL, '已超过截止时间2024-06-01，尚未处理', '2024-06-02 09:00:00'),
+            (3, 2, 'overdue_blocked', 'submitted', NULL, NULL, 'Attempted to process after deadline: 2024-06-01. Complaint is overdue and cannot be processed.', '2024-06-02 09:00:00'),
+            (3, 2, 'process_blocked', 'submitted', NULL, NULL, 'Non-assignee attempted to process but complaint is overdue', '2024-06-03 10:00:00'),
             (4, 1, 'update_handling', NULL, NULL, NULL, 'Updated complaint handling data', '2024-04-26 10:00:00'),
             (5, 1, 'submit', 'draft', 'submitted', '提交价格欺诈投诉', NULL, '2024-05-16 09:00:00'),
             (5, 2, 'process', 'submitted', 'under_review', '开始处理价格欺诈问题', NULL, '2024-05-20 10:00:00'),
@@ -332,7 +333,7 @@ pub fn query_user_by_id(conn: &Connection, id: i64) -> Option<models::User> {
 
 pub fn query_complaint_by_id(conn: &Connection, id: i64) -> Option<models::Complaint> {
     let mut stmt = conn
-        .prepare("SELECT id, complaint_no, title, status, assignee_id, creator_id, deadline, batch_no, source, created_at, updated_at FROM complaints WHERE id = ?1")
+        .prepare("SELECT id, complaint_no, title, status, assignee_id, creator_id, deadline, batch_no, source, created_at, updated_at, CASE WHEN deadline IS NOT NULL AND deadline < date('now') AND status != 'archived' THEN 1 ELSE 0 END as is_overdue FROM complaints WHERE id = ?1")
         .ok()?;
     stmt.query_row([id], |row| {
         Ok(models::Complaint {
@@ -347,6 +348,7 @@ pub fn query_complaint_by_id(conn: &Connection, id: i64) -> Option<models::Compl
             source: row.get(8)?,
             created_at: row.get(9)?,
             updated_at: row.get(10)?,
+            is_overdue: row.get::<_, i64>(11)? != 0,
         })
     })
     .ok()

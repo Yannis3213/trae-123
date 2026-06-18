@@ -6,12 +6,36 @@ use crate::auth;
 use crate::db;
 use crate::models;
 
-fn check_deadline(
+fn validate_and_check_overdue(
     lock: &rusqlite::Connection,
     complaint: &models::Complaint,
     user_id: i64,
     action: &str,
-) {
+    require_opinion: bool,
+    opinion: Option<&str>,
+) -> Result<(), (rocket::http::Status, String)> {
+    if let Some(assignee_id) = complaint.assignee_id {
+        if assignee_id != user_id {
+            db::insert_audit_trail(
+                lock,
+                complaint.id,
+                user_id,
+                &format!("{}_blocked", action),
+                Some(&complaint.status),
+                None,
+                None,
+                Some(&format!(
+                    "Non-assignee attempted to {}: user_id={}",
+                    action, user_id
+                )),
+            );
+            return Err((
+                rocket::http::Status::Forbidden,
+                "You are not the assigned user for this complaint".to_string(),
+            ));
+        }
+    }
+
     if let Some(ref deadline) = complaint.deadline {
         let now = chrono::Utc::now().naive_utc();
         let deadline_date = chrono::NaiveDateTime::parse_from_str(
@@ -24,15 +48,34 @@ fn check_deadline(
                     lock,
                     complaint.id,
                     user_id,
-                    "overdue_action",
+                    "overdue_blocked",
                     Some(&complaint.status),
                     None,
                     None,
-                    Some(&format!("Action performed after deadline: {}", deadline)),
+                    Some(&format!(
+                        "Overdue attempt to {}: deadline was {}",
+                        action, deadline
+                    )),
                 );
+                return Err((
+                    rocket::http::Status::BadRequest,
+                    format!(
+                        "Cannot perform {}: complaint is overdue (deadline: {})",
+                        action, deadline
+                    ),
+                ));
             }
         }
     }
+
+    if require_opinion && opinion.map_or(true, |o| o.trim().is_empty()) {
+        return Err((
+            rocket::http::Status::BadRequest,
+            "Processing opinion is required".to_string(),
+        ));
+    }
+
+    Ok(())
 }
 
 #[post("/<id>/submit")]
@@ -71,6 +114,28 @@ pub fn submit(
             rocket::http::Status::BadRequest,
             "Complaint handling must have complaint_type, complaint_content, occurrence_date, and store_name filled".to_string(),
         ));
+    }
+
+    if let Some(ref deadline) = complaint.deadline {
+        let now = chrono::Utc::now().naive_utc();
+        let deadline_date = chrono::NaiveDateTime::parse_from_str(
+            &format!("{} 23:59:59", deadline),
+            "%Y-%m-%d %H:%M:%S",
+        );
+        if let Ok(dl) = deadline_date {
+            if now > dl {
+                db::insert_audit_trail(
+                    &lock,
+                    id,
+                    user.0.id,
+                    "submit_overdue",
+                    Some(&complaint.status),
+                    None,
+                    None,
+                    Some(&format!("Submitted after deadline: {}", deadline)),
+                );
+            }
+        }
     }
 
     let from_status = complaint.status.clone();
@@ -112,12 +177,7 @@ pub fn process(
         ));
     }
 
-    if complaint.assignee_id != Some(user.0.id) && complaint.assignee_id.is_some() {
-        db::insert_audit_trail(&lock, id, user.0.id, "process_blocked", Some(&complaint.status), None, None, Some(&format!("Non-assignee attempted to process: user_id={}", user.0.id)));
-        return Err((rocket::http::Status::Forbidden, "You are not the assigned reviewer".to_string()));
-    }
-
-    check_deadline(&lock, &complaint, user.0.id, "process");
+    validate_and_check_overdue(&lock, &complaint, user.0.id, "process", false, None)?;
 
     db::update_complaint_status(&lock, id, "under_review");
     db::update_complaint_assignee(&lock, id, user.0.id);
@@ -155,10 +215,17 @@ pub fn approve(
         ));
     }
 
-    if complaint.assignee_id != Some(user.0.id) && complaint.assignee_id.is_some() {
-        db::insert_audit_trail(&lock, id, user.0.id, "approve_blocked", Some(&complaint.status), None, None, Some(&format!("Non-assignee attempted to approve: user_id={}", user.0.id)));
-        return Err((rocket::http::Status::Forbidden, "You are not the assigned reviewer".to_string()));
-    }
+    let opinion = req.as_ref().and_then(|r| r.opinion.clone());
+    let audit_note = req.as_ref().and_then(|r| r.audit_note.clone());
+
+    validate_and_check_overdue(
+        &lock,
+        &complaint,
+        user.0.id,
+        "approve",
+        true,
+        opinion.as_deref(),
+    )?;
 
     let comp = db::query_compensation_by_complaint_id(&lock, id);
     let can_approve = comp.as_ref().map_or(false, |c| {
@@ -173,11 +240,6 @@ pub fn approve(
             "Compensation registration must have compensation_type, compensation_amount, and compensation_reason filled".to_string(),
         ));
     }
-
-    check_deadline(&lock, &complaint, user.0.id, "approve");
-
-    let opinion = req.as_ref().and_then(|r| r.opinion.clone());
-    let audit_note = req.as_ref().and_then(|r| r.audit_note.clone());
 
     db::update_complaint_status(&lock, id, "reviewed");
     if let Some(archiver) = db::query_first_user_by_role(&lock, "archiver") {
@@ -218,14 +280,18 @@ pub fn reject(
         ));
     }
 
-    if complaint.assignee_id != Some(user.0.id) && complaint.assignee_id.is_some() {
-        db::insert_audit_trail(&lock, id, user.0.id, "reject_blocked", Some(&complaint.status), None, None, Some(&format!("Non-assignee attempted to reject: user_id={}", user.0.id)));
-        return Err((rocket::http::Status::Forbidden, "You are not the assigned user for this complaint".to_string()));
-    }
-
     let from_status = complaint.status.clone();
     let opinion = req.as_ref().and_then(|r| r.opinion.clone());
     let audit_note = req.as_ref().and_then(|r| r.audit_note.clone());
+
+    validate_and_check_overdue(
+        &lock,
+        &complaint,
+        user.0.id,
+        "reject",
+        true,
+        opinion.as_deref(),
+    )?;
 
     db::update_complaint_status(&lock, id, "returned");
     db::update_complaint_assignee(&lock, id, complaint.creator_id);
@@ -263,12 +329,7 @@ pub fn review(
         ));
     }
 
-    if complaint.assignee_id != Some(user.0.id) && complaint.assignee_id.is_some() {
-        db::insert_audit_trail(&lock, id, user.0.id, "review_blocked", Some(&complaint.status), None, None, Some(&format!("Non-assignee attempted to review: user_id={}", user.0.id)));
-        return Err((rocket::http::Status::Forbidden, "You are not the assigned archiver".to_string()));
-    }
-
-    check_deadline(&lock, &complaint, user.0.id, "review");
+    validate_and_check_overdue(&lock, &complaint, user.0.id, "review", false, None)?;
 
     db::update_complaint_status(&lock, id, "under_archive");
     db::update_complaint_assignee(&lock, id, user.0.id);
@@ -306,10 +367,17 @@ pub fn archive(
         ));
     }
 
-    if complaint.assignee_id != Some(user.0.id) && complaint.assignee_id.is_some() {
-        db::insert_audit_trail(&lock, id, user.0.id, "archive_blocked", Some(&complaint.status), None, None, Some(&format!("Non-assignee attempted to archive: user_id={}", user.0.id)));
-        return Err((rocket::http::Status::Forbidden, "You are not the assigned archiver".to_string()));
-    }
+    let opinion = req.as_ref().and_then(|r| r.opinion.clone());
+    let audit_note = req.as_ref().and_then(|r| r.audit_note.clone());
+
+    validate_and_check_overdue(
+        &lock,
+        &complaint,
+        user.0.id,
+        "archive",
+        true,
+        opinion.as_deref(),
+    )?;
 
     let rv = db::query_return_visit_by_complaint_id(&lock, id);
     let can_archive = rv.as_ref().map_or(false, |r| {
@@ -324,11 +392,6 @@ pub fn archive(
             "Return visit closure must have visit_method, visit_result, and customer_satisfaction filled".to_string(),
         ));
     }
-
-    check_deadline(&lock, &complaint, user.0.id, "archive");
-
-    let opinion = req.as_ref().and_then(|r| r.opinion.clone());
-    let audit_note = req.as_ref().and_then(|r| r.audit_note.clone());
 
     db::update_complaint_status(&lock, id, "archived");
     db::insert_audit_trail(

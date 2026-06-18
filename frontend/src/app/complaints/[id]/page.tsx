@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Upload, FileText, X, Save } from 'lucide-react';
+import { Upload, FileText, X, Save, AlertTriangle } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
 import StatusBadge from '@/components/StatusBadge';
 import StepBar from '@/components/StepBar';
@@ -80,6 +80,10 @@ export default function ComplaintDetailPage() {
 
   const handleAction = async (action: string) => {
     if (!complaint) return;
+    if (complaint.is_overdue && action !== 'correct' && action !== 'submit') {
+      alert('客诉已超期，无法进行此操作');
+      return;
+    }
     setActionLoading(true);
     try {
       await api.post(`/api/complaints/${id}/${action}`, { opinion: opinion || undefined });
@@ -172,24 +176,26 @@ export default function ComplaintDetailPage() {
 
   const getStatusActions = () => {
     if (!role || !complaint) return [];
-    const actions: { label: string; action: string; color: string; needOpinion?: boolean }[] = [];
+    const actions: { label: string; action: string; color: string; needOpinion?: boolean; disabled?: boolean; disabledReason?: string }[] = [];
+
+    const isOverdue = complaint.is_overdue;
 
     if (role === 'registrar' && complaint.status === 'draft') {
       actions.push({ label: '提交', action: 'submit', color: 'bg-[#1652f0] text-white' });
     }
     if (role === 'reviewer' && complaint.status === 'submitted') {
-      actions.push({ label: '处理', action: 'process', color: 'bg-[#1652f0] text-white' });
+      actions.push({ label: '处理', action: 'process', color: isOverdue ? 'bg-gray-300 text-gray-500' : 'bg-[#1652f0] text-white', disabled: isOverdue, disabledReason: isOverdue ? '客诉已超期，无法处理' : undefined });
     }
     if (role === 'reviewer' && complaint.status === 'under_review') {
-      actions.push({ label: '通过', action: 'approve', color: 'bg-green-500 text-white', needOpinion: true });
-      actions.push({ label: '退回', action: 'reject', color: 'bg-red-500 text-white', needOpinion: true });
+      actions.push({ label: '通过', action: 'approve', color: isOverdue ? 'bg-gray-300 text-gray-500' : 'bg-green-500 text-white', needOpinion: true, disabled: isOverdue, disabledReason: isOverdue ? '客诉已超期，无法审核' : undefined });
+      actions.push({ label: '退回', action: 'reject', color: isOverdue ? 'bg-gray-300 text-gray-500' : 'bg-red-500 text-white', needOpinion: true, disabled: isOverdue, disabledReason: isOverdue ? '客诉已超期，无法退回' : undefined });
     }
     if (role === 'archiver' && complaint.status === 'reviewed') {
-      actions.push({ label: '审核', action: 'review', color: 'bg-[#1652f0] text-white' });
+      actions.push({ label: '审核', action: 'review', color: isOverdue ? 'bg-gray-300 text-gray-500' : 'bg-[#1652f0] text-white', disabled: isOverdue, disabledReason: isOverdue ? '客诉已超期，无法审核' : undefined });
     }
     if (role === 'archiver' && complaint.status === 'under_archive') {
-      actions.push({ label: '归档', action: 'archive', color: 'bg-green-500 text-white', needOpinion: true });
-      actions.push({ label: '退回', action: 'reject', color: 'bg-red-500 text-white', needOpinion: true });
+      actions.push({ label: '归档', action: 'archive', color: isOverdue ? 'bg-gray-300 text-gray-500' : 'bg-green-500 text-white', needOpinion: true, disabled: isOverdue, disabledReason: isOverdue ? '客诉已超期，无法归档' : undefined });
+      actions.push({ label: '退回', action: 'reject', color: isOverdue ? 'bg-gray-300 text-gray-500' : 'bg-red-500 text-white', needOpinion: true, disabled: isOverdue, disabledReason: isOverdue ? '客诉已超期，无法退回' : undefined });
     }
     if (role === 'registrar' && complaint.status === 'returned') {
       actions.push({ label: '纠正并重新提交', action: 'correct', color: 'bg-orange-500 text-white' });
@@ -203,6 +209,10 @@ export default function ComplaintDetailPage() {
   const compData = { ...compensation, ...compForm };
   const visitData = { ...visit, ...visitForm };
 
+  const failureReasons = auditTrail
+    .filter((t) => t.action === 'reject' && t.opinion && t.opinion.trim() !== '')
+    .map((t) => ({ reason: t.opinion!, date: t.created_at }));
+
   return (
     <ProtectedRoute>
       <div className="flex min-h-screen">
@@ -213,8 +223,31 @@ export default function ComplaintDetailPage() {
               <h1 className="text-xl font-bold text-gray-800">客诉单详情</h1>
               <p className="text-sm text-gray-500 mt-0.5">编号: {complaint.complaint_no}</p>
             </div>
-            <StatusBadge status={complaint.status} />
+            <div className="flex items-center gap-3">
+              {complaint.is_overdue && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-50 border border-red-200 text-red-600 rounded-md text-sm font-medium">
+                  <AlertTriangle size={14} />
+                  已超期
+                </span>
+              )}
+              <StatusBadge status={complaint.status} />
+            </div>
           </div>
+
+          {complaint.is_overdue && (
+            <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
+              <div className="flex items-start gap-3">
+                <AlertTriangle size={20} className="text-red-500 mt-0.5 flex-shrink-0" />
+                <div>
+                  <p className="text-sm font-medium text-red-800">客诉已超期</p>
+                  <p className="text-xs text-red-600 mt-1">
+                    截止日期: {complaint.deadline ? new Date(complaint.deadline).toLocaleDateString('zh-CN') : '-'}。
+                    超期客诉无法进行推进操作，请联系管理员处理。
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="bg-white border border-gray-200 rounded-lg shadow-sm p-5 mb-6">
             <StepBar status={complaint.status} />
@@ -253,6 +286,26 @@ export default function ComplaintDetailPage() {
               }}
             />
           </div>
+
+          {failureReasons.length > 0 && (
+            <div className="bg-orange-50 border border-orange-200 rounded-lg shadow-sm p-5 mb-6">
+              <div className="flex items-center gap-2 mb-3">
+                <AlertTriangle size={18} className="text-orange-500" />
+                <h3 className="font-semibold text-gray-800">退回原因记录（与统计同源）</h3>
+              </div>
+              <div className="space-y-2">
+                {failureReasons.map((item, i) => (
+                  <div key={i} className="flex items-start gap-2 text-sm">
+                    <span className="text-orange-500 mt-0.5">•</span>
+                    <span className="text-gray-700 flex-1">{item.reason}</span>
+                    <span className="text-gray-400 text-xs whitespace-nowrap">
+                      {new Date(item.date).toLocaleDateString('zh-CN')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {handling && (
             <div className="bg-white border border-gray-200 rounded-lg shadow-sm p-5 mb-4">
@@ -514,6 +567,7 @@ export default function ComplaintDetailPage() {
                   <button
                     key={action.action}
                     onClick={() => {
+                      if (action.disabled) return;
                       if (action.needOpinion && !showOpinion) {
                         setShowOpinion(true);
                         setPendingAction(action.action);
@@ -523,8 +577,9 @@ export default function ComplaintDetailPage() {
                         handleAction(pendingAction || action.action);
                       }
                     }}
-                    disabled={actionLoading}
-                    className={`px-4 py-2 rounded-md text-sm ${action.color} disabled:opacity-50`}
+                    disabled={actionLoading || action.disabled}
+                    title={action.disabledReason}
+                    className={`px-4 py-2 rounded-md text-sm ${action.color} disabled:opacity-50 disabled:cursor-not-allowed`}
                   >
                     {actionLoading ? '处理中...' : action.label}
                   </button>

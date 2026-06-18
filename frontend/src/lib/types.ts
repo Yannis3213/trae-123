@@ -21,6 +21,7 @@ export interface Complaint {
   source: string | null;
   created_at: string;
   updated_at: string;
+  is_overdue: boolean;
 }
 
 export interface ComplaintHandling {

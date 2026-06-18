@@ -77,7 +77,7 @@ pub fn list(
         .unwrap_or(0);
 
     let data_sql = format!(
-        "SELECT c.id, c.complaint_no, c.title, c.status, c.assignee_id, c.creator_id, c.deadline, c.batch_no, c.source, c.created_at, c.updated_at FROM complaints c WHERE {} ORDER BY c.created_at DESC LIMIT ?{} OFFSET ?{}",
+        "SELECT c.id, c.complaint_no, c.title, c.status, c.assignee_id, c.creator_id, c.deadline, c.batch_no, c.source, c.created_at, c.updated_at, CASE WHEN c.deadline IS NOT NULL AND c.deadline < date('now') AND c.status != 'archived' THEN 1 ELSE 0 END as is_overdue FROM complaints c WHERE {} ORDER BY c.created_at DESC LIMIT ?{} OFFSET ?{}",
         where_str, param_idx, param_idx + 1
     );
 
@@ -100,6 +100,7 @@ pub fn list(
                 source: row.get(8)?,
                 created_at: row.get(9)?,
                 updated_at: row.get(10)?,
+                is_overdue: row.get::<_, i64>(11)? != 0,
             })
         })
         .unwrap();

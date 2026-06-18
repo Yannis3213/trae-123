@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Eye, Edit3, PlayCircle, CheckCircle, PlusCircle } from 'lucide-react';
+import { Eye, Edit3, PlayCircle, CheckCircle, PlusCircle, AlertTriangle } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
 import StatusBadge from '@/components/StatusBadge';
 import ProtectedRoute from '@/components/ProtectedRoute';
@@ -57,7 +57,7 @@ export default function ComplaintsPage() {
   const totalPages = Math.ceil(total / pageSize);
 
   const getActions = (complaint: Complaint) => {
-    const actions: { label: string; icon: React.ReactNode; onClick: () => void; variant: string }[] = [];
+    const actions: { label: string; icon: React.ReactNode; onClick: () => void; variant: string; disabled?: boolean; title?: string }[] = [];
 
     actions.push({
       label: '查看',
@@ -79,8 +79,10 @@ export default function ComplaintsPage() {
       actions.push({
         label: '处理',
         icon: <PlayCircle size={14} />,
-        onClick: () => router.push(`/complaints/${complaint.id}`),
-        variant: 'text-blue',
+        onClick: () => !complaint.is_overdue && router.push(`/complaints/${complaint.id}`),
+        variant: complaint.is_overdue ? 'text-gray-400' : 'text-blue',
+        disabled: complaint.is_overdue,
+        title: complaint.is_overdue ? '客诉已超时，无法处理' : undefined,
       });
     }
 
@@ -88,8 +90,10 @@ export default function ComplaintsPage() {
       actions.push({
         label: '审核',
         icon: <CheckCircle size={14} />,
-        onClick: () => router.push(`/complaints/${complaint.id}`),
-        variant: 'text-green',
+        onClick: () => !complaint.is_overdue && router.push(`/complaints/${complaint.id}`),
+        variant: complaint.is_overdue ? 'text-gray-400' : 'text-green',
+        disabled: complaint.is_overdue,
+        title: complaint.is_overdue ? '客诉已超时，无法审核' : undefined,
       });
     }
 
@@ -97,8 +101,10 @@ export default function ComplaintsPage() {
       actions.push({
         label: '审核',
         icon: <CheckCircle size={14} />,
-        onClick: () => router.push(`/complaints/${complaint.id}`),
-        variant: 'text-green',
+        onClick: () => !complaint.is_overdue && router.push(`/complaints/${complaint.id}`),
+        variant: complaint.is_overdue ? 'text-gray-400' : 'text-green',
+        disabled: complaint.is_overdue,
+        title: complaint.is_overdue ? '客诉已超时，无法审核' : undefined,
       });
     }
 
@@ -110,6 +116,7 @@ export default function ComplaintsPage() {
     'text-orange': 'text-orange-500 hover:text-orange-700',
     'text-blue': 'text-blue-500 hover:text-blue-700',
     'text-green': 'text-green-500 hover:text-green-700',
+    'text-gray-400': 'text-gray-400 cursor-not-allowed',
   };
 
   return (
@@ -209,13 +216,23 @@ export default function ComplaintsPage() {
                   complaints.map((complaint, index) => (
                     <tr
                       key={complaint.id}
-                      className={`border-b border-gray-100 ${index % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}
+                      className={`border-b border-gray-100 ${index % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'} ${complaint.is_overdue ? 'bg-red-50/80' : ''}`}
                     >
                       <td className="px-4 py-3 font-mono text-xs text-gray-500">{complaint.complaint_no}</td>
-                      <td className="px-4 py-3 text-gray-800">{complaint.title}</td>
+                      <td className="px-4 py-3 text-gray-800">
+                        <div className="flex items-center gap-2">
+                          {complaint.title}
+                          {complaint.is_overdue && (
+                            <span className="inline-flex items-center gap-1 text-xs text-red-600 font-medium">
+                              <AlertTriangle size={12} />
+                              已超时
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-4 py-3"><StatusBadge status={complaint.status} /></td>
                       <td className="px-4 py-3 text-gray-500">{complaint.assignee_id || '-'}</td>
-                      <td className="px-4 py-3 text-gray-500">
+                      <td className={`px-4 py-3 ${complaint.is_overdue ? 'text-red-600 font-medium' : 'text-gray-500'}`}>
                         {complaint.deadline ? new Date(complaint.deadline).toLocaleDateString('zh-CN') : '-'}
                       </td>
                       <td className="px-4 py-3 text-gray-500">
@@ -227,7 +244,9 @@ export default function ComplaintsPage() {
                             <button
                               key={i}
                               onClick={action.onClick}
-                              className={`flex items-center gap-1 text-xs ${actionVariantClass[action.variant]}`}
+                              disabled={action.disabled}
+                              title={action.title}
+                              className={`flex items-center gap-1 text-xs ${actionVariantClass[action.variant]} ${action.disabled ? 'pointer-events-none' : ''}`}
                             >
                               {action.icon}
                               {action.label}
