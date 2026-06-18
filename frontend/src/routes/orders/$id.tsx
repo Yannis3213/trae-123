@@ -1010,9 +1010,16 @@ function OrderMetaPanel({
           </MetaRow>
         )}
         <MetaRow label="证据数">
-          <Link to="#" className="text-water-600 hover:underline">
-            {detail.evidences.length} 个
-          </Link>
+          <button
+            type="button"
+            className="text-water-600 hover:underline text-left"
+            onClick={() => {
+              const el = document.getElementById("evidences-panel")
+              el?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }}
+          >
+            {detail.evidences.length} 个 ↓
+          </button>
         </MetaRow>
         <MetaRow label="操作记录">
           {detail.operation_logs.length} 条
@@ -1041,7 +1048,7 @@ function EvidencesPanel({ evidences }: { evidences: RepairOrderDetail["evidences
   }
 
   return (
-    <div className="card">
+    <div id="evidences-panel" className="card">
       <div className="card-header">
         <div>
           <h3 className="font-semibold">📎 证据附件</h3>

@@ -110,8 +110,6 @@ function OrdersPage() {
       role_queue: search.role_queue,
       assigned_to_id: search.assigned_to_id,
       created_by_id: search.created_by_id,
-      date_from: search.deadline_from,
-      date_to: search.deadline_to,
       deadline_from: search.deadline_from,
       deadline_to: search.deadline_to,
     }
@@ -286,7 +284,7 @@ function OrdersPage() {
                 {STATUS_FILTERS.filter((s) => s.group === g).map((s) => (
                   <Chip
                     key={s.key}
-                    active={search.status?.includes(s.key as any) || (s.key === "ALL" && !search.status?.length)}
+                    active={!!(search.status?.includes(s.key as OrderStatus) || (s.key === "ALL" && !search.status?.length))}
                     onClick={() => s.key !== "ALL" && toggleStatus(s.key as OrderStatus)}
                     label={s.label}
                     isKey={s.key === "draft" || s.key === "pending_review" || s.key === "archived"}
@@ -306,7 +304,7 @@ function OrdersPage() {
             {PRIORITY_FILTERS.map((p) => (
               <Chip
                 key={p}
-                active={search.priority?.includes(p)}
+                active={!!search.priority?.includes(p)}
                 onClick={() => togglePriority(p)}
                 label={PRIORITY_LABEL[p]}
               />
@@ -323,7 +321,7 @@ function OrdersPage() {
             {(["normal", "approaching", "overdue"] as WarningLevel[]).map((w) => (
               <Chip
                 key={w}
-                active={search.warning_level?.includes(w)}
+                active={!!search.warning_level?.includes(w)}
                 onClick={() => toggleWarningLevel(w)}
                 label={WARNING_LABEL[w]}
                 isKey={w === "overdue"}

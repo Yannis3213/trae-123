@@ -24,5 +24,5 @@
     "types": ["vite/client", "node"],
     "strictNullChecks": true
   },
-  "include": ["src", "vite.config.ts", "app/**/*.ts", "app/**/*.tsx", "index.html"]
+  "include": ["src", "vite.config.ts", "index.html"]
 }

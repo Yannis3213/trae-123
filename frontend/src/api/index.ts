@@ -8,8 +8,16 @@ import type {
   DashboardStats,
   BatchActionReq,
   BatchResult,
+  BatchResultItem,
   OrderStatus,
   Priority,
+  WarningLevel,
+  ReportSection,
+  DispatchSection,
+  VisitSection,
+  Evidence,
+  OperationLog,
+  Role,
 } from "../types"
 
 export async function login(username: string, password: string): Promise<User> {
@@ -122,3 +130,24 @@ export function getDashboardStats() {
 }
 
 export { getToken }
+
+export type {
+  QueryParams,
+  User,
+  RepairOrderListItem,
+  RepairOrderDetail,
+  ListResponse,
+  DashboardStats,
+  BatchActionReq,
+  BatchResult,
+  OrderStatus,
+  Priority,
+  WarningLevel,
+  ReportSection,
+  DispatchSection,
+  VisitSection,
+  Evidence,
+  OperationLog,
+  BatchResultItem,
+  Role,
+}

@@ -8,7 +8,7 @@
 
 | 层   | 技术                           | 端口  |
 | ---- | ------------------------------ | ----- |
-| 前端 | TanStack Start + React 18 + TS | 3002  |
+| 前端 | Vite SPA + TanStack Router + React 18 + TS | 3002  |
 | 后端 | Python 3.11 + FastAPI          | 8002  |
 | 存储 | SQLite（本地文件，零依赖部署） | -     |
 | 样式 | Tailwind CSS                   | -     |
@@ -197,25 +197,24 @@ seed 代码：[`backend/seed.py`](backend/seed.py)
 │           ├── orders.py           # /api/orders/*（含 /batch /stats）
 │           └── users.py            # /api/users
 │
-└── frontend/                       # TanStack Start 前端
-    ├── vite.config.ts              # Vite 配置（端口 3002，@tanstack/react-start 插件）
-    ├── index.html                  # HTML 模板
+└── frontend/                       # Vite + TanStack Router 前端（纯 SPA）
+    ├── vite.config.ts              # Vite 配置（端口 3002，@tanstack/router-plugin/vite 自动生成路由树）
+    ├── index.html                  # HTML 模板（<div id="root" /> + /src/main.tsx 入口）
     ├── package.json
     ├── tailwind.config.js
     ├── tsconfig.json
     └── src/
-        ├── entry-client.tsx        # 客户端入口（createStartClient）
-        ├── entry-server.tsx        # SSR 入口（createStartServer）
-        ├── router.tsx              # 路由工厂（routeTree.gen.ts 自动生成）
-        ├── routeTree.gen.ts      # 路由树（自动生成，请勿手写）
-        ├── api/                    # API 客户端（API_BASE = http://localhost:8002）
+        ├── main.tsx                # SPA 入口：RouterProvider + createRouter()
+        ├── router.tsx              # 路由工厂：createRouter() + Register 类型声明
+        ├── routeTree.gen.ts        # 路由树（@tanstack/router-plugin/vite 自动生成）
+        ├── api/                    # API 客户端（API_BASE = http://localhost:8002，导出所有 TS 类型）
         ├── store/                  # Zustand（auth）
         ├── hooks/                  # useRequireAuth
         ├── components/             # Sidebar / TopBar / Badges
         ├── utils/                  # 日期、cls
-        ├── types/                  # 全局 TS 类型
+        ├── types/                  # 全局 TS 类型（另从 api/index.ts 聚合导出）
         ├── styles/globals.css      # Tailwind + 组件类
-        └── routes/                  # 基于文件的路由（自动生成路由树）
+        └── routes/                 # 基于文件的路由（自动生成路由树）
             ├── __root.tsx          # 根布局（侧边栏+顶栏）
             ├── login.tsx           # 登录页（含演示账号切换）
             ├── index.tsx           # 工作台（统计/预警/失败样例）
@@ -253,7 +252,7 @@ seed 代码：[`backend/seed.py`](backend/seed.py)
 - [x] 失败样例覆盖：缺材料、逾期、退回、并发冲突
 - [x] 到期预警三档（正常 / 临期 / 逾期），超时落到责任人
 - [x] 刷新后列表 / 详情 / 统计 / 操作记录一致
-- [x] 技术栈：TanStack Start 前端 + FastAPI + SQLite 后端（本地）
+- [x] 技术栈：Vite SPA + TanStack Router 前端 + FastAPI + SQLite 后端（本地）
 - [x] README 说明：SQLite seed、演示账号、四类演示数据、补正入口
 - [x] 端口约定：前端 3002、后端 8002
 - [x] CORS 白名单 & API 基址同步填写
