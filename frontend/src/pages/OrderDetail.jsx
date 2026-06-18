@@ -126,8 +126,13 @@ export default function OrderDetail() {
     }
   }
 
-  onMount(() => {
+  const refreshData = () => {
     fetchDetail()
+    return fetchDetail
+  }
+
+  onMount(() => {
+    refreshData()
   })
 
   const canEdit = () => {
@@ -184,8 +189,7 @@ export default function OrderDetail() {
   }
 
   const canUploadEvidence = () => {
-    return user()?.role === ROLE_REGISTRAR &&
-      [STATUS_REGISTERED, STATUS_RETURNED, STATUS_PENDING_CHECK, STATUS_CHECKING].includes(order()?.status)
+    return user()?.role === ROLE_REGISTRAR
   }
 
   const canResolveException = (exception) => {
@@ -220,7 +224,7 @@ export default function OrderDetail() {
       const res = await endpoint(orderId(), { remark })
       if (res.code === 200) {
         toast.success('操作成功')
-        fetchDetail()
+        refreshData()
       } else {
         toast.error(res.message || '操作失败')
       }
@@ -260,7 +264,7 @@ export default function OrderDetail() {
         toast.success('上传成功')
         setShowUploadModal(false)
         setUploadForm({ type: '', file_name: '', description: '' })
-        fetchDetail()
+        refreshData()
       } else {
         toast.error(res.message || '上传失败')
       }
@@ -275,7 +279,7 @@ export default function OrderDetail() {
       const res = await orders.resolveException(exceptionId)
       if (res.code === 200) {
         toast.success('操作成功')
-        fetchDetail()
+        refreshData()
       } else {
         toast.error(res.message || '操作失败')
       }
@@ -306,7 +310,7 @@ export default function OrderDetail() {
         setShowCorrectionModal(false)
         setSelectedCorrection(null)
         setHandleRemark('')
-        fetchDetail()
+        refreshData()
       } else {
         toast.error(res.message || '处理失败')
       }
@@ -449,7 +453,7 @@ export default function OrderDetail() {
               </h1>
             </div>
             <button
-              onClick={fetchDetail}
+              onClick={refreshData}
               class="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600 text-sm"
             >
               刷新

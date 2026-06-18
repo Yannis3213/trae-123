@@ -54,6 +54,11 @@ export default function Statistics() {
     }
   }
 
+  const refreshData = () => {
+    fetchStatistics()
+    return fetchStatistics
+  }
+
   const getStatusCount = (key) => {
     if (!data()) return 0
     if (key === 'total') return data().status?.total || 0
@@ -140,7 +145,7 @@ export default function Statistics() {
   }
 
   onMount(() => {
-    fetchStatistics()
+    refreshData()
   })
 
   const StatCard = ({ label, value, percentage, color }) => (
@@ -159,7 +164,7 @@ export default function Statistics() {
         <div class="flex items-center justify-between mb-6">
           <h1 class="text-2xl font-bold text-gray-900">统计看板</h1>
           <button
-            onClick={fetchStatistics}
+            onClick={refreshData}
             disabled={loading()}
             class="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed"
           >

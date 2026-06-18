@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"garment-factory-outsourcing/models"
 	"net/http"
 	"strconv"
@@ -403,9 +404,16 @@ func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
 	auditLogs := []models.AuditLog{}
 	for auditRows.Next() {
 		var a models.AuditLog
-		err := auditRows.Scan(&a.ID, &a.OrderID, &a.OperatorID, &a.OperatorName, &a.OperatorRole, &a.Action, &a.OldStatus, &a.NewStatus, &a.Remark, &a.CreatedAt)
+		var oldStatus, newStatus sql.NullString
+		err := auditRows.Scan(&a.ID, &a.OrderID, &a.OperatorID, &a.OperatorName, &a.OperatorRole, &a.Action, &oldStatus, &newStatus, &a.Remark, &a.CreatedAt)
 		if err != nil {
 			continue
+		}
+		if oldStatus.Valid {
+			a.OldStatus = &oldStatus.String
+		}
+		if newStatus.Valid {
+			a.NewStatus = &newStatus.String
 		}
 		auditLogs = append(auditLogs, a)
 	}
@@ -1232,7 +1240,13 @@ func (h *Handler) HandleCorrection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	correctionID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	orderID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		h.jsonResponse(w, http.StatusBadRequest, "无效的工单ID", nil)
+		return
+	}
+
+	correctionID, err := strconv.ParseInt(chi.URLParam(r, "cid"), 10, 64)
 	if err != nil {
 		h.jsonResponse(w, http.StatusBadRequest, "无效的补正ID", nil)
 		return
@@ -1251,6 +1265,11 @@ func (h *Handler) HandleCorrection(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.jsonResponse(w, http.StatusInternalServerError, "查询补正记录失败", nil)
+		return
+	}
+
+	if correction.OrderID != orderID {
+		h.jsonResponse(w, http.StatusBadRequest, "补正记录与工单不匹配", nil)
 		return
 	}
 
@@ -1397,14 +1416,35 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 		FailReasons: map[int64]string{},
 	}
 
+	statusLabel := map[string]string{
+		models.StatusRegistered:    "已登记",
+		models.StatusPendingCheck:  "待核验",
+		models.StatusChecking:      "核验中",
+		models.StatusChecked:       "核验通过",
+		models.StatusPendingReview: "待复核",
+		models.StatusArchived:      "已归档",
+		models.StatusReturned:      "已退回",
+		models.StatusShortage:      "缺料",
+		models.StatusOverdue:       "逾期",
+		models.StatusConflict:      "状态冲突",
+	}
+	roleLabel := map[string]string{
+		models.RoleRegistrar:  "外协派登记员",
+		models.RoleSupervisor: "外协派审核主管",
+		models.RoleReviewer:   "服装加工厂复核负责人",
+	}
+
 	actionHandlers := map[string]func(int64, *models.User, string) error{
 		"pass_check": func(orderID int64, user *models.User, remark string) error {
 			if user.Role != models.RoleSupervisor {
-				return nil
+				return fmt.Errorf("权限不足：操作需要外协派审核主管，当前角色为%s", roleLabel[user.Role])
 			}
 			order, err := h.getOrderByID(orderID)
 			if err != nil {
-				return err
+				if err == sql.ErrNoRows {
+					return fmt.Errorf("工单不存在")
+				}
+				return fmt.Errorf("查询工单失败：%v", err)
 			}
 			validStatuses := map[string]bool{
 				models.StatusChecking: true,
@@ -1413,7 +1453,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 				models.StatusConflict: true,
 			}
 			if !validStatuses[order.Status] {
-				return nil
+				return fmt.Errorf("状态不匹配：当前状态为%s，允许的状态为核验中/缺料/逾期/状态冲突", statusLabel[order.Status])
 			}
 			now := time.Now()
 			_, err = h.Models.DB.Exec(`UPDATE outsourcing_orders 
@@ -1421,25 +1461,28 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 				WHERE id = ?`,
 				models.StatusChecked, now, now, orderID)
 			if err != nil {
-				return err
+				return fmt.Errorf("更新状态失败：%v", err)
 			}
 			h.recordAuditLog(orderID, user, "pass_check", order.Status, models.StatusChecked, remark)
 			return nil
 		},
 		"pass_review": func(orderID int64, user *models.User, remark string) error {
 			if user.Role != models.RoleReviewer {
-				return nil
+				return fmt.Errorf("权限不足：操作需要服装加工厂复核负责人，当前角色为%s", roleLabel[user.Role])
 			}
 			order, err := h.getOrderByID(orderID)
 			if err != nil {
-				return err
+				if err == sql.ErrNoRows {
+					return fmt.Errorf("工单不存在")
+				}
+				return fmt.Errorf("查询工单失败：%v", err)
 			}
 			validStatuses := map[string]bool{
 				models.StatusPendingReview: true,
 				models.StatusChecked:       true,
 			}
 			if !validStatuses[order.Status] {
-				return nil
+				return fmt.Errorf("状态不匹配：当前状态为%s，允许的状态为待复核/核验通过", statusLabel[order.Status])
 			}
 			now := time.Now()
 			_, err = h.Models.DB.Exec(`UPDATE outsourcing_orders 
@@ -1447,25 +1490,28 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 				WHERE id = ?`,
 				models.StatusArchived, user.ID, user.Name, now, now, orderID)
 			if err != nil {
-				return err
+				return fmt.Errorf("更新状态失败：%v", err)
 			}
 			h.recordAuditLog(orderID, user, "archive", order.Status, models.StatusArchived, remark)
 			return nil
 		},
 		"mark_shortage": func(orderID int64, user *models.User, remark string) error {
 			if user.Role != models.RoleSupervisor {
-				return nil
+				return fmt.Errorf("权限不足：操作需要外协派审核主管，当前角色为%s", roleLabel[user.Role])
 			}
 			order, err := h.getOrderByID(orderID)
 			if err != nil {
-				return err
+				if err == sql.ErrNoRows {
+					return fmt.Errorf("工单不存在")
+				}
+				return fmt.Errorf("查询工单失败：%v", err)
 			}
 			if order.Status != models.StatusChecking {
-				return nil
+				return fmt.Errorf("状态不匹配：当前状态为%s，仅允许核验中状态标记缺料", statusLabel[order.Status])
 			}
 			tx, err := h.Models.DB.Begin()
 			if err != nil {
-				return err
+				return fmt.Errorf("事务启动失败：%v", err)
 			}
 			now := time.Now()
 			_, err = tx.Exec(`UPDATE outsourcing_orders 
@@ -1474,7 +1520,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 				models.StatusShortage, now, models.DataTypeShortage, orderID)
 			if err != nil {
 				tx.Rollback()
-				return err
+				return fmt.Errorf("更新状态失败：%v", err)
 			}
 			_, err = tx.Exec(`INSERT INTO order_exceptions 
 				(order_id, handler_id, handler_name, exception_type, description, resolved)
@@ -1482,7 +1528,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 				orderID, user.ID, user.Name, "批量标记缺料")
 			if err != nil {
 				tx.Rollback()
-				return err
+				return fmt.Errorf("创建异常记录失败：%v", err)
 			}
 			tx.Commit()
 			h.recordAuditLog(orderID, user, "mark_shortage", order.Status, models.StatusShortage, remark)
@@ -1490,22 +1536,25 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 		},
 		"mark_overdue": func(orderID int64, user *models.User, remark string) error {
 			if user.Role != models.RoleSupervisor && user.Role != models.RoleReviewer {
-				return nil
+				return fmt.Errorf("权限不足：操作需要外协派审核主管或服装加工厂复核负责人，当前角色为%s", roleLabel[user.Role])
 			}
 			order, err := h.getOrderByID(orderID)
 			if err != nil {
-				return err
+				if err == sql.ErrNoRows {
+					return fmt.Errorf("工单不存在")
+				}
+				return fmt.Errorf("查询工单失败：%v", err)
 			}
 			validStatuses := map[string]bool{
 				models.StatusChecked:       true,
 				models.StatusPendingReview: true,
 			}
 			if !validStatuses[order.Status] {
-				return nil
+				return fmt.Errorf("状态不匹配：当前状态为%s，允许的状态为核验通过/待复核", statusLabel[order.Status])
 			}
 			tx, err := h.Models.DB.Begin()
 			if err != nil {
-				return err
+				return fmt.Errorf("事务启动失败：%v", err)
 			}
 			now := time.Now()
 			_, err = tx.Exec(`UPDATE outsourcing_orders 
@@ -1514,7 +1563,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 				models.StatusOverdue, now, models.DataTypeOverdue, orderID)
 			if err != nil {
 				tx.Rollback()
-				return err
+				return fmt.Errorf("更新状态失败：%v", err)
 			}
 			_, err = tx.Exec(`INSERT INTO order_exceptions 
 				(order_id, handler_id, handler_name, exception_type, description, resolved)
@@ -1522,7 +1571,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 				orderID, user.ID, user.Name, "批量标记逾期")
 			if err != nil {
 				tx.Rollback()
-				return err
+				return fmt.Errorf("创建异常记录失败：%v", err)
 			}
 			tx.Commit()
 			h.recordAuditLog(orderID, user, "mark_overdue", order.Status, models.StatusOverdue, remark)
@@ -1530,18 +1579,21 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 		},
 		"submit_for_review": func(orderID int64, user *models.User, remark string) error {
 			if user.Role != models.RoleSupervisor {
-				return nil
+				return fmt.Errorf("权限不足：操作需要外协派审核主管，当前角色为%s", roleLabel[user.Role])
 			}
 			order, err := h.getOrderByID(orderID)
 			if err != nil {
-				return err
+				if err == sql.ErrNoRows {
+					return fmt.Errorf("工单不存在")
+				}
+				return fmt.Errorf("查询工单失败：%v", err)
 			}
 			if order.Status != models.StatusChecked {
-				return nil
+				return fmt.Errorf("状态不匹配：当前状态为%s，仅允许核验通过状态提交复核", statusLabel[order.Status])
 			}
 			err = h.updateOrderStatus(orderID, models.StatusPendingReview, user)
 			if err != nil {
-				return err
+				return fmt.Errorf("更新状态失败：%v", err)
 			}
 			h.recordAuditLog(orderID, user, "submit_review", order.Status, models.StatusPendingReview, remark)
 			return nil
@@ -1550,7 +1602,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 
 	handler, ok := actionHandlers[req.Action]
 	if !ok {
-		h.jsonResponse(w, http.StatusBadRequest, "不支持的批量操作", nil)
+		h.jsonResponse(w, http.StatusBadRequest, "不支持的批量操作："+req.Action, nil)
 		return
 	}
 
@@ -1732,10 +1784,17 @@ func (h *Handler) GetAuditLogs(w http.ResponseWriter, r *http.Request) {
 	logs := []models.AuditLog{}
 	for rows.Next() {
 		var a models.AuditLog
+		var oldStatus, newStatus sql.NullString
 		err := rows.Scan(&a.ID, &a.OrderID, &a.OperatorID, &a.OperatorName, &a.OperatorRole,
-			&a.Action, &a.OldStatus, &a.NewStatus, &a.Remark, &a.CreatedAt)
+			&a.Action, &oldStatus, &newStatus, &a.Remark, &a.CreatedAt)
 		if err != nil {
 			continue
+		}
+		if oldStatus.Valid {
+			a.OldStatus = &oldStatus.String
+		}
+		if newStatus.Valid {
+			a.NewStatus = &newStatus.String
 		}
 		logs = append(logs, a)
 	}
@@ -1770,10 +1829,17 @@ func (h *Handler) GetOrderAuditLogs(w http.ResponseWriter, r *http.Request) {
 	logs := []models.AuditLog{}
 	for rows.Next() {
 		var a models.AuditLog
+		var oldStatus, newStatus sql.NullString
 		err := rows.Scan(&a.ID, &a.OrderID, &a.OperatorID, &a.OperatorName, &a.OperatorRole,
-			&a.Action, &a.OldStatus, &a.NewStatus, &a.Remark, &a.CreatedAt)
+			&a.Action, &oldStatus, &newStatus, &a.Remark, &a.CreatedAt)
 		if err != nil {
 			continue
+		}
+		if oldStatus.Valid {
+			a.OldStatus = &oldStatus.String
+		}
+		if newStatus.Valid {
+			a.NewStatus = &newStatus.String
 		}
 		logs = append(logs, a)
 	}
@@ -1788,11 +1854,60 @@ func (h *Handler) GetAllAuditLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	querySQL := `SELECT id, order_id, operator_id, operator_name, operator_role, action, 
-		old_status, new_status, remark, created_at 
-		FROM audit_logs ORDER BY id DESC`
+	orderNo := r.URL.Query().Get("order_no")
+	operatorName := r.URL.Query().Get("operator_name")
+	operatorRole := r.URL.Query().Get("operator_role")
+	action := r.URL.Query().Get("action")
 
-	rows, err := h.Models.DB.Query(querySQL)
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	if pageSize < 1 {
+		pageSize = 10
+	}
+	offset := (page - 1) * pageSize
+
+	whereClauses := []string{"1=1"}
+	args := []interface{}{}
+	joinClause := ""
+
+	if orderNo != "" {
+		joinClause = " LEFT JOIN outsourcing_orders o ON a.order_id = o.id"
+		whereClauses = append(whereClauses, "o.order_no LIKE ?")
+		args = append(args, "%"+orderNo+"%")
+	}
+	if operatorName != "" {
+		whereClauses = append(whereClauses, "a.operator_name LIKE ?")
+		args = append(args, "%"+operatorName+"%")
+	}
+	if operatorRole != "" {
+		whereClauses = append(whereClauses, "a.operator_role = ?")
+		args = append(args, operatorRole)
+	}
+	if action != "" {
+		whereClauses = append(whereClauses, "a.action = ?")
+		args = append(args, action)
+	}
+
+	whereSQL := strings.Join(whereClauses, " AND ")
+
+	countSQL := "SELECT COUNT(*) FROM audit_logs a" + joinClause + " WHERE " + whereSQL
+	var total int
+	err = h.Models.DB.QueryRow(countSQL, args...).Scan(&total)
+	if err != nil {
+		h.jsonResponse(w, http.StatusInternalServerError, "查询总数失败", nil)
+		return
+	}
+
+	querySQL := `SELECT a.id, a.order_id, a.operator_id, a.operator_name, a.operator_role, a.action, 
+		a.old_status, a.new_status, a.remark, a.created_at 
+		FROM audit_logs a` + joinClause + " WHERE " + whereSQL + ` ORDER BY a.id DESC LIMIT ? OFFSET ?`
+	queryArgs := append([]interface{}{}, args...)
+	queryArgs = append(queryArgs, pageSize, offset)
+
+	rows, err := h.Models.DB.Query(querySQL, queryArgs...)
 	if err != nil {
 		h.jsonResponse(w, http.StatusInternalServerError, "查询审计日志失败", nil)
 		return
@@ -1802,13 +1917,26 @@ func (h *Handler) GetAllAuditLogs(w http.ResponseWriter, r *http.Request) {
 	logs := []models.AuditLog{}
 	for rows.Next() {
 		var a models.AuditLog
+		var oldStatus, newStatus sql.NullString
 		err := rows.Scan(&a.ID, &a.OrderID, &a.OperatorID, &a.OperatorName, &a.OperatorRole,
-			&a.Action, &a.OldStatus, &a.NewStatus, &a.Remark, &a.CreatedAt)
+			&a.Action, &oldStatus, &newStatus, &a.Remark, &a.CreatedAt)
 		if err != nil {
 			continue
+		}
+		if oldStatus.Valid {
+			a.OldStatus = &oldStatus.String
+		}
+		if newStatus.Valid {
+			a.NewStatus = &newStatus.String
 		}
 		logs = append(logs, a)
 	}
 
-	h.jsonResponse(w, http.StatusOK, "获取成功", logs)
+	result := map[string]interface{}{
+		"list":  logs,
+		"total": total,
+		"page":  page,
+		"size":  pageSize,
+	}
+	h.jsonResponse(w, http.StatusOK, "获取成功", result)
 }

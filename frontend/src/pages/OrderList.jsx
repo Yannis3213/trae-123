@@ -83,6 +83,8 @@ export default function OrderList() {
   const [pagination, setPagination] = createSignal({ total: 0, page: 1, size: 10 })
   const [filter, setFilter] = createSignal(getFilterFromStorage())
   const [expandedGroups, setExpandedGroups] = createSignal({ normal: true, expiring: true, overdue: true })
+  const [showBatchFailModal, setShowBatchFailModal] = createSignal(false)
+  const [batchFailResult, setBatchFailResult] = createSignal({ success_count: 0, fail_count: 0, fail_reasons: {} })
 
   const fetchStatistics = async () => {
     try {
@@ -230,8 +232,20 @@ export default function OrderList() {
         remark: actionLabels[action]
       })
       if (res.data.code === 200) {
-        const { success_ids, failed_ids } = res.data.data
-        toast.success(`成功 ${success_ids.length} 条，失败 ${failed_ids.length} 条`)
+        const { success_ids, failed_ids, fail_reasons } = res.data.data
+        const successCount = (success_ids || []).length
+        const failCount = (failed_ids || []).length
+
+        if (failCount > 0) {
+          setBatchFailResult({
+            success_count: successCount,
+            fail_count: failCount,
+            fail_reasons: fail_reasons || {}
+          })
+          setShowBatchFailModal(true)
+        } else {
+          toast.success(`批量操作成功，共 ${successCount} 条`)
+        }
         setSelectedIds([])
         refreshData()
       } else {
@@ -705,6 +719,67 @@ export default function OrderList() {
           )}
         </div>
       </div>
+
+      {showBatchFailModal() && (
+        <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div class="bg-white rounded-lg shadow-xl w-full max-w-lg mx-4">
+            <div class="p-4 border-b flex items-center justify-between">
+              <h3 class="text-lg font-semibold">批量操作结果</h3>
+              <button
+                onClick={() => setShowBatchFailModal(false)}
+                class="text-gray-400 hover:text-gray-600 text-2xl"
+              >
+                ×
+              </button>
+            </div>
+            <div class="p-4 space-y-4">
+              <div class="flex gap-4">
+                <div class="flex-1 bg-green-50 p-3 rounded-lg text-center">
+                  <div class="text-green-600 text-2xl font-bold">{batchFailResult().success_count}</div>
+                  <div class="text-green-700 text-sm">成功条数</div>
+                </div>
+                <div class="flex-1 bg-red-50 p-3 rounded-lg text-center">
+                  <div class="text-red-600 text-2xl font-bold">{batchFailResult().fail_count}</div>
+                  <div class="text-red-700 text-sm">失败条数</div>
+                </div>
+              </div>
+              {Object.keys(batchFailResult().fail_reasons || {}).length > 0 && (
+                <div>
+                  <div class="text-sm font-medium text-gray-700 mb-2">失败详情：</div>
+                  <div class="bg-gray-50 rounded-lg max-h-64 overflow-y-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                      <thead class="bg-gray-100">
+                        <tr>
+                          <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">工单ID</th>
+                          <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">失败原因</th>
+                        </tr>
+                      </thead>
+                      <tbody class="bg-white divide-y divide-gray-200">
+                        <For each={Object.entries(batchFailResult().fail_reasons || {})}>
+                          {([orderId, reason]) => (
+                            <tr>
+                              <td class="px-3 py-2 text-sm text-gray-900">#{orderId}</td>
+                              <td class="px-3 py-2 text-sm text-red-600">{reason}</td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div class="p-4 border-t flex justify-end">
+              <button
+                onClick={() => setShowBatchFailModal(false)}
+                class="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600"
+              >
+                确定
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

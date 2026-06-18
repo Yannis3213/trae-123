@@ -26,7 +26,7 @@ const correctionStatusLabels = {
 export default function CorrectionForm() {
   const navigate = useNavigate()
   const params = useParams()
-  const orderId = params.id
+  const orderId = Number(params.id)
 
   const [loading, setLoading] = createSignal(false)
   const [submitting, setSubmitting] = createSignal(false)
@@ -59,6 +59,11 @@ export default function CorrectionForm() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const refreshData = () => {
+    fetchOrder()
+    return fetchOrder
   }
 
   const pendingCorrections = () => corrections().filter(c => c.status === 'pending')
@@ -138,7 +143,7 @@ export default function CorrectionForm() {
   }
 
   onMount(() => {
-    fetchOrder()
+    refreshData()
   })
 
   if (loading()) {

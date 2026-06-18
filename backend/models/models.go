@@ -106,16 +106,16 @@ type OrderException struct {
 }
 
 type AuditLog struct {
-	ID            int64     `json:"id"`
-	OrderID       int64     `json:"order_id"`
-	OperatorID    int64     `json:"operator_id"`
-	OperatorName  string    `json:"operator_name"`
-	OperatorRole  string    `json:"operator_role"`
-	Action        string    `json:"action"`
-	OldStatus     string    `json:"old_status"`
-	NewStatus     string    `json:"new_status"`
-	Remark        string    `json:"remark"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID            int64      `json:"id"`
+	OrderID       int64      `json:"order_id"`
+	OperatorID    int64      `json:"operator_id"`
+	OperatorName  string     `json:"operator_name"`
+	OperatorRole  string     `json:"operator_role"`
+	Action        string     `json:"action"`
+	OldStatus     *string    `json:"old_status"`
+	NewStatus     *string    `json:"new_status"`
+	Remark        string     `json:"remark"`
+	CreatedAt     time.Time  `json:"created_at"`
 }
 
 type OrderCorrection struct {

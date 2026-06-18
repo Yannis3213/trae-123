@@ -131,15 +131,15 @@ export default function AuditLogs() {
   const fetchLogs = async () => {
     setLoading(true)
     try {
-      const params = new URLSearchParams()
-      if (filter().orderNo) params.append('order_no', filter().orderNo)
-      if (filter().operatorName) params.append('operator_name', filter().operatorName)
-      if (filter().role) params.append('operator_role', filter().role)
-      if (filter().action) params.append('action', filter().action)
-      params.append('page', filter().page)
-      params.append('page_size', filter().pageSize)
+      const params = {}
+      if (filter().orderNo) params.order_no = filter().orderNo
+      if (filter().operatorName) params.operator_name = filter().operatorName
+      if (filter().role) params.operator_role = filter().role
+      if (filter().action) params.action = filter().action
+      params.page = filter().page
+      params.page_size = filter().pageSize
 
-      const res = await auditLogs.list(params.toString())
+      const res = await auditLogs.list(params)
       if (res.code === 200) {
         setLogs(res.data.list)
         setPagination({
@@ -161,6 +161,7 @@ export default function AuditLogs() {
 
   const refreshData = () => {
     fetchLogs()
+    return fetchLogs
   }
 
   const updateFilter = (key, value) => {
