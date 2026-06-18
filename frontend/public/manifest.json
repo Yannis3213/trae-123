@@ -1,0 +1,9 @@
+{
+  "name": "长租公寓月底集中处理退租申请系统",
+  "short_name": "退租管理",
+  "description": "长租公寓-月底集中处理退租申请系统",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f0f2f5",
+  "theme_color": "#1890ff"
+}

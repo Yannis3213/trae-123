@@ -1,0 +1,26 @@
+{
+  "name": "rent-return-frontend",
+  "version": "1.0.0",
+  "description": "长租公寓-月底集中处理退租申请系统 - 前端",
+  "private": true,
+  "scripts": {
+    "build": "qwik build",
+    "build.client": "vite build",
+    "build.preview": "vite build --ssr src/entry.preview.tsx",
+    "build.types": "tsc --incremental --noEmit",
+    "dev": "vite --mode ssr --port 3001",
+    "preview": "qwik build preview && vite preview --open"
+  },
+  "devDependencies": {
+    "@builder.io/qwik": "^1.5.0",
+    "@builder.io/qwik-city": "^1.5.0",
+    "@types/node": "^20.11.0",
+    "typescript": "^5.3.3",
+    "undici": "*",
+    "vite": "^5.1.0",
+    "vite-tsconfig-paths": "^4.3.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
