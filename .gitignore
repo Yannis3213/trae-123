@@ -48,6 +48,7 @@ site/
 # Go build output
 bin/
 pkg/
+!server/pkg/
 *.test
 *.out
 coverage.out

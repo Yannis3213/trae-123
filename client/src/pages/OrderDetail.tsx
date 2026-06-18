@@ -191,13 +191,14 @@ const OrderDetail: React.FC = () => {
     setEvidenceDetailLoading(true);
 
     try {
+      const currentOrderId = order?.id ? parseInt(order.id as any) || order.id : undefined;
       let res;
       if (type === 'warning') {
-        res = await warningApi.getDetail(evidenceId);
+        res = await warningApi.getDetail(evidenceId, currentOrderId);
       } else if (type === 'review') {
-        res = await reviewApi.getDetail(evidenceId);
+        res = await reviewApi.getDetail(evidenceId, currentOrderId);
       } else {
-        res = await compensationApi.getDetail(evidenceId);
+        res = await compensationApi.getDetail(evidenceId, currentOrderId);
       }
       setEvidenceDetail(res.data);
     } catch (err: any) {

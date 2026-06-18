@@ -28,9 +28,9 @@ const ReviewList: React.FC = () => {
       const response = await reviewApi.getList(params);
       setReviews(response.data.list);
       setTotal(response.data.total);
-    } catch (err) {
+    } catch (err: any) {
       console.error('获取用电复盘列表失败:', err);
-      setError('获取用电复盘列表失败，请稍后重试');
+      setError(err.message || '获取用电复盘列表失败，请稍后重试');
     } finally {
       setLoading(false);
     }
@@ -139,7 +139,15 @@ const ReviewList: React.FC = () => {
                 {reviews.length === 0 && (
                   <tr>
                     <td colSpan={8} style={{ textAlign: 'center', padding: '40px' }}>
-                      暂无数据
+                      {error ? null : total === 0 && reviews.length === 0 ? (
+                        <div>
+                          <div style={{ fontSize: '32px', marginBottom: '8px' }}>📭</div>
+                          <div style={{ color: '#999' }}>当前您暂无负责订单的复盘记录</div>
+                          <div style={{ color: '#bbb', fontSize: '12px', marginTop: '4px' }}>如需查看其他订单复盘，请联系风控经理</div>
+                        </div>
+                      ) : (
+                        '暂无数据'
+                      )}
                     </td>
                   </tr>
                 )}

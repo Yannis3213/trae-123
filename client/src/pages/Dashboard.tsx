@@ -58,8 +58,8 @@ const Dashboard: React.FC = () => {
       setWarnings(warningsRes.data.list);
       setReviews(reviewsRes.data.list);
       setCompensations(compensationsRes.data.list);
-    } catch (err) {
-      setError('数据加载失败，请稍后重试');
+    } catch (err: any) {
+      setError(err.message || '数据加载失败，请稍后重试');
       console.error('Dashboard data fetch error:', err);
     } finally {
       setLoading(false);
@@ -257,7 +257,11 @@ const Dashboard: React.FC = () => {
             {loading ? (
               <div style={styles.evidenceEmpty}>加载中...</div>
             ) : warnings.length === 0 ? (
-              <div style={styles.evidenceEmpty}>暂无数据</div>
+              <div style={{ ...styles.evidenceEmpty, color: '#999' }}>
+                <div style={{ fontSize: '20px', marginBottom: '4px' }}>📭</div>
+                <div>暂无负责订单的预警记录</div>
+                <div style={{ fontSize: '11px', color: '#bbb', marginTop: '2px' }}>联系风控经理查看全部</div>
+              </div>
             ) : (
               warnings.map((item) => (
                 <div
@@ -295,7 +299,11 @@ const Dashboard: React.FC = () => {
             {loading ? (
               <div style={styles.evidenceEmpty}>加载中...</div>
             ) : reviews.length === 0 ? (
-              <div style={styles.evidenceEmpty}>暂无数据</div>
+              <div style={{ ...styles.evidenceEmpty, color: '#999' }}>
+                <div style={{ fontSize: '20px', marginBottom: '4px' }}>📭</div>
+                <div>暂无负责订单的复盘记录</div>
+                <div style={{ fontSize: '11px', color: '#bbb', marginTop: '2px' }}>联系风控经理查看全部</div>
+              </div>
             ) : (
               reviews.map((item) => (
                 <div
@@ -330,7 +338,11 @@ const Dashboard: React.FC = () => {
             {loading ? (
               <div style={styles.evidenceEmpty}>加载中...</div>
             ) : compensations.length === 0 ? (
-              <div style={styles.evidenceEmpty}>暂无数据</div>
+              <div style={{ ...styles.evidenceEmpty, color: '#999' }}>
+                <div style={{ fontSize: '20px', marginBottom: '4px' }}>📭</div>
+                <div>暂无负责订单的补偿确认</div>
+                <div style={{ fontSize: '11px', color: '#bbb', marginTop: '2px' }}>联系风控经理查看全部</div>
+              </div>
             ) : (
               compensations.map((item) => (
                 <div

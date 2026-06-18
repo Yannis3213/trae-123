@@ -102,21 +102,30 @@ export const dashboardApi = {
 };
 
 export const warningApi = {
-  getList: (params?: { page?: number; page_size?: number; level?: string }) =>
+  getList: (params?: { page?: number; page_size?: number; level?: string; order_id?: number }) =>
     api.get<{ total: number; list: DeviationWarning[] }>('/warnings', { params }),
-  getDetail: (id: number) => api.get<DeviationWarning>(`/warnings/${id}`),
+  getDetail: (id: number, orderId?: number) =>
+    api.get<DeviationWarning>(`/warnings/${id}`, {
+      params: orderId ? { order_id: orderId } : undefined,
+    }),
 };
 
 export const reviewApi = {
-  getList: (params?: { page?: number; page_size?: number; month?: string }) =>
+  getList: (params?: { page?: number; page_size?: number; month?: string; order_id?: number }) =>
     api.get<{ total: number; list: ElectricityReview[] }>('/reviews', { params }),
-  getDetail: (id: number) => api.get<ElectricityReview>(`/reviews/${id}`),
+  getDetail: (id: number, orderId?: number) =>
+    api.get<ElectricityReview>(`/reviews/${id}`, {
+      params: orderId ? { order_id: orderId } : undefined,
+    }),
 };
 
 export const compensationApi = {
-  getList: (params?: { page?: number; page_size?: number; status?: string }) =>
+  getList: (params?: { page?: number; page_size?: number; status?: string; order_id?: number }) =>
     api.get<{ total: number; list: CompensationConfirmation[] }>('/compensations', { params }),
-  getDetail: (id: number) => api.get<CompensationConfirmation>(`/compensations/${id}`),
+  getDetail: (id: number, orderId?: number) =>
+    api.get<CompensationConfirmation>(`/compensations/${id}`, {
+      params: orderId ? { order_id: orderId } : undefined,
+    }),
 };
 
 export const exceptionApi = {

@@ -34,9 +34,9 @@ const CompensationList: React.FC = () => {
       const response = await compensationApi.getList(params);
       setCompensations(response.data.list);
       setTotal(response.data.total);
-    } catch (err) {
+    } catch (err: any) {
       console.error('获取补偿确认列表失败:', err);
-      setError('获取补偿确认列表失败，请稍后重试');
+      setError(err.message || '获取补偿确认列表失败，请稍后重试');
     } finally {
       setLoading(false);
     }
@@ -131,7 +131,15 @@ const CompensationList: React.FC = () => {
                 {compensations.length === 0 && (
                   <tr>
                     <td colSpan={6} style={{ textAlign: 'center', padding: '40px' }}>
-                      暂无数据
+                      {error ? null : total === 0 && compensations.length === 0 ? (
+                        <div>
+                          <div style={{ fontSize: '32px', marginBottom: '8px' }}>📭</div>
+                          <div style={{ color: '#999' }}>当前您暂无负责订单的补偿确认</div>
+                          <div style={{ color: '#bbb', fontSize: '12px', marginTop: '4px' }}>如需查看其他订单补偿，请联系风控经理</div>
+                        </div>
+                      ) : (
+                        '暂无数据'
+                      )}
                     </td>
                   </tr>
                 )}
