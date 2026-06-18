@@ -173,5 +173,7 @@ export interface TransitionsResponse {
   current_status: ComplaintStatus;
   role: UserRole;
   role_name: string;
+  user_real_name: string;
+  conflict_hint: string;
   transitions: Transition[];
 }

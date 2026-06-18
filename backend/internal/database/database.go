@@ -268,7 +268,8 @@ func seedInitialData() error {
 		{"BATCH-2026-0615-001", "政务服务网投诉渠道", "张敏", 4, 4, 0, 0, 0, "演示数据批次-政务网"},
 		{"BATCH-2026-0615-002", "12345市民热线转办", "张敏", 3, 3, 0, 0, 0, "演示数据批次-12345热线"},
 		{"BATCH-2026-0617-001", "来访现场登记", "张敏", 3, 3, 0, 0, 0, "演示数据批次-来访登记"},
-		{"BATCH-2026-0618-001", "政务APP反馈模块", "张敏", 3, 2, 0, 1, 0, "演示数据批次-政务APP(含1条差异)"},
+		{"BATCH-2026-0618-001", "政务APP反馈模块", "张敏", 4, 2, 1, 1, 0, "演示数据批次-政务APP（含1条重复+1条差异）"},
+		{"BATCH-2026-0619-001", "邮箱来件汇总", "李刚", 3, 1, 1, 0, 1, "演示数据批次-邮箱（含1条重复+1条失败）"},
 	}
 
 	for _, b := range batches {
@@ -399,6 +400,14 @@ func seedInitialData() error {
 			"来访现场登记", "BATCH-2026-0617-001",
 			"交通运输局", "",
 			now.AddDate(0, 0, 0), false, false, "", "", ""},
+
+		{"ZW-2026-0619-001", "道路运输车辆年审检测结果查询不到",
+			"本单位5辆货运车辆已于上周完成技术等级评定检测，线上查询系统显示未检测，影响年审办理。",
+			models.LineReplySettlement, models.StatusPendingConfirm,
+			"杨先生", "133****5599", "钱塘区下沙街道",
+			"邮箱来件汇总", "BATCH-2026-0619-001",
+			"交通运输局", "李刚",
+			now.AddDate(0, 0, 3), false, false, "李刚", "", ""},
 	}
 
 	replyContentMap := map[string]string{
@@ -460,6 +469,42 @@ func seedInitialData() error {
 		if err := seedAttachments(complaintID, c); err != nil {
 			return err
 		}
+	}
+
+	var diffComplaintID, batch19ComplaintID int64
+	DB.QueryRow("SELECT id FROM complaints WHERE complaint_no = ?", "ZW-2026-0615-009").Scan(&diffComplaintID)
+	DB.QueryRow("SELECT id FROM complaints WHERE complaint_no = ?", "ZW-2026-0619-001").Scan(&batch19ComplaintID)
+
+	if diffComplaintID > 0 {
+		auditTime := now.AddDate(0, 0, 1)
+		_, _ = DB.Exec(
+			`INSERT INTO audit_remarks (complaint_id, audit_status, audit_content, auditor, auditor_role, is_key_track, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			diffComplaintID, models.StatusPendingConfirm,
+			"【批次重复拦截-BATCH-2026-0618-001】本批次提交4条，其中1条(ZW-2026-0615-001)已在历史批次中匹配到完全相同投诉人+联系电话+诉求内容，判定为重复投诉，未重复入库，建议与该主单合并处理。",
+			"张敏", "window_clerk", true, auditTime,
+		)
+		_, _ = DB.Exec(
+			`INSERT INTO audit_remarks (complaint_id, audit_status, audit_content, auditor, auditor_role, is_key_track, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			diffComplaintID, models.StatusException,
+			"【批次差异告警-BATCH-2026-0618-001】本投诉单(ZW-2026-0615-009)与历史同批次的类似事项记录比对，存在以下差异：(1)投诉人姓名相同但联系电话尾号不同(1380 vs 1390)；(2)诉求中涉及的窗口编号不同(3号 vs 5号)。系统判定为差异单已入库，需人工核验真伪，diff_info 已留存。",
+			"李刚", "approval_clerk", true, auditTime.Add(time.Minute*30),
+		)
+	}
+
+	if batch19ComplaintID > 0 {
+		failTime := now.AddDate(0, 0, 1)
+		_, _ = DB.Exec(
+			`INSERT INTO audit_remarks (complaint_id, audit_status, audit_content, auditor, auditor_role, is_key_track, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			batch19ComplaintID, models.StatusPendingConfirm,
+			"【批次失败记录-BATCH-2026-0619-001】本批次共提交3条，入库成功1条(本单)，其中1条因关键字段缺失未入库：缺少必填的'联系电话'字段，投诉标题为'残疾人公交卡年审'，需导入人补正后重新提交；另有1条与ZW-2026-0615-002重复被拦截。",
+			"李刚", "approval_clerk", true, failTime,
+		)
+		_, _ = DB.Exec(
+			`INSERT INTO audit_remarks (complaint_id, audit_status, audit_content, auditor, auditor_role, is_key_track, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			batch19ComplaintID, models.StatusPendingConfirm,
+			"【批次重复拦截-BATCH-2026-0619-001】本批次1条重复拦截详情：投诉事项'营业执照名称变更咨询'与ZW-2026-0615-002投诉人、联系电话、诉求内容完全一致，已自动标记重复，未重复入库。",
+			"李刚", "approval_clerk", false, failTime.Add(time.Minute*45),
+		)
 	}
 
 	return nil

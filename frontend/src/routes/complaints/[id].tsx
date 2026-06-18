@@ -36,6 +36,8 @@ export default function ComplaintDetail() {
   const [exceptionDesc, setExceptionDesc] = createSignal("");
   const [remarkText, setRemarkText] = createSignal("");
   const [submitting, setSubmitting] = createSignal(false);
+  const [latestServerStatus, setLatestServerStatus] = createSignal<ComplaintStatus>("");
+  const [conflictHint, setConflictHint] = createSignal("");
 
   const flowSteps = [
     { key: "待确认", label: "待确认", role: "窗口受理员" },
@@ -64,13 +66,23 @@ export default function ComplaintDetail() {
       const user = currentUser();
       if (user && d.complaint) {
         try {
-          const t = await api.getAvailableTransitions(id(), user.role);
+          const t = await api.getAvailableTransitions(id());
           setTransitions(t.transitions);
+          setLatestServerStatus(t.current_status);
+          setConflictHint(t.conflict_hint);
+          if (d.complaint.status !== t.current_status) {
+            showToast("info", "状态已同步", `页面状态已与服务端同步：${t.current_status}`);
+            setComplaint({ ...d.complaint, status: t.current_status });
+          }
         } catch {
           setTransitions([]);
+          setLatestServerStatus("");
+          setConflictHint("");
         }
       } else {
         setTransitions([]);
+        setLatestServerStatus("");
+        setConflictHint("");
       }
     } catch (e: any) {
       showToast("error", "加载失败", e.message);
@@ -136,6 +148,12 @@ export default function ComplaintDetail() {
       showToast("error", "参数不完整", "请填写异常原因描述");
       return;
     }
+    const cur = complaint();
+    if (cur && latestServerStatus() && cur.status !== latestServerStatus()) {
+      showToast("error", "状态已变更", conflictHint() || `当前服务端状态为「${latestServerStatus()}」，请刷新后重试`);
+      await loadDetail();
+      return;
+    }
     setSubmitting(true);
     try {
       await api.updateComplaintStatus(id(), {
@@ -152,7 +170,13 @@ export default function ComplaintDetail() {
       setExceptionDesc("");
       await loadDetail();
     } catch (e: any) {
-      showToast("error", "操作失败", e.message);
+      const msg = e.message || "";
+      if (msg.includes("状态冲突") || msg.includes("Conflict") || String(e).includes("409")) {
+        showToast("error", "状态冲突", "检测到并发状态变更，页面已刷新为最新状态");
+        await loadDetail();
+      } else {
+        showToast("error", "操作失败", msg);
+      }
     } finally {
       setSubmitting(false);
     }

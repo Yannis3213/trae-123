@@ -670,6 +670,8 @@ func GetAvailableTransitionsAPI(c *gin.Context) {
 		"current_status": curStatus,
 		"role":           u.Role,
 		"role_name":      u.RoleName,
+		"user_real_name": u.RealName,
+		"conflict_hint":  fmt.Sprintf("当前投诉单状态为「%s」，若与页面显示不一致请刷新后重试", curStatus),
 		"transitions":    result,
 	})
 }
