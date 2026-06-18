@@ -505,11 +505,13 @@ def init_database():
                 batch_no="BATCH-20260618-A1B2C3",
                 event_id=5,
                 event_no="BAG-2026-0005",
+                event_version=3,
                 success=False,
                 fail_reason="缺证据",
                 fail_detail="附件或处理结果不完整，无法通过核验",
                 rollback_queue="行李主管队列",
                 correction_handler="李主管",
+                correction_handler_role="行李主管",
                 abnormal_reason="缺证据",
                 operator="王经理",
                 operator_role="站点经理",
@@ -519,13 +521,79 @@ def init_database():
                 batch_no="BATCH-20260618-A1B2C3",
                 event_id=6,
                 event_no="BAG-2026-0006",
+                event_version=4,
                 success=True,
                 rollback_queue=None,
                 correction_handler=None,
+                correction_handler_role=None,
                 abnormal_reason=None,
                 operator="王经理",
                 operator_role="站点经理",
                 audit_remark="月底批量核验"
+            ),
+            BatchResult(
+                batch_no="BATCH-20260618-X9Y8Z7",
+                event_id=3,
+                event_no="BAG-2026-0003",
+                event_version=2,
+                success=False,
+                fail_reason="逾期",
+                fail_detail="逾期单据(优先判定)：逾期优先于缺证据，请先单独处理逾期问题",
+                rollback_queue="行李主管队列",
+                correction_handler="李主管",
+                correction_handler_role="行李主管",
+                abnormal_reason="逾期",
+                operator="王经理",
+                operator_role="站点经理",
+                audit_remark="月底批量核验-逾期缺材料混合批次"
+            ),
+            BatchResult(
+                batch_no="BATCH-20260618-X9Y8Z7",
+                event_id=9,
+                event_no="BAG-2026-0009",
+                event_version=4,
+                success=False,
+                fail_reason="缺证据",
+                fail_detail="附件或处理结果不完整，无法通过核验",
+                rollback_queue="行李主管队列",
+                correction_handler="李主管",
+                correction_handler_role="行李主管",
+                abnormal_reason="缺证据",
+                operator="王经理",
+                operator_role="站点经理",
+                audit_remark="月底批量核验-逾期缺材料混合批次"
+            ),
+            BatchResult(
+                batch_no="BATCH-20260618-X9Y8Z7",
+                event_id=8,
+                event_no="BAG-2026-0008",
+                event_version=1,
+                success=False,
+                fail_reason="逾期",
+                fail_detail="逾期单据(优先判定)：逾期优先于缺证据，请先单独处理逾期问题",
+                rollback_queue="行李主管队列",
+                correction_handler="李主管",
+                correction_handler_role="行李主管",
+                abnormal_reason="逾期",
+                operator="王经理",
+                operator_role="站点经理",
+                audit_remark="月底批量核验-逾期缺材料混合批次"
+            ),
+            BatchResult(
+                batch_no="BATCH-20260618-X9Y8Z7",
+                event_id=12,
+                event_no="BAG-2026-0012",
+                event_version=5,
+                success=False,
+                fail_reason="状态冲突",
+                fail_detail="状态冲突：版本号不一致(v5≠v3)，请刷新后重试",
+                rollback_queue="值机员队列",
+                correction_handler="张值机",
+                correction_handler_role="值机员",
+                abnormal_reason="状态冲突",
+                operator="王经理",
+                operator_role="站点经理",
+                audit_remark="月底批量核验-逾期缺材料混合批次"
             ),
         ]
         db.add_all(batch_results)
@@ -543,6 +611,10 @@ def init_database():
         print("  BAG-2026-0012 → 状态冲突（版本不一致）")
         print("  BAG-2026-0010 → 旧版本风险（version=3，多次流转）")
         print("  BAG-2026-0012 → 越权（赔付金额超过主管权限）")
+        print()
+        print("混合批次演示样例：")
+        print("  BATCH-20260618-X9Y8Z7 → 逾期优先失败 + 缺证据 + 状态冲突 混合样例（4条失败）")
+        print("  BATCH-20260618-A1B2C3 → 部分成功（1成功1失败）样例")
 
     except Exception as e:
         db.rollback()

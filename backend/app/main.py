@@ -2,6 +2,7 @@ from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from sqlalchemy.orm import Session
+from sqlalchemy import func, Integer
 from typing import List, Optional
 from datetime import datetime, timedelta
 import uuid
@@ -11,6 +12,7 @@ from .models import User, BaggageEvent, AuditTrail, BatchResult
 from .schemas import (
     UserLogin, UserResponse, BaggageEventResponse, AuditTrailResponse,
     BatchProcessRequest, BatchProcessResponse, BatchResultItem,
+    BatchResultResponse, BatchHistoryItem,
     StatusUpdateRequest, BaggageEventUpdate
 )
 from passlib.context import CryptContext
@@ -315,17 +317,20 @@ def batch_process(
             results.append(BatchResultItem(
                 event_id=item.event_id,
                 event_no="UNKNOWN",
+                event_version=0,
                 success=False,
                 fail_reason="事件单不存在",
                 fail_detail="未找到该事件单记录",
                 rollback_queue=None,
                 correction_handler=None,
-                abnormal_reason="事件单不存在"
+                abnormal_reason="事件单不存在",
+                audit_remark=request.remark
             ))
             batch_result_fail = BatchResult(
                 batch_no=batch_no,
                 event_id=item.event_id,
                 event_no="UNKNOWN",
+                event_version=0,
                 success=False,
                 fail_reason="事件单不存在",
                 fail_detail="未找到该事件单记录",
@@ -344,23 +349,27 @@ def batch_process(
             results.append(BatchResultItem(
                 event_id=item.event_id,
                 event_no=event.event_no,
+                event_version=event.version,
                 success=False,
                 fail_reason=version_error,
                 fail_detail=f"{version_error}：无法处理此事件单",
                 rollback_queue=rollback_info[0],
                 correction_handler=rollback_info[1],
                 correction_handler_role=rollback_info[2],
-                abnormal_reason=version_error
+                abnormal_reason=version_error,
+                audit_remark=request.remark
             ))
             batch_result_fail = BatchResult(
                 batch_no=batch_no,
                 event_id=event.id,
                 event_no=event.event_no,
+                event_version=event.version,
                 success=False,
                 fail_reason=version_error,
                 fail_detail=f"{version_error}：无法处理此事件单",
                 rollback_queue=rollback_info[0],
                 correction_handler=rollback_info[1],
+                correction_handler_role=rollback_info[2],
                 abnormal_reason=version_error,
                 operator=current_user.real_name,
                 operator_role=current_user.role,
@@ -370,6 +379,49 @@ def batch_process(
             continue
 
         if request.action == "核验完成":
+            if event.is_overdue:
+                fail_count += 1
+                event.abnormal_reason = "逾期"
+                event.audit_remark = (event.audit_remark + "；" if event.audit_remark else "") + f"批量核验失败[{batch_no}]：逾期(优先判定)，" + (request.remark or "逾期不能核验完成，需先处理逾期问题")
+                rollback_info = ROLLBACK_MAP.get(event.queue_type, ("值机员队列", "张值机", "值机员"))
+                results.append(BatchResultItem(
+                    event_id=item.event_id,
+                    event_no=event.event_no,
+                    event_version=event.version,
+                    success=False,
+                    fail_reason="逾期",
+                    fail_detail="逾期单据(优先判定)：逾期优先于缺证据，请先单独处理逾期问题",
+                    rollback_queue=event.queue_type,
+                    correction_handler=event.current_handler,
+                    correction_handler_role=event.current_handler_role,
+                    abnormal_reason="逾期",
+                    audit_remark=request.remark
+                ))
+                batch_result_fail = BatchResult(
+                    batch_no=batch_no,
+                    event_id=event.id,
+                    event_no=event.event_no,
+                    event_version=event.version,
+                    success=False,
+                    fail_reason="逾期",
+                    fail_detail="逾期单据(优先判定)：逾期优先于缺证据，请先单独处理逾期问题",
+                    rollback_queue=event.queue_type,
+                    correction_handler=event.current_handler,
+                    correction_handler_role=event.current_handler_role,
+                    abnormal_reason="逾期",
+                    operator=current_user.real_name,
+                    operator_role=current_user.role,
+                    audit_remark=request.remark
+                )
+                db.add(batch_result_fail)
+                add_audit_trail(
+                    db, event.id, event.event_no, current_user.real_name,
+                    current_user.role, "批量核验失败",
+                    event.status, event.status,
+                    f"批次号：{batch_no}；失败原因：逾期(优先判定)；备注：{request.remark or '无'}"
+                )
+                continue
+
             if not check_required_attachments(event):
                 fail_count += 1
                 event.abnormal_reason = "缺证据"
@@ -378,23 +430,27 @@ def batch_process(
                 results.append(BatchResultItem(
                     event_id=item.event_id,
                     event_no=event.event_no,
+                    event_version=event.version,
                     success=False,
                     fail_reason="缺证据",
                     fail_detail="附件或处理结果不完整，无法通过核验",
                     rollback_queue=event.queue_type,
                     correction_handler=event.current_handler,
                     correction_handler_role=event.current_handler_role,
-                    abnormal_reason="缺证据"
+                    abnormal_reason="缺证据",
+                    audit_remark=request.remark
                 ))
                 batch_result_fail = BatchResult(
                     batch_no=batch_no,
                     event_id=event.id,
                     event_no=event.event_no,
+                    event_version=event.version,
                     success=False,
                     fail_reason="缺证据",
                     fail_detail="附件或处理结果不完整，无法通过核验",
                     rollback_queue=event.queue_type,
                     correction_handler=event.current_handler,
+                    correction_handler_role=event.current_handler_role,
                     abnormal_reason="缺证据",
                     operator=current_user.real_name,
                     operator_role=current_user.role,
@@ -406,45 +462,6 @@ def batch_process(
                     current_user.role, "批量核验失败",
                     event.status, event.status,
                     f"批次号：{batch_no}；失败原因：缺证据；备注：{request.remark or '无'}"
-                )
-                continue
-
-            if event.is_overdue:
-                fail_count += 1
-                event.abnormal_reason = "逾期"
-                event.audit_remark = (event.audit_remark + "；" if event.audit_remark else "") + f"批量核验失败[{batch_no}]：逾期单据，" + (request.remark or "逾期不能核验完成，需先处理逾期问题")
-                rollback_info = ROLLBACK_MAP.get(event.queue_type, ("值机员队列", "张值机", "值机员"))
-                results.append(BatchResultItem(
-                    event_id=item.event_id,
-                    event_no=event.event_no,
-                    success=False,
-                    fail_reason="逾期",
-                    fail_detail="逾期单据不能核验完成，请先单独处理逾期问题",
-                    rollback_queue=event.queue_type,
-                    correction_handler=event.current_handler,
-                    correction_handler_role=event.current_handler_role,
-                    abnormal_reason="逾期"
-                ))
-                batch_result_fail = BatchResult(
-                    batch_no=batch_no,
-                    event_id=event.id,
-                    event_no=event.event_no,
-                    success=False,
-                    fail_reason="逾期",
-                    fail_detail="逾期单据不能核验完成，请先单独处理逾期问题",
-                    rollback_queue=event.queue_type,
-                    correction_handler=event.current_handler,
-                    abnormal_reason="逾期",
-                    operator=current_user.real_name,
-                    operator_role=current_user.role,
-                    audit_remark=request.remark
-                )
-                db.add(batch_result_fail)
-                add_audit_trail(
-                    db, event.id, event.event_no, current_user.real_name,
-                    current_user.role, "批量核验失败",
-                    event.status, event.status,
-                    f"批次号：{batch_no}；失败原因：逾期；备注：{request.remark or '无'}"
                 )
                 continue
 
@@ -488,9 +505,11 @@ def batch_process(
             batch_no=batch_no,
             event_id=event.id,
             event_no=event.event_no,
+            event_version=event.version,
             success=True,
             rollback_queue=event.rollback_queue,
             correction_handler=event.correction_handler,
+            correction_handler_role=event.correction_handler_role,
             abnormal_reason=event.abnormal_reason,
             operator=current_user.real_name,
             operator_role=current_user.role,
@@ -502,11 +521,13 @@ def batch_process(
         results.append(BatchResultItem(
             event_id=item.event_id,
             event_no=event.event_no,
+            event_version=event.version,
             success=True,
             rollback_queue=event.rollback_queue,
             correction_handler=event.correction_handler,
             correction_handler_role=event.correction_handler_role,
-            abnormal_reason=event.abnormal_reason
+            abnormal_reason=event.abnormal_reason,
+            audit_remark=request.remark
         ))
 
     db.commit()
@@ -518,6 +539,82 @@ def batch_process(
         fail_count=fail_count,
         results=results
     )
+
+@app.get("/api/batch/history", response_model=List[BatchHistoryItem])
+def get_batch_history(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    from sqlalchemy import func
+    rows = (
+        db.query(
+            BatchResult.batch_no,
+            BatchResult.operator,
+            BatchResult.operator_role,
+            BatchResult.audit_remark,
+            func.min(BatchResult.created_at).label("created_at"),
+            func.count(BatchResult.id).label("total_count"),
+            func.sum(func.cast(BatchResult.success, Integer)).label("success_count"),
+            func.sum(func.cast(~BatchResult.success, Integer)).label("fail_count"),
+        )
+        .group_by(
+            BatchResult.batch_no,
+            BatchResult.operator,
+            BatchResult.operator_role,
+            BatchResult.audit_remark,
+        )
+        .order_by(func.min(BatchResult.created_at).desc())
+        .limit(50)
+        .all()
+    )
+
+    action_map = {
+        "批量提交核验": "批量提交核验",
+        "批量核验驳回": "批量核验驳回",
+        "批量核验通过": "批量核验通过",
+        "批量核验失败": "批量核验失败",
+    }
+
+    history: List[BatchHistoryItem] = []
+    for row in rows:
+        batch_no = row.batch_no
+        action = "批量处理"
+        first_trail = (
+            db.query(AuditTrail)
+            .filter(AuditTrail.remark.contains(f"批次号：{batch_no}"))
+            .order_by(AuditTrail.id.asc())
+            .first()
+        )
+        if first_trail:
+            raw_action = first_trail.action
+            action = raw_action if raw_action in action_map.values() else raw_action
+
+        history.append(BatchHistoryItem(
+            batch_no=batch_no,
+            operator=row.operator,
+            operator_role=row.operator_role,
+            action=action,
+            total_count=row.total_count or 0,
+            success_count=row.success_count or 0,
+            fail_count=row.fail_count or 0,
+            created_at=row.created_at,
+            audit_remark=row.audit_remark,
+        ))
+    return history
+
+@app.get("/api/batch/{batch_no}", response_model=List[BatchResultResponse])
+def get_batch_detail(
+    batch_no: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    rows = (
+        db.query(BatchResult)
+        .filter(BatchResult.batch_no == batch_no)
+        .order_by(BatchResult.id.asc())
+        .all()
+    )
+    return rows
 
 @app.get("/api/stats")
 def get_stats(

@@ -94,6 +94,7 @@ class BatchProcessRequest(BaseModel):
 class BatchResultItem(BaseModel):
     event_id: int
     event_no: str
+    event_version: int
     success: bool
     fail_reason: Optional[str] = None
     fail_detail: Optional[str] = None
@@ -101,6 +102,7 @@ class BatchResultItem(BaseModel):
     correction_handler: Optional[str] = None
     correction_handler_role: Optional[str] = None
     abnormal_reason: Optional[str] = None
+    audit_remark: Optional[str] = None
 
 class BatchProcessResponse(BaseModel):
     batch_no: str
@@ -108,6 +110,37 @@ class BatchProcessResponse(BaseModel):
     success_count: int
     fail_count: int
     results: List[BatchResultItem]
+
+class BatchResultResponse(BaseModel):
+    id: int
+    batch_no: str
+    event_id: int
+    event_no: str
+    event_version: int
+    success: bool
+    fail_reason: Optional[str] = None
+    fail_detail: Optional[str] = None
+    rollback_queue: Optional[str] = None
+    correction_handler: Optional[str] = None
+    correction_handler_role: Optional[str] = None
+    abnormal_reason: Optional[str] = None
+    operator: str
+    operator_role: str
+    audit_remark: Optional[str] = None
+    created_at: datetime
+    class Config:
+        from_attributes = True
+
+class BatchHistoryItem(BaseModel):
+    batch_no: str
+    operator: str
+    operator_role: str
+    action: str
+    total_count: int
+    success_count: int
+    fail_count: int
+    created_at: datetime
+    audit_remark: Optional[str] = None
 
 class StatusUpdateRequest(BaseModel):
     status: str

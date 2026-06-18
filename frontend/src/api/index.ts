@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { User, BaggageEvent, AuditTrail, BatchProcessResponse, BatchProcessRequest, StatusUpdateRequest, BaggageEventUpdate, Stats } from '../types'
+import { User, BaggageEvent, AuditTrail, BatchProcessResponse, BatchProcessRequest, StatusUpdateRequest, BaggageEventUpdate, Stats, BatchHistoryItem, BatchResultResponse } from '../types'
 
 const BACKEND_PORT = 8005
 const BASE_URL = `/api`
@@ -72,6 +72,16 @@ export const batchProcess = async (
 
 export const getStats = async (): Promise<Stats> => {
   const response = await api.get<Stats>('/stats')
+  return response.data
+}
+
+export const getBatchHistory = async (): Promise<BatchHistoryItem[]> => {
+  const response = await api.get<BatchHistoryItem[]>('/batch/history')
+  return response.data
+}
+
+export const getBatchDetail = async (batchNo: string): Promise<BatchResultResponse[]> => {
+  const response = await api.get<BatchResultResponse[]>(`/batch/${batchNo}`)
   return response.data
 }
 

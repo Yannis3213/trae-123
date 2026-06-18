@@ -52,6 +52,7 @@ export interface AuditTrail {
 export interface BatchResultItem {
   event_id: number
   event_no: string
+  event_version: number
   success: boolean
   fail_reason?: string
   fail_detail?: string
@@ -59,6 +60,38 @@ export interface BatchResultItem {
   correction_handler?: string
   correction_handler_role?: string
   abnormal_reason?: string
+  audit_remark?: string
+}
+
+export interface BatchResultResponse {
+  id: number
+  batch_no: string
+  event_id: number
+  event_no: string
+  event_version: number
+  success: boolean
+  fail_reason?: string
+  fail_detail?: string
+  rollback_queue?: string
+  correction_handler?: string
+  correction_handler_role?: string
+  abnormal_reason?: string
+  operator: string
+  operator_role: string
+  audit_remark?: string
+  created_at: string
+}
+
+export interface BatchHistoryItem {
+  batch_no: string
+  operator: string
+  operator_role: string
+  action: string
+  total_count: number
+  success_count: number
+  fail_count: number
+  created_at: string
+  audit_remark?: string
 }
 
 export interface BatchProcessResponse {
