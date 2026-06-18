@@ -191,6 +191,7 @@ class ImportController(Controller):
                 "success": True,
                 "message": f"批量导入完成：成功 {success_count} 条，失败 {failed_count} 条",
                 "data": {
+                    "id": batch_import.id,
                     "batch_no": batch_no,
                     "total_count": batch_import.total_count,
                     "success_count": success_count,

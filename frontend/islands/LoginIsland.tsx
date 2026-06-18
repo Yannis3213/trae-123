@@ -19,7 +19,7 @@ export default function LoginIsland() {
         body: JSON.stringify({ username, password }),
       });
       clearAuth();
-      setAuthToken(res.data.access_token, res.data.user);
+      setAuthToken(res.data.token, res.data.user);
       window.location.href = "/complaints";
     } catch (err: any) {
       setError(err.message || "登录失败，请检查账号密码");

@@ -201,4 +201,5 @@ class OrderStatistics(BaseModel):
     pending_assign: int = 0
     transferred: int = 0
     visited: int = 0
+    by_status: dict = {}
     by_type: dict = {}

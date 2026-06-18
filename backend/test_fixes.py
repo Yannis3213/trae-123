@@ -17,8 +17,8 @@ def api(method, path, token=None, body=None):
 
 def main():
     _, login = api("POST", "/api/auth/login", body={"username": "keeper01", "password": "123456"})
-    token = login["token"]
-    print(f"✅ 登录成功: {login['user']['real_name']}")
+    token = login["data"]["token"]
+    print(f"✅ 登录成功: {login['data']['user']['real_name']}")
 
     print("\n=== 测试1：重复补正（corrected_at 已存在）应返回 409 ===")
     code, data = api("POST", "/api/imports/details/4/correct", token, {

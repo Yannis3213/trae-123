@@ -11,7 +11,7 @@ class AuthController(Controller):
     path = "/"
 
     @post("/login")
-    async def login(self, data: LoginRequest) -> LoginResponse:
+    async def login(self, data: LoginRequest) -> dict:
         db = SessionLocal()
         try:
             user = db.query(User).filter(User.username == data.username).first()
@@ -21,15 +21,18 @@ class AuthController(Controller):
             access_token = create_access_token(
                 data={"sub": str(user.id), "role": user.role.value, "username": user.username}
             )
-            return LoginResponse(
-                token=access_token,
-                user={
-                    "id": user.id,
-                    "username": user.username,
-                    "real_name": user.real_name,
-                    "role": user.role.value
+            return {
+                "success": True,
+                "data": {
+                    "token": access_token,
+                    "user": {
+                        "id": user.id,
+                        "username": user.username,
+                        "real_name": user.real_name,
+                        "role": user.role.value
+                    }
                 }
-            )
+            }
         finally:
             db.close()
 

@@ -131,6 +131,12 @@ class OrderController(Controller):
             stats.transferred = len([o for o in all_orders if o.status == OrderStatus.TRANSFERRED])
             stats.visited = len([o for o in all_orders if o.status == OrderStatus.VISITED])
 
+            stats.by_status = {
+                OrderStatus.PENDING_ASSIGN.value: stats.pending_assign,
+                OrderStatus.TRANSFERRED.value: stats.transferred,
+                OrderStatus.VISITED.value: stats.visited,
+            }
+
             stats.by_type = {}
             for t in OrderType:
                 count = len([o for o in all_orders if o.order_type == t])
