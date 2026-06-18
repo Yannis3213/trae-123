@@ -167,6 +167,7 @@ function seedData(db) {
   insertAudit.run(uuidv4(), orderId3, 'approve', '待复核', '已归档', managerId, '区域负责人', '审批通过');
   insertAudit.run(uuidv4(), orderId4, 'create', null, '草稿', inspectorId, '站点巡检员', '创建工单');
   insertAudit.run(uuidv4(), orderId4, 'submit', '草稿', '待复核', inspectorId, '站点巡检员', '提交复核（缺少证据）');
+  insertAudit.run(uuidv4(), orderId4, 'review', '待复核', '待复核', engineerId, '运维工程师', '已审核（发现证据缺失）');
   insertAudit.run(uuidv4(), orderId5, 'create', null, '草稿', inspectorId, '站点巡检员', '创建工单');
   insertAudit.run(uuidv4(), orderId5, 'submit', '草稿', '待复核', inspectorId, '站点巡检员', '首次提交');
   insertAudit.run(uuidv4(), orderId5, 'review', '待复核', '待复核', engineerId, '运维工程师', '已审核');
@@ -175,7 +176,7 @@ function seedData(db) {
   insertAudit.run(uuidv4(), orderId6, 'create', null, '草稿', inspectorId, '站点巡检员', '创建工单');
   insertAudit.run(uuidv4(), orderId6, 'submit', '草稿', '待复核', inspectorId, '站点巡检员', '提交复核');
   insertAudit.run(uuidv4(), orderId6, 'review', '待复核', '待复核', engineerId, '运维工程师', '已审核');
-  insertAudit.run(uuidv4(), orderId6, 'reject_approve', '待复核', '待复核', managerSouthId, '区域负责人', '拒绝归档：区域负责人不具备复核权限');
+  insertAudit.run(uuidv4(), orderId6, 'approve_reject', '待复核', '待复核', managerSouthId, '区域负责人', '拒绝归档：区域负责人不具备复核权限');
   insertAudit.run(uuidv4(), orderId7, 'create', null, '草稿', inspectorSouthId, '站点巡检员', '创建工单');
   insertAudit.run(uuidv4(), orderId7, 'submit', '草稿', '待复核', inspectorSouthId, '站点巡检员', '提交复核');
   insertAudit.run(uuidv4(), orderId7, 'review', '待复核', '待复核', engineerSouthId, '运维工程师', '已审核');

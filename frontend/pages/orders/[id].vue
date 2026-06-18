@@ -70,7 +70,7 @@
         </div>
       </div>
 
-      <div v-if="needsCorrection && isInspector && order.status === '草稿'" class="card mb-3 correction-card">
+      <div v-if="needsCorrection && isInspector && (order.status === '草稿' || (order.status === '待复核' && order.exception_type === 'MISSING_EVIDENCE'))" class="card mb-3 correction-card">
         <div class="card-header correction-header">
           <span>⚠ 补正提交</span>
           <span class="correction-type-badges">
@@ -126,6 +126,7 @@
           <button class="btn btn-outline" @click="navigateTo(`/orders/${orderId}/edit`)">编辑</button>
         </template>
         <template v-if="order.status === '待复核' && isEngineer">
+          <button class="btn btn-primary" @click="handleReview">已审核</button>
           <button class="btn btn-danger" @click="showReturnModal = true">退回</button>
         </template>
         <template v-if="order.status === '待复核' && isManager">
@@ -441,7 +442,9 @@ const needsCorrection = computed(() => {
 
 const canEditEvidence = computed(() => {
   if (!order.value || !isInspector.value) return false
-  return order.value.status === '草稿'
+  if (order.value.status === '草稿') return true
+  if (order.value.status === '待复核' && order.value.exception_type === 'MISSING_EVIDENCE') return true
+  return false
 })
 
 const canEditInventory = computed(() => {
@@ -558,6 +561,7 @@ const auditActionLabel = (action: string) => {
     'submit': '提交复核',
     'review': '审核处理',
     'approve': '审批归档',
+    'approve_reject': '拒绝归档',
     'return': '退回修改',
     'return_reject': '拒绝退回',
     'reject_approve': '拒绝归档',
@@ -686,6 +690,21 @@ const handleArchive = async () => {
     const errData = e?.data
     if (errData?.order) applyResponseOrder(errData.order)
     showToast(false, errData?.message || '归档失败，工单状态保持原队列')
+  } finally {
+    submitting.value = false
+  }
+}
+
+const handleReview = async () => {
+  submitting.value = true
+  try {
+    const resp = await $post<any>(`/api/orders/${orderId.value}/review`)
+    order.value = resp
+    showToast(true, '已标记审核，区域负责人可进行归档或退回')
+  } catch (e: any) {
+    const errData = e?.data
+    if (errData?.order) applyResponseOrder(errData.order)
+    showToast(false, errData?.message || '审核失败')
   } finally {
     submitting.value = false
   }
