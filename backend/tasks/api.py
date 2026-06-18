@@ -88,29 +88,42 @@ def _enrich_user(u):
 
 
 def _enrich_task(task):
-    data = FishingTaskSchema.model_validate(task).model_dump()
+    base_fields = [
+        'id', 'task_no', 'pond_no', 'fish_species',
+        'plan_weight', 'actual_weight', 'plan_date', 'actual_date',
+        'operator', 'status', 'stage', 'source',
+        'sorting_weight', 'sorting_date', 'sorting_operator',
+        'sales_weight', 'sales_date', 'sales_operator', 'buyer_name',
+        'created_by_id', 'created_at', 'updated_at', 'import_snapshot'
+    ]
+    data = {}
+    for f in base_fields:
+        data[f] = getattr(task, f, None)
     data['status_label'] = STATUS_LABELS.get(task.status, task.status)
     data['stage_label'] = STAGE_LABELS.get(task.stage, task.stage)
     data['source_label'] = SOURCE_LABELS.get(task.source, task.source)
     data['created_by_name'] = task.created_by.username if task.created_by else ''
 
+    att_qs = task.attachments.all()
     attachments = []
-    for att in task.attachments.all():
-        att_data = AttachmentSchema.model_validate(att).model_dump()
+    for att in att_qs:
+        att_data = AttachmentSchema.model_validate(att, from_attributes=True).model_dump()
         attachments.append(att_data)
     data['attachments'] = attachments
 
+    rec_qs = task.processing_records.all()
     records = []
-    for rec in task.processing_records.all():
-        rec_data = ProcessingRecordSchema.model_validate(rec).model_dump()
+    for rec in rec_qs:
+        rec_data = ProcessingRecordSchema.model_validate(rec, from_attributes=True).model_dump()
         rec_data['action_label'] = ACTION_LABELS.get(rec.action, rec.action)
         rec_data['operator_name'] = rec.operator.username if rec.operator else ''
         rec_data['operator_role_label'] = ROLE_LABELS.get(rec.operator_role, rec.operator_role or '')
         records.append(rec_data)
     data['processing_records'] = records
 
+    note_qs = task.audit_notes.all()
     audit_notes = []
-    for note in task.audit_notes.all():
+    for note in note_qs:
         note_data = {
             'id': note.id,
             'content': note.content,
@@ -121,8 +134,9 @@ def _enrich_task(task):
         audit_notes.append(note_data)
     data['audit_notes'] = audit_notes
 
+    exc_qs = task.exception_reasons.all()
     exception_reasons = []
-    for exc in task.exception_reasons.all():
+    for exc in exc_qs:
         exc_data = {
             'id': exc.id,
             'reason_type': exc.reason_type,
@@ -277,7 +291,7 @@ def update_task(request, task_id: int, payload: FishingTaskUpdateSchema):
     return _enrich_task(task)
 
 
-@api.post('/tasks/verify', response=FishingTaskListResponse)
+@api.post('/tasks/actions/verify', response=FishingTaskListResponse)
 def verify_tasks(request, payload: VerifySchema):
     user = _require_user(request)
     if user.role not in ['water_engineer', 'base_manager']:
@@ -338,7 +352,7 @@ def verify_tasks(request, payload: VerifySchema):
     return {'items': results, 'total': len(results)}
 
 
-@api.post('/tasks/return', response=FishingTaskSchema)
+@api.post('/tasks/actions/return', response=FishingTaskSchema)
 def return_task(request, payload: ReturnSchema):
     user = _require_user(request)
     if user.role not in ['water_engineer', 'base_manager']:
@@ -379,7 +393,7 @@ def return_task(request, payload: ReturnSchema):
     return _enrich_task(task)
 
 
-@api.post('/tasks/correct', response=FishingTaskSchema)
+@api.post('/tasks/actions/correct', response=FishingTaskSchema)
 def correct_task(request, payload: CorrectSchema):
     user = _require_user(request)
     if user.role != 'pond_admin':
@@ -428,7 +442,7 @@ def correct_task(request, payload: CorrectSchema):
     return _enrich_task(task)
 
 
-@api.post('/tasks/resubmit', response=FishingTaskSchema)
+@api.post('/tasks/actions/resubmit', response=FishingTaskSchema)
 def resubmit_task(request, payload: ResubmitSchema):
     user = _require_user(request)
     if user.role != 'pond_admin':
@@ -477,7 +491,7 @@ def resubmit_task(request, payload: ResubmitSchema):
     return _enrich_task(task)
 
 
-@api.post('/tasks/confirm', response=FishingTaskSchema)
+@api.post('/tasks/actions/confirm', response=FishingTaskSchema)
 def confirm_task(request, payload: ConfirmSchema):
     user = _require_user(request)
     if user.role != 'base_manager':
@@ -526,7 +540,7 @@ def confirm_task(request, payload: ConfirmSchema):
     return _enrich_task(task)
 
 
-@api.post('/tasks/stage', response=FishingTaskSchema)
+@api.post('/tasks/actions/stage', response=FishingTaskSchema)
 def update_task_stage(request, payload: StageUpdateSchema):
     user = _require_user(request)
     if user.role != 'pond_admin':
@@ -616,7 +630,7 @@ def update_task_stage(request, payload: StageUpdateSchema):
     return _enrich_task(task)
 
 
-@api.post('/tasks/batch-import', response=BatchImportResponse)
+@api.post('/tasks/actions/batch-import', response=BatchImportResponse)
 def batch_import(request, file: UploadedFile = File(...)):
     user = _require_user(request)
     if user.role != 'pond_admin':
@@ -687,7 +701,7 @@ def batch_import(request, file: UploadedFile = File(...)):
     }
 
 
-@api.get('/tasks/export/download')
+@api.get('/tasks/actions/export/download')
 def export_tasks(request, status: Optional[str] = None, stage: Optional[str] = None):
     user = _require_user(request)
     qs = FishingTask.objects.all()

@@ -44,7 +44,7 @@ function MainLayout() {
   }, [])
 
   const handleExport = () => {
-    window.open('/api/tasks/export/download', '_blank')
+    window.open('/api/tasks/actions/export/download', '_blank')
   }
 
   const menuItems = [
