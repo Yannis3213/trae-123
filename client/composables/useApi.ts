@@ -1,0 +1,56 @@
+import type { FetchOptions } from 'ofetch'
+import { useAuthStore } from '~/stores/auth'
+
+export function useApi() {
+  const config = useRuntimeConfig()
+  const authStore = useAuthStore()
+
+  async function request<T>(url: string, options: FetchOptions = {}): Promise<T> {
+    const headers: Record<string, string> = {
+      ...(options.headers as Record<string, string> || {})
+    }
+
+    if (authStore.token) {
+      headers['Authorization'] = `Bearer ${authStore.token}`
+    }
+
+    try {
+      return await $fetch<T>(`${config.public.apiBase}${url}`, {
+        ...options,
+        headers
+      })
+    } catch (error: any) {
+      if (error?.response?.status === 401) {
+        authStore.logout()
+        authStore.showLoginModal = true
+      }
+      throw error
+    }
+  }
+
+  function get<T>(url: string, params?: Record<string, any>): Promise<T> {
+    return request<T>(url, { method: 'GET', params })
+  }
+
+  function post<T>(url: string, body?: any): Promise<T> {
+    return request<T>(url, { method: 'POST', body })
+  }
+
+  function put<T>(url: string, body?: any): Promise<T> {
+    return request<T>(url, { method: 'PUT', body })
+  }
+
+  function del<T>(url: string): Promise<T> {
+    return request<T>(url, { method: 'DELETE' })
+  }
+
+  function upload<T>(url: string, formData: FormData): Promise<T> {
+    return request<T>(url, {
+      method: 'POST',
+      body: formData,
+      headers: {}
+    })
+  }
+
+  return { request, get, post, put, del, upload }
+}
