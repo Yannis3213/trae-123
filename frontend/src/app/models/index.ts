@@ -83,6 +83,7 @@ export interface ImportDetail {
   processedAt: string;
   isRetry: boolean;
   originalDetailId: string;
+  rawRowData: string;
 }
 
 export interface BatchProcessItem {

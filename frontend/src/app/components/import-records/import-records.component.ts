@@ -229,12 +229,61 @@ interface Correction {
       </div>
 
       <div *ngIf="retryResult" class="card">
-        <h3 class="section-title">重试结果</h3>
-        <div class="alert-info alert" style="margin-bottom: 12px;">
-          重试处理完成：成功 {{ retryResult.record.successCount }} 条，失败 {{ retryResult.record.failureCount }} 条
+        <h3 class="section-title">重试结果（新批次：{{ retryResult.record.batchNo }}）</h3>
+        <div class="alert-success alert" style="margin-bottom: 16px;">
+          <p style="margin: 0; font-weight: 600;">
+            重试处理完成：成功 {{ retryResult.record.successCount }} 条，失败 {{ retryResult.record.failureCount }} 条
+          </p>
+          <p style="margin: 4px 0 0 0; font-size: 13px;">
+            批次号：<a [routerLink]="['/import-records', retryResult.record.id]">{{ retryResult.record.batchNo }}</a>
+            &nbsp;|&nbsp;
+            <a href="javascript:void(0)" (click)="refreshOriginal()">点此刷新原批次记录</a>
+          </p>
         </div>
-        <p class="text-muted mb-4">批次号：<a [routerLink]="['/import-records', retryResult.record.id]">{{ retryResult.record.batchNo }}</a></p>
-        <button class="btn-secondary" (click)="retryResult = null; loadDetail(detailRecord!.record.id);">关闭结果，刷新当前记录</button>
+
+        <div *ngIf="failedDetails.length > 0" style="margin-bottom: 16px;">
+          <h4 style="margin: 0 0 12px 0; font-size: 14px; color: #374151;">失败项补正前后对比</h4>
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>订单号</th>
+                  <th>原状态</th>
+                  <th>原处理人</th>
+                  <th>补正后状态</th>
+                  <th>补正后处理人</th>
+                  <th>结果</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let oldDetail of failedDetails">
+                  <td><strong>{{ oldDetail.orderNo }}</strong></td>
+                  <td><span class="badge badge-failed">导入失败</span></td>
+                  <td>-</td>
+                  <ng-container *ngIf="getRetryDetail(oldDetail.orderNo) as newDetail">
+                    <td>
+                      <span *ngIf="newDetail.success" class="badge badge-completed">待核验</span>
+                      <span *ngIf="!newDetail.success" class="badge badge-failed">导入失败</span>
+                    </td>
+                    <td>{{ getCorrectedHandler(newDetail) || '-' }}</td>
+                    <td>
+                      <span *ngIf="newDetail.success" class="badge badge-completed">补正成功</span>
+                      <span *ngIf="!newDetail.success" class="badge badge-failed">{{ newDetail.errorMessage }}</span>
+                    </td>
+                  </ng-container>
+                  <ng-container *ngIf="!getRetryDetail(oldDetail.orderNo)">
+                    <td>-</td><td>-</td><td>未处理</td>
+                  </ng-container>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="flex gap-2">
+          <button class="btn-secondary" (click)="closeRetryResult()">关闭结果</button>
+          <button class="btn-primary" (click)="goToRetryBatch()">查看新批次详情</button>
+        </div>
       </div>
     </ng-container>
   `
@@ -356,6 +405,37 @@ export class ImportRecordsComponent implements OnInit {
         this.showMessage(err.error?.error || '重试失败', 'alert-error');
       }
     });
+  }
+
+  getRetryDetail(orderNo: string): ImportDetail | undefined {
+    return this.retryResult?.details?.find(d => d.orderNo === orderNo);
+  }
+
+  getCorrectedHandler(detail: ImportDetail): string {
+    if (!detail.rawRowData) return '';
+    try {
+      const raw = JSON.parse(detail.rawRowData);
+      return raw.currentHandler || '';
+    } catch {
+      return '';
+    }
+  }
+
+  refreshOriginal(): void {
+    if (this.detailRecord?.record?.id) {
+      this.loadDetail(this.detailRecord.record.id);
+    }
+  }
+
+  closeRetryResult(): void {
+    this.retryResult = null;
+    this.refreshOriginal();
+  }
+
+  goToRetryBatch(): void {
+    if (this.retryResult?.record?.id) {
+      this.router.navigate(['/import-records', this.retryResult.record.id]);
+    }
   }
 
   formatDateTime(dateStr: string): string {

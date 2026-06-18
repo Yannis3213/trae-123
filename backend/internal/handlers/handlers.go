@@ -751,6 +751,9 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 			if newOrder.ResponsiblePerson == "" {
 				newOrder.ResponsiblePerson = user.RealName
 			}
+			if row.CurrentHandler != "" {
+				newOrder.CurrentHandler = row.CurrentHandler
+			}
 			if err := database.CreateDeliveryOrder(newOrder); err != nil {
 				detail.Success = false
 				detail.ResultType = models.ImportNew
@@ -777,6 +780,8 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 		} else {
+			oldStatus := existing.Status
+			existing.Status = models.StatusPending
 			if row.StoreName != "" {
 				existing.StoreName = row.StoreName
 			}
@@ -829,8 +834,8 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 				database.CreateAuditTrail(&models.AuditTrail{
 					DeliveryID:   existing.ID,
 					Action:       "重试导入覆盖",
-					OldStatus:    string(existing.Status),
-					NewStatus:    string(existing.Status),
+					OldStatus:    string(oldStatus),
+					NewStatus:    string(models.StatusPending),
 					OperatorID:   user.ID,
 					OperatorName: user.RealName,
 					OperatorRole: user.Role,
