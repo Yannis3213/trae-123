@@ -11,6 +11,7 @@ import {
   STATUS_COLORS,
   PRIORITY_COLORS,
   EXCEPTION_COLORS,
+  isOverdueByDeadline,
 } from '~/types';
 import AppHeader, { getAuthToken, getAuthUser, useAuthUser } from '~/components/app-header';
 
@@ -75,7 +76,8 @@ export default component$(() => {
 
   const toggleSelectAll$ = $(() => {
     const all = loader.value.applications as RentReturnApplication[];
-    const closeable = all.filter(a => a.status !== 'closed' && a.exceptionType !== 'overdue').map(a => a.id);
+    const today = new Date().toISOString().split('T')[0];
+    const closeable = all.filter(a => a.status !== 'closed' && !isOverdueByDeadline(a, today)).map(a => a.id);
     const allSelected = closeable.every(id => selected.value.has(id));
     if (allSelected) {
       selected.value = new Set();
@@ -311,8 +313,8 @@ export default component$(() => {
                 </tr>
               )}
               {apps.map(app => {
-                const isOverdue = app.deadline < today && app.status !== 'closed';
-                const canSelect = app.status !== 'closed' && app.exceptionType !== 'overdue' && user.value?.role === 'store_manager';
+                const isOverdue = isOverdueByDeadline(app, today);
+                const canSelect = app.status !== 'closed' && !isOverdue && user.value?.role === 'store_manager';
                 return (
                   <tr key={app.id} style={{ background: isOverdue ? '#fff1f0' : undefined }}>
                     {user.value?.role === 'store_manager' && (

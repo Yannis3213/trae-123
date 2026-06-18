@@ -98,6 +98,11 @@ const VALID_STATUSES: ApplicationStatus[] = ['pending_dispatch', 'processing', '
 const VALID_EXCEPTIONS: ExceptionType[] = ['normal', 'missing_evidence', 'overdue', 'returned_for_correction', 'status_conflict'];
 const VALID_PRIORITIES: Priority[] = ['low', 'medium', 'high', 'urgent'];
 
+function isOverdueByDeadline(app: { deadline: string; status: ApplicationStatus }, today?: string): boolean {
+  const t = today || new Date().toISOString().split('T')[0];
+  return app.deadline < t && app.status !== 'closed';
+}
+
 @Injectable()
 export class ApplicationsService {
   constructor(
@@ -416,13 +421,19 @@ export class ApplicationsService {
       throw new ForbiddenException('只有门店经理可以关闭申请');
     }
     const app = await this.findOne(id);
+    const today = new Date().toISOString().split('T')[0];
 
     const failReasons: string[] = [];
+    const overdueByDeadline = isOverdueByDeadline(app, today);
+
     if (app.status === 'closed') {
       failReasons.push('申请已处于关闭状态');
     }
-    if (app.exceptionType === 'overdue') {
-      failReasons.push('逾期单据不能直接关闭，需先处理异常并更新异常类型');
+    if (overdueByDeadline) {
+      failReasons.push(`已逾期（截止日 ${app.deadline}，今日 ${today}），逾期单据不能直接关闭，需先处理异常并更新截止日期或异常类型`);
+    }
+    if (app.exceptionType === 'overdue' && !overdueByDeadline) {
+      failReasons.push('异常类型标记为逾期，请先更新异常类型为「顺利」后再关闭');
     }
     if (app.exceptionType === 'returned_for_correction') {
       failReasons.push('申请处于退回补正状态，请租务专员补正后再复核关闭');
@@ -444,7 +455,15 @@ export class ApplicationsService {
       await this.logsService.create({
         action: '复核关闭失败',
         description: `关闭失败原因：${failReasons.join('；')}`,
-        oldValue: { status: app.status, exceptionType: app.exceptionType },
+        oldValue: {
+          id: app.id,
+          applicationNo: app.applicationNo,
+          status: app.status,
+          exceptionType: app.exceptionType,
+          deadline: app.deadline,
+          overdueByDeadline,
+          today,
+        },
         newValue: null,
         operatorId: user.id,
         applicationId: id,
@@ -482,6 +501,7 @@ export class ApplicationsService {
     const success: number[] = [];
     const failed: { id: number; applicationNo?: string; reason: string }[] = [];
     const skipped: { id: number; applicationNo?: string; reason: string }[] = [];
+    const today = new Date().toISOString().split('T')[0];
 
     const apps = await this.appRepository.findByIds(ids);
     const appMap = new Map(apps.map(a => [a.id, a]));
@@ -492,27 +512,54 @@ export class ApplicationsService {
         failed.push({ id, reason: '申请不存在' });
         continue;
       }
-      if (app.exceptionType === 'overdue') {
-        skipped.push({ id, applicationNo: app.applicationNo, reason: '逾期单据自动排除，不能批量关闭' });
+
+      const overdueByDeadline = isOverdueByDeadline(app, today);
+
+      if (overdueByDeadline) {
+        const reason = `逾期（截止日 ${app.deadline}，今日 ${today}），已自动排除，不能批量关闭`;
+        skipped.push({ id, applicationNo: app.applicationNo, reason });
+        await this.logsService.create({
+          action: '批量跳过-逾期',
+          description: reason,
+          oldValue: { applicationNo: app.applicationNo, deadline: app.deadline, status: app.status, today },
+          newValue: null,
+          operatorId: user.id,
+          applicationId: id,
+        });
         continue;
       }
       if (app.status === 'closed') {
-        skipped.push({ id, applicationNo: app.applicationNo, reason: '已关闭的申请自动跳过' });
+        const reason = '已关闭的申请自动跳过';
+        skipped.push({ id, applicationNo: app.applicationNo, reason });
         continue;
       }
+
       try {
         await this.close(id, user);
         success.push(id);
       } catch (e: any) {
-        failed.push({ id, applicationNo: app.applicationNo, reason: e.message });
+        const reason = e.message || '未知错误';
+        failed.push({ id, applicationNo: app.applicationNo, reason });
+        await this.logsService.create({
+          action: '批量关闭失败',
+          description: reason,
+          oldValue: { applicationNo: app.applicationNo, status: app.status, exceptionType: app.exceptionType },
+          newValue: null,
+          operatorId: user.id,
+          applicationId: id,
+        });
       }
     }
 
     await this.logsService.create({
       action: '批量复核关闭',
-      description: `共 ${ids.length} 笔，成功 ${success.length} 笔，失败 ${failed.length} 笔，跳过 ${skipped.length} 笔（逾期自动排除）`,
-      oldValue: { ids, total: ids.length },
-      newValue: { success, failed, skipped },
+      description: `共 ${ids.length} 笔，成功 ${success.length} 笔，失败 ${failed.length} 笔，跳过 ${skipped.length} 笔（其中逾期自动排除 ${skipped.filter(s => s.reason.includes('逾期')).length} 笔）`,
+      oldValue: { ids, total: ids.length, today },
+      newValue: {
+        success,
+        failed: failed.map(f => ({ id: f.id, applicationNo: f.applicationNo, reason: f.reason })),
+        skipped: skipped.map(s => ({ id: s.id, applicationNo: s.applicationNo, reason: s.reason })),
+      },
       operatorId: user.id,
     });
 
@@ -535,7 +582,7 @@ export class ApplicationsService {
       returned_for_correction: all.filter(a => a.exceptionType === 'returned_for_correction').length,
       status_conflict: all.filter(a => a.exceptionType === 'status_conflict').length,
     };
-    const overdueCount = all.filter(a => a.deadline < today && a.status !== 'closed').length;
+    const overdueCount = all.filter(a => isOverdueByDeadline(a, today)).length;
     const myTasks = user.role === 'maintenance_staff'
       ? all.filter(a => a.handlerId === user.id && a.status !== 'closed').length
       : user.role === 'rental_staff'

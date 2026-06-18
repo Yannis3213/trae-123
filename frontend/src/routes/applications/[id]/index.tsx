@@ -12,6 +12,7 @@ import {
   PRIORITY_COLORS,
   EXCEPTION_COLORS,
   ROLE_LABELS,
+  isOverdueByDeadline,
 } from '~/types';
 import AppHeader, { getAuthToken, getAuthUser, useAuthUser } from '~/components/app-header';
 
@@ -157,7 +158,7 @@ export default component$(() => {
   const isMyHandler = isMaintenanceStaff && app.handlerId === user.value?.id;
 
   const today = new Date().toISOString().split('T')[0];
-  const isOverdue = app.deadline < today && !isClosed;
+  const isOverdue = isOverdueByDeadline(app, today);
 
   const canDispatch = (isRentalStaff || isStoreManager) && app.status === 'pending_dispatch' && !isClosed;
   const canVerify = isMaintenanceStaff && isMyHandler && app.status === 'processing' && !isClosed;
@@ -165,7 +166,7 @@ export default component$(() => {
   const canSubmitCorrection = isRentalStaff && !isClosed
     && (app.exceptionType === 'returned_for_correction' || app.exceptionType === 'missing_evidence');
   const canClose = isStoreManager && !isClosed
-    && app.exceptionType !== 'overdue'
+    && !isOverdue
     && app.exceptionType !== 'returned_for_correction'
     && app.exceptionType !== 'missing_evidence'
     && app.exceptionType !== 'status_conflict'
@@ -549,7 +550,8 @@ export default component$(() => {
                 <div class="alert alert-warning">
                   <div style={{ fontWeight: 600, marginBottom: '6px' }}>无法直接关闭，原因：</div>
                   <ul style={{ margin: 0, paddingLeft: '20px' }}>
-                    {app.exceptionType === 'overdue' && <li>逾期单据不能直接关闭，需先将异常类型改为「顺利」后再关闭</li>}
+                    {isOverdue && <li>已逾期（截止日 {app.deadline}，今日 {today}），逾期单据不能直接关闭，需先处理异常并更新截止日期</li>}
+                    {app.exceptionType === 'overdue' && !isOverdue && <li>异常类型标记为逾期，请先更新异常类型为「顺利」后再关闭</li>}
                     {app.exceptionType === 'returned_for_correction' && <li>单据处于退回补正状态，请租务专员补正后再关闭</li>}
                     {app.exceptionType === 'missing_evidence' && <li>缺少证据，请补充证据并将异常类型改为「顺利」后再关闭</li>}
                     {app.exceptionType === 'status_conflict' && <li>存在状态冲突，请解决冲突并将异常类型改为「顺利」后再关闭</li>}

@@ -117,3 +117,11 @@ export const EXCEPTION_COLORS: Record<ExceptionType, string> = {
   returned_for_correction: '#eb2f96',
   status_conflict: '#722ed1',
 };
+
+export function isOverdueByDeadline(
+  app: { deadline: string; status: ApplicationStatus },
+  today?: string
+): boolean {
+  const t = today || new Date().toISOString().split('T')[0];
+  return app.deadline < t && app.status !== 'closed';
+}
