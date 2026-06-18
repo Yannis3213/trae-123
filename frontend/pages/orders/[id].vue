@@ -137,7 +137,8 @@
             退回
           </button>
           <div v-if="!order.has_engineer_review" class="review-tip">
-            ⚠ 此工单尚未完成工程师复核，需先由运维工程师审核后方可归档或退回
+            ⚠ 此工单当前版本(v{{ order.version }})尚未完成工程师复核，需先由运维工程师
+            <a href="#audits-section">审核处理</a>后方可归档或退回（补正或退回重提后需重新复核）
           </div>
         </template>
       </div>
@@ -221,12 +222,19 @@
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-header">审核记录</div>
+      <div class="card" id="audits-section">
+        <div class="card-header">审核记录（按版本快照）</div>
         <div class="card-body">
           <div class="audit-timeline">
             <div v-for="record in auditTrail" :key="record.id" :class="['audit-item', auditItemClass(record.action)]">
-              <div class="audit-item-action">{{ auditActionLabel(record.action) }}</div>
+              <div class="audit-item-action">
+                {{ auditActionLabel(record.action) }}
+                <span v-if="record.from_version || record.to_version" class="audit-version-chip">
+                  {{ record.from_version ? 'v' + record.from_version : '—' }}
+                  →
+                  {{ record.to_version ? 'v' + record.to_version : '—' }}
+                </span>
+              </div>
               <div class="audit-item-meta">
                 {{ record.from_status || '—' }} → {{ record.to_status || '—' }}
                 ｜ {{ record.handler_name }}（{{ record.handler_role }}）
@@ -913,5 +921,17 @@ onMounted(async () => {
 .btn[disabled] {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.audit-version-chip {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 2px 8px;
+  background: var(--color-bg-soft);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  font-size: 0.8rem;
+  color: var(--color-secondary);
+  font-weight: 500;
 }
 </style>

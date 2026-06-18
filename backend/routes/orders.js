@@ -17,7 +17,11 @@ module.exports = async function (fastify, opts) {
     const evidenceCount = db.prepare('SELECT COUNT(*) as count FROM order_evidence WHERE order_id = ?').get(order.id).count;
     const materialCount = db.prepare('SELECT COUNT(*) as count FROM material_requisitions WHERE order_id = ?').get(order.id).count;
     const inventoryCount = db.prepare('SELECT COUNT(*) as count FROM inventory_writes WHERE order_id = ?').get(order.id).count;
-    const reviewCount = db.prepare(`SELECT COUNT(*) as count FROM order_audits WHERE order_id = ? AND handler_role = '运维工程师' AND action = 'review'`).get(order.id).count;
+
+    const reviewCount = db.prepare(
+      `SELECT COUNT(*) as count FROM order_audits
+       WHERE order_id = ? AND handler_role = '运维工程师' AND action = 'review' AND to_version = ?`
+    ).get(order.id, order.version).count;
 
     const handler = db.prepare('SELECT name, role FROM users WHERE id = ?').get(order.current_handler_id);
     const creator = db.prepare('SELECT name FROM users WHERE id = ?').get(order.inspector_id);
@@ -52,6 +56,13 @@ module.exports = async function (fastify, opts) {
     }
 
     return { overdue, upcoming, draft, pending, archived };
+  }
+
+  function hasCurrentVersionReview(orderId, version) {
+    return db.prepare(
+      `SELECT COUNT(*) as count FROM order_audits
+       WHERE order_id = ? AND handler_role = '运维工程师' AND action = 'review' AND to_version = ?`
+    ).get(orderId, version).count > 0;
   }
 
   fastify.get('/', async (request, reply) => {
@@ -123,7 +134,7 @@ module.exports = async function (fastify, opts) {
     ).run(id, title, site_name, userId, userId, deadline || null, now, now);
 
     db.prepare(
-      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'create', NULL, '草稿', ?, '站点巡检员', '创建工单', ?)`
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'create', NULL, '草稿', NULL, 1, ?, '站点巡检员', '创建工单', ?)`
     ).run(uuidv4(), id, userId, now);
 
     const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
@@ -147,9 +158,14 @@ module.exports = async function (fastify, opts) {
     }
 
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const prevVersion = order.version;
     db.prepare(
       `UPDATE orders SET title = COALESCE(?, title), site_name = COALESCE(?, site_name), deadline = COALESCE(?, deadline), version = version + 1, updated_at = ? WHERE id = ?`
     ).run(title || null, site_name || null, deadline || null, now, id);
+
+    db.prepare(
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'edit', '草稿', '草稿', ?, ?, ?, '站点巡检员', '编辑工单 v' || ? || '→v' || ?, ?)`
+    ).run(uuidv4(), id, prevVersion, prevVersion + 1, userId, prevVersion, prevVersion + 1, now);
 
     const updated = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     return enrichOrder(updated);
@@ -194,8 +210,8 @@ module.exports = async function (fastify, opts) {
     ).run(engineerId || null, isEvidenceMissing, exceptionType, exceptionReason, engineerId || null, now, id);
 
     db.prepare(
-      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'submit', '草稿', '待复核', ?, '站点巡检员', ?, ?)`
-    ).run(uuidv4(), id, userId, isEvidenceMissing ? '提交复核（缺少证据）' : '提交复核', now);
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'submit', '草稿', '待复核', ?, ?, ?, '站点巡检员', ?, ?)`
+    ).run(uuidv4(), id, order.version, order.version, userId, isEvidenceMissing ? '提交复核（缺少证据 v' + order.version + '）' : '提交复核（v' + order.version + '）', now);
 
     const updated = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     return enrichOrder(updated);
@@ -225,9 +241,10 @@ module.exports = async function (fastify, opts) {
       db.prepare(`UPDATE orders SET engineer_id = ?, updated_at = ? WHERE id = ?`).run(userId, now, id);
     }
 
+    const reviewRemark = remark || ('已审核（v' + order.version + ' 当前版本）');
     db.prepare(
-      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'review', '待复核', '待复核', ?, '运维工程师', ?, ?)`
-    ).run(uuidv4(), id, userId, remark || '已审核', now);
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'review', '待复核', '待复核', ?, ?, ?, '运维工程师', ?, ?)`
+    ).run(uuidv4(), id, order.version, order.version, userId, reviewRemark, now);
 
     db.prepare(`UPDATE orders SET updated_at = ? WHERE id = ?`).run(now, id);
 
@@ -260,21 +277,18 @@ module.exports = async function (fastify, opts) {
       });
     }
 
-    const hasEngineerReview = db.prepare(
-      `SELECT COUNT(*) as count FROM order_audits WHERE order_id = ? AND handler_role = '运维工程师' AND action = 'review'`
-    ).get(id).count;
-
-    if (hasEngineerReview === 0) {
+    const currentVersion = order.version;
+    if (!hasCurrentVersionReview(id, currentVersion)) {
       const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
       db.prepare(
-        `UPDATE orders SET exception_type = 'STATUS_CONFLICT', exception_reason = '运维工程师尚未复核处理，无法归档', updated_at = ? WHERE id = ?`
-      ).run(now, id);
+        `UPDATE orders SET exception_type = 'STATUS_CONFLICT', exception_reason = '运维工程师尚未复核当前版本(v' || ? || ')，归档被拒绝', updated_at = ? WHERE id = ?`
+      ).run(currentVersion, now, id);
       db.prepare(
-        `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'approve_reject', '待复核', '待复核', ?, '区域负责人', '拒绝归档：运维工程师尚未复核处理', ?)`
-      ).run(uuidv4(), id, userId, now);
+        `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'approve_reject', '待复核', '待复核', ?, ?, ?, '区域负责人', '拒绝归档：当前版本 v' || ? || ' 尚未完成工程师复核', ?)`
+      ).run(uuidv4(), id, currentVersion, currentVersion, userId, currentVersion, now);
       return reply.code(400).send({
         success: false,
-        message: '运维工程师尚未复核处理，请先完成工程师复核再归档',
+        message: `运维工程师尚未复核当前版本(v${currentVersion})，请先完成工程师复核再归档`,
         order: enrichOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id))
       });
     }
@@ -288,8 +302,8 @@ module.exports = async function (fastify, opts) {
         `UPDATE orders SET exception_type = 'STATUS_CONFLICT', exception_reason = '区域负责人不具备复核权限', updated_at = ? WHERE id = ?`
       ).run(now, id);
       db.prepare(
-        `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'approve_reject', '待复核', '待复核', ?, '区域负责人', '拒绝归档：不具备复核权限', ?)`
-      ).run(uuidv4(), id, userId, now);
+        `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'approve_reject', '待复核', '待复核', ?, ?, ?, '区域负责人', '拒绝归档：不具备复核权限', ?)`
+      ).run(uuidv4(), id, order.version, order.version, userId, now);
 
       return reply.code(403).send({
         success: false,
@@ -304,8 +318,8 @@ module.exports = async function (fastify, opts) {
     ).run(userId, userId, now, id);
 
     db.prepare(
-      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'approve', '待复核', '已归档', ?, '区域负责人', '审批通过', ?)`
-    ).run(uuidv4(), id, userId, now);
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'approve', '待复核', '已归档', ?, ?, ?, '区域负责人', '审批通过（v' || ? || '）', ?)`
+    ).run(uuidv4(), id, order.version, order.version, userId, order.version, now);
 
     const updated = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     return enrichOrder(updated);
@@ -338,21 +352,18 @@ module.exports = async function (fastify, opts) {
     }
 
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const currentVersion = order.version;
 
-    const hasEngineerReview = db.prepare(
-      `SELECT COUNT(*) as count FROM order_audits WHERE order_id = ? AND handler_role = '运维工程师' AND action = 'review'`
-    ).get(id).count;
-
-    if (hasEngineerReview === 0) {
+    if (!hasCurrentVersionReview(id, currentVersion)) {
       db.prepare(
-        `UPDATE orders SET exception_type = 'STATUS_CONFLICT', exception_reason = '运维工程师尚未处理此工单，退回被拒绝', updated_at = ? WHERE id = ?`
-      ).run(now, id);
+        `UPDATE orders SET exception_type = 'STATUS_CONFLICT', exception_reason = '运维工程师尚未复核当前版本(v' || ? || ')，退回被拒绝', updated_at = ? WHERE id = ?`
+      ).run(currentVersion, now, id);
       db.prepare(
-        `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'return_reject', '待复核', '待复核', ?, ?, '拒绝退回：运维工程师未处理审核记录', ?)`
-      ).run(uuidv4(), id, userId, user.role, now);
+        `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'return_reject', '待复核', '待复核', ?, ?, ?, ?, '拒绝退回：当前版本 v' || ? || ' 尚未完成工程师复核', ?)`
+      ).run(uuidv4(), id, currentVersion, currentVersion, userId, user.role, currentVersion, now);
       return reply.code(400).send({
         success: false,
-        message: '运维工程师尚未处理此工单',
+        message: `运维工程师尚未复核当前版本(v${currentVersion})，无法退回`,
         order: enrichOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id))
       });
     }
@@ -366,8 +377,8 @@ module.exports = async function (fastify, opts) {
           `UPDATE orders SET exception_type = 'STATUS_CONFLICT', exception_reason = '区域负责人不具备复核权限，退回被拒绝', updated_at = ? WHERE id = ?`
         ).run(now, id);
         db.prepare(
-          `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'return_reject', '待复核', '待复核', ?, '区域负责人', '拒绝退回：越权操作', ?)`
-        ).run(uuidv4(), id, userId, now);
+          `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'return_reject', '待复核', '待复核', ?, ?, ?, '区域负责人', '拒绝退回：越权操作', ?)`
+        ).run(uuidv4(), id, order.version, order.version, userId, now);
         return reply.code(403).send({
           success: false,
           message: '区域负责人不具备复核权限，无法退回此工单',
@@ -376,13 +387,14 @@ module.exports = async function (fastify, opts) {
       }
     }
 
+    const nextVersion = currentVersion + 1;
     db.prepare(
-      `UPDATE orders SET status = '草稿', current_handler_role = '站点巡检员', current_handler_id = ?, return_reason = ?, exception_type = 'RETURNED_FOR_CORRECTION', exception_reason = ?, updated_at = ? WHERE id = ?`
-    ).run(order.inspector_id, reason || '', reason || '', now, id);
+      `UPDATE orders SET status = '草稿', current_handler_role = '站点巡检员', current_handler_id = ?, return_reason = ?, exception_type = 'RETURNED_FOR_CORRECTION', exception_reason = ?, version = ?, updated_at = ? WHERE id = ?`
+    ).run(order.inspector_id, reason || '', reason || '', nextVersion, now, id);
 
     db.prepare(
-      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'return', '待复核', '草稿', ?, ?, ?, ?)`
-    ).run(uuidv4(), id, userId, user.role, reason || '退回修改', now);
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'return', '待复核', '草稿', ?, ?, ?, ?, ?, ?)`
+    ).run(uuidv4(), id, currentVersion, nextVersion, userId, user.role, (reason || '退回修改') + `（v${currentVersion}→v${nextVersion}）`, now);
 
     const updated = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     return enrichOrder(updated);
@@ -422,21 +434,22 @@ module.exports = async function (fastify, opts) {
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const prevVersion = order.version;
     const prevStatus = order.status;
+    const correctedVersion = prevVersion + 1;
 
     db.prepare(
-      `UPDATE orders SET return_reason = NULL, exception_type = NULL, exception_reason = NULL, is_evidence_missing = 0, version = version + 1, current_handler_role = '站点巡检员', current_handler_id = ?, updated_at = ? WHERE id = ?`
-    ).run(userId, now, id);
+      `UPDATE orders SET return_reason = NULL, exception_type = NULL, exception_reason = NULL, is_evidence_missing = 0, version = ?, current_handler_role = '站点巡检员', current_handler_id = ?, updated_at = ? WHERE id = ?`
+    ).run(correctedVersion, userId, now, id);
 
-    let remark = `纠正工单 v${prevVersion}→v${prevVersion + 1}`;
-    if (prevStatus === '待复核') remark += '（缺证据补正）';
+    let remark = `纠正工单 v${prevVersion}→v${correctedVersion}`;
+    if (prevStatus === '待复核') remark += '（缺证据补正，旧版本复核已失效）';
     if (correction_note) remark += `，补正说明：${correction_note}`;
     if (evidence_added) remark += `，补充证据${evidence_added}条`;
     if (materials_added) remark += `，补充领料${materials_added}条`;
     if (inventory_added) remark += `，补充库存回写${inventory_added}条`;
 
     db.prepare(
-      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'correct', ?, ?, ?, '站点巡检员', ?, ?)`
-    ).run(uuidv4(), id, prevStatus, prevStatus, userId, remark, now);
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'correct', ?, ?, ?, ?, ?, '站点巡检员', ?, ?)`
+    ).run(uuidv4(), id, prevStatus, prevStatus, prevVersion, correctedVersion, userId, remark, now);
 
     const evidenceCount = db.prepare('SELECT COUNT(*) as count FROM order_evidence WHERE order_id = ?').get(id).count;
     let isEvidenceMissing = 0;
@@ -461,8 +474,12 @@ module.exports = async function (fastify, opts) {
     ).run(engineerId || null, isEvidenceMissing, exceptionType, exceptionReason, engineerId || null, now, id);
 
     db.prepare(
-      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'submit_after_correct', ?, '待复核', ?, '站点巡检员', ?, ?)`
-    ).run(uuidv4(), id, prevStatus, userId, isEvidenceMissing ? '纠正后重新提交（仍缺证据）' : '纠正后重新提交（证据齐全）', now);
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, from_version, to_version, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'submit_after_correct', ?, '待复核', ?, ?, ?, '站点巡检员', ?, ?)`
+    ).run(
+      uuidv4(), id, prevStatus, correctedVersion, correctedVersion, userId,
+      isEvidenceMissing ? `纠正后重新提交（仍缺证据 v${correctedVersion}，需工程师重新复核）` : `纠正后重新提交（证据齐全 v${correctedVersion}，需工程师重新复核）`,
+      now
+    );
 
     const updated = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     return enrichOrder(updated);
