@@ -181,10 +181,11 @@ func seedImportDemoData() error {
 	}{
 		{"BATCH-DEMO-001", "NJ-2026-001", "add", "created", "新增成功", `{"order_no":"NJ-2026-001","machine_name":"收割机-A3"}`, "none", "", 0},
 		{"BATCH-DEMO-001", "NJ-2026-002", "add", "created", "新增成功", `{"order_no":"NJ-2026-002","machine_name":"插秧机-B1"}`, "none", "", 0},
-		{"BATCH-DEMO-002", "NJ-2026-009", "add", "failed", "数据格式错误: reserve_date 缺失", `{"order_no":"NJ-2026-009","reserve_date":""}`, "pending", "首次导入失败待重试", 0},
-		{"BATCH-DEMO-002", "NJ-2026-010", "add", "conflict", "单号已存在且模式为新增", `{"order_no":"NJ-2026-001","machine_name":"收割机-A3-NEW"}`, "failed", "冲突标记不可自动重试", 0},
-		{"BATCH-DEMO-003", "NJ-2026-011", "overwrite", "failed", "数据库写入异常", `{"order_no":"NJ-2026-011","machine_name":"插秧机-H1"}`, "retrying", "重试中第2次", 2},
+		{"BATCH-DEMO-002", "NJ-2026-009", "add", "failed", "数据格式错误: reserve_date 缺失", `{"order_no":"NJ-2026-009","machine_name":"播种机-K1","reserve_date":"2026-07-15","work_type":"播种","work_area":"北区3号田","operator_name":"周农技","responsible_name":"钱主任","priority":"normal","deadline":"2026-07-20","fee_amount":1200,"fee_status":"unsettled"}`, "pending", "首次导入失败待重试", 0},
+		{"BATCH-DEMO-002", "NJ-2026-001", "add", "conflict", "单号已存在且模式为新增", `{"order_no":"NJ-2026-001","machine_name":"收割机-A3-NEW"}`, "pending_manual", "冲突待人工处理", 0},
+		{"BATCH-DEMO-003", "NJ-2026-011", "overwrite", "created", "重试导入新增成功", `{"order_no":"NJ-2026-011","machine_name":"插秧机-H1","reserve_date":"2026-07-01","work_type":"插秧","work_area":"西区5号田","operator_name":"吴农技","responsible_name":"郑主任","priority":"high","deadline":"2026-07-05","fee_amount":1800,"fee_status":"unsettled"}`, "none", "重试成功（原失败已修复数据后重试）", 1},
 		{"BATCH-DEMO-003", "NJ-2026-012", "conflict", "overwritten", "冲突覆盖", `{"order_no":"NJ-2026-012","machine_name":"拖拉机-J3"}`, "none", "冲突已解决覆盖", 0},
+		{"BATCH-DEMO-004", "NJ-2026-013", "add", "failed", "数据库写入异常", `{"order_no":"NJ-2026-013","machine_name":"旋耕机-L2","reserve_date":"2026-07-10","work_type":"旋耕","work_area":"东区7号田","operator_name":"孙农技","responsible_name":"李主任","priority":"low","deadline":"2026-07-15","fee_amount":600,"fee_status":"unsettled"}`, "failed", "重试2次仍失败", 2},
 	}
 
 	for _, r := range demoRecords {

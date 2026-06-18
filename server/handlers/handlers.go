@@ -424,7 +424,7 @@ func BatchImport(c *fiber.Ctx) error {
 		} else if err == nil {
 			if input.Mode == "add" {
 				failCount++
-				createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "conflict", "单号已存在且模式为新增", payload, "failed", "冲突不可自动重试")
+				createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "conflict", "单号已存在且模式为新增", payload, "pending_manual", "冲突待人工处理")
 				results = append(results, fiber.Map{"order_no": orderInput.OrderNo, "result": "conflict", "detail": "单号已存在且模式为新增"})
 				continue
 			}
@@ -477,45 +477,116 @@ func RetryImport(c *fiber.Ctx) error {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "batch_no is required"})
 	}
 
-	rows, err := database.DB.Query(`SELECT order_no, action, detail, raw_payload FROM import_records WHERE batch_no=? AND result IN ('failed', 'conflict')`, batchNo)
+	rows, err := database.DB.Query(`SELECT id, order_no, action, raw_payload FROM import_records WHERE batch_no=? AND retry_status IN ('pending', 'failed') AND result='failed'`, batchNo)
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	defer rows.Close()
 
-	type FailedRecord struct {
+	type RetryItem struct {
+		RecordID   int64  `json:"record_id"`
 		OrderNo    string `json:"order_no"`
 		Action     string `json:"action"`
-		Detail     string `json:"detail"`
 		RawPayload string `json:"raw_payload"`
 	}
 
-	var failed []FailedRecord
+	var items []RetryItem
 	for rows.Next() {
-		var f FailedRecord
-		if err := rows.Scan(&f.OrderNo, &f.Action, &f.Detail, &f.RawPayload); err != nil {
+		var f RetryItem
+		if err := rows.Scan(&f.RecordID, &f.OrderNo, &f.Action, &f.RawPayload); err != nil {
 			continue
 		}
-		failed = append(failed, f)
+		items = append(items, f)
 	}
 
-	if len(failed) == 0 {
-		return c.JSON(fiber.Map{"message": "no failed records to retry", "retried": 0})
+	if len(items) == 0 {
+		return c.JSON(fiber.Map{"message": "no retryable records found (conflict records require manual resolution)", "retried": 0, "results": []fiber.Map{}})
 	}
 
-	retried := 0
-	for _, f := range failed {
-		_, err := database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='retrying' WHERE batch_no=? AND order_no=? AND result IN ('failed', 'conflict')`, batchNo, f.OrderNo)
-		if err != nil {
+	retryResults := []fiber.Map{}
+	successCount := 0
+	failCount := 0
+
+	for _, item := range items {
+		var orderInput models.ServiceOrderInput
+		if err := json.Unmarshal([]byte(item.RawPayload), &orderInput); err != nil {
+			failCount++
+			database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='failed', audit_remark='重试失败: payload解析错误' WHERE id=?`, item.RecordID)
+			retryResults = append(retryResults, fiber.Map{"order_no": item.OrderNo, "result": "failed", "detail": "payload解析错误"})
 			continue
 		}
-		retried++
+
+		if orderInput.OrderNo == "" {
+			failCount++
+			database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='failed', audit_remark='重试失败: order_no为空' WHERE id=?`, item.RecordID)
+			retryResults = append(retryResults, fiber.Map{"order_no": item.OrderNo, "result": "failed", "detail": "order_no为空"})
+			continue
+		}
+
+		var existingID int64
+		err := database.DB.QueryRow("SELECT id FROM service_orders WHERE order_no=?", orderInput.OrderNo).Scan(&existingID)
+
+		if err == sql.ErrNoRows {
+			status := "pending_sign"
+			scene := detectScene(orderInput)
+			res, err := database.DB.Exec(`INSERT INTO service_orders
+				(order_no, machine_name, machine_no, reserve_date, work_type, work_area, operator_name, responsible_name, priority, deadline, status, scene, fee_amount, fee_status, evidence_path, anomaly_reason, audit_remark)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				orderInput.OrderNo, orderInput.MachineName, orderInput.MachineNo, orderInput.ReserveDate, orderInput.WorkType, orderInput.WorkArea,
+				orderInput.OperatorName, orderInput.ResponsibleName, orderInput.Priority, orderInput.Deadline, status, scene, orderInput.FeeAmount, orderInput.FeeStatus,
+				orderInput.EvidencePath, orderInput.AnomalyReason, orderInput.AuditRemark)
+			if err != nil {
+				failCount++
+				database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='failed', result='failed', detail=?, audit_remark='重试失败: 写入异常' WHERE id=?`, err.Error(), item.RecordID)
+				retryResults = append(retryResults, fiber.Map{"order_no": orderInput.OrderNo, "result": "failed", "detail": err.Error()})
+				continue
+			}
+			id, _ := res.LastInsertId()
+			logOperation(id, orderInput.OrderNo, "system", "system", "import_retry_create", "", status, "重试导入新增成功")
+			successCount++
+			database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='none', result='created', detail='重试导入新增成功', audit_remark='重试成功' WHERE id=?`, item.RecordID)
+			retryResults = append(retryResults, fiber.Map{"order_no": orderInput.OrderNo, "result": "created", "detail": "重试导入新增成功"})
+		} else if err == nil {
+			if item.Action == "add" {
+				failCount++
+				database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='failed', result='conflict', audit_remark='重试仍冲突: 单号已存在,需人工处理' WHERE id=?`, item.RecordID)
+				retryResults = append(retryResults, fiber.Map{"order_no": orderInput.OrderNo, "result": "conflict", "detail": "重试仍冲突: 单号已存在,需人工处理"})
+				continue
+			}
+
+			scene := detectScene(orderInput)
+			_, err := database.DB.Exec(`UPDATE service_orders SET
+				machine_name=?, machine_no=?, reserve_date=?, work_type=?, work_area=?,
+				operator_name=?, responsible_name=?, priority=?, deadline=?, scene=?,
+				fee_amount=?, fee_status=?, evidence_path=?, anomaly_reason=?, audit_remark=?,
+				updated_at=CURRENT_TIMESTAMP
+				WHERE id=?`,
+				orderInput.MachineName, orderInput.MachineNo, orderInput.ReserveDate, orderInput.WorkType, orderInput.WorkArea,
+				orderInput.OperatorName, orderInput.ResponsibleName, orderInput.Priority, orderInput.Deadline, scene,
+				orderInput.FeeAmount, orderInput.FeeStatus, orderInput.EvidencePath, orderInput.AnomalyReason, orderInput.AuditRemark, existingID)
+			if err != nil {
+				failCount++
+				database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='failed', result='failed', detail=?, audit_remark='重试覆盖写入失败' WHERE id=?`, err.Error(), item.RecordID)
+				retryResults = append(retryResults, fiber.Map{"order_no": orderInput.OrderNo, "result": "failed", "detail": err.Error()})
+				continue
+			}
+			logOperation(existingID, orderInput.OrderNo, "system", "system", "import_retry_overwrite", "", "", "重试导入覆盖成功")
+			successCount++
+			database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='none', result='overwritten', detail='重试导入覆盖成功', audit_remark='重试成功' WHERE id=?`, item.RecordID)
+			retryResults = append(retryResults, fiber.Map{"order_no": orderInput.OrderNo, "result": "overwritten", "detail": "重试导入覆盖成功"})
+		} else {
+			failCount++
+			database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='failed', result='failed', detail=?, audit_remark='重试查询异常' WHERE id=?`, err.Error(), item.RecordID)
+			retryResults = append(retryResults, fiber.Map{"order_no": orderInput.OrderNo, "result": "failed", "detail": err.Error()})
+		}
 	}
 
 	return c.JSON(fiber.Map{
-		"message":        fmt.Sprintf("marked %d records for retry", retried),
-		"retried":        retried,
-		"failed_records": failed,
+		"message":        fmt.Sprintf("retry completed: %d success, %d failed", successCount, failCount),
+		"retried":        len(items),
+		"success_count":  successCount,
+		"fail_count":     failCount,
+		"results":        retryResults,
 	})
 }
 

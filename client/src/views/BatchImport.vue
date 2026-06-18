@@ -72,29 +72,65 @@
       </div>
 
       <div v-if="store.importResult.fail_count > 0" style="margin-top:16px;">
-        <button class="btn btn-warning" @click="doRetry(store.importResult.batch_no)">重试失败记录</button>
+        <button class="btn btn-warning" @click="doRetry(store.importResult.batch_no)" :disabled="retrying">
+          {{ retrying ? '重试中...' : '重试失败记录' }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="retryResult" class="card">
+      <div class="card-title">重试结果</div>
+      <div class="stats-grid" style="margin-bottom:16px;">
+        <div class="stat-card">
+          <div class="stat-value">{{ retryResult.retried }}</div>
+          <div class="stat-label">重试数</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">{{ retryResult.success_count }}</div>
+          <div class="stat-label">成功</div>
+        </div>
+        <div class="stat-card danger">
+          <div class="stat-value">{{ retryResult.fail_count }}</div>
+          <div class="stat-label">仍失败</div>
+        </div>
+      </div>
+      <div class="import-result">
+        <div v-for="(r, i) in retryResult.results" :key="i" :class="['import-result-item', r.result]">
+          <span>{{ r.order_no }}</span>
+          <span>{{ resultLabel(r.result) }} {{ r.detail ? '- ' + r.detail : '' }}</span>
+        </div>
       </div>
     </div>
 
     <div class="card">
       <div class="card-title">历史导入记录</div>
-      <button class="btn btn-outline btn-sm" @click="loadRecords" style="margin-bottom:12px;">刷新记录</button>
+      <div style="display:flex;gap:8px;margin-bottom:12px;">
+        <button class="btn btn-outline btn-sm" @click="loadRecords">刷新记录</button>
+        <span style="font-size:13px;color:#666;line-height:32px;">
+          可重试：待重试/重试失败 | 不可重试：冲突待人工处理
+        </span>
+      </div>
       <table>
         <thead>
-          <tr><th>批次号</th><th>单号</th><th>模式</th><th>结果</th><th>详情</th><th>原始数据</th><th>重试状态</th><th>重试次数</th><th>最后重试</th><th>审计备注</th></tr>
+          <tr><th>批次号</th><th>单号</th><th>模式</th><th>结果</th><th>详情</th><th>原始数据</th><th>重试状态</th><th>重试次数</th><th>最后重试</th><th>审计备注</th><th>操作</th></tr>
         </thead>
         <tbody>
           <tr v-for="r in store.importRecords" :key="r.id">
             <td>{{ r.batch_no }}</td>
             <td>{{ r.order_no }}</td>
             <td>{{ r.action }}</td>
-            <td>{{ r.result }}</td>
+            <td><span :class="['scene-badge', `result-${r.result}`]">{{ resultLabel(r.result) }}</span></td>
             <td>{{ r.detail }}</td>
             <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" :title="r.raw_payload">{{ r.raw_payload || '-' }}</td>
             <td><span :class="['scene-badge', `scene-${retryStatusScene(r.retry_status)}`]">{{ retryStatusLabel(r.retry_status) }}</span></td>
             <td>{{ r.retry_count }}</td>
             <td>{{ r.last_retry_at || '-' }}</td>
             <td>{{ r.audit_remark || '-' }}</td>
+            <td>
+              <button v-if="isRetryable(r)" class="btn btn-warning btn-sm" @click="doRetrySingle(r)" :disabled="retrying">重试</button>
+              <span v-else-if="r.retry_status === 'pending_manual'" class="manual-badge">需人工处理</span>
+              <span v-else style="color:#999;">-</span>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -110,6 +146,8 @@ const store = useOrderStore()
 const importMode = ref('add')
 const jsonInput = ref('')
 const importing = ref(false)
+const retrying = ref(false)
+const retryResult = ref(null)
 
 onMounted(() => {
   loadRecords()
@@ -126,6 +164,7 @@ async function doImport() {
   }
 
   importing.value = true
+  retryResult.value = null
   try {
     await store.doBatchImport({ orders, mode: importMode.value })
     loadRecords()
@@ -137,13 +176,35 @@ async function doImport() {
 }
 
 async function doRetry(batchNo) {
+  retrying.value = true
+  retryResult.value = null
   try {
     const res = await store.doRetryImport(batchNo)
-    alert(res.message || '重试已标记')
-    loadRecords()
+    retryResult.value = res
+    await Promise.all([loadRecords(), store.refreshAll()])
   } catch (e) {
     alert('重试失败: ' + (e.response?.data?.error || e.message))
+  } finally {
+    retrying.value = false
   }
+}
+
+async function doRetrySingle(record) {
+  retrying.value = true
+  retryResult.value = null
+  try {
+    const res = await store.doRetryImport(record.batch_no)
+    retryResult.value = res
+    await Promise.all([loadRecords(), store.refreshAll()])
+  } catch (e) {
+    alert('重试失败: ' + (e.response?.data?.error || e.message))
+  } finally {
+    retrying.value = false
+  }
+}
+
+function isRetryable(r) {
+  return (r.result === 'failed') && (r.retry_status === 'pending' || r.retry_status === 'failed')
 }
 
 function loadRecords() {
@@ -164,12 +225,40 @@ function resultLabel(r) {
 }
 
 function retryStatusLabel(s) {
-  const m = { none: '无需重试', pending: '待重试', retrying: '重试中', failed: '重试失败' }
+  const m = { none: '无需重试', pending: '待重试', failed: '重试失败', pending_manual: '冲突待人工' }
   return m[s] || s
 }
 
 function retryStatusScene(s) {
-  const m = { none: 'normal', pending: 'missing_evidence', retrying: 'returned_correction', failed: 'overdue' }
+  const m = { none: 'normal', pending: 'missing_evidence', failed: 'overdue', pending_manual: 'status_conflict' }
   return m[s] || 'normal'
 }
 </script>
+
+<style scoped>
+.manual-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: #fff3cd;
+  color: #856404;
+  border: 1px solid #ffc107;
+}
+.result-conflict {
+  background: #fff3cd;
+  color: #856404;
+}
+.result-failed {
+  background: #f8d7da;
+  color: #721c24;
+}
+.result-created {
+  background: #d4edda;
+  color: #155724;
+}
+.result-overwritten {
+  background: #cce5ff;
+  color: #004085;
+}
+</style>
