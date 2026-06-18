@@ -27,6 +27,15 @@ import os
 import shutil
 
 
+def getStageText(stage: Optional[str]) -> str:
+    stage_map = {
+        "registration": "登记环节",
+        "verification": "核验环节",
+        "archiving": "归档环节"
+    }
+    return stage_map.get(stage or "", stage or "未知环节")
+
+
 def get_user_from_request(request: Request, db: Session) -> User:
     token = None
     auth_header = request.headers.get("authorization", "")
@@ -121,15 +130,8 @@ class ReportsController(Controller):
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
-
-        user_business_line = self._get_business_line(current_user.role)
-        if user_business_line != "all":
-            if report.status == "correction_required":
-                if current_user.role not in ["progress_registrar", "review_supervisor", "review_chief"]:
-                    raise HTTPException(status_code=403, detail="Permission denied")
-            elif report.business_line != user_business_line:
-                raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=404, detail="Progress report not found")
+        self._check_report_access(report, current_user)
 
         attachments = db.query(Attachment).filter(Attachment.report_id == report_id).all()
         report.attachments = attachments
@@ -184,13 +186,13 @@ class ReportsController(Controller):
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
+            raise HTTPException(status_code=404, detail="Progress report not found")
 
         if current_user.role not in ["progress_registrar"]:
-            raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=403, detail="Permission denied: only registrar can update progress report")
 
         if report.status not in ["pending_review", "correction_required"]:
-            raise HTTPException(status_code=400, detail="Report cannot be edited in current status")
+            raise HTTPException(status_code=400, detail="Progress report cannot be edited in current status")
 
         report.project_name = data.project_name
         report.report_period = data.report_period
@@ -222,13 +224,13 @@ class ReportsController(Controller):
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
+            raise HTTPException(status_code=404, detail="Progress report not found")
 
         if current_user.role not in ["progress_registrar"]:
-            raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=403, detail="Permission denied: only registrar can submit progress report")
 
         if report.status != "pending_review" or report.business_line != "registration":
-            raise HTTPException(status_code=400, detail="Report cannot be submitted in current status")
+            raise HTTPException(status_code=400, detail="Progress report cannot be submitted in current status")
 
         old_status = report.status
         report.business_line = "verification"
@@ -254,13 +256,13 @@ class ReportsController(Controller):
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
+            raise HTTPException(status_code=404, detail="Progress report not found")
 
         if current_user.role not in ["review_supervisor"]:
-            raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=403, detail="Permission denied: only supervisor can review progress report")
 
         if report.status not in ["pending_review", "correction_required"] or report.business_line != "verification":
-            raise HTTPException(status_code=400, detail="Report cannot be reviewed in current status")
+            raise HTTPException(status_code=400, detail="Progress report cannot be reviewed in current status")
 
         old_status = report.status
         report.status = "reviewed"
@@ -289,19 +291,19 @@ class ReportsController(Controller):
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
+            raise HTTPException(status_code=404, detail="Progress report not found")
 
         if current_user.role not in ["review_supervisor", "review_chief"]:
-            raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=403, detail="Permission denied: only supervisor or chief can reject progress report")
 
         if current_user.role == "review_supervisor" and report.business_line != "verification":
-            raise HTTPException(status_code=400, detail="Permission denied for current business line")
+            raise HTTPException(status_code=403, detail="Permission denied: supervisor can only reject progress report in verification line")
 
         if current_user.role == "review_chief" and report.business_line != "archiving":
-            raise HTTPException(status_code=400, detail="Permission denied for current business line")
+            raise HTTPException(status_code=403, detail="Permission denied: chief can only reject progress report in archiving line")
 
         if report.status not in ["pending_review", "reviewed"]:
-            raise HTTPException(status_code=400, detail="Report cannot be rejected in current status")
+            raise HTTPException(status_code=400, detail="Progress report cannot be rejected in current status")
 
         old_status = report.status
         report.status = "correction_required"
@@ -335,9 +337,13 @@ class ReportsController(Controller):
         if data.anomaly_reason:
             report.anomaly_reason = data.anomaly_reason
 
+        reject_remark = f"退回补正并创建补正记录: {data.comment or '退回补正'}"
+        if data.anomaly_reason:
+            reject_remark += f", 异常原因: {data.anomaly_reason}"
+
         self._add_audit_log(db, report.id, current_user, action,
                            old_status=old_status, new_status=report.status,
-                           remark=data.comment or "退回补正")
+                           remark=reject_remark)
         db.commit()
         db.refresh(report)
 
@@ -354,16 +360,16 @@ class ReportsController(Controller):
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
+            raise HTTPException(status_code=404, detail="Progress report not found")
 
         if current_user.role not in ["review_chief"]:
-            raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=403, detail="Permission denied: only chief can archive progress report")
 
         if report.status != "reviewed" or report.business_line != "archiving":
-            raise HTTPException(status_code=400, detail="Report cannot be archived in current status")
+            raise HTTPException(status_code=400, detail="Progress report cannot be archived in current status")
 
         if report.is_overdue:
-            raise HTTPException(status_code=400, detail="Overdue report cannot be archived directly")
+            raise HTTPException(status_code=400, detail="Overdue progress report cannot be archived directly")
 
         old_status = report.status
         report.status = "archived"
@@ -389,7 +395,7 @@ class ReportsController(Controller):
     ) -> dict:
         current_user = get_user_from_request(request, db)
         if current_user.role not in ["review_chief"]:
-            raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=403, detail="Permission denied: only chief can batch archive progress reports")
 
         reports = db.query(ProgressReport).filter(ProgressReport.id.in_(data.ids)).all()
 
@@ -397,7 +403,7 @@ class ReportsController(Controller):
         if overdue_reports:
             raise HTTPException(
                 status_code=400,
-                detail=f"Cannot batch archive overdue reports: {', '.join([r.report_no for r in overdue_reports])}"
+                detail=f"Cannot batch archive overdue progress reports: {', '.join([r.report_no for r in overdue_reports])}"
             )
 
         success_count = 0
@@ -412,7 +418,7 @@ class ReportsController(Controller):
 
                 self._add_audit_log(db, report.id, current_user, "batch_archive",
                                    old_status=old_status, new_status="archived",
-                                   remark=data.comment or "批量归档")
+                                   remark=data.comment or "批量归档进度报告")
                 success_count += 1
 
         db.commit()
@@ -429,13 +435,13 @@ class ReportsController(Controller):
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
+            raise HTTPException(status_code=404, detail="Progress report not found")
 
         if current_user.role not in ["review_chief"]:
-            raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=403, detail="Permission denied: only chief can sync progress report")
 
         if report.status != "archived":
-            raise HTTPException(status_code=400, detail="Report cannot be synced in current status")
+            raise HTTPException(status_code=400, detail="Progress report cannot be synced in current status")
 
         old_status = report.status
         report.status = "synced"
@@ -461,15 +467,17 @@ class ReportsController(Controller):
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
+            raise HTTPException(status_code=404, detail="Progress report not found")
+        self._check_report_access(report, current_user)
 
         allowed_roles = ["progress_registrar", "review_supervisor", "review_chief"]
         if current_user.role not in allowed_roles:
-            raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=403, detail="Permission denied: only registrar, supervisor, or chief can upload attachments")
 
-        business_line = self._get_business_line(current_user.role)
-        if business_line != "all" and report.business_line != business_line:
-            raise HTTPException(status_code=400, detail="Permission denied for current business line")
+        user_business_line = self._get_business_line(current_user.role)
+        if user_business_line != "all" and report.business_line != user_business_line:
+            if report.status != "correction_required":
+                raise HTTPException(status_code=403, detail="Permission denied: cannot upload attachment for progress report outside current business line")
 
         upload_dir = f"/tmp/attachments/{report_id}"
         os.makedirs(upload_dir, exist_ok=True)
@@ -489,10 +497,24 @@ class ReportsController(Controller):
             stage=stage
         )
         db.add(attachment)
+        db.flush()
+
+        self._add_audit_log(db, report_id, current_user, "upload_attachment",
+                           remark=f"上传附件: {attachment.file_name} ({getStageText(stage)})")
+
         db.commit()
         db.refresh(attachment)
 
         return AttachmentResponse.model_validate(attachment)
+
+    def _check_report_access(self, report: ProgressReport, current_user: User) -> None:
+        user_business_line = self._get_business_line(current_user.role)
+        if user_business_line != "all":
+            if report.status == "correction_required":
+                if current_user.role not in ["progress_registrar", "review_supervisor", "review_chief"]:
+                    raise HTTPException(status_code=403, detail="Permission denied")
+            elif report.business_line != user_business_line:
+                raise HTTPException(status_code=403, detail="Permission denied")
 
     @get("/{report_id:int}/attachments")
     async def list_attachments(
@@ -504,7 +526,8 @@ class ReportsController(Controller):
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
+            raise HTTPException(status_code=404, detail="Progress report not found")
+        self._check_report_access(report, current_user)
 
         attachments = db.query(Attachment).filter(Attachment.report_id == report_id).all()
         return [AttachmentResponse.model_validate(a) for a in attachments]
@@ -521,8 +544,13 @@ class ReportsController(Controller):
         if not attachment:
             raise HTTPException(status_code=404, detail="Attachment not found")
 
+        report = db.query(ProgressReport).filter(ProgressReport.id == attachment.report_id).first()
+        if not report:
+            raise HTTPException(status_code=404, detail="Progress report not found")
+        self._check_report_access(report, current_user)
+
         if not os.path.exists(attachment.file_path):
-            raise HTTPException(status_code=404, detail="File not found on disk")
+            raise HTTPException(status_code=404, detail="Attachment file not found on disk")
 
         return File(
             path=attachment.file_path,
@@ -542,15 +570,23 @@ class ReportsController(Controller):
         if not attachment:
             raise HTTPException(status_code=404, detail="Attachment not found")
 
+        report = db.query(ProgressReport).filter(ProgressReport.id == attachment.report_id).first()
+        if not report:
+            raise HTTPException(status_code=404, detail="Progress report not found")
+        self._check_report_access(report, current_user)
+
         if attachment.uploaded_by != current_user.id and current_user.role != "review_chief":
-            raise HTTPException(status_code=403, detail="Permission denied")
+            raise HTTPException(status_code=403, detail="Permission denied: only the uploader or review chief can delete this attachment")
 
         if os.path.exists(attachment.file_path):
             os.remove(attachment.file_path)
 
+        self._add_audit_log(db, report.id, current_user, "delete_attachment",
+                           remark=f"删除附件: {attachment.file_name}")
+
         db.delete(attachment)
         db.commit()
-        return {"status": "success", "message": "Attachment deleted"}
+        return {"status": "success", "message": "Attachment deleted successfully"}
 
 
 reports_router = Router(path="/reports", route_handlers=[ReportsController])

@@ -639,7 +639,7 @@ export class ReportForm extends LitElement {
                       ${formatFileSize(att.file_size || 0)} · ${formatDateTime(att.created_at)}
                     </div>
                   </div>
-                  ${att.uploaded_by === this.authStore.user?.id || this.authStore.user?.role === 'review_chief' ? html`
+                  ${att.uploaded_by === this.authStore.getUser()?.id || this.authStore.getRole() === 'review_chief' ? html`
                     <div class="attachment-delete" @click=${() => this.deleteAttachment(att.id)}>
                       删除
                     </div>

@@ -844,6 +844,7 @@ export class ReportDetail extends LitElement {
 
   private canUploadAtCurrentStage(): boolean {
     const role = authStore.getRole();
+    if (!role) return false;
     const allowedRoles: Record<string, string[]> = {
       registration: ['progress_registrar'],
       verification: ['review_supervisor'],
@@ -1330,7 +1331,6 @@ export class ReportDetail extends LitElement {
     const canArchive = authStore.canArchive(report.status, report.business_line, report.is_overdue);
     const canSync = authStore.canSync(report.status);
     const canCreateCorrection = authStore.canCreateCorrection(report.business_line);
-    const canResolveCorrection = authStore.canResolveCorrection();
     const isChiefRepresentative = role === 'chief_representative';
 
     return html`
