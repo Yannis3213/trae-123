@@ -1,0 +1,696 @@
+import time
+from starlette.responses import JSONResponse
+from starlette.requests import Request
+
+from database import get_db
+from routes.auth import get_current_user
+
+STATUS_MAP = {
+    'pending_submit': '待提交',
+    'pending_audit': '待审核',
+    'returned': '已退回',
+    'resubmitted': '重新提交',
+    'processing': '办理中',
+    'pending_archive': '待归档',
+    'archived': '已归档',
+}
+
+COMPLAINT_TYPE_MAP = {
+    'service': '服务质量',
+    'safety': '安全问题',
+    'attitude': '服务态度',
+    'clean': '环境卫生',
+    'other': '其他',
+}
+
+WARNING_LEVEL_MAP = {
+    'normal': '普通',
+    'high': '高',
+    'urgent': '紧急',
+}
+
+def row_to_dict(row):
+    d = dict(row)
+    d['status_label'] = STATUS_MAP.get(d['status'], d['status'])
+    d['complaint_type_label'] = COMPLAINT_TYPE_MAP.get(d['complaint_type'], d['complaint_type'])
+    d['warning_level_label'] = WARNING_LEVEL_MAP.get(d['warning_level'], d['warning_level'])
+    return d
+
+def add_audit(conn, ticket_id, action, operator, operator_role, old_status, new_status, remark=''):
+    cursor = conn.cursor()
+    cursor.execute(
+        """INSERT INTO audit_trails 
+        (ticket_id, action, operator, operator_role, old_status, new_status, remark)
+        VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (ticket_id, action, operator, operator_role, old_status, new_status, remark)
+    )
+
+async def list_tickets(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    params = request.query_params
+    status = params.get('status', '')
+    keyword = params.get('keyword', '')
+    bus_line = params.get('bus_line', '')
+    warning_level = params.get('warning_level', '')
+    page = int(params.get('page', 1))
+    page_size = int(params.get('page_size', 20))
+
+    where_clauses = []
+    params_list = []
+
+    if status:
+        where_clauses.append("status = ?")
+        params_list.append(status)
+
+    if keyword:
+        where_clauses.append("(ticket_no LIKE ? OR passenger_name LIKE ? OR complaint_content LIKE ?)")
+        kw = f'%{keyword}%'
+        params_list.extend([kw, kw, kw])
+
+    if bus_line:
+        where_clauses.append("bus_line = ?")
+        params_list.append(bus_line)
+
+    if warning_level:
+        where_clauses.append("warning_level = ?")
+        params_list.append(warning_level)
+
+    where_sql = ''
+    if where_clauses:
+        where_sql = 'WHERE ' + ' AND '.join(where_clauses)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        
+        cursor.execute(f"SELECT COUNT(*) as cnt FROM complaint_tickets {where_sql}", params_list)
+        total = cursor.fetchone()['cnt']
+
+        offset = (page - 1) * page_size
+        cursor.execute(
+            f"SELECT * FROM complaint_tickets {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            params_list + [page_size, offset]
+        )
+        rows = cursor.fetchall()
+
+    tickets = [row_to_dict(r) for r in rows]
+
+    return JSONResponse({
+        'tickets': tickets,
+        'total': total,
+        'page': page,
+        'page_size': page_size,
+    })
+
+async def get_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        row = cursor.fetchone()
+
+    if not row:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    ticket = row_to_dict(row)
+    ticket['allowed_actions'] = get_allowed_actions(ticket['status'], user['role'])
+
+    return JSONResponse({'ticket': ticket})
+
+def get_allowed_actions(status, role):
+    actions = []
+    if role == 'registrar':
+        if status in ['pending_submit', 'returned', 'resubmitted']:
+            actions.append('edit')
+        if status in ['pending_submit', 'resubmitted']:
+            actions.append('submit')
+        if status == 'returned':
+            actions.append('resubmit')
+    elif role == 'auditor':
+        if status in ['pending_audit', 'resubmitted']:
+            actions.append('audit_pass')
+            actions.append('return')
+        if status == 'processing':
+            actions.append('process')
+            actions.append('submit_archive')
+    elif role == 'reviewer':
+        if status == 'pending_archive':
+            actions.append('archive')
+    return actions
+
+async def create_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    if user['role'] != 'registrar':
+        return JSONResponse({'error': '只有投诉登记员可以创建工单'}, status_code=403)
+
+    body = await request.json()
+    
+    required = ['passenger_name', 'passenger_phone', 'bus_line', 'complaint_type', 'complaint_content']
+    for field in required:
+        if not body.get(field):
+            return JSONResponse({'error': f'{field} 不能为空'}, status_code=400)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        
+        cursor.execute("SELECT MAX(id) as max_id FROM complaint_tickets")
+        max_id = cursor.fetchone()['max_id'] or 0
+        ticket_no = f'TS{time.strftime("%Y%m")}{max_id + 1:03d}'
+
+        cursor.execute(
+            """INSERT INTO complaint_tickets
+            (ticket_no, passenger_name, passenger_phone, bus_line, complaint_type,
+             complaint_content, responsible_person, deadline, warning_level, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                ticket_no,
+                body['passenger_name'],
+                body['passenger_phone'],
+                body['bus_line'],
+                body['complaint_type'],
+                body['complaint_content'],
+                body.get('responsible_person', ''),
+                body.get('deadline', ''),
+                body.get('warning_level', 'normal'),
+                user['username'],
+            )
+        )
+        
+        ticket_id = cursor.lastrowid
+        add_audit(conn, ticket_id, 'create', user['username'], user['role_label'],
+                  None, 'pending_submit', '创建投诉工单')
+
+    return JSONResponse({'ticket_id': ticket_id, 'ticket_no': ticket_no, 'message': '创建成功'})
+
+async def update_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+    body = await request.json()
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    allowed = get_allowed_actions(ticket['status'], user['role'])
+    if 'edit' not in allowed:
+        return JSONResponse({'error': '当前状态或身份不允许编辑'}, status_code=403)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        
+        update_fields = []
+        update_values = []
+        
+        editable_fields = [
+            'passenger_name', 'passenger_phone', 'bus_line', 'complaint_type',
+            'complaint_content', 'responsible_person', 'deadline', 'warning_level',
+            'responsibility_determination', 'responsibility_person',
+            'reply_content', 'archive_remark'
+        ]
+        
+        for field in editable_fields:
+            if field in body:
+                update_fields.append(f'{field} = ?')
+                update_values.append(body[field])
+        
+        if update_fields:
+            update_fields.append('updated_at = CURRENT_TIMESTAMP')
+            update_values.append(ticket_id)
+            
+            cursor.execute(
+                f"UPDATE complaint_tickets SET {', '.join(update_fields)} WHERE id = ?",
+                update_values
+            )
+            
+            add_audit(conn, ticket_id, 'update', user['username'], user['role_label'],
+                      ticket['status'], ticket['status'], '编辑投诉工单信息')
+
+    return JSONResponse({'message': '更新成功'})
+
+async def submit_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    allowed = get_allowed_actions(ticket['status'], user['role'])
+    if 'submit' not in allowed:
+        return JSONResponse({'error': '当前状态或身份不允许提交'}, status_code=403)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        old_status = ticket['status']
+        new_status = 'pending_audit'
+        
+        cursor.execute(
+            "UPDATE complaint_tickets SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_status, ticket_id)
+        )
+        
+        add_audit(conn, ticket_id, 'submit', user['username'], user['role_label'],
+                  old_status, new_status, '提交审核')
+
+    return JSONResponse({'message': '提交成功', 'new_status': new_status})
+
+async def return_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+    body = await request.json()
+    reason = body.get('reason', '')
+
+    if not reason:
+        return JSONResponse({'error': '退回原因不能为空'}, status_code=400)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    allowed = get_allowed_actions(ticket['status'], user['role'])
+    if 'return' not in allowed:
+        return JSONResponse({'error': '当前状态或身份不允许退回'}, status_code=403)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        old_status = ticket['status']
+        new_status = 'returned'
+        
+        cursor.execute(
+            "UPDATE complaint_tickets SET status = ?, is_returned = 1, return_reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_status, reason, ticket_id)
+        )
+        
+        add_audit(conn, ticket_id, 'return', user['username'], user['role_label'],
+                  old_status, new_status, f'退回补正：{reason}')
+
+    return JSONResponse({'message': '退回成功', 'new_status': new_status})
+
+async def resubmit_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    allowed = get_allowed_actions(ticket['status'], user['role'])
+    if 'resubmit' not in allowed:
+        return JSONResponse({'error': '当前状态或身份不允许重新提交'}, status_code=403)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        old_status = ticket['status']
+        new_status = 'resubmitted'
+        new_count = (ticket['resubmit_count'] or 0) + 1
+        
+        cursor.execute(
+            "UPDATE complaint_tickets SET status = ?, resubmit_count = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_status, new_count, ticket_id)
+        )
+        
+        add_audit(conn, ticket_id, 'resubmit', user['username'], user['role_label'],
+                  old_status, new_status, '重新提交')
+
+    return JSONResponse({'message': '重新提交成功', 'new_status': new_status})
+
+async def audit_pass_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    allowed = get_allowed_actions(ticket['status'], user['role'])
+    if 'audit_pass' not in allowed:
+        return JSONResponse({'error': '当前状态或身份不允许审核通过'}, status_code=403)
+
+    if not ticket['responsibility_determination'] or not ticket['responsibility_person']:
+        return JSONResponse({'error': '责任认定信息不齐，无法审核通过，请先补充责任认定和责任人'}, status_code=400)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        old_status = ticket['status']
+        new_status = 'processing'
+        
+        cursor.execute(
+            "UPDATE complaint_tickets SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_status, ticket_id)
+        )
+        
+        add_audit(conn, ticket_id, 'audit_pass', user['username'], user['role_label'],
+                  old_status, new_status, '审核通过，进入办理')
+
+    return JSONResponse({'message': '审核通过', 'new_status': new_status})
+
+async def process_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+    body = await request.json()
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    allowed = get_allowed_actions(ticket['status'], user['role'])
+    if 'process' not in allowed:
+        return JSONResponse({'error': '当前状态或身份不允许办理'}, status_code=403)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        
+        update_fields = []
+        update_values = []
+        
+        if 'responsibility_determination' in body:
+            update_fields.append('responsibility_determination = ?')
+            update_values.append(body['responsibility_determination'])
+        if 'responsibility_person' in body:
+            update_fields.append('responsibility_person = ?')
+            update_values.append(body['responsibility_person'])
+        if 'reply_content' in body:
+            update_fields.append('reply_content = ?')
+            update_values.append(body['reply_content'])
+            update_fields.append('reply_time = CURRENT_TIMESTAMP')
+        
+        if update_fields:
+            update_fields.append('updated_at = CURRENT_TIMESTAMP')
+            update_values.append(ticket_id)
+            
+            cursor.execute(
+                f"UPDATE complaint_tickets SET {', '.join(update_fields)} WHERE id = ?",
+                update_values
+            )
+            
+            add_audit(conn, ticket_id, 'process', user['username'], user['role_label'],
+                      ticket['status'], ticket['status'], '更新办理信息')
+
+    return JSONResponse({'message': '办理信息更新成功'})
+
+async def submit_archive(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    allowed = get_allowed_actions(ticket['status'], user['role'])
+    if 'submit_archive' not in allowed:
+        return JSONResponse({'error': '当前状态或身份不允许提交归档'}, status_code=403)
+
+    if not ticket['reply_content']:
+        return JSONResponse({'error': '回复归档信息不齐，无法提交归档，请先补充回复内容'}, status_code=400)
+
+    if not ticket['responsibility_determination'] or not ticket['responsibility_person']:
+        return JSONResponse({'error': '责任认定信息不齐，无法提交归档'}, status_code=400)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        old_status = ticket['status']
+        new_status = 'pending_archive'
+        
+        cursor.execute(
+            "UPDATE complaint_tickets SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_status, ticket_id)
+        )
+        
+        add_audit(conn, ticket_id, 'submit_archive', user['username'], user['role_label'],
+                  old_status, new_status, '提交归档')
+
+    return JSONResponse({'message': '提交归档成功', 'new_status': new_status})
+
+async def archive_ticket(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+    body = await request.json()
+    archive_remark = body.get('archive_remark', '')
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (ticket_id,))
+        ticket = cursor.fetchone()
+
+    if not ticket:
+        return JSONResponse({'error': '投诉工单不存在'}, status_code=404)
+
+    allowed = get_allowed_actions(ticket['status'], user['role'])
+    if 'archive' not in allowed:
+        return JSONResponse({'error': '当前状态或身份不允许归档'}, status_code=403)
+
+    if not ticket['reply_content'] or not ticket['responsibility_determination']:
+        return JSONResponse({'error': '回复归档信息不齐，无法归档'}, status_code=400)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        old_status = ticket['status']
+        new_status = 'archived'
+        
+        cursor.execute(
+            """UPDATE complaint_tickets 
+            SET status = ?, archive_remark = ?, archive_time = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP 
+            WHERE id = ?""",
+            (new_status, archive_remark, ticket_id)
+        )
+        
+        add_audit(conn, ticket_id, 'archive', user['username'], user['role_label'],
+                  old_status, new_status, f'归档完成：{archive_remark}')
+
+    return JSONResponse({'message': '归档成功', 'new_status': new_status})
+
+async def batch_submit(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    if user['role'] != 'registrar':
+        return JSONResponse({'error': '只有投诉登记员可以批量提交'}, status_code=403)
+
+    body = await request.json()
+    ticket_ids = body.get('ticket_ids', [])
+
+    if not ticket_ids:
+        return JSONResponse({'error': '请选择要提交的工单'}, status_code=400)
+
+    success = []
+    failed = []
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        
+        for tid in ticket_ids:
+            cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (tid,))
+            ticket = cursor.fetchone()
+            
+            if not ticket:
+                failed.append({'id': tid, 'reason': '工单不存在'})
+                continue
+            
+            if ticket['status'] not in ['pending_submit', 'resubmitted']:
+                failed.append({'id': tid, 'ticket_no': ticket['ticket_no'], 'reason': '当前状态不允许提交'})
+                continue
+            
+            old_status = ticket['status']
+            new_status = 'pending_audit'
+            
+            cursor.execute(
+                "UPDATE complaint_tickets SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (new_status, tid)
+            )
+            
+            add_audit(conn, tid, 'batch_submit', user['username'], user['role_label'],
+                      old_status, new_status, '批量提交审核')
+            
+            success.append({'id': tid, 'ticket_no': ticket['ticket_no']})
+
+    return JSONResponse({
+        'success_count': len(success),
+        'failed_count': len(failed),
+        'success': success,
+        'failed': failed,
+    })
+
+async def batch_return(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    if user['role'] != 'auditor':
+        return JSONResponse({'error': '只有投诉审核主管可以批量退回'}, status_code=403)
+
+    body = await request.json()
+    ticket_ids = body.get('ticket_ids', [])
+    reason = body.get('reason', '')
+
+    if not ticket_ids:
+        return JSONResponse({'error': '请选择要退回的工单'}, status_code=400)
+
+    if not reason:
+        return JSONResponse({'error': '退回原因不能为空'}, status_code=400)
+
+    success = []
+    failed = []
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        
+        for tid in ticket_ids:
+            cursor.execute("SELECT * FROM complaint_tickets WHERE id = ?", (tid,))
+            ticket = cursor.fetchone()
+            
+            if not ticket:
+                failed.append({'id': tid, 'reason': '工单不存在'})
+                continue
+            
+            if ticket['status'] not in ['pending_audit', 'resubmitted']:
+                failed.append({'id': tid, 'ticket_no': ticket['ticket_no'], 'reason': '当前状态不允许退回'})
+                continue
+            
+            old_status = ticket['status']
+            new_status = 'returned'
+            
+            cursor.execute(
+                "UPDATE complaint_tickets SET status = ?, is_returned = 1, return_reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (new_status, reason, tid)
+            )
+            
+            add_audit(conn, tid, 'batch_return', user['username'], user['role_label'],
+                      old_status, new_status, f'批量退回补正：{reason}')
+            
+            success.append({'id': tid, 'ticket_no': ticket['ticket_no']})
+
+    return JSONResponse({
+        'success_count': len(success),
+        'failed_count': len(failed),
+        'success': success,
+        'failed': failed,
+    })
+
+async def get_ticket_audits(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    ticket_id = request.path_params['ticket_id']
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM audit_trails WHERE ticket_id = ? ORDER BY created_at DESC",
+            (ticket_id,)
+        )
+        rows = cursor.fetchall()
+
+    audits = [dict(r) for r in rows]
+
+    return JSONResponse({'audits': audits})
+
+async def get_statistics(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({'error': '未登录'}, status_code=401)
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        
+        cursor.execute("SELECT status, COUNT(*) as cnt FROM complaint_tickets GROUP BY status")
+        status_counts = {r['status']: r['cnt'] for r in cursor.fetchall()}
+        
+        cursor.execute("SELECT warning_level, COUNT(*) as cnt FROM complaint_tickets GROUP BY warning_level")
+        level_counts = {r['warning_level']: r['cnt'] for r in cursor.fetchall()}
+        
+        cursor.execute("SELECT bus_line, COUNT(*) as cnt FROM complaint_tickets GROUP BY bus_line ORDER BY cnt DESC LIMIT 10")
+        line_counts = [dict(r) for r in cursor.fetchall()]
+
+    stats = {
+        'total': sum(status_counts.values()),
+        'by_status': {
+            'pending_submit': status_counts.get('pending_submit', 0),
+            'pending_audit': status_counts.get('pending_audit', 0),
+            'returned': status_counts.get('returned', 0),
+            'resubmitted': status_counts.get('resubmitted', 0),
+            'processing': status_counts.get('processing', 0),
+            'pending_archive': status_counts.get('pending_archive', 0),
+            'archived': status_counts.get('archived', 0),
+        },
+        'by_status_label': {
+            '待提交': status_counts.get('pending_submit', 0),
+            '已退回': status_counts.get('returned', 0),
+            '重新提交': status_counts.get('resubmitted', 0),
+            '待审核': status_counts.get('pending_audit', 0),
+            '办理中': status_counts.get('processing', 0),
+            '待归档': status_counts.get('pending_archive', 0),
+            '已归档': status_counts.get('archived', 0),
+        },
+        'by_warning_level': {
+            'normal': level_counts.get('normal', 0),
+            'high': level_counts.get('high', 0),
+            'urgent': level_counts.get('urgent', 0),
+        },
+        'by_bus_line': line_counts,
+    }
+
+    return JSONResponse({'statistics': stats})

@@ -1,0 +1,19 @@
+{
+  "name": "complaint-ticket-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 3005",
+    "build": "vite build",
+    "preview": "vite preview --port 3005"
+  },
+  "dependencies": {
+    "preact": "^10.19.6",
+    "preact-router": "^4.1.2"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.8.2",
+    "vite": "^5.2.0"
+  }
+}
