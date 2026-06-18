@@ -20,19 +20,19 @@ export class BatchController {
   @Get(':id')
   @Roles('store_manager', 'rental_staff', 'maintenance_staff')
   findOne(@Param('id') id: string, @Request() req: any): Promise<BatchOperation> {
-    return this.batchService.findOne(Number(id));
+    return this.batchService.findOne(Number(id), req.user);
   }
 
   @Get('no/:batchNo')
   @Roles('store_manager', 'rental_staff', 'maintenance_staff')
   findByBatchNo(@Param('batchNo') batchNo: string, @Request() req: any): Promise<BatchOperation> {
-    return this.batchService.findByBatchNo(batchNo);
+    return this.batchService.findByBatchNo(batchNo, req.user);
   }
 
   @Get(':id/items')
   @Roles('store_manager', 'rental_staff', 'maintenance_staff')
   getItems(@Param('id') id: string, @Request() req: any): Promise<BatchOperationItem[]> {
-    return this.batchService.getItems(Number(id));
+    return this.batchService.getItems(Number(id), req.user);
   }
 
   @Get(':id/items/:result')
@@ -42,6 +42,6 @@ export class BatchController {
     @Param('result') result: 'success' | 'failed' | 'skipped',
     @Request() req: any,
   ): Promise<BatchOperationItem[]> {
-    return this.batchService.getItemsByResult(Number(id), result);
+    return this.batchService.getItemsByResult(Number(id), result, req.user);
   }
 }

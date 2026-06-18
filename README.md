@@ -148,6 +148,40 @@ rm -f backend/data/rent_return.db
 - 通用 `PUT /applications/:id` 接口 **不允许修改 status 字段**，状态变更只能通过专门的流转接口（dispatch / close 等）
 - 各角色只能修改白名单内字段，超出范围返回 403
 
+### 5.3 批次台账表结构与字段一致性
+
+批量关闭产生的批次数据分散保存在三张 SQLite 表，**三张表共享同一个 `batchNo`（批次号）**，可通过批次号跨表追溯：
+
+| 表名 | 保存内容 | 核心字段 | 批次关联方式 |
+|------|----------|----------|--------------|
+| `batch_operations` | 批次主表 | `id`, `batchNo`, `operationType`, `operatorId`, `totalCount`, `successCount`, `failedCount`, `skippedCount`, `ruleVersion`, `ruleSnapshotDate`, `summary` | `batchNo` 唯一，主键 `id` |
+| `batch_operation_items` | 批次单据明细表 | `id`, `batchId`, `batchNo`, `applicationId`, `applicationNo`, `result`(success/failed/skipped), `reason`, `deadline`, `exceptionType`, `statusBefore` | `batchNo` + `batchId` 双字段关联主表 |
+| `operation_logs` | 操作记录表 | 原有字段 + `batchNo` | 每条批量操作日志都有 `batchNo`，关联批次主表 |
+
+**字段一致性保障：**
+1. `batchClose` 执行一开始就调用 `batchService.generateBatchNo()` 生成**唯一批次号**
+2. 该批次号同时用于：写入批次主表、写入每条明细、写入所有相关操作日志（关闭成功 / 关闭失败 / 跳过-逾期 / 批次汇总）
+3. 批次主表和明细都保存 `ruleVersion`（规则版本，当前 v1）和 `ruleSnapshotDate`（规则快照日），留痕执行时生效的规则版本
+
+### 5.4 批次接口权限与角色可见规则
+
+| 接口 | 门店经理 | 租务专员 | 维修协调员 | 说明 |
+|------|----------|----------|------------|------|
+| `GET /batch`（批次列表） | ✅ 全部批次 | ✅ 仅自己创建 | ✅ 仅自己创建 | 按 `operatorId` 过滤 |
+| `GET /batch/:id`（批次详情） | ✅ 全部 | ✅ 仅自己创建（否则 403） | ✅ 仅自己创建（否则 403） | 含角色可见性校验 |
+| `GET /batch/no/:batchNo`（按批次号） | ✅ 全部 | ✅ 仅自己创建 | ✅ 仅自己创建 | 同上 |
+| `GET /batch/:id/items`（单据明细） | ✅ 全部 | ✅ 仅自己创建 | ✅ 仅自己创建 | 先校验批次可见性 |
+| `GET /batch/:id/items/:result`（按结果筛选明细） | ✅ 全部 | ✅ 仅自己创建 | ✅ 仅自己创建 | 同上 |
+| `POST /applications/batch-close`（发起批量关闭） | ✅ | ❌ | ❌ | 只有门店经理可执行 |
+
+### 5.5 前端三入口统一跳转批次详情页
+
+| 入口位置 | 跳转方式 | 展示失败原因 |
+|----------|----------|--------------|
+| 列表页「批量关闭」完成提示 | 显示批次号 + 「查看批次详情 →」按钮，跳转 `/batch/{batchId}` | 提示内展示前 5 条失败/跳过原因，完整原因在批次详情页 |
+| 顶部导航「批次台账」列表 | 每行「查看详情」按钮，跳转 `/batch/{id}` | 批次详情页 Tab 切换失败/跳过，表格完整展示每条 `reason` |
+| 单据详情页「操作记录」 | 批次标签显示为蓝色 `批次 BCxxxx →`，点击跳转 `/batch/{batchOperation.id}` | 关闭失败日志自动红底高亮 + ⚠ 失败标签，描述字段包含完整失败原因 |
+
 ---
 
 ## 六、本地启动方式

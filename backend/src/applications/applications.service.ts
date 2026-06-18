@@ -604,13 +604,22 @@ export class ApplicationsService {
       items: batchItems,
       ruleVersion: 'v1',
       ruleSnapshotDate: today,
+      batchNo,
       summary: `共 ${ids.length} 笔，成功 ${success.length} 笔，失败 ${failed.length} 笔，跳过 ${skipped.length} 笔（其中逾期自动排除 ${skipped.filter(s => s.reason.includes('逾期')).length} 笔）`,
     });
 
     await this.logsService.create({
       action: '批量复核关闭',
       description: `批次 ${batchNo}：共 ${ids.length} 笔，成功 ${success.length} 笔，失败 ${failed.length} 笔，跳过 ${skipped.length} 笔`,
-      oldValue: { ids, total: ids.length, today, batchNo, batchId: batch.id },
+      oldValue: {
+        ids,
+        total: ids.length,
+        today,
+        batchNo,
+        batchId: batch.id,
+        ruleVersion: batch.ruleVersion,
+        ruleSnapshotDate: batch.ruleSnapshotDate,
+      },
       newValue: {
         success,
         failed: failed.map(f => ({ id: f.id, applicationNo: f.applicationNo, reason: f.reason })),

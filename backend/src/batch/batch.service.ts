@@ -41,6 +41,13 @@ export class BatchService {
     return `${prefix}${dateStr}${timeStr}${rand}`;
   }
 
+  private assertVisible(user: User, batch: BatchOperation) {
+    if (user.role === 'store_manager') return;
+    if (batch.operatorId !== user.id) {
+      throw new ForbiddenException('您无权查看该批次');
+    }
+  }
+
   async createBatch(params: {
     operationType: BatchOperationType;
     operatorId: number;
@@ -48,16 +55,17 @@ export class BatchService {
     ruleVersion?: BatchRuleVersion;
     ruleSnapshotDate?: string;
     summary?: string;
+    batchNo?: string;
   }): Promise<BatchOperation> {
-    const { operationType, operatorId, items, ruleVersion = 'v1', ruleSnapshotDate, summary } = params;
-    const batchNo = this.generateBatchNo(operationType);
+    const { operationType, operatorId, items, ruleVersion = 'v1', ruleSnapshotDate, summary, batchNo } = params;
+    const finalBatchNo = batchNo || this.generateBatchNo(operationType);
 
     const successCount = items.filter(i => i.result === 'success').length;
     const failedCount = items.filter(i => i.result === 'failed').length;
     const skippedCount = items.filter(i => i.result === 'skipped').length;
 
     const batch = this.batchRepository.create({
-      batchNo,
+      batchNo: finalBatchNo,
       operationType,
       operatorId,
       totalCount: items.length,
@@ -74,7 +82,7 @@ export class BatchService {
       const itemEntities = items.map(i =>
         this.itemRepository.create({
           batchId: savedBatch.id,
-          batchNo,
+          batchNo: finalBatchNo,
           applicationId: i.applicationId,
           applicationNo: i.applicationNo,
           result: i.result,
@@ -103,25 +111,30 @@ export class BatchService {
     });
   }
 
-  async findOne(id: number): Promise<BatchOperation> {
+  async findOne(id: number, user?: User): Promise<BatchOperation> {
     const batch = await this.batchRepository.findOne({
       where: { id },
       relations: ['operator'],
     });
     if (!batch) throw new NotFoundException('批次不存在');
+    if (user) this.assertVisible(user, batch);
     return batch;
   }
 
-  async findByBatchNo(batchNo: string): Promise<BatchOperation> {
+  async findByBatchNo(batchNo: string, user?: User): Promise<BatchOperation> {
     const batch = await this.batchRepository.findOne({
       where: { batchNo },
       relations: ['operator'],
     });
     if (!batch) throw new NotFoundException('批次不存在');
+    if (user) this.assertVisible(user, batch);
     return batch;
   }
 
-  getItems(batchId: number): Promise<BatchOperationItem[]> {
+  async getItems(batchId: number, user?: User): Promise<BatchOperationItem[]> {
+    const batch = await this.batchRepository.findOne({ where: { id: batchId } });
+    if (!batch) throw new NotFoundException('批次不存在');
+    if (user) this.assertVisible(user, batch);
     return this.itemRepository.find({
       where: { batchId },
       relations: ['application'],
@@ -129,7 +142,14 @@ export class BatchService {
     });
   }
 
-  async getItemsByResult(batchId: number, result: BatchItemResult): Promise<BatchOperationItem[]> {
+  async getItemsByResult(
+    batchId: number,
+    result: BatchItemResult,
+    user?: User,
+  ): Promise<BatchOperationItem[]> {
+    const batch = await this.batchRepository.findOne({ where: { id: batchId } });
+    if (!batch) throw new NotFoundException('批次不存在');
+    if (user) this.assertVisible(user, batch);
     return this.itemRepository.find({
       where: { batchId, result },
       relations: ['application'],
