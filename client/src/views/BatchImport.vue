@@ -144,7 +144,7 @@
             <td><span :class="['scene-badge', `result-${r.result}`]">{{ resultLabel(r.result) }}</span></td>
             <td>{{ r.detail }}</td>
             <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" :title="r.raw_payload">{{ r.raw_payload || '-' }}</td>
-            <td><span :class="['scene-badge', `scene-${retryStatusScene(r.retry_status)}`]">{{ retryStatusLabel(r.retry_status) }}</span></td>
+            <td><span :class="['scene-badge', `scene-${retryStatusScene(r)}`]">{{ retryStatusLabel(r) }}</span></td>
             <td>{{ r.retry_count }}</td>
             <td>{{ r.last_retry_at || '-' }}</td>
             <td>{{ r.audit_remark || '-' }}</td>
@@ -188,7 +188,7 @@ const retryResultConflictCount = computed(() => {
 })
 
 onMounted(() => {
-  loadRecords()
+  Promise.all([loadRecords(), store.refreshAll()])
 })
 
 async function doImport() {
@@ -262,12 +262,33 @@ function resultLabel(r) {
   return m[r] || r
 }
 
-function retryStatusLabel(s) {
-  const m = { none: '无需重试', pending: '待重试', failed: '重试失败', pending_manual: '冲突待人工' }
-  return m[s] || s
+function retryStatusLabel(r) {
+  const s = r.retry_status
+  const count = r.retry_count || 0
+  const remark = r.audit_remark || ''
+  const base = { none: '无需重试', pending: '待重试', failed: '重试失败', pending_manual: '冲突待人工' }
+  let label = base[s] || s
+  if (count > 0 && s === 'none') {
+    label = `重试成功(${count}次)`
+  } else if (count > 0 && s === 'failed') {
+    label = `仍失败(重试${count}次)`
+  } else if (count > 0 && s === 'pending_manual') {
+    label = `需人工(已试${count}次)`
+  } else if (s === 'pending_manual' && remark.includes('冲突')) {
+    label = '冲突需人工处理'
+  }
+  if (remark && remark.includes('重试成功') && s === 'none') {
+    label = '重试成功'
+  }
+  return label
 }
 
-function retryStatusScene(s) {
+function retryStatusScene(r) {
+  const s = r.retry_status
+  const count = r.retry_count || 0
+  const remark = r.audit_remark || ''
+  if (s === 'none' && count > 0) return 'returned_correction'
+  if (s === 'none' && remark.includes('重试成功')) return 'returned_correction'
   const m = { none: 'normal', pending: 'missing_evidence', failed: 'overdue', pending_manual: 'status_conflict' }
   return m[s] || 'normal'
 }

@@ -98,9 +98,7 @@ func migrateTables() error {
 		`CREATE INDEX IF NOT EXISTS idx_service_orders_responsible ON service_orders(responsible_name)`,
 		`CREATE INDEX IF NOT EXISTS idx_service_orders_priority ON service_orders(priority)`,
 		`CREATE INDEX IF NOT EXISTS idx_service_orders_deadline ON service_orders(deadline)`,
-		`CREATE INDEX IF NOT EXISTS idx_service_orders_audit ON service_orders(audit_remark)`,
 		`CREATE INDEX IF NOT EXISTS idx_import_records_batch ON import_records(batch_no)`,
-		`CREATE INDEX IF NOT EXISTS idx_import_records_retry ON import_records(retry_status)`,
 		`CREATE INDEX IF NOT EXISTS idx_operation_logs_order ON operation_logs(order_id)`,
 	}
 
@@ -111,8 +109,11 @@ func migrateTables() error {
 	}
 
 	alterSQLs := []string{
+		`ALTER TABLE service_orders ADD COLUMN work_confirm_at TEXT`,
 		`ALTER TABLE import_records ADD COLUMN raw_payload TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE import_records ADD COLUMN retry_status TEXT NOT NULL DEFAULT 'none'`,
+		`ALTER TABLE import_records ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE import_records ADD COLUMN last_retry_at TEXT`,
 		`ALTER TABLE import_records ADD COLUMN audit_remark TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE operation_logs ADD COLUMN role TEXT NOT NULL DEFAULT ''`,
 	}
@@ -120,19 +121,33 @@ func migrateTables() error {
 		DB.Exec(a)
 	}
 
+	migrationSQLs := []string{
+		`UPDATE import_records SET raw_payload='' WHERE raw_payload IS NULL`,
+		`UPDATE import_records SET audit_remark='' WHERE audit_remark IS NULL`,
+		`UPDATE import_records SET retry_count=0 WHERE retry_count IS NULL`,
+		`UPDATE operation_logs SET role='' WHERE role IS NULL`,
+		`UPDATE import_records SET retry_status='pending_manual' WHERE result='conflict' AND (retry_status IS NULL OR retry_status='' OR retry_status='none' OR retry_status='failed')`,
+		`UPDATE import_records SET retry_status='pending' WHERE result='failed' AND (retry_status IS NULL OR retry_status='' OR retry_status='none')`,
+		`UPDATE import_records SET retry_status='none' WHERE retry_status IS NULL OR retry_status=''`,
+	}
+	for _, m := range migrationSQLs {
+		DB.Exec(m)
+	}
+
+	postIndexSQLs := []string{
+		`CREATE INDEX IF NOT EXISTS idx_service_orders_audit ON service_orders(audit_remark)`,
+		`CREATE INDEX IF NOT EXISTS idx_import_records_retry ON import_records(retry_status)`,
+	}
+	for _, p := range postIndexSQLs {
+		if _, err := DB.Exec(p); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
 func seedDemoData() error {
-	var count int
-	err := DB.QueryRow("SELECT COUNT(*) FROM service_orders").Scan(&count)
-	if err != nil {
-		return err
-	}
-	if count > 0 {
-		return nil
-	}
-
 	demoOrders := []struct {
 		orderNo, machineName, machineNo, reserveDate, workType, workArea, operatorName, responsibleName, priority, deadline, status, scene, feeStatus, evidencePath, anomalyReason, auditRemark string
 		feeAmount                                                                                                                                                                           float64
@@ -191,6 +206,15 @@ func seedDemoData() error {
 		if err != nil {
 			continue
 		}
+		var exists int
+		err = DB.QueryRow(`SELECT COUNT(*) FROM operation_logs WHERE order_id=? AND action=? AND remark=?`,
+			orderID, l.action, l.remark).Scan(&exists)
+		if err != nil {
+			continue
+		}
+		if exists > 0 {
+			continue
+		}
 		_, err = DB.Exec(`INSERT INTO operation_logs (order_id, order_no, operator, role, action, from_status, to_status, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			orderID, l.orderNo, l.operator, l.role, l.action, l.fromStatus, l.toStatus, l.remark)
 		if err != nil {
@@ -202,15 +226,6 @@ func seedDemoData() error {
 }
 
 func seedImportDemoData() error {
-	var count int
-	err := DB.QueryRow("SELECT COUNT(*) FROM import_records").Scan(&count)
-	if err != nil {
-		return err
-	}
-	if count > 0 {
-		return nil
-	}
-
 	demoRecords := []struct {
 		batchNo, orderNo, action, result, detail, rawPayload, retryStatus, auditRemark string
 		retryCount                                                                      int
@@ -225,7 +240,16 @@ func seedImportDemoData() error {
 	}
 
 	for _, r := range demoRecords {
-		_, err := DB.Exec(`INSERT INTO import_records
+		var exists int
+		err := DB.QueryRow(`SELECT COUNT(*) FROM import_records WHERE batch_no=? AND order_no=? AND action=?`,
+			r.batchNo, r.orderNo, r.action).Scan(&exists)
+		if err != nil {
+			continue
+		}
+		if exists > 0 {
+			continue
+		}
+		_, err = DB.Exec(`INSERT INTO import_records
 			(batch_no, order_no, action, result, detail, raw_payload, retry_status, retry_count, audit_remark)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			r.batchNo, r.orderNo, r.action, r.result, r.detail, r.rawPayload, r.retryStatus, r.retryCount, r.auditRemark)
