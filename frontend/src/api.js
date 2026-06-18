@@ -27,6 +27,9 @@ export const api = {
   addEvidence: (id, data) =>
     axios.post(`${API_BASE}/reviews/${id}/evidence`, data),
 
+  resubmitReview: (id, data) =>
+    axios.post(`${API_BASE}/reviews/${id}/resubmit`, data),
+
   getStats: () =>
     axios.get(`${API_BASE}/stats`),
 }

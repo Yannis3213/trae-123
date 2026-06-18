@@ -35,6 +35,7 @@ func main() {
 	api.Put("/reviews/:id/status", handlers.UpdateReviewStatus)
 	api.Post("/reviews/:id/corrections", handlers.AddCorrection)
 	api.Post("/corrections/:correctionId/resolve", handlers.ResolveCorrection)
+	api.Post("/reviews/:id/resubmit", handlers.ResubmitReview)
 	api.Post("/reviews/:id/evidence", handlers.AddEvidence)
 	api.Get("/stats", handlers.GetStats)
 

@@ -11,14 +11,42 @@ import (
 	"github.com/google/uuid"
 )
 
+func addAudit(reviewID uint, action models.AuditAction, detail, operator string,
+	opRole models.UserRole, fromStatus, toStatus, fromHandler, toHandler,
+	exceptionType, remark string) {
+	database.DB.Create(&models.AuditLog{
+		ReviewID:      reviewID,
+		Action:        action,
+		ActionDetail:  detail,
+		Operator:      operator,
+		OperatorRole:  opRole,
+		FromStatus:    fromStatus,
+		ToStatus:      toStatus,
+		FromHandler:   fromHandler,
+		ToHandler:     toHandler,
+		ExceptionType: exceptionType,
+		Remark:        remark,
+		CreatedAt:     time.Now(),
+	})
+}
+
+func updateReviewLastAction(review *models.DriverReview, action, operator string) {
+	now := time.Now()
+	review.LastAction = action
+	review.LastOperator = operator
+	review.LastActionAt = &now
+	database.DB.Save(review)
+}
+
 func GetReviews(c *fiber.Ctx) error {
 	status := c.Query("status")
 	exception := c.Query("exception")
 	driverKeyword := c.Query("driver_keyword")
 	role := c.Query("role")
+	handlerView := c.Query("handler_view")
 
 	var reviews []models.DriverReview
-	query := database.DB.Preload("Corrections").Preload("Evidence").Preload("StatusHistory")
+	query := database.DB.Preload("Corrections").Preload("Evidence").Preload("StatusHistory").Preload("AuditLogs")
 
 	if status != "" {
 		query = query.Where("status = ?", status)
@@ -30,15 +58,17 @@ func GetReviews(c *fiber.Ctx) error {
 		query = query.Where("driver_name LIKE ? OR driver_id LIKE ? OR phone LIKE ? OR vehicle_plate LIKE ?",
 			"%"+driverKeyword+"%", "%"+driverKeyword+"%", "%"+driverKeyword+"%", "%"+driverKeyword+"%")
 	}
-	if role == string(models.RoleCustomerService) {
-		query = query.Where("current_handler LIKE ? OR created_by LIKE ?", "%客服%", "%客服%")
+	if handlerView == "my" && role != "" {
+		query = query.Where("current_role = ?", role)
+	} else if role == string(models.RoleCustomerService) {
+		query = query.Where("current_role = ? OR created_role = ?", models.RoleCustomerService, models.RoleCustomerService)
 	} else if role == string(models.RoleDispatcher) {
-		query = query.Where("current_handler LIKE ?", "%调度%")
+		query = query.Where("current_role = ?", models.RoleDispatcher)
 	} else if role == string(models.RoleOperations) {
-		query = query.Where("current_handler LIKE ? OR status IN ?", "%运营%", []models.ReviewStatus{models.StatusApproved, models.StatusSynced})
+		query = query.Where("current_role = ? OR status IN ?", models.RoleOperations, []models.ReviewStatus{models.StatusApproved, models.StatusSynced})
 	}
 
-	query.Order("created_at DESC").Find(&reviews)
+	query.Order("is_overdue DESC, is_near_due DESC, created_at DESC").Find(&reviews)
 
 	now := time.Now()
 	for i := range reviews {
@@ -46,7 +76,10 @@ func GetReviews(c *fiber.Ctx) error {
 		reviews[i].IsOverdue = due.Before(now) && reviews[i].Status != models.StatusSynced
 		diffHours := due.Sub(now).Hours()
 		reviews[i].IsNearDue = !reviews[i].IsOverdue && diffHours > 0 && diffHours <= 72 && reviews[i].Status != models.StatusSynced
-		database.DB.Save(&reviews[i])
+		database.DB.Model(&reviews[i]).Updates(map[string]interface{}{
+			"is_overdue":  reviews[i].IsOverdue,
+			"is_near_due": reviews[i].IsNearDue,
+		})
 	}
 
 	return c.JSON(fiber.Map{
@@ -57,9 +90,16 @@ func GetReviews(c *fiber.Ctx) error {
 func GetReview(c *fiber.Ctx) error {
 	id := c.Params("id")
 	var review models.DriverReview
-	if err := database.DB.Preload("Corrections").Preload("Evidence").Preload("StatusHistory").First(&review, id).Error; err != nil {
+	if err := database.DB.Preload("Corrections").Preload("Evidence").Preload("StatusHistory").Preload("AuditLogs").First(&review, id).Error; err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "审核单不存在"})
 	}
+
+	now := time.Now()
+	due := review.DueDate
+	review.IsOverdue = due.Before(now) && review.Status != models.StatusSynced
+	diffHours := due.Sub(now).Hours()
+	review.IsNearDue = !review.IsOverdue && diffHours > 0 && diffHours <= 72 && review.Status != models.StatusSynced
+
 	return c.JSON(review)
 }
 
@@ -71,7 +111,9 @@ type CreateReviewRequest struct {
 	VehiclePlate string `json:"vehicle_plate"`
 	DueDate      string `json:"due_date"`
 	CreatedBy    string `json:"created_by"`
+	CreatedRole  string `json:"created_role"`
 	HandlerName  string `json:"handler_name"`
+	HandlerRole  string `json:"handler_role"`
 }
 
 func CreateReview(c *fiber.Ctx) error {
@@ -88,6 +130,15 @@ func CreateReview(c *fiber.Ctx) error {
 	now := time.Now()
 	reviewNo := fmt.Sprintf("DR%s%03d", now.Format("20060102"), uuid.New().ID()%1000)
 
+	handlerRole := models.RoleDispatcher
+	if req.HandlerRole != "" {
+		handlerRole = models.UserRole(req.HandlerRole)
+	}
+	createdRole := models.RoleCustomerService
+	if req.CreatedRole != "" {
+		createdRole = models.UserRole(req.CreatedRole)
+	}
+
 	review := models.DriverReview{
 		ReviewNo:       reviewNo,
 		DriverID:       req.DriverID,
@@ -100,9 +151,14 @@ func CreateReview(c *fiber.Ctx) error {
 		LicenseStatus:  "未核验",
 		DispatchLimit:  "未核验",
 		CurrentHandler: req.HandlerName,
+		CurrentRole:    handlerRole,
 		DueDate:        dueDate,
 		CreatedBy:      req.CreatedBy,
+		CreatedRole:    createdRole,
 		SubmittedAt:    &now,
+		LastAction:     "提交审核单",
+		LastOperator:   req.CreatedBy,
+		LastActionAt:   &now,
 	}
 
 	if err := database.DB.Create(&review).Error; err != nil {
@@ -110,12 +166,16 @@ func CreateReview(c *fiber.Ctx) error {
 	}
 
 	history := models.StatusHistory{
-		ReviewID: review.ID,
-		ToStatus: models.StatusPending,
-		Operator: req.CreatedBy,
-		Remark:   "提交审核单",
+		ReviewID:     review.ID,
+		ToStatus:     models.StatusPending,
+		Operator:     req.CreatedBy,
+		OperatorRole: createdRole,
+		Remark:       "提交审核单",
 	}
 	database.DB.Create(&history)
+
+	addAudit(review.ID, models.AuditSubmit, "客服提交司机审核单", req.CreatedBy, createdRole,
+		"", "待审核", "", req.HandlerName, "正常", "初次提交")
 
 	return c.JSON(fiber.Map{
 		"message": "创建成功",
@@ -126,10 +186,12 @@ func CreateReview(c *fiber.Ctx) error {
 type UpdateStatusRequest struct {
 	Status          string `json:"status"`
 	Operator        string `json:"operator"`
+	OperatorRole    string `json:"operator_role"`
 	Remark          string `json:"remark"`
 	LicenseStatus   string `json:"license_status"`
 	DispatchLimit   string `json:"dispatch_limit"`
 	NextHandler     string `json:"next_handler"`
+	NextHandlerRole string `json:"next_handler_role"`
 	Exception       string `json:"exception"`
 	ExceptionReason string `json:"exception_reason"`
 }
@@ -146,7 +208,7 @@ func UpdateReviewStatus(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "审核单不存在"})
 	}
 
-	oldStatus := review.Status
+	opRole := models.UserRole(req.OperatorRole)
 
 	validStatuses := map[string]bool{
 		string(models.StatusPending):  true,
@@ -154,7 +216,26 @@ func UpdateReviewStatus(c *fiber.Ctx) error {
 		string(models.StatusSynced):   true,
 	}
 
+	oldStatus := review.Status
+	oldHandler := review.CurrentHandler
+
 	if req.Status != "" && validStatuses[req.Status] {
+		if req.Status == string(models.StatusApproved) {
+			if review.Status != models.StatusPending {
+				return c.Status(400).JSON(fiber.Map{"error": "只有待审核状态才能核验通过"})
+			}
+			if opRole != models.RoleDispatcher {
+				return c.Status(403).JSON(fiber.Map{"error": "只有调度主管才能执行核验通过"})
+			}
+		}
+		if req.Status == string(models.StatusSynced) {
+			if review.Status != models.StatusApproved {
+				return c.Status(400).JSON(fiber.Map{"error": "只有审核通过状态才能归档同步"})
+			}
+			if opRole != models.RoleOperations {
+				return c.Status(403).JSON(fiber.Map{"error": "只有运营经理才能执行归档同步"})
+			}
+		}
 		review.Status = models.ReviewStatus(req.Status)
 	}
 
@@ -167,6 +248,9 @@ func UpdateReviewStatus(c *fiber.Ctx) error {
 	if req.NextHandler != "" {
 		review.CurrentHandler = req.NextHandler
 	}
+	if req.NextHandlerRole != "" {
+		review.CurrentRole = models.UserRole(req.NextHandlerRole)
+	}
 	if req.Exception != "" {
 		review.Exception = models.ReviewException(req.Exception)
 	}
@@ -178,6 +262,8 @@ func UpdateReviewStatus(c *fiber.Ctx) error {
 	switch review.Status {
 	case models.StatusApproved:
 		review.VerifiedAt = &now
+		review.Exception = models.ExceptionNone
+		review.ExceptionReason = ""
 	case models.StatusSynced:
 		review.VerifiedAt = &now
 		review.ArchivedAt = &now
@@ -189,13 +275,34 @@ func UpdateReviewStatus(c *fiber.Ctx) error {
 
 	if oldStatus != review.Status || req.Remark != "" {
 		history := models.StatusHistory{
-			ReviewID:   review.ID,
-			FromStatus: oldStatus,
-			ToStatus:   review.Status,
-			Operator:   req.Operator,
-			Remark:     req.Remark,
+			ReviewID:     review.ID,
+			FromStatus:   oldStatus,
+			ToStatus:     review.Status,
+			Operator:     req.Operator,
+			OperatorRole: opRole,
+			Remark:       req.Remark,
 		}
 		database.DB.Create(&history)
+
+		auditAction := models.AuditVerify
+		if review.Status == models.StatusApproved {
+			auditAction = models.AuditApprove
+		} else if review.Status == models.StatusSynced {
+			auditAction = models.AuditArchive
+		}
+
+		detail := "更新审核单状态"
+		if auditAction == models.AuditApprove {
+			detail = "核验通过，流转运营经理"
+		} else if auditAction == models.AuditArchive {
+			detail = "复核完成，同步至派车系统"
+		}
+
+		addAudit(review.ID, auditAction, detail, req.Operator, opRole,
+			string(oldStatus), string(review.Status), oldHandler, review.CurrentHandler,
+			string(review.Exception), req.Remark)
+
+		updateReviewLastAction(&review, string(auditAction), req.Operator)
 	}
 
 	return c.JSON(fiber.Map{
@@ -205,9 +312,14 @@ func UpdateReviewStatus(c *fiber.Ctx) error {
 }
 
 type AddCorrectionRequest struct {
-	Content     string `json:"content"`
-	CorrectedBy string `json:"corrected_by"`
-	Remark      string `json:"remark"`
+	Content         string `json:"content"`
+	ExceptionType   string `json:"exception_type"`
+	InitiatedBy     string `json:"initiated_by"`
+	InitiatedRole   string `json:"initiated_role"`
+	ReturnTo        string `json:"return_to"`
+	ReturnRole      string `json:"return_role"`
+	Remark          string `json:"remark"`
+	ExceptionReason string `json:"exception_reason"`
 }
 
 func AddCorrection(c *fiber.Ctx) error {
@@ -222,21 +334,58 @@ func AddCorrection(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "审核单不存在"})
 	}
 
+	initiatedRole := models.UserRole(req.InitiatedRole)
+	if initiatedRole != models.RoleDispatcher && initiatedRole != models.RoleOperations {
+		return c.Status(403).JSON(fiber.Map{"error": "只有调度主管或运营经理才能发起退回补正"})
+	}
+
+	exceptionType := req.ExceptionType
+	if exceptionType == "" {
+		exceptionType = "退回补正"
+	}
+
 	correction := models.Correction{
-		ReviewID:    review.ID,
-		Content:     req.Content,
-		CorrectedBy: req.CorrectedBy,
-		Remark:      req.Remark,
+		ReviewID:      review.ID,
+		Content:       req.Content,
+		ExceptionType: exceptionType,
+		InitiatedBy:   req.InitiatedBy,
+		InitiatedRole: initiatedRole,
+		ReturnTo:      req.ReturnTo,
+		ReturnRole:    models.UserRole(req.ReturnRole),
+		Remark:        req.Remark,
 	}
 
 	if err := database.DB.Create(&correction).Error; err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "创建补正失败"})
 	}
 
-	review.Exception = models.ExceptionReturned
+	oldHandler := review.CurrentHandler
+	review.Exception = models.ReviewException(exceptionType)
 	review.ExceptionReason = req.Content
-	review.CurrentHandler = req.CorrectedBy
+	if req.ExceptionReason != "" {
+		review.ExceptionReason = req.ExceptionReason
+	}
+	review.CurrentHandler = req.ReturnTo
+	review.CurrentRole = models.UserRole(req.ReturnRole)
 	database.DB.Save(&review)
+
+	history := models.StatusHistory{
+		ReviewID:     review.ID,
+		FromStatus:   review.Status,
+		ToStatus:     review.Status,
+		Operator:     req.InitiatedBy,
+		OperatorRole: initiatedRole,
+		Remark:       fmt.Sprintf("退回补正：%s", req.Content),
+	}
+	database.DB.Create(&history)
+
+	addAudit(review.ID, models.AuditReturn, fmt.Sprintf("退回补正：%s", req.Content),
+		req.InitiatedBy, initiatedRole,
+		string(review.Status), string(review.Status),
+		oldHandler, req.ReturnTo,
+		exceptionType, req.Remark)
+
+	updateReviewLastAction(&review, "退回补正", req.InitiatedBy)
 
 	return c.JSON(fiber.Map{
 		"message": "补正已添加",
@@ -245,7 +394,9 @@ func AddCorrection(c *fiber.Ctx) error {
 }
 
 type ResolveCorrectionRequest struct {
-	Remark string `json:"remark"`
+	Remark       string `json:"remark"`
+	ResolvedBy   string `json:"resolved_by"`
+	ResolvedRole string `json:"resolved_role"`
 }
 
 func ResolveCorrection(c *fiber.Ctx) error {
@@ -260,14 +411,31 @@ func ResolveCorrection(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "补正记录不存在"})
 	}
 
+	resolvedRole := models.UserRole(req.ResolvedRole)
+	if resolvedRole != models.RoleCustomerService {
+		return c.Status(403).JSON(fiber.Map{"error": "只有客服专员才能处理补正"})
+	}
+
 	now := time.Now()
 	correction.IsResolved = true
 	correction.ResolvedAt = &now
-	correction.Remark = req.Remark
+	correction.ResolvedBy = req.ResolvedBy
+	correction.ResolveRemark = req.Remark
 
 	if err := database.DB.Save(&correction).Error; err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "解决补正失败"})
 	}
+
+	var review models.DriverReview
+	database.DB.First(&review, correction.ReviewID)
+
+	addAudit(review.ID, models.AuditCorrection, fmt.Sprintf("补正处理：%s", req.Remark),
+		req.ResolvedBy, resolvedRole,
+		string(review.Status), string(review.Status),
+		review.CurrentHandler, review.CurrentHandler,
+		correction.ExceptionType, req.Remark)
+
+	updateReviewLastAction(&review, "补正完成", req.ResolvedBy)
 
 	return c.JSON(fiber.Map{
 		"message": "补正已解决",
@@ -275,10 +443,77 @@ func ResolveCorrection(c *fiber.Ctx) error {
 	})
 }
 
+type ResubmitRequest struct {
+	Operator        string `json:"operator"`
+	OperatorRole    string `json:"operator_role"`
+	NextHandler     string `json:"next_handler"`
+	NextHandlerRole string `json:"next_handler_role"`
+	Remark          string `json:"remark"`
+}
+
+func ResubmitReview(c *fiber.Ctx) error {
+	id := c.Params("id")
+	var req ResubmitRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "请求参数错误"})
+	}
+
+	var review models.DriverReview
+	if err := database.DB.First(&review, id).Error; err != nil {
+		return c.Status(404).JSON(fiber.Map{"error": "审核单不存在"})
+	}
+
+	opRole := models.UserRole(req.OperatorRole)
+	if opRole != models.RoleCustomerService {
+		return c.Status(403).JSON(fiber.Map{"error": "只有客服专员才能重新提交"})
+	}
+
+	if review.Exception != models.ExceptionReturned && review.Exception != models.ExceptionMissingDocs {
+		return c.Status(400).JSON(fiber.Map{"error": "只有退回补正或缺材料状态才能重新提交"})
+	}
+
+	oldHandler := review.CurrentHandler
+	oldException := review.Exception
+
+	review.CurrentHandler = req.NextHandler
+	review.CurrentRole = models.UserRole(req.NextHandlerRole)
+	review.Exception = models.ExceptionNone
+	review.ExceptionReason = ""
+	review.LicenseStatus = "待复核"
+
+	if err := database.DB.Save(&review).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "重新提交失败"})
+	}
+
+	history := models.StatusHistory{
+		ReviewID:     review.ID,
+		FromStatus:   review.Status,
+		ToStatus:     review.Status,
+		Operator:     req.Operator,
+		OperatorRole: opRole,
+		Remark:       "重新提交审核（补正完成）",
+	}
+	database.DB.Create(&history)
+
+	addAudit(review.ID, models.AuditResubmit, "补正完成，重新提交审核",
+		req.Operator, opRole,
+		string(review.Status), string(review.Status),
+		oldHandler, req.NextHandler,
+		string(oldException), req.Remark)
+
+	updateReviewLastAction(&review, "重新提交", req.Operator)
+
+	return c.JSON(fiber.Map{
+		"message": "重新提交成功",
+		"data":    review,
+	})
+}
+
 type AddEvidenceRequest struct {
 	EvidenceType string `json:"evidence_type"`
 	FileName     string `json:"file_name"`
 	UploadedBy   string `json:"uploaded_by"`
+	UploadedRole string `json:"uploaded_role"`
 	Remark       string `json:"remark"`
 }
 
@@ -299,12 +534,19 @@ func AddEvidence(c *fiber.Ctx) error {
 		EvidenceType: req.EvidenceType,
 		FileName:     req.FileName,
 		UploadedBy:   req.UploadedBy,
+		UploadedRole: models.UserRole(req.UploadedRole),
 		Remark:       req.Remark,
 	}
 
 	if err := database.DB.Create(&evidence).Error; err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "添加证据失败"})
 	}
+
+	addAudit(review.ID, models.AuditAddEvidence, fmt.Sprintf("补充%s证据", req.EvidenceType),
+		req.UploadedBy, models.UserRole(req.UploadedRole),
+		string(review.Status), string(review.Status),
+		review.CurrentHandler, review.CurrentHandler,
+		string(review.Exception), req.Remark)
 
 	return c.JSON(fiber.Map{
 		"message": "证据已添加",

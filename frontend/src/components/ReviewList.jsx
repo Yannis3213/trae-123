@@ -12,10 +12,25 @@ const EXCEPTION_BADGE = {
   '状态冲突': 'badge-conflict',
 }
 
+const ROLE_NAMES = {
+  customer_service: '客服专员',
+  dispatcher: '调度主管',
+  operations: '运营经理',
+}
+
 function formatDate(dateStr) {
   if (!dateStr) return '-'
   const d = new Date(dateStr)
   return d.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+}
+
+function formatDateTime(dateStr) {
+  if (!dateStr) return '-'
+  const d = new Date(dateStr)
+  return d.toLocaleString('zh-CN', {
+    month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit',
+  })
 }
 
 function getDaysLeft(dueDate) {
@@ -23,6 +38,20 @@ function getDaysLeft(dueDate) {
   const now = new Date()
   const diff = Math.ceil((due - now) / (1000 * 60 * 60 * 24))
   return diff
+}
+
+function getLicenseColor(status) {
+  if (status === '已通过') return '#10b981'
+  if (status === '未核验' || status === '待复核') return '#9ca3af'
+  if (status === '状态异常') return '#ef4444'
+  return '#f59e0b'
+}
+
+function getDispatchColor(status) {
+  if (status === '无限制') return '#10b981'
+  if (status === '未核验' || status === '待确认') return '#9ca3af'
+  if (status === '已限制派车') return '#ef4444'
+  return '#f59e0b'
 }
 
 export default function ReviewList({ reviews, filters, setFilters, onSelect, user, loading, onRefresh }) {
@@ -43,40 +72,61 @@ export default function ReviewList({ reviews, filters, setFilters, onSelect, use
               <th>司机姓名</th>
               <th>司机档案号</th>
               <th>车牌号</th>
-              <th>联系电话</th>
               <th>状态</th>
               <th>异常标记</th>
               <th>证照审核</th>
               <th>派车限制</th>
               <th>当前处理人</th>
+              <th>最后操作</th>
               <th>截止日期</th>
-              <th>剩余天数</th>
+              <th>剩余</th>
               <th>操作</th>
             </tr>
           </thead>
           <tbody>
             {list.map((r) => {
               const days = getDaysLeft(r.due_date)
+              const isMyTask = r.current_role === user.role
               return (
-                <tr key={r.id}>
+                <tr key={r.id} style={{
+                  background: isMyTask && r.status !== '已同步' ? '#f0f9ff' : 'inherit',
+                }}>
                   <td style={{ fontFamily: 'monospace', color: '#3b82f6' }}>{r.review_no}</td>
                   <td><strong>{r.driver_name}</strong></td>
                   <td style={{ fontFamily: 'monospace' }}>{r.driver_id}</td>
                   <td>{r.vehicle_plate || '-'}</td>
-                  <td>{r.phone || '-'}</td>
                   <td>
                     <span className={`badge ${STATUS_BADGE[r.status]}`}>{r.status}</span>
                   </td>
                   <td>
                     <span className={`badge ${EXCEPTION_BADGE[r.exception]}`}>{r.exception}</span>
                   </td>
-                  <td>{r.license_status}</td>
-                  <td>{r.dispatch_limit}</td>
-                  <td>{r.current_handler || '-'}</td>
+                  <td style={{ color: getLicenseColor(r.license_status), fontWeight: 500 }}>
+                    {r.license_status}
+                  </td>
+                  <td style={{ color: getDispatchColor(r.dispatch_limit), fontWeight: 500 }}>
+                    {r.dispatch_limit}
+                  </td>
+                  <td>
+                    <div style={{ fontWeight: 500 }}>{r.current_handler || '-'}</div>
+                    <div style={{ fontSize: '11px', color: '#9ca3af' }}>
+                      {ROLE_NAMES[r.current_role] || ''}
+                      {isMyTask && r.status !== '已同步' && (
+                        <span style={{ color: '#3b82f6', marginLeft: '4px' }}>· 我的任务</span>
+                      )}
+                    </div>
+                  </td>
+                  <td>
+                    <div style={{ fontSize: '12px' }}>{r.last_action || '-'}</div>
+                    <div style={{ fontSize: '11px', color: '#9ca3af' }}>
+                      {r.last_operator || ''} · {formatDateTime(r.last_action_at)}
+                    </div>
+                  </td>
                   <td>{formatDate(r.due_date)}</td>
                   <td style={{
                     color: r.is_overdue ? '#ef4444' : r.is_near_due ? '#f59e0b' : '#10b981',
                     fontWeight: 600,
+                    whiteSpace: 'nowrap',
                   }}>
                     {r.is_overdue ? `逾期${Math.abs(days)}天` : `${days}天`}
                   </td>
@@ -136,6 +186,16 @@ export default function ReviewList({ reviews, filters, setFilters, onSelect, use
         <button className="btn btn-secondary btn-sm" onClick={onRefresh}>
           🔄 刷新
         </button>
+        <div style={{ marginLeft: 'auto', fontSize: '12px', color: '#6b7280' }}>
+          共 <strong style={{ color: '#1e293b' }}>{reviews.length}</strong> 条记录
+          {reviews.filter(r => r.current_role === user.role && r.status !== '已同步').length > 0 && (
+            <span style={{ marginLeft: '12px' }}>
+              我的待办：<strong style={{ color: '#3b82f6' }}>
+                {reviews.filter(r => r.current_role === user.role && r.status !== '已同步').length}
+              </strong> 条
+            </span>
+          )}
+        </div>
       </div>
 
       {loading && <div className="empty-state">加载中...</div>}

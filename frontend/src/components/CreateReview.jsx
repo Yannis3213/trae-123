@@ -23,7 +23,9 @@ export default function CreateReview({ onClose, user, onCreated }) {
       await api.createReview({
         ...form,
         created_by: user.name,
+        created_role: user.role,
         handler_name: '调度主管-李四',
+        handler_role: 'dispatcher',
       })
       onCreated()
     } catch (err) {
