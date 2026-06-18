@@ -2,7 +2,7 @@ import { createSignal, createEffect, onMount, For } from 'solid-js'
 import { useNavigate } from '@solidjs/router'
 import dayjs from 'dayjs'
 import toast from 'solid-toast'
-import { orders, statistics as statisticsApi } from '../api'
+import { orders as ordersApi, statistics as statisticsApi } from '../api'
 import { user } from '../store'
 
 const statusColors = {
@@ -109,7 +109,7 @@ export default function OrderList() {
       params.page = filter().page
       params.page_size = filter().pageSize
 
-      const res = await orders.list(params)
+      const res = await ordersApi.list(params)
       if (res.code === 200) {
         setOrders(res.data.list || [])
         setPagination({
@@ -176,19 +176,19 @@ export default function OrderList() {
       const body = remark ? { remark } : {}
       switch (action) {
         case 'submit':
-          res = await orders.submitCheck(orderId, body)
+          res = await ordersApi.submitCheck(orderId, body)
           break
         case 'start_check':
-          res = await orders.startCheck(orderId, body)
+          res = await ordersApi.startCheck(orderId, body)
           break
         case 'pass_check':
-          res = await orders.passCheck(orderId, body)
+          res = await ordersApi.passCheck(orderId, body)
           break
         case 'submit_review':
-          res = await orders.submitReview(orderId, body)
+          res = await ordersApi.submitReview(orderId, body)
           break
         case 'pass_review':
-          res = await orders.passReview(orderId, body)
+          res = await ordersApi.passReview(orderId, body)
           break
         default:
           toast.error('未知操作类型')
@@ -208,7 +208,7 @@ export default function OrderList() {
   const handleDelete = async (orderId) => {
     if (!confirm('确定要删除这个工单吗？')) return
     try {
-      const res = await orders.delete(orderId)
+      const res = await ordersApi.delete(orderId)
       if (res.code === 200) {
         toast.success('删除成功')
         refreshData()
@@ -228,7 +228,7 @@ export default function OrderList() {
 
     const actionLabels = {
       pass_check: '批量通过核验',
-      submit_for_review: '批量提交复核',
+      submit_review: '批量提交复核',
       mark_shortage: '批量标记缺料',
       mark_overdue: '批量标记逾期'
     }
@@ -236,7 +236,7 @@ export default function OrderList() {
     if (!confirm(`确定要${actionLabels[action]}吗？`)) return
 
     try {
-      const res = await orders.batchHandle({
+      const res = await ordersApi.batchHandle({
         ids: selectedIds(),
         action,
         remark: actionLabels[action]
@@ -659,7 +659,7 @@ export default function OrderList() {
                         批量通过核验 ({selectedIds().length})
                       </button>
                       <button
-                        onClick={() => handleBatchAction('submit_for_review')}
+                        onClick={() => handleBatchAction('submit_review')}
                         disabled={selectedIds().length === 0}
                         class="px-4 py-2 bg-purple-500 text-white rounded hover:bg-purple-600 disabled:opacity-50 disabled:cursor-not-allowed"
                       >

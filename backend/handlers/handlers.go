@@ -1577,7 +1577,7 @@ func (h *Handler) BatchHandle(w http.ResponseWriter, r *http.Request) {
 			h.recordAuditLog(orderID, user, "mark_overdue", order.Status, models.StatusOverdue, remark)
 			return nil
 		},
-		"submit_for_review": func(orderID int64, user *models.User, remark string) error {
+		"submit_review": func(orderID int64, user *models.User, remark string) error {
 			if user.Role != models.RoleSupervisor {
 				return fmt.Errorf("权限不足：操作需要外协派审核主管，当前角色为%s", roleLabel[user.Role])
 			}
@@ -1623,6 +1623,22 @@ func (h *Handler) GetStatistics(w http.ResponseWriter, r *http.Request) {
 	user, err := h.getCurrentUserFromToken(r)
 	if err != nil || user == nil {
 		h.jsonResponse(w, http.StatusUnauthorized, "未登录或登录已过期", nil)
+		return
+	}
+
+	_, err = h.Models.DB.Exec(`UPDATE outsourcing_orders SET current_group = ? WHERE 1=1`, models.GroupNormal)
+	if err != nil {
+		h.jsonResponse(w, http.StatusInternalServerError, "更新分组失败", nil)
+		return
+	}
+	_, err = h.Models.DB.Exec(`UPDATE outsourcing_orders SET current_group = ? WHERE DATE(deadline) <= DATE('now')`, models.GroupOverdue)
+	if err != nil {
+		h.jsonResponse(w, http.StatusInternalServerError, "更新逾期分组失败", nil)
+		return
+	}
+	_, err = h.Models.DB.Exec(`UPDATE outsourcing_orders SET current_group = ? WHERE DATE(deadline) > DATE('now') AND DATE(deadline) <= DATE('now', '+3 days')`, models.GroupExpiring)
+	if err != nil {
+		h.jsonResponse(w, http.StatusInternalServerError, "更新临期分组失败", nil)
 		return
 	}
 
