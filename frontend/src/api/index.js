@@ -92,6 +92,7 @@ export const ticketApi = {
   audits: (id) => request(`/tickets/${id}/audits`),
   supplementDetails: (id) => request(`/tickets/${id}/supplement-details`),
   ticketWarnings: (id) => request(`/tickets/${id}/warnings`),
+  ticketBatches: (id) => request(`/tickets/${id}/batches`),
 }
 
 export const statisticsApi = {

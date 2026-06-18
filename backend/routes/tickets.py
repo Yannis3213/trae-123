@@ -1000,7 +1000,7 @@ async def get_ticket_batches(request: Request):
         cursor.execute(
             """SELECT DISTINCT batch_id, operation_type, operator, operator_role,
                MIN(created_at) as batch_time,
-               COUNT(*) as ticket_count,
+               COUNT(*) as total_count,
                SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as success_count,
                SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) as failed_count
             FROM batch_operations
@@ -1009,15 +1009,54 @@ async def get_ticket_batches(request: Request):
             ORDER BY batch_time DESC""",
             (ticket_id,)
         )
-        rows = cursor.fetchall()
+        batch_rows = cursor.fetchall()
 
         batches = []
-        for r in rows:
-            d = dict(r)
+        for br in batch_rows:
+            batch_id = br['batch_id']
+            d = dict(br)
             d['operation_type_label'] = '批量提交' if d['operation_type'] == 'submit' else '批量退回'
+
+            cursor.execute(
+                "SELECT * FROM batch_operations WHERE batch_id = ? ORDER BY id",
+                (batch_id,)
+            )
+            detail_rows = cursor.fetchall()
+            details = []
+            for dr in detail_rows:
+                dd = dict(dr)
+                dd['old_status_label'] = STATUS_MAP.get(dd['old_status'], dd['old_status'])
+                dd['new_status_label'] = STATUS_MAP.get(dd['new_status'], dd['new_status'])
+
+                sd_cursor = conn.cursor()
+                sd_cursor.execute(
+                    "SELECT * FROM supplement_details WHERE ticket_id = ? ORDER BY id DESC",
+                    (dd['ticket_id'],)
+                )
+                dd['supplement_details'] = [dict(s) for s in sd_cursor.fetchall()]
+
+                w_cursor = conn.cursor()
+                w_cursor.execute(
+                    "SELECT * FROM warning_states WHERE ticket_id = ? AND resolved_at IS NULL ORDER BY id DESC LIMIT 1",
+                    (dd['ticket_id'],)
+                )
+                wr = w_cursor.fetchone()
+                dd['latest_warning'] = dict(wr) if wr else None
+                if dd['latest_warning']:
+                    dd['latest_warning']['warning_level_label'] = WARNING_LEVEL_MAP.get(
+                        dd['latest_warning']['warning_level'], dd['latest_warning']['warning_level']
+                    )
+
+                details.append(dd)
+
+            d['details'] = details
             batches.append(d)
 
-    return JSONResponse({'batches': batches})
+    return JSONResponse({
+        'ticket_id': ticket_id,
+        'ticket_no': ticket['ticket_no'],
+        'batches': batches,
+    })
 
 async def get_batch_audit(request: Request):
     user = get_current_user(request)
@@ -1056,10 +1095,7 @@ async def get_batch_audit(request: Request):
         with get_db() as conn2:
             cursor = conn2.cursor()
             cursor.execute(
-                "SELECT sd.* FROM supplement_details sd "
-                "JOIN audit_trails a ON sd.audit_id = a.id "
-                "WHERE a.ticket_id = ? AND a.action IN ('supplement', 'update', 'process') "
-                "ORDER BY sd.id DESC",
+                "SELECT * FROM supplement_details WHERE ticket_id = ? ORDER BY id DESC",
                 (d['ticket_id'],)
             )
             supp_rows = cursor.fetchall()

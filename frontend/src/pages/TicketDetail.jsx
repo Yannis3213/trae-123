@@ -13,6 +13,7 @@ function TicketDetail(props) {
   const [ticket, setTicket] = useState(null)
   const [audits, setAudits] = useState([])
   const [suppDetails, setSuppDetails] = useState([])
+  const [ticketBatches, setTicketBatches] = useState([])
   const [activeModule, setActiveModule] = useState('complaint')
   const [supplementing, setSupplementing] = useState(false)
   const [suppData, setSuppData] = useState({})
@@ -23,6 +24,7 @@ function TicketDetail(props) {
   const [loading, setLoading] = useState(false)
   const [suppMsg, setSuppMsg] = useState('')
   const [showSuppDiff, setShowSuppDiff] = useState(false)
+  const [showBatchList, setShowBatchList] = useState(false)
 
   const ticketId = props.id
 
@@ -30,6 +32,7 @@ function TicketDetail(props) {
     loadTicket()
     loadAudits()
     loadSuppDetails()
+    loadTicketBatches()
   }, [ticketId])
 
   const loadTicket = async () => {
@@ -60,10 +63,20 @@ function TicketDetail(props) {
     }
   }
 
+  const loadTicketBatches = async () => {
+    try {
+      const data = await ticketApi.ticketBatches(ticketId)
+      setTicketBatches(data.batches || [])
+    } catch (err) {
+      console.error('加载关联批次失败', err)
+    }
+  }
+
   const refreshAll = async () => {
     await loadTicket()
     await loadAudits()
     await loadSuppDetails()
+    await loadTicketBatches()
   }
 
   const goBack = () => route('/tickets')
@@ -181,6 +194,11 @@ function TicketDetail(props) {
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button class="btn" onClick={refreshAll}>刷新</button>
+            {ticketBatches.length > 0 && (
+              <button class="btn" onClick={() => setShowBatchList(!showBatchList)}>
+                {showBatchList ? '隐藏关联批次' : '关联批次'} ({ticketBatches.length})
+              </button>
+            )}
             {suppDetails.length > 0 && (
               <button class="btn" onClick={() => setShowSuppDiff(!showSuppDiff)}>
                 {showSuppDiff ? '隐藏补正差异' : '查看补正差异'} ({suppDetails.length})
@@ -210,6 +228,70 @@ function TicketDetail(props) {
             )}
           </div>
         </div>
+
+        {showBatchList && ticketBatches.length > 0 && (
+          <div style={{ marginTop: 16, padding: 16, background: '#e6f7ff', borderRadius: 6, border: '1px solid #91d5ff' }}>
+            <div style={{ fontWeight: 600, color: '#1890ff', marginBottom: 12 }}>
+              🔗 关联批次审计 - 共 {ticketBatches.length} 个批次
+            </div>
+            <div style={{ maxHeight: 400, overflowY: 'auto' }}>
+              {ticketBatches.map((b) => (
+                <div key={b.batch_id} style={{ padding: 12, background: '#fff', borderRadius: 4, marginBottom: 10, border: '1px solid #d9d9d9' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <div>
+                      <span style={{ fontWeight: 600 }}>批次号：</span>
+                      <span style={{ color: '#1890ff', fontFamily: 'monospace' }}>{b.batch_id}</span>
+                      <span style={{ marginLeft: 12, padding: '2px 8px', borderRadius: 4, background: '#f0f5ff', color: '#1890ff', fontSize: 12 }}>
+                        {b.operation_type_label}
+                      </span>
+                    </div>
+                    <button
+                      class="btn btn-sm"
+                      onClick={() => route(`/batch-result?type=${b.operation_type}&batch_id=${b.batch_id}`)}
+                    >
+                      查看批次结果 →
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 24, color: '#666', fontSize: 13, marginBottom: 8 }}>
+                    <span>操作人：{b.operator_role} - {b.operator}</span>
+                    <span>时间：{b.batch_time}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 16, fontSize: 13 }}>
+                    <span>总计：<b>{b.total_count}</b> 条</span>
+                    <span style={{ color: '#52c41a' }}>成功：<b>{b.success_count}</b> 条</span>
+                    <span style={{ color: '#ff4d4f' }}>失败：<b>{b.failed_count}</b> 条</span>
+                  </div>
+                  {b.details && b.details.length > 0 && (
+                    <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed #e8e8e8' }}>
+                      <div style={{ fontSize: 12, color: '#999', marginBottom: 6 }}>本批次明细：</div>
+                      {b.details.map((d) => (
+                        <div key={d.id} style={{ fontSize: 12, padding: 4, display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ color: d.success ? '#52c41a' : '#ff4d4f' }}>
+                            {d.success ? '✓' : '✗'}
+                          </span>
+                          <span>{d.ticket_no}</span>
+                          <span class={`status-tag status-${d.old_status}`} style={{ fontSize: 11, padding: '1px 6px' }}>
+                            {d.old_status_label}
+                          </span>
+                          <span style={{ color: '#1890ff' }}>→</span>
+                          <span class={`status-tag status-${d.new_status}`} style={{ fontSize: 11, padding: '1px 6px' }}>
+                            {d.new_status_label}
+                          </span>
+                          {d.fail_reason && <span style={{ color: '#ff4d4f' }}>失败原因：{d.fail_reason}</span>}
+                          {d.ticket_id == ticketId && d.latest_warning && (
+                            <span style={{ color: d.latest_warning.is_overdue ? '#ff4d4f' : '#fa8c16', marginLeft: 'auto' }}>
+                              {d.latest_warning.is_overdue ? '🚨' : '⏰'} {d.latest_warning.warning_message}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {ticket.warnings && ticket.warnings.length > 0 && (
           <div style={{ marginTop: 16, padding: 12, background: ticket.warnings[0].is_overdue ? '#fff1f0' : '#fffbe6', borderRadius: 6, border: ticket.warnings[0].is_overdue ? '1px solid #ffa39e' : '1px solid #ffe58f' }}>

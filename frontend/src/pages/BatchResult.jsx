@@ -9,7 +9,6 @@ const STATUS_LABELS = {
 
 function BatchResult() {
   const [result, setResult] = useState(null)
-  const [dbDetails, setDbDetails] = useState([])
   const [batchAudit, setBatchAudit] = useState(null)
   const [expandedRow, setExpandedRow] = useState(null)
   const [showAudit, setShowAudit] = useState(false)
@@ -32,11 +31,18 @@ function BatchResult() {
     }
 
     if (batchId) {
-      ticketApi.batchDetail(batchId)
-        .then((data) => setDbDetails(data.details))
-        .catch(() => {})
       ticketApi.batchAudit(batchId)
-        .then((data) => setBatchAudit(data))
+        .then((data) => {
+          setBatchAudit(data)
+          if (data.audit) {
+            setResult((prev) => ({
+              ...prev,
+              batch_id: data.audit.batch_id,
+              success_count: data.audit.success_count,
+              failed_count: data.audit.failed_count,
+            }))
+          }
+        })
         .catch(() => {})
     }
   }, [])
@@ -50,26 +56,43 @@ function BatchResult() {
     return: '批量退回投诉工单',
   }
 
-  const allDetails = dbDetails.length > 0 ? dbDetails : [
-    ...result.success.map((s) => ({
+  const mergedDetails = []
+  if (batchAudit && batchAudit.details) {
+    for (const d of batchAudit.details) {
+      mergedDetails.push({
+        ...d,
+        old_status_label: d.old_status_label || STATUS_LABELS[d.old_status] || d.old_status,
+        new_status_label: d.new_status_label || STATUS_LABELS[d.new_status] || d.new_status,
+        success: d.success === 1 || d.success === true,
+      })
+    }
+  } else if (result && (result.success || result.failed)) {
+    const succ = (result.success || []).map((s) => ({
       ticket_no: s.ticket_no,
+      ticket_id: s.ticket_id,
       old_status: s.old_status,
       new_status: s.new_status,
       old_status_label: STATUS_LABELS[s.old_status] || s.old_status,
       new_status_label: STATUS_LABELS[s.new_status] || s.new_status,
-      success: 1,
+      success: true,
       fail_reason: '',
-    })),
-    ...result.failed.map((f) => ({
+      supplement_details: [],
+      latest_warning: null,
+    }))
+    const fail = (result.failed || []).map((f) => ({
       ticket_no: f.ticket_no || '-',
+      ticket_id: f.ticket_id,
       old_status: f.old_status,
       new_status: f.new_status,
       old_status_label: STATUS_LABELS[f.old_status] || f.old_status,
       new_status_label: STATUS_LABELS[f.new_status] || f.new_status,
-      success: 0,
+      success: false,
       fail_reason: f.reason,
-    })),
-  ]
+      supplement_details: [],
+      latest_warning: null,
+    }))
+    mergedDetails.push(...succ, ...fail)
+  }
 
   const toggleRow = (idx) => {
     setExpandedRow(expandedRow === idx ? null : idx)
@@ -102,7 +125,7 @@ function BatchResult() {
           )}
         </div>
 
-        {showAudit && batchAudit && (
+        {showAudit && batchAudit && batchAudit.audit && (
           <div style={{ marginTop: 16, padding: 16, background: '#e6f7ff', borderRadius: 6, border: '1px solid #91d5ff' }}>
             <div style={{ fontWeight: 600, color: '#1890ff', marginBottom: 12 }}>
               🔍 批次审计 - {batchAudit.audit.operation_type_label}
@@ -133,6 +156,9 @@ function BatchResult() {
                 <div class="value" style={{ color: '#ff4d4f' }}>{batchAudit.audit.failed_count} 条</div>
               </div>
             </div>
+            <div style={{ fontSize: 12, color: '#666' }}>
+              ℹ️ 本批次所有数据均从 SQLite 持久化存储读取，含批量操作、补正明细、预警状态，按同一投诉工单 ID 关联追溯
+            </div>
           </div>
         )}
 
@@ -154,7 +180,7 @@ function BatchResult() {
         <div class="card-title">
           投诉工单明细
           <span style={{ fontSize: 12, color: '#999', marginLeft: 8 }}>
-            (点击行展开查看补正差异和预警信息)
+            (点击行展开查看补正差异和时限预警)
           </span>
         </div>
         <table>
@@ -167,15 +193,16 @@ function BatchResult() {
               <th>结果</th>
               <th>失败原因</th>
               <th>时限预警</th>
+              <th style={{ width: 100 }}>补正记录</th>
             </tr>
           </thead>
           <tbody>
-            {allDetails.length === 0 ? (
+            {mergedDetails.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: 40, color: '#999' }}>暂无明细数据</td>
+                <td colSpan={8} style={{ textAlign: 'center', padding: 40, color: '#999' }}>暂无明细数据</td>
               </tr>
             ) : (
-              allDetails.map((d, i) => (
+              mergedDetails.map((d, i) => (
                 <>
                   <tr
                     key={i}
@@ -190,13 +217,23 @@ function BatchResult() {
                     </td>
                     <td>
                       {d.ticket_no && d.ticket_no !== '-' ? (
-                        <a href="#" onClick={(e) => { e.preventDefault(); e.stopPropagation(); route(`/tickets/${d.ticket_id || ''}`) }}>
+                        <a
+                          href="#"
+                          onClick={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            if (d.ticket_id) {
+                              route(`/tickets/${d.ticket_id}`)
+                            }
+                          }}
+                          style={{ fontWeight: 500 }}
+                        >
                           {d.ticket_no}
                         </a>
                       ) : '-'}
                     </td>
-                    <td><span class={`status-tag status-${d.old_status}`}>{d.old_status_label || d.old_status || '-'}</span></td>
-                    <td><span class={`status-tag status-${d.new_status}`}>{d.new_status_label || d.new_status || '-'}</span></td>
+                    <td><span class={`status-tag status-${d.old_status}`}>{d.old_status_label || '-'}</span></td>
+                    <td><span class={`status-tag status-${d.new_status}`}>{d.new_status_label || '-'}</span></td>
                     <td>
                       {d.success ? (
                         <span style={{ color: '#52c41a' }}>✓ 成功</span>
@@ -214,16 +251,25 @@ function BatchResult() {
                         </span>
                       ) : d.latest_warning ? (
                         <span style={{ color: '#fa8c16' }}>
-                          ⏰ {d.latest_warning.warning_level_label}
+                          ⏰ {d.latest_warning.warning_level_label || d.latest_warning.warning_level}
                         </span>
                       ) : (
                         <span style={{ color: '#999' }}>-</span>
                       )}
                     </td>
+                    <td>
+                      {d.supplement_details && d.supplement_details.length > 0 ? (
+                        <span style={{ color: '#1890ff' }}>
+                          📋 {d.supplement_details.length} 条
+                        </span>
+                      ) : (
+                        <span style={{ color: '#999' }}>无</span>
+                      )}
+                    </td>
                   </tr>
                   {expandedRow === i && (
                     <tr>
-                      <td colSpan={7} style={{ padding: 0 }}>
+                      <td colSpan={8} style={{ padding: 0 }}>
                         <div style={{ padding: 16, background: '#fafafa', borderTop: '1px solid #e8e8e8' }}>
                           {d.latest_warning && (
                             <div style={{ marginBottom: 16, padding: 12, background: d.latest_warning.is_overdue ? '#fff1f0' : '#fffbe6', borderRadius: 6 }}>
@@ -239,7 +285,7 @@ function BatchResult() {
                                 )}
                               </div>
                               <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
-                                触发时间：{d.latest_warning.triggered_at} | 预警等级：{d.latest_warning.warning_level}
+                                触发时间：{d.latest_warning.triggered_at} | 预警等级：{d.latest_warning.warning_level_label || d.latest_warning.warning_level}
                               </div>
                             </div>
                           )}
@@ -288,15 +334,15 @@ function BatchResult() {
       </div>
 
       <div class="card">
-        <div class="card-title">说明</div>
+        <div class="card-title">月末集中处理追溯说明</div>
         <div style={{ color: '#666', lineHeight: 1.8 }}>
-          <p>• 批量操作的每条结果已持久化到 SQLite batch_operations 表</p>
-          <p>• 所有状态变更都同步记录在投诉工单的审计轨迹中</p>
-          <p>• 补正历史已持久化到 supplement_details 表，可查看字段级前后差异</p>
-          <p>• 时限预警自动计算，逾期工单高亮显示并记录到 warning_states 表</p>
-          <p>• 批次审计提供完整的追溯信息，包含操作人、时间、统计和明细</p>
-          <p>• 刷新页面后，投诉工单列表、详情、统计和操作记录保持一致</p>
-          <p>• 信息不齐的工单停在原队列，需补正后才能继续流转</p>
+          <p>• 批量操作明细持久化到 SQLite <code>batch_operations</code> 表，按 batch_id 关联</p>
+          <p>• 补正明细持久化到 SQLite <code>supplement_details</code> 表，按 ticket_id 关联投诉工单</p>
+          <p>• 时限预警自动计算，持久化到 <code>warning_states</code> 表，按 ticket_id 关联</p>
+          <p>• 三张表通过同一投诉工单 ID 串联，支持完整追溯链路</p>
+          <p>• 批次审计提供操作人、时间、统计、明细、补正差异、预警的完整审计视图</p>
+          <p>• 投诉工单详情页可查看该工单参与的所有批次历史，并跳转批次结果</p>
+          <p>• 刷新页面后，投诉工单列表、详情、统计、批量结果和审计记录保持一致</p>
         </div>
       </div>
 
