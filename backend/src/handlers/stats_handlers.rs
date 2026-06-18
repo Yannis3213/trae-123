@@ -1,7 +1,9 @@
 use actix_web::{web, HttpResponse, Responder, get, Error};
 use crate::AppState;
 use crate::models::*;
-use crate::middleware::auth::AuthenticatedUser;
+use crate::middleware::auth::{AuthenticatedUser, check_permission};
+use rusqlite::params;
+use uuid::Uuid;
 
 #[get("/statistics")]
 pub async fn get_statistics(
@@ -72,12 +74,55 @@ pub async fn get_notifications(
     }))
 }
 
+fn add_export_operation_log(
+    db: &rusqlite::Connection,
+    operator_id: &str,
+    operator_name: &str,
+    success: bool,
+    exception_type: Option<&str>,
+    exception_reason: Option<&str>,
+) -> Result<(), rusqlite::Error> {
+    let log_id = Uuid::new_v4().to_string();
+    let operation_type = if success { "export".to_string() } else { "export_attempt".to_string() };
+    let remark = Some("批量导出".to_string());
+    db.execute(
+        "INSERT INTO operation_logs 
+         (id, application_id, operator_id, operator_name, operation_type, 
+          from_status, to_status, remark, exception_type, exception_reason, correction_content)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            log_id, "SYSTEM", operator_id, operator_name, operation_type,
+            None::<String>, None::<String>, remark,
+            exception_type.map(|s| s.to_string()),
+            exception_reason.map(|s| s.to_string()),
+            None::<String>
+        ],
+    )?;
+    Ok(())
+}
+
 #[get("/export")]
 pub async fn export_applications(
-    _user: AuthenticatedUser,
+    user: AuthenticatedUser,
     state: web::Data<AppState>,
 ) -> Result<HttpResponse, Error> {
     let db = state.db.lock().unwrap();
+    let operator_id = &user.user_id;
+    let operator_name = &user.real_name;
+
+    if let Err(err_msg) = check_permission(&user, "export") {
+        add_export_operation_log(
+            &db, operator_id, operator_name,
+            false, Some("permission"), Some(&err_msg),
+        ).ok();
+        let body = serde_json::json!({
+            "success": false,
+            "message": err_msg,
+            "exception_type": "permission",
+            "data": null
+        });
+        return Ok(HttpResponse::Forbidden().json(body));
+    }
     
     let mut stmt = db.prepare(
         "SELECT application_no, customer_name, customer_phone, customer_address, old_meter_no, 
@@ -132,6 +177,11 @@ pub async fn export_applications(
             ));
         }
     }
+
+    add_export_operation_log(
+        &db, operator_id, operator_name,
+        true, None, None,
+    ).ok();
 
     Ok(HttpResponse::Ok()
         .content_type("text/csv; charset=utf-8")

@@ -17,6 +17,7 @@ import {
   getApplicationDetail,
   getApplicationLogs,
   login,
+  exportApplications,
 } from "~/utils/api";
 import {
   STATUS_MAP,
@@ -66,6 +67,7 @@ export default function Index() {
 
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
+  const [exportLoading, setExportLoading] = useState(false);
 
   useEffect(() => {
     const userStr = localStorage.getItem("user");
@@ -307,6 +309,24 @@ export default function Index() {
     }
   };
 
+  const handleExport = async () => {
+    setExportLoading(true);
+    setErrorMessage("");
+    try {
+      await exportApplications();
+      setSuccessMessage("导出成功");
+      setTimeout(() => setSuccessMessage(""), 3000);
+    } catch (err: any) {
+      let errMsg = err?.message || "导出失败，请重试";
+      if (err?.exception_type) {
+        errMsg = `【${EXCEPTION_TYPE_MAP[err.exception_type] || err.exception_type}】${errMsg}`;
+      }
+      setErrorMessage(errMsg);
+    } finally {
+      setExportLoading(false);
+    }
+  };
+
   const handleBatchAction = async (action: string) => {
     if (selectedIds.length === 0) return;
     setBatchActionType(action);
@@ -346,9 +366,19 @@ export default function Index() {
         setSelectedIds([]);
         loadData();
         loadStatistics();
+      } else {
+        let errMsg = result?.message || "批量操作失败";
+        if (result?.exception_type) {
+          errMsg = `【${EXCEPTION_TYPE_MAP[result.exception_type] || result.exception_type}】${errMsg}`;
+        }
+        setErrorMessage(errMsg);
       }
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      let errMsg = err?.message || "批量操作失败，请重试";
+      if (err?.exception_type) {
+        errMsg = `【${EXCEPTION_TYPE_MAP[err.exception_type] || err.exception_type}】${errMsg}`;
+      }
+      setErrorMessage(errMsg);
     }
   };
 
@@ -482,8 +512,8 @@ export default function Index() {
           />
         </div>
         <div className="quick-actions">
-          <button className="btn" onClick={() => window.location.href = "http://localhost:8005/api/export"}>
-            导出
+          <button className="btn" onClick={handleExport} disabled={exportLoading}>
+            {exportLoading ? "导出中..." : "导出"}
           </button>
         </div>
       </div>
@@ -1018,7 +1048,14 @@ export default function Index() {
       <Modal
         title="批量操作结果"
         open={batchResultModalOpen}
-        onClose={() => setBatchResultModalOpen(false)}
+        onClose={() => {
+          setBatchResultModalOpen(false);
+          loadData();
+          loadStatistics();
+          if (detailModalOpen && selectedApp) {
+            handleViewDetail(selectedApp);
+          }
+        }}
         width={500}
       >
         <div className="detail-section">

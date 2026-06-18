@@ -111,6 +111,11 @@ pub fn get_allowed_roles_for_action(action: &str) -> HashSet<&'static str> {
             roles.insert("inspector");
             roles.insert("operations");
         }
+        "export" => {
+            roles.insert("admin");
+            roles.insert("customer_service");
+            roles.insert("operations");
+        }
         _ => {}
     }
     roles

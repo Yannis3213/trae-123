@@ -88,6 +88,11 @@ pub async fn batch_accept(
             Ok(a) => a,
             Err(_) => {
                 let err_msg = "申请不存在";
+                add_operation_log(
+                    &db, id, operator_id, operator_name,
+                    "batch_accept_attempt", None, None,
+                    None, Some("status"), Some(err_msg), None,
+                ).ok();
                 results.push(BatchResultItem {
                     id: id.clone(),
                     application_no: "未知".to_string(),
@@ -213,9 +218,29 @@ pub async fn batch_dispatch(
     let team = match &req.construction_team {
         Some(t) if !t.trim().is_empty() => t.trim().to_string(),
         _ => {
+            let err_msg = "材料不全：施工队不能为空";
+            for id in &req.ids {
+                let app_result = db.query_row(
+                    "SELECT id, application_no, status FROM meter_replacement_applications WHERE id = ?1",
+                    params![id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0).unwrap_or_else(|_| id.clone()),
+                            row.get::<_, String>(1).unwrap_or_else(|_| "未知".to_string()),
+                            row.get::<_, String>(2).ok(),
+                        ))
+                    },
+                );
+                let (app_id, _, status) = app_result.unwrap_or((id.clone(), "未知".to_string(), None));
+                add_operation_log(
+                    &db, &app_id, operator_id, operator_name,
+                    "batch_dispatch_attempt", status.as_deref(), status.as_deref(),
+                    None, Some("material"), Some(err_msg), None,
+                ).ok();
+            }
             return Ok(HttpResponse::BadRequest().json(ApiResponse::<()> {
                 success: false,
-                message: "材料不全：施工队不能为空".to_string(),
+                message: err_msg.to_string(),
                 data: None,
                 exception_type: Some("material".to_string()),
             }));
@@ -239,12 +264,18 @@ pub async fn batch_dispatch(
         let (app_id, app_no, status, is_overdue) = match app_result {
             Ok(a) => a,
             Err(_) => {
+                let err_msg = "申请不存在";
+                add_operation_log(
+                    &db, id, operator_id, operator_name,
+                    "batch_dispatch_attempt", None, None,
+                    None, Some("status"), Some(err_msg), None,
+                ).ok();
                 results.push(BatchResultItem {
                     id: id.clone(),
                     application_no: "未知".to_string(),
                     success: false,
                     error_type: Some("status".to_string()),
-                    error_message: Some("申请不存在".to_string()),
+                    error_message: Some(err_msg.to_string()),
                 });
                 continue;
             }
@@ -378,12 +409,18 @@ pub async fn batch_complete_construction(
         let (app_id, app_no, status, is_overdue) = match app_result {
             Ok(a) => a,
             Err(_) => {
+                let err_msg = "申请不存在";
+                add_operation_log(
+                    &db, id, operator_id, operator_name,
+                    "batch_finish_construction_attempt", None, None,
+                    None, Some("status"), Some(err_msg), None,
+                ).ok();
                 results.push(BatchResultItem {
                     id: id.clone(),
                     application_no: "未知".to_string(),
                     success: false,
                     error_type: Some("status".to_string()),
-                    error_message: Some("申请不存在".to_string()),
+                    error_message: Some(err_msg.to_string()),
                 });
                 continue;
             }

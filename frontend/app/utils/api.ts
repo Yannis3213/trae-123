@@ -130,6 +130,35 @@ export async function getNotifications() {
   return request<any>("/notifications");
 }
 
-export function getExportUrl() {
-  return `${API_BASE}/export`;
+export async function exportApplications() {
+  const token = localStorage.getItem("token");
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const response = await fetch(`${API_BASE}/export`, {
+    method: "GET",
+    headers,
+  });
+
+  if (!response.ok) {
+    if (response.headers.get("content-type")?.includes("application/json")) {
+      const data = await response.json();
+      throw data;
+    }
+    throw new Error("导出失败");
+  }
+
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `换表申请_${new Date().toISOString().split("T")[0]}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.URL.revokeObjectURL(url);
+
+  return { success: true, message: "导出成功" };
 }
