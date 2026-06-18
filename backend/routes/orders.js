@@ -251,13 +251,23 @@ module.exports = async function (fastify, opts) {
       return reply.code(404).send({ success: false, message: '工单不存在' });
     }
     if (order.status !== '待复核') {
-      return reply.code(400).send({ success: false, message: '仅待复核状态工单可退回' });
+      return reply.code(400).send({
+        success: false,
+        message: '仅待复核状态工单可退回',
+        order: enrichOrder(order)
+      });
     }
 
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
     if (!user || (user.role !== '运维工程师' && user.role !== '区域负责人')) {
-      return reply.code(403).send({ success: false, message: '仅运维工程师或区域负责人可退回工单' });
+      return reply.code(403).send({
+        success: false,
+        message: '仅运维工程师或区域负责人可退回工单',
+        order: enrichOrder(order)
+      });
     }
+
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
     if (user.role === '运维工程师') {
       const hasReviewed = db.prepare(
@@ -265,11 +275,39 @@ module.exports = async function (fastify, opts) {
       ).get(id, userId).count;
 
       if (hasReviewed === 0) {
-        return reply.code(400).send({ success: false, message: '运维工程师尚未处理此工单' });
+        db.prepare(
+          `UPDATE orders SET exception_type = 'STATUS_CONFLICT', exception_reason = '运维工程师尚未处理此工单，退回被拒绝', updated_at = ? WHERE id = ?`
+        ).run(now, id);
+        db.prepare(
+          `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'return_reject', '待复核', '待复核', ?, '运维工程师', '拒绝退回：未处理审核记录', ?)`
+        ).run(uuidv4(), id, userId, now);
+        return reply.code(400).send({
+          success: false,
+          message: '运维工程师尚未处理此工单',
+          order: enrichOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id))
+        });
       }
     }
 
-    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    if (user.role === '区域负责人') {
+      const sitePrefix = order.site_name ? order.site_name.substring(0, 2) : '';
+      const inspector = db.prepare('SELECT * FROM users WHERE id = ?').get(order.inspector_id);
+      const orderRegion = inspector ? inspector.region : null;
+      if (user.region !== orderRegion && sitePrefix !== user.region?.replace('区', '')) {
+        db.prepare(
+          `UPDATE orders SET exception_type = 'STATUS_CONFLICT', exception_reason = '区域负责人不具备复核权限，退回被拒绝', updated_at = ? WHERE id = ?`
+        ).run(now, id);
+        db.prepare(
+          `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'return_reject', '待复核', '待复核', ?, '区域负责人', '拒绝退回：越权操作', ?)`
+        ).run(uuidv4(), id, userId, now);
+        return reply.code(403).send({
+          success: false,
+          message: '区域负责人不具备复核权限，无法退回此工单',
+          order: enrichOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id))
+        });
+      }
+    }
+
     db.prepare(
       `UPDATE orders SET status = '草稿', current_handler_role = '站点巡检员', current_handler_id = ?, return_reason = ?, exception_type = 'RETURNED_FOR_CORRECTION', exception_reason = ?, updated_at = ? WHERE id = ?`
     ).run(order.inspector_id, reason || '', reason || '', now, id);
@@ -285,32 +323,52 @@ module.exports = async function (fastify, opts) {
   fastify.post('/:id/correct', async (request, reply) => {
     const userId = getUser(request);
     const { id } = request.params;
+    const { correction_note, evidence_added, materials_added, inventory_added } = request.body || {};
 
     const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     if (!order) {
       return reply.code(404).send({ success: false, message: '工单不存在' });
     }
     if (order.status !== '草稿') {
-      return reply.code(400).send({ success: false, message: '仅草稿状态工单可纠正' });
+      return reply.code(400).send({
+        success: false,
+        message: '仅草稿状态工单可纠正',
+        order: enrichOrder(order)
+      });
     }
     if (order.inspector_id !== userId) {
-      return reply.code(403).send({ success: false, message: '仅创建人可纠正工单' });
+      return reply.code(403).send({
+        success: false,
+        message: '仅创建人可纠正工单',
+        order: enrichOrder(order)
+      });
     }
 
     const hasReturnReason = order.return_reason || order.exception_type === 'RETURNED_FOR_CORRECTION' || order.exception_type === 'MISSING_EVIDENCE';
     if (!hasReturnReason) {
-      return reply.code(400).send({ success: false, message: '此工单无需纠正' });
+      return reply.code(400).send({
+        success: false,
+        message: '此工单无需纠正',
+        order: enrichOrder(order)
+      });
     }
 
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const prevVersion = order.version;
 
     db.prepare(
-      `UPDATE orders SET return_reason = NULL, exception_type = NULL, exception_reason = NULL, is_evidence_missing = 0, version = version + 1, updated_at = ? WHERE id = ?`
-    ).run(now, id);
+      `UPDATE orders SET return_reason = NULL, exception_type = NULL, exception_reason = NULL, is_evidence_missing = 0, version = version + 1, current_handler_role = '站点巡检员', current_handler_id = ?, updated_at = ? WHERE id = ?`
+    ).run(userId, now, id);
+
+    let remark = `纠正工单 v${prevVersion}→v${prevVersion + 1}`;
+    if (correction_note) remark += `，补正说明：${correction_note}`;
+    if (evidence_added) remark += `，补充证据${evidence_added}条`;
+    if (materials_added) remark += `，补充领料${materials_added}条`;
+    if (inventory_added) remark += `，补充库存回写${inventory_added}条`;
 
     db.prepare(
-      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'correct', '草稿', '草稿', ?, '站点巡检员', '纠正工单', ?)`
-    ).run(uuidv4(), id, userId, now);
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'correct', '草稿', '草稿', ?, '站点巡检员', ?, ?)`
+    ).run(uuidv4(), id, userId, remark, now);
 
     const evidenceCount = db.prepare('SELECT COUNT(*) as count FROM order_evidence WHERE order_id = ?').get(id).count;
     let isEvidenceMissing = 0;
@@ -320,7 +378,7 @@ module.exports = async function (fastify, opts) {
     if (evidenceCount === 0) {
       isEvidenceMissing = 1;
       exceptionType = 'MISSING_EVIDENCE';
-      exceptionReason = '未附证据材料';
+      exceptionReason = '补正后仍未附证据材料';
     }
 
     let engineerId = order.engineer_id;
@@ -335,8 +393,8 @@ module.exports = async function (fastify, opts) {
     ).run(engineerId || null, isEvidenceMissing, exceptionType, exceptionReason, engineerId || null, now, id);
 
     db.prepare(
-      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'submit', '草稿', '待复核', ?, '站点巡检员', ?, ?)`
-    ).run(uuidv4(), id, userId, isEvidenceMissing ? '纠正后重新提交（缺少证据）' : '纠正后重新提交', now);
+      `INSERT INTO order_audits (id, order_id, action, from_status, to_status, handler_id, handler_role, remark, created_at) VALUES (?, ?, 'submit_after_correct', '草稿', '待复核', ?, '站点巡检员', ?, ?)`
+    ).run(uuidv4(), id, userId, isEvidenceMissing ? '纠正后重新提交（仍缺证据）' : '纠正后重新提交（证据齐全）', now);
 
     const updated = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     return enrichOrder(updated);
