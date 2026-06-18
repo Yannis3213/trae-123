@@ -4,13 +4,14 @@ from typing import Optional, List
 from datetime import datetime
 import os
 import uuid
+import json
 from openpyxl import load_workbook
 
 from database import (
     SessionLocal, ReturnOrder, OrderStatus, OrderType, Role,
-    BatchImport, ImportStatus, ImportDetail, User
+    BatchImport, ImportStatus, ImportDetail, User, ProcessingTrack
 )
-from schemas import BatchImportList, BatchImportDetail
+from schemas import BatchImportList, BatchImportDetail, CorrectImportRequest
 from auth import get_current_user
 
 
@@ -124,7 +125,14 @@ class ImportController(Controller):
                     batch_import_id=batch_import.id,
                     row_number=row_num,
                     order_no=row_data.get("order_no", f"ROW{row_num}"),
-                    success=False
+                    success=False,
+                    raw_data=json.dumps(row_data, ensure_ascii=False),
+                    customer_name=row_data.get("customer_name") or None,
+                    product_name=row_data.get("product_name") or None,
+                    product_sku=row_data.get("product_sku") or None,
+                    quantity=int(row_data["quantity"]) if row_data.get("quantity") and str(row_data["quantity"]).isdigit() else None,
+                    return_reason=row_data.get("return_reason") or None,
+                    order_type=row_data.get("order_type") or None,
                 )
 
                 if is_valid:
@@ -246,6 +254,171 @@ class ImportController(Controller):
                 "order_types": [t.value for t in OrderType]
             }
         }
+
+    @get("/details/{detail_id:int}")
+    async def get_import_detail_item(self, request: Request, detail_id: int) -> dict:
+        user = get_current_user(request)
+        db = SessionLocal()
+        try:
+            detail = db.query(ImportDetail).filter(ImportDetail.id == detail_id).first()
+            if not detail:
+                raise HTTPException(status_code=404, detail="导入明细不存在")
+
+            batch = db.query(BatchImport).filter(
+                BatchImport.id == detail.batch_import_id
+            ).first()
+
+            if user.role != Role.WAREHOUSE_KEEPER and detail.success:
+                if detail.order_id:
+                    order = db.query(ReturnOrder).filter(
+                        ReturnOrder.id == detail.order_id
+                    ).first()
+                    if order:
+                        if user.role == Role.WAREHOUSE_MANAGER and order.status != OrderStatus.TRANSFERRED:
+                            raise HTTPException(status_code=403, detail="无权查看该导入明细")
+                        if user.role == Role.OPERATION_MANAGER and order.status != OrderStatus.VISITED:
+                            raise HTTPException(status_code=403, detail="无权查看该导入明细")
+
+            corrected_orders = db.query(ReturnOrder).filter(
+                ReturnOrder.corrected_from_import_detail_id == detail.id
+            ).all()
+
+            result = {
+                "id": detail.id,
+                "batch_import_id": detail.batch_import_id,
+                "batch_no": batch.batch_no if batch else "",
+                "row_number": detail.row_number,
+                "order_no": detail.order_no,
+                "success": detail.success,
+                "error_message": detail.error_message,
+                "order_id": detail.order_id,
+                "customer_name": detail.customer_name,
+                "product_name": detail.product_name,
+                "product_sku": detail.product_sku,
+                "quantity": detail.quantity,
+                "return_reason": detail.return_reason,
+                "order_type": detail.order_type,
+                "raw_data": detail.raw_data,
+                "corrected_by_id": detail.corrected_by_id,
+                "corrected_by_name": detail.corrected_by_name,
+                "corrected_at": detail.corrected_at.isoformat() if detail.corrected_at else None,
+                "corrected_orders": [
+                    {
+                        "id": o.id,
+                        "order_no": o.order_no,
+                        "status": o.status.value,
+                        "order_type": o.order_type.value,
+                        "created_at": o.created_at.isoformat()
+                    }
+                    for o in corrected_orders
+                ]
+            }
+
+            return {"success": True, "data": result}
+        finally:
+            db.close()
+
+    @post("/details/{detail_id:int}/correct")
+    async def correct_import_detail(
+        self,
+        request: Request,
+        detail_id: int,
+        data: CorrectImportRequest
+    ) -> dict:
+        user = get_current_user(request)
+        if user.role != Role.WAREHOUSE_KEEPER:
+            raise HTTPException(status_code=403, detail="仅库管员可执行补正操作")
+
+        db = SessionLocal()
+        try:
+            detail = db.query(ImportDetail).filter(ImportDetail.id == detail_id).first()
+            if not detail:
+                raise HTTPException(status_code=404, detail="导入明细不存在")
+
+            if detail.success:
+                raise HTTPException(status_code=400, detail="该导入行已成功，无需补正")
+
+            if not data.new_order_no:
+                raise HTTPException(status_code=400, detail="新的退货入库单号不能为空")
+
+            existing = db.query(ReturnOrder).filter(
+                ReturnOrder.order_no == data.new_order_no
+            ).first()
+            if existing:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"退货入库单号 {data.new_order_no} 已存在"
+                )
+
+            customer_name = data.customer_name or detail.customer_name or "未知客户"
+            product_name = data.product_name or detail.product_name or "未知产品"
+            product_sku = data.product_sku or detail.product_sku or "UNKNOWN"
+            quantity = data.quantity or detail.quantity or 1
+            return_reason = data.return_reason or detail.return_reason
+            order_type_value = data.order_type or detail.order_type or "退回补正"
+
+            try:
+                order_type = OrderType(order_type_value)
+            except ValueError:
+                order_type = OrderType.RETURN_FOR_CORRECTION
+
+            keeper = db.query(User).filter(User.role == Role.WAREHOUSE_KEEPER).first()
+
+            order = ReturnOrder(
+                order_no=data.new_order_no,
+                order_type=order_type,
+                status=OrderStatus.PENDING_ASSIGN,
+                customer_name=customer_name,
+                product_name=product_name,
+                product_sku=product_sku,
+                quantity=quantity,
+                return_reason=return_reason,
+                warehouse_entry_evidence=f"补正创建，来源：第{detail.row_number}行导入失败补正",
+                current_handler_id=keeper.id if keeper else user.id,
+                created_by_id=user.id,
+                corrected_from_import_detail_id=detail.id,
+                version=1
+            )
+            db.add(order)
+            db.flush()
+
+            detail.corrected_by_id = user.id
+            detail.corrected_by_name = user.real_name
+            detail.corrected_at = datetime.utcnow()
+
+            track = ProcessingTrack(
+                order_id=order.id,
+                from_status=OrderStatus.PENDING_ASSIGN,
+                to_status=OrderStatus.PENDING_ASSIGN,
+                handler_id=user.id,
+                handler_name=user.real_name,
+                handler_role=user.role,
+                action="📥 退货入库：导入失败行补正创建",
+                comment=data.comment or f"从批量导入第{detail.row_number}行补正创建，原失败原因：{detail.error_message}"
+            )
+            db.add(track)
+
+            db.commit()
+            db.refresh(order)
+
+            return {
+                "success": True,
+                "message": "补正创建成功",
+                "data": {
+                    "order_id": order.id,
+                    "order_no": order.order_no,
+                    "status": order.status.value
+                }
+            }
+
+        except HTTPException:
+            db.rollback()
+            raise
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(status_code=500, detail=f"补正创建失败: {str(e)}")
+        finally:
+            db.close()
 
 
 import_router = Router(path="/api/imports", route_handlers=[ImportController])

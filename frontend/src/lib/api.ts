@@ -50,6 +50,9 @@ export interface ReturnOrderDetail extends ReturnOrder {
   tracks: ProcessingTrack[]
   attachments: Attachment[]
   import_error?: string | null
+  corrected_from_import_detail_id?: number | null
+  corrected_from_batch_no?: string | null
+  corrected_from_row_number?: number | null
 }
 
 export interface BatchImport {
@@ -71,6 +74,44 @@ export interface ImportDetail {
   success: boolean
   error_message?: string | null
   order_id?: number | null
+  customer_name?: string | null
+  product_name?: string | null
+  product_sku?: string | null
+  quantity?: number | null
+  return_reason?: string | null
+  order_type?: string | null
+  corrected_by_name?: string | null
+  corrected_at?: string | null
+}
+
+export interface CorrectedOrder {
+  id: number
+  order_no: string
+  status: string
+  order_type: string
+  created_at: string
+}
+
+export interface ImportDetailFull {
+  id: number
+  batch_import_id: number
+  batch_no: string
+  row_number: number
+  order_no: string
+  success: boolean
+  error_message?: string | null
+  order_id?: number | null
+  customer_name?: string | null
+  product_name?: string | null
+  product_sku?: string | null
+  quantity?: number | null
+  return_reason?: string | null
+  order_type?: string | null
+  raw_data?: string | null
+  corrected_by_id?: number | null
+  corrected_by_name?: string | null
+  corrected_at?: string | null
+  corrected_orders: CorrectedOrder[]
 }
 
 export interface BatchImportDetail extends BatchImport {

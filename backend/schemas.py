@@ -88,6 +88,9 @@ class ReturnOrderDetail(BaseModel):
     tracks: List[ProcessingTrackBase] = []
     attachments: List[AttachmentBase] = []
     import_error: Optional[str] = None
+    corrected_from_import_detail_id: Optional[int] = None
+    corrected_from_batch_no: Optional[str] = None
+    corrected_from_row_number: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -107,9 +110,53 @@ class ImportDetailItem(BaseModel):
     success: bool
     error_message: Optional[str] = None
     order_id: Optional[int] = None
+    customer_name: Optional[str] = None
+    product_name: Optional[str] = None
+    product_sku: Optional[str] = None
+    quantity: Optional[int] = None
+    return_reason: Optional[str] = None
+    order_type: Optional[str] = None
+    corrected_by_name: Optional[str] = None
+    corrected_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
+
+
+class ImportDetailFull(BaseModel):
+    id: int
+    batch_import_id: int
+    batch_no: str
+    row_number: int
+    order_no: str
+    success: bool
+    error_message: Optional[str] = None
+    order_id: Optional[int] = None
+    customer_name: Optional[str] = None
+    product_name: Optional[str] = None
+    product_sku: Optional[str] = None
+    quantity: Optional[int] = None
+    return_reason: Optional[str] = None
+    order_type: Optional[str] = None
+    raw_data: Optional[str] = None
+    corrected_by_id: Optional[int] = None
+    corrected_by_name: Optional[str] = None
+    corrected_at: Optional[datetime] = None
+    corrected_orders: List[dict] = []
+
+    class Config:
+        from_attributes = True
+
+
+class CorrectImportRequest(BaseModel):
+    new_order_no: str
+    customer_name: Optional[str] = None
+    product_name: Optional[str] = None
+    product_sku: Optional[str] = None
+    quantity: Optional[int] = None
+    return_reason: Optional[str] = None
+    order_type: Optional[str] = None
+    comment: Optional[str] = None
 
 
 class BatchImportList(BaseModel):

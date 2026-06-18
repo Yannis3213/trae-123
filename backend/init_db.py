@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import bcrypt
 import os
 import uuid
+import json
 
 
 def init_db():
@@ -210,23 +211,142 @@ def init_db():
             existing_order_map = {o.order_no: o for o in orders_created}
 
             import_details_data = [
-                {"row_number": 2, "order_no": "RT20260601001", "success": True, "error_message": None, "order": existing_order_map.get("RT20260601001")},
-                {"row_number": 3, "order_no": "RT20260601002", "success": True, "error_message": None, "order": existing_order_map.get("RT20260601002")},
-                {"row_number": 4, "order_no": "RT20260601003", "success": True, "error_message": None, "order": existing_order_map.get("RT20260601003")},
-                {"row_number": 5, "order_no": "RT-BAD-001", "success": False, "error_message": "退货入库单号格式不正确，应以RT开头+8位数字", "order": None},
-                {"row_number": 6, "order_no": "", "success": False, "error_message": "退货入库单号不能为空；客户名称不能为空；数量必须为正整数", "order": None},
+                {
+                    "row_number": 2,
+                    "order_no": "RT20260601001",
+                    "success": True,
+                    "error_message": None,
+                    "order": existing_order_map.get("RT20260601001"),
+                    "customer_name": "北京电商客户A",
+                    "product_name": "智能保温杯",
+                    "product_sku": "SKU-BW-001",
+                    "quantity": 10,
+                    "return_reason": "产品外观瑕疵",
+                    "order_type": "正常"
+                },
+                {
+                    "row_number": 3,
+                    "order_no": "RT20260601002",
+                    "success": True,
+                    "error_message": None,
+                    "order": existing_order_map.get("RT20260601002"),
+                    "customer_name": "上海贸易公司B",
+                    "product_name": "蓝牙音箱",
+                    "product_sku": "SKU-SP-003",
+                    "quantity": 5,
+                    "return_reason": "缺少说明书和保修卡",
+                    "order_type": "缺材料"
+                },
+                {
+                    "row_number": 4,
+                    "order_no": "RT20260601003",
+                    "success": True,
+                    "error_message": None,
+                    "order": existing_order_map.get("RT20260601003"),
+                    "customer_name": "广州零售商C",
+                    "product_name": "无线耳机",
+                    "product_sku": "SKU-HP-007",
+                    "quantity": 20,
+                    "return_reason": "超出7天无理由退货期",
+                    "order_type": "逾期"
+                },
+                {
+                    "row_number": 5,
+                    "order_no": "RT-BAD-001",
+                    "success": False,
+                    "error_message": "退货入库单号格式不正确，应以RT开头+8位数字",
+                    "order": None,
+                    "customer_name": "武汉批发商H",
+                    "product_name": "智能台灯",
+                    "product_sku": "SKU-LT-008",
+                    "quantity": 12,
+                    "return_reason": "灯珠不亮",
+                    "order_type": "正常",
+                    "is_corrected": True
+                },
+                {
+                    "row_number": 6,
+                    "order_no": "",
+                    "success": False,
+                    "error_message": "退货入库单号不能为空；客户名称不能为空；数量必须为正整数",
+                    "order": None,
+                    "customer_name": "",
+                    "product_name": "无线充电器",
+                    "product_sku": "SKU-CH-015",
+                    "quantity": None,
+                    "return_reason": "",
+                    "order_type": "",
+                    "is_corrected": False
+                },
             ]
 
+            detail_with_correction = None
             for d in import_details_data:
+                raw_data_obj = {
+                    "order_no": d["order_no"],
+                    "customer_name": d.get("customer_name", ""),
+                    "product_name": d.get("product_name", ""),
+                    "product_sku": d.get("product_sku", ""),
+                    "quantity": d.get("quantity", ""),
+                    "return_reason": d.get("return_reason", ""),
+                    "order_type": d.get("order_type", "")
+                }
                 detail = ImportDetail(
                     batch_import_id=batch.id,
                     order_id=d["order"].id if d["order"] else None,
                     row_number=d["row_number"],
                     order_no=d["order_no"],
                     success=d["success"],
-                    error_message=d["error_message"]
+                    error_message=d["error_message"],
+                    raw_data=json.dumps(raw_data_obj, ensure_ascii=False),
+                    customer_name=d.get("customer_name") or None,
+                    product_name=d.get("product_name") or None,
+                    product_sku=d.get("product_sku") or None,
+                    quantity=d.get("quantity"),
+                    return_reason=d.get("return_reason") or None,
+                    order_type=d.get("order_type") or None,
                 )
                 db.add(detail)
+                db.flush()
+                if d.get("is_corrected"):
+                    detail_with_correction = detail
+
+            if detail_with_correction:
+                detail_with_correction.corrected_by_id = keeper.id
+                detail_with_correction.corrected_by_name = keeper.real_name
+                detail_with_correction.corrected_at = now - timedelta(hours=1)
+
+                corrected_order = ReturnOrder(
+                    order_no="RT20260601007",
+                    order_type=OrderType.RETURN_FOR_CORRECTION,
+                    status=OrderStatus.PENDING_ASSIGN,
+                    customer_name="武汉批发商H",
+                    product_name="智能台灯",
+                    product_sku="SKU-LT-008",
+                    quantity=12,
+                    return_reason="灯珠不亮",
+                    warehouse_entry_evidence="补正创建，来源：第5行导入失败补正",
+                    current_handler_id=keeper.id,
+                    created_by_id=keeper.id,
+                    corrected_from_import_detail_id=detail_with_correction.id,
+                    version=1
+                )
+                db.add(corrected_order)
+                db.flush()
+
+                corrected_track = ProcessingTrack(
+                    order_id=corrected_order.id,
+                    from_status=OrderStatus.PENDING_ASSIGN,
+                    to_status=OrderStatus.PENDING_ASSIGN,
+                    handler_id=keeper.id,
+                    handler_name=keeper.real_name,
+                    handler_role=Role.WAREHOUSE_KEEPER,
+                    action="📥 退货入库：导入失败行补正创建",
+                    comment="从批量导入第5行补正创建，原失败原因：退货入库单号格式不正确，应以RT开头+8位数字",
+                    processed_at=now - timedelta(hours=1)
+                )
+                db.add(corrected_track)
+
             db.commit()
             print("批量导入演示记录创建完成")
         else:

@@ -8,7 +8,7 @@ import uuid
 
 from database import (
     SessionLocal, ReturnOrder, OrderStatus, OrderType, Role,
-    ProcessingTrack, ImportDetail, User, Attachment
+    ProcessingTrack, ImportDetail, User, Attachment, BatchImport
 )
 from schemas import (
     ReturnOrderList, ReturnOrderDetail, OrderStatusTransition,
@@ -161,8 +161,27 @@ class OrderController(Controller):
             if import_detail and import_detail.error_message:
                 import_error = import_detail.error_message
 
+            corrected_from_import_detail_id = None
+            corrected_from_batch_no = None
+            corrected_from_row_number = None
+            if order.corrected_from_import_detail_id:
+                corrected_detail = db.query(ImportDetail).filter(
+                    ImportDetail.id == order.corrected_from_import_detail_id
+                ).first()
+                if corrected_detail:
+                    corrected_from_import_detail_id = corrected_detail.id
+                    corrected_from_row_number = corrected_detail.row_number
+                    batch = db.query(BatchImport).filter(
+                        BatchImport.id == corrected_detail.batch_import_id
+                    ).first()
+                    if batch:
+                        corrected_from_batch_no = batch.batch_no
+
             order_data = ReturnOrderDetail.model_validate(order).model_dump()
             order_data["import_error"] = import_error
+            order_data["corrected_from_import_detail_id"] = corrected_from_import_detail_id
+            order_data["corrected_from_batch_no"] = corrected_from_batch_no
+            order_data["corrected_from_row_number"] = corrected_from_row_number
             return {"success": True, "data": order_data}
         finally:
             db.close()

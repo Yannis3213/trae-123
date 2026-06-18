@@ -79,6 +79,7 @@ class ReturnOrder(Base):
 
     current_handler_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    corrected_from_import_detail_id = Column(Integer, ForeignKey("import_details.id"), nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -86,7 +87,8 @@ class ReturnOrder(Base):
     current_handler = relationship("User", foreign_keys=[current_handler_id], back_populates="processing_orders")
     tracks = relationship("ProcessingTrack", back_populates="order", cascade="all, delete-orphan")
     attachments = relationship("Attachment", back_populates="order", cascade="all, delete-orphan")
-    import_record = relationship("ImportDetail", back_populates="order", uselist=False)
+    import_record = relationship("ImportDetail", foreign_keys="ImportDetail.order_id", back_populates="order", uselist=False)
+    corrected_from = relationship("ImportDetail", foreign_keys=[corrected_from_import_detail_id], back_populates="corrected_orders")
 
 
 class ProcessingTrack(Base):
@@ -147,9 +149,20 @@ class ImportDetail(Base):
     order_no = Column(String(50), nullable=False)
     success = Column(Boolean, nullable=False)
     error_message = Column(Text, nullable=True)
+    raw_data = Column(Text, nullable=True)
+    customer_name = Column(String(200), nullable=True)
+    product_name = Column(String(200), nullable=True)
+    product_sku = Column(String(100), nullable=True)
+    quantity = Column(Integer, nullable=True)
+    return_reason = Column(Text, nullable=True)
+    order_type = Column(String(50), nullable=True)
+    corrected_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    corrected_by_name = Column(String(100), nullable=True)
+    corrected_at = Column(DateTime, nullable=True)
 
     batch_import = relationship("BatchImport", back_populates="details")
-    order = relationship("ReturnOrder", back_populates="import_record")
+    order = relationship("ReturnOrder", foreign_keys=[order_id], back_populates="import_record")
+    corrected_orders = relationship("ReturnOrder", foreign_keys="ReturnOrder.corrected_from_import_detail_id", back_populates="corrected_from")
 
 
 def get_db():

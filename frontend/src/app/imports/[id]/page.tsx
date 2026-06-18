@@ -153,7 +153,7 @@ export default function ImportDetailPage() {
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     失败原因
                   </th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-32">
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-44">
                     操作
                   </th>
                 </tr>
@@ -197,21 +197,29 @@ export default function ImportDetailPage() {
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        {d.order_id ? (
+                        <div className="flex flex-col gap-1">
                           <Link
-                            href={`/complaints/${d.order_id}`}
-                            className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800 font-medium"
+                            href={`/imports/details/${d.id}`}
+                            className="inline-flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900 font-medium"
                           >
-                            <span>📄</span>
-                            查看详情
+                            <span>🔍</span>
+                            行详情
                           </Link>
-                        ) : (
-                          d.success ? (
-                            <span className="text-xs text-gray-400">已创建</span>
-                          ) : (
-                            <span className="text-xs text-gray-400">无法跳转</span>
-                          )
-                        )}
+                          {d.order_id && (
+                            <Link
+                              href={`/complaints/${d.order_id}`}
+                              className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800 font-medium"
+                            >
+                              <span>📄</span>
+                              单据详情
+                            </Link>
+                          )}
+                          {d.corrected_by_name && !d.success && (
+                            <span className="text-xs text-emerald-600 font-medium mt-1">
+                              ✓ 已补正
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))

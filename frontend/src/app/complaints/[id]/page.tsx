@@ -240,12 +240,37 @@ export default function ComplaintDetailPage() {
         </div>
 
         {order.import_error && (
-          <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+          <div className="bg-red-50 border border-red-200 rounded-xl p-4 mb-4">
             <div className="flex items-start gap-3">
               <span className="text-red-500 text-xl">⚠️</span>
               <div>
                 <div className="font-medium text-red-800">导入异常记录</div>
                 <div className="text-sm text-red-700 mt-1">{order.import_error}</div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {order.corrected_from_import_detail_id && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4">
+            <div className="flex items-start gap-3">
+              <span className="text-amber-500 text-xl">🔗</span>
+              <div>
+                <div className="font-medium text-amber-800">补正来源</div>
+                <div className="text-sm text-amber-700 mt-1">
+                  本单据为补正创建，来源：
+                  <span className="font-mono font-medium">
+                    {order.corrected_from_batch_no || '未知批次'}
+                  </span>
+                  &nbsp;第 {order.corrected_from_row_number} 行
+                </div>
+                <Link
+                  href={`/imports/details/${order.corrected_from_import_detail_id}`}
+                  className="inline-flex items-center gap-1 mt-2 text-sm font-medium text-amber-700 hover:text-amber-900"
+                >
+                  <span>📋</span>
+                  查看原始失败行详情 →
+                </Link>
               </div>
             </div>
           </div>
