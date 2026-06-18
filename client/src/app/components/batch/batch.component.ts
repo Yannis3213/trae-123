@@ -222,13 +222,13 @@ import {
             <tr *ngFor="let s of lastResult()!.success">
               <td><span class="text-green">✅</span></td>
               <td>
-                <a [routerLink]="['/orders', s.id]" [queryParams]="{ refresh: Date.now() }" class="text-blue">
+                <a [routerLink]="['/orders', s.id]" [queryParams]="getDetailQuery(s.id)" class="text-blue">
                   {{ s.order_no }}
                 </a>
               </td>
               <td><span class="tag tag-green">处理成功</span></td>
               <td>
-                <a [routerLink]="['/orders', s.id]" [queryParams]="{ refresh: Date.now() }"
+                <a [routerLink]="['/orders', s.id]" [queryParams]="getDetailQuery(s.id)"
                    class="btn-default btn-sm">查看详情</a>
               </td>
             </tr>
@@ -247,13 +247,13 @@ import {
             <tr *ngFor="let f of lastResult()!.failed">
               <td><span class="text-red">❌</span></td>
               <td>
-                <a [routerLink]="['/orders', f.id]" [queryParams]="{ refresh: Date.now() }" class="text-blue">
+                <a [routerLink]="['/orders', f.id]" [queryParams]="getDetailQuery(f.id)" class="text-blue">
                   {{ f.order_no }}
                 </a>
               </td>
               <td class="text-red">{{ f.reason }}</td>
               <td>
-                <a [routerLink]="['/orders', f.id]" [queryParams]="{ refresh: Date.now() }"
+                <a [routerLink]="['/orders', f.id]" [queryParams]="getDetailQuery(f.id)"
                    class="btn-default btn-sm">单独处理</a>
               </td>
             </tr>
@@ -307,6 +307,14 @@ export class BatchComponent implements OnInit {
     const extras: NavigationExtras = { queryParams: {} };
     if (this._lastResult) extras.queryParams!['refresh'] = Date.now();
     this.router.navigate(['/orders'], extras);
+  }
+
+  getDetailQuery(orderId: number): any {
+    const q: any = { refresh: Date.now() };
+    if (this._lastResult?.batch_no) {
+      q.batch_no = this._lastResult.batch_no;
+    }
+    return q;
   }
 
   fetchAll() {

@@ -509,10 +509,11 @@ def batch_process():
         # 写 batch_records
         conn.execute('''
             INSERT INTO batch_records
-            (batch_no, order_count, success_count, fail_count, fail_details, operator_id, operator_name, rule_type, audit_summary)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (batch_no, order_count, success_count, fail_count, success_details, fail_details, operator_id, operator_name, rule_type, audit_summary)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             batch_no, len(rows), 0, len(failed),
+            '[]',
             str(failed),
             g.current_user['id'], g.current_user['name'],
             rule_type, ' | '.join(audit_summary_items)
@@ -622,10 +623,11 @@ def batch_process():
 
     conn.execute('''
         INSERT INTO batch_records
-        (batch_no, order_count, success_count, fail_count, fail_details, operator_id, operator_name, rule_type, audit_summary)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (batch_no, order_count, success_count, fail_count, success_details, fail_details, operator_id, operator_name, rule_type, audit_summary)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', (
         batch_no, len(rows), len(success), len(failed),
+        str(success) if success else '[]',
         str(failed) if failed else None,
         g.current_user['id'], g.current_user['name'],
         rule_type, ' | '.join(audit_summary_items)
@@ -719,6 +721,7 @@ def list_batch_records():
     page = int(request.args.get('page', 1))
     page_size = int(request.args.get('page_size', 20))
     rule_type = request.args.get('rule_type', '').strip()
+    batch_no = request.args.get('batch_no', '').strip()
 
     conn = get_db()
     where = []
@@ -726,6 +729,9 @@ def list_batch_records():
     if rule_type and rule_type != 'all':
         where.append('rule_type = ?')
         params.append(rule_type)
+    if batch_no:
+        where.append('batch_no = ?')
+        params.append(batch_no)
     where_sql = 'WHERE ' + ' AND '.join(where) if where else ''
 
     total = conn.execute(f'SELECT COUNT(*) FROM batch_records {where_sql}', params).fetchone()[0]
@@ -745,7 +751,28 @@ def list_batch_records():
             )
         except Exception:
             d['fail_details_parsed'] = []
+        try:
+            sd = d.get('success_details') or '[]'
+            d['success_details_parsed'] = json.loads(sd) if sd.startswith('[') else (
+                ast.literal_eval(sd) if sd else []
+            )
+        except Exception:
+            d['success_details_parsed'] = []
         d['fail_count_total'] = len(d['fail_details_parsed'])
+        # 逾期拦截说明（与详情接口保持一致）
+        if d.get('rule_type') == 'all_overdue_blocked':
+            d['overdue_block_note'] = (
+                f'该批次所选 {d["order_count"]} 张单据全部逾期，月底规则禁止整批放行，'
+                f'全部单据已失败留痕，车间主任需逐条打开详情进行处理。'
+            )
+        elif d.get('rule_type') and 'partial' in d['rule_type']:
+            overdue_ids = [f['id'] for f in d['fail_details_parsed'] if '逾期' in f.get('reason', '')]
+            d['overdue_block_note'] = (
+                f'该批次含部分逾期单据（共 {len(overdue_ids)} 张），按规则逾期单据单独失败并留痕；'
+                f'其余非逾期单据正常处理。月底推进时务必注意筛选器的"仅逾期"标签。'
+            )
+        else:
+            d['overdue_block_note'] = None
         data.append(d)
 
     stats_row = conn.execute('''
@@ -783,6 +810,7 @@ def batch_record_detail(record_id):
         return jsonify({'error': '批量记录不存在', 'code': 404}), 404
     d = dict(row)
     d['rule_type_label'] = RULE_LABELS.get(d.get('rule_type', ''), d.get('rule_type', '-'))
+    # 解析成功/失败明细
     try:
         fd = d.get('fail_details') or '[]'
         d['fail_details_parsed'] = json.loads(fd) if fd.startswith('[') else (
@@ -790,28 +818,38 @@ def batch_record_detail(record_id):
         )
     except Exception:
         d['fail_details_parsed'] = []
+    try:
+        sd = d.get('success_details') or '[]'
+        d['success_details_parsed'] = json.loads(sd) if sd.startswith('[') else (
+            ast.literal_eval(sd) if sd else []
+        )
+    except Exception:
+        d['success_details_parsed'] = []
 
-    # 关联单据：成功的（通过 batch_no 反查）
-    order_ids = [f['id'] for f in d['fail_details_parsed'] if 'id' in f]
-    qmarks = ','.join('?' * len(order_ids)) if order_ids else 'NULL'
-    failed_orders = []
-    if order_ids:
-        forders = conn.execute(
+    # 关联单据：失败的（从 fail_details 的 id 查订单表补全信息）
+    fail_ids = [f['id'] for f in d['fail_details_parsed'] if 'id' in f]
+    success_ids = [f['id'] for f in d['success_details_parsed'] if 'id' in f]
+    all_ids = fail_ids + success_ids
+    orders_map = {}
+    if all_ids:
+        qmarks = ','.join('?' * len(all_ids))
+        rows_map = conn.execute(
             f'SELECT id, order_no, status, batch_no, business_line, is_overdue, lack_material FROM inspection_orders WHERE id IN ({qmarks})',
-            order_ids
+            all_ids
         ).fetchall()
-        failed_orders = [dict(f) for f in forders]
+        for r in rows_map:
+            orders_map[r['id']] = dict(r)
 
-    # 成功的单据：batch_no 匹配且不在失败列表中
-    success_orders = []
-    if d.get('batch_no'):
-        sorders = conn.execute(
-            '''SELECT id, order_no, status, batch_no, business_line, is_overdue, lack_material
-               FROM inspection_orders WHERE batch_no = ?''',
-            (d['batch_no'],)
-        ).fetchall()
-        failed_ids_set = set(o['id'] for o in failed_orders)
-        success_orders = [dict(s) for s in sorders if s['id'] not in failed_ids_set]
+    failed_orders = [
+        {**orders_map.get(f['id'], {}), **f}
+        for f in d['fail_details_parsed']
+        if 'id' in f
+    ]
+    success_orders = [
+        {**orders_map.get(s['id'], {}), **s}
+        for s in d['success_details_parsed']
+        if 'id' in s
+    ]
 
     # 逾期拦截说明
     overdue_block_note = None

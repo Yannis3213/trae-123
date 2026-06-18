@@ -68,7 +68,7 @@ export class OrderService {
     return this.http.get<ApiResponse<Stats>>('/api/orders/stats/overview');
   }
 
-  listBatchRecords(params: { page?: number; page_size?: number; rule_type?: string } = {}): Observable<ApiResponse<any[]>> {
+  listBatchRecords(params: { page?: number; page_size?: number; rule_type?: string; batch_no?: string } = {}): Observable<ApiResponse<any[]>> {
     let httpParams = new HttpParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== null && v !== 'all' && v !== '') {

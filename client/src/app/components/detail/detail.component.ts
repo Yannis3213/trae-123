@@ -34,6 +34,35 @@ type ActionMode = 'correct' | 'process' | 'review' | 'return' | 'upload' | null;
       <div *ngIf="!order() && !loading()" style="padding:60px;text-align:center;color:#909399;">加载中...</div>
 
       <ng-container *ngIf="order()">
+        <div *ngIf="relatedBatch()" class="card mb-16" style="border-left:4px solid {{ batchItemStatus() === 'success' ? '#67c23a' : '#f56c6c' }};">
+          <h3 style="font-size:15px;margin-bottom:12px;">
+            📦 本次批量处理结果
+            <span class="tag tag-blue" style="margin-left:8px;">{{ relatedBatch()!.batch_no }}</span>
+          </h3>
+          <div style="display:flex;gap:24px;align-items:center;margin-bottom:12px;">
+            <div>
+              <span class="text-muted">本单据结果：</span>
+              <span *ngIf="batchItemStatus() === 'success'" class="tag tag-green">✅ 处理成功</span>
+              <span *ngIf="batchItemStatus() === 'failed'" class="tag tag-red">❌ 处理失败</span>
+            </div>
+            <div><span class="text-muted">总数：</span>{{ relatedBatch()!.order_count }}</div>
+            <div><span class="text-muted">成功：</span><span class="text-green">{{ relatedBatch()!.success_count }}</span></div>
+            <div><span class="text-muted">失败：</span><span class="text-red">{{ relatedBatch()!.fail_count }}</span></div>
+            <div><span class="text-muted">操作人：</span>{{ relatedBatch()!.operator_name }}</div>
+          </div>
+          <div *ngIf="batchItemStatus() === 'failed' && batchItemReason()" class="text-red" style="background:#fef0f0;padding:8px 12px;border-radius:4px;margin-bottom:12px;">
+            失败原因：{{ batchItemReason() }}
+          </div>
+          <div *ngIf="relatedBatch()?.overdue_block_note" class="text-orange" style="background:#fdf6ec;padding:8px 12px;border-radius:4px;margin-bottom:12px;">
+            ⚠️ {{ relatedBatch()!.overdue_block_note }}
+          </div>
+          <div class="text-sm text-muted">
+            批次规则：{{ relatedBatch()!.rule_type_label || relatedBatch()!.rule_type }}
+            &nbsp;|&nbsp;
+            处理时间：{{ relatedBatch()!.created_at | slice:0:16 }}
+          </div>
+        </div>
+
         <div class="card mb-16">
           <h3 style="font-size:15px;margin-bottom:12px;">🔁 处理顺序与三段状态</h3>
           <div class="progress-step">
@@ -457,6 +486,9 @@ export class DetailComponent implements OnInit {
   loading = signal(false);
   submitting = signal(false);
   order = signal<InspectionOrder | null>(null);
+  relatedBatch = signal<any>(null);
+  batchItemStatus = signal<'success' | 'failed' | null>(null);
+  batchItemReason = signal<string>('');
 
   actionMode = signal<ActionMode>(null);
   actionForm: any = {};
@@ -476,6 +508,33 @@ export class DetailComponent implements OnInit {
     this.route.queryParams.subscribe(p => {
       if (p['refresh']) {
         setTimeout(() => this.fetchDetail(), 100);
+      }
+      if (p['batch_no']) {
+        this.fetchRelatedBatch(p['batch_no']);
+      } else {
+        this.relatedBatch.set(null);
+        this.batchItemStatus.set(null);
+        this.batchItemReason.set('');
+      }
+    });
+  }
+
+  fetchRelatedBatch(batchNo: string) {
+    this.orderSvc.listBatchRecords({ batch_no: batchNo, page: 1, page_size: 1 }).subscribe({
+      next: (res: any) => {
+        if (res.code === 0 && res.data && res.data.length > 0) {
+          const rec = res.data[0];
+          this.relatedBatch.set(rec);
+          const failed = (rec.fail_details_parsed || []).find((f: any) => f.id === this.orderId);
+          const success = (rec.success_details_parsed || []).find((s: any) => s.id === this.orderId);
+          if (failed) {
+            this.batchItemStatus.set('failed');
+            this.batchItemReason.set(failed.reason || '');
+          } else if (success) {
+            this.batchItemStatus.set('success');
+            this.batchItemReason.set('');
+          }
+        }
       }
     });
   }

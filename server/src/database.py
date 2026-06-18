@@ -102,6 +102,7 @@ def init_db():
         order_count INTEGER DEFAULT 0,
         success_count INTEGER DEFAULT 0,
         fail_count INTEGER DEFAULT 0,
+        success_details TEXT,
         fail_details TEXT,
         operator_id INTEGER,
         operator_name TEXT,

@@ -286,19 +286,28 @@ def seed_audit_trails(cursor):
         (7, '创建', None, 'pending', 1, '张计划', 'planner', '创建散热风扇来料检验单', None, None, '192.168.1.10'),
         (7, '检验处理', 'pending', 'approved', 2, '李主任', 'director', '噪音和转速检测全部合格', None, None, '192.168.1.11'),
         (8, '创建', None, 'pending', 1, '张计划', 'planner', '创建不锈钢外壳不良判定单', None, None, '192.168.1.10'),
-        (2, '批量处理失败', 'pending', 'pending', 2, '李主任', 'director', '【月底批量】逾期单据，请逐条处理（已逾期 9 天）', '月底推进时因逾期被整批拦截', None, '192.168.1.11'),
-        (6, '批量处理失败', 'pending', 'pending', 2, '李主任', 'director', '【月底批量】逾期单据，请逐条处理（已逾期 14 天）', '月底推进时因逾期被整批拦截', None, '192.168.1.11'),
-        (8, '批量处理失败', 'pending', 'pending', 2, '李主任', 'director', '【月底批量】逾期单据，请逐条处理（已逾期 8 天）', '月底推进时因逾期被整批拦截', None, '192.168.1.11'),
-        (1, '批量处理成功', 'pending', 'approved', 2, '李主任', 'director', '【月底批量】车间主任处理：检验结果合格，批量通过', None, None, '192.168.1.11'),
-        (1, '批量复核同步', 'approved', 'synced', 3, '王经理', 'manager', '【月底批量】厂务复核同步 ERP 完成，单据闭环', None, None, '192.168.1.12'),
-        (6, '批量处理失败-二', 'pending', 'pending', 2, '李主任', 'director', '【月底批量】登记前未完成检验/不良判定，需先补正', 'registration 业务线前置条件不满足', None, '192.168.1.11'),
+        (6, '创建', None, 'pending', 1, '张计划', 'planner', '创建电机配件来料检验单', None, None, '192.168.1.10'),
+        (1, '创建', None, 'pending', 1, '张计划', 'planner', '创建触摸屏来料检验单', None, None, '192.168.1.10'),
+        # === 批次 0601：全部逾期拦截 ===
+        (2, '批量检验处理失败-全部逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0601】逾期单据禁止整批放行，请逐条处理', '缺材料+逾期未处理', '批次 BATCH-DEMO-0601', '192.168.1.11'),
+        (6, '批量检验处理失败-全部逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0601】逾期单据禁止整批放行，请逐条处理', '登记前未完成检验/不良判定', '批次 BATCH-DEMO-0601', '192.168.1.11'),
+        (8, '批量检验处理失败-全部逾期', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0601】逾期单据禁止整批放行，请逐条处理', '外壳划痕超标+逾期', '批次 BATCH-DEMO-0601', '192.168.1.11'),
+        # === 批次 0602：部分失败（主任处理）===
+        (1, '批量检验处理成功', 'pending', 'approved', 2, '李主任', 'director', '【月底批量-0602】车间主任批量检验：合格通过', None, '批次 BATCH-DEMO-0602', '192.168.1.11'),
+        (7, '批量检验处理成功', 'pending', 'approved', 2, '李主任', 'director', '【月底批量-0602】车间主任批量检验：合格通过', None, '批次 BATCH-DEMO-0602', '192.168.1.11'),
+        (2, '批量检验处理失败-缺材料', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0602】缺材料未处理，请补正后再提交', '缺材料+逾期', '批次 BATCH-DEMO-0602', '192.168.1.11'),
+        (6, '批量检验处理失败-前置条件不满足', 'pending', 'pending', 2, '李主任', 'director', '【月底批量-0602】登记前未完成检验/不良判定', 'registration 业务线前置条件不满足', '批次 BATCH-DEMO-0602', '192.168.1.11'),
+        # === 批次 0603：并发冲突（经理同步）===
+        (1, '批量复核同步成功', 'approved', 'synced', 3, '王经理', 'manager', '【月底批量-0603】厂务经理批量同步 ERP 完成', None, '批次 BATCH-DEMO-0603', '192.168.1.12'),
+        (7, '批量复核同步成功', 'approved', 'synced', 3, '王经理', 'manager', '【月底批量-0603】厂务经理批量同步 ERP 完成', None, '批次 BATCH-DEMO-0603', '192.168.1.12'),
+        (4, '批量复核同步失败-并发冲突', 'approved', 'approved', 3, '王经理', 'manager', '【月底批量-0603】并发冲突版本不匹配，请刷新后重试', '冲突版本 v3，多人同时编辑', '批次 BATCH-DEMO-0603', '192.168.1.12'),
     ]
     cursor.executemany('''
         INSERT OR IGNORE INTO audit_trails
         (order_id, action_type, old_status, new_status, action_user_id, action_user_name, action_user_role, comment, abnormal_reason, correction_detail, ip_address)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', trails)
-    print(f'审计轨迹数据初始化完成，共 {len(trails)} 条（含 {len([t for t in trails if "批量" in t[1] or "批量" in (t[7] or "")])} 条批量留痕）')
+    print(f'审计轨迹数据初始化完成，共 {len(trails)} 条（含 {len([t for t in trails if "批量" in t[1]])} 条批量留痕）')
 
 
 def seed_batch_records(cursor):
@@ -306,7 +315,8 @@ def seed_batch_records(cursor):
         (
             'BATCH-DEMO-0601-ALL-OVERDUE',
             3, 0, 3,
-            '[{"id":2,"order_no":"INSP-2026-06002","reason":"逾期单据，请逐条处理（已逾期 9 天）"},{"id":6,"order_no":"INSP-2026-06006","reason":"逾期单据，请逐条处理（已逾期 14 天）"},{"id":8,"order_no":"INSP-2026-06008","reason":"逾期单据，请逐条处理（已逾期 8 天）"}]',
+            '[]',
+            '[{"id":2,"order_no":"INSP-2026-06002","reason":"逾期单据，月底禁止整批放行，请逐条处理（已逾期 9 天）"},{"id":6,"order_no":"INSP-2026-06006","reason":"逾期单据，月底禁止整批放行，请逐条处理（已逾期 14 天）"},{"id":8,"order_no":"INSP-2026-06008","reason":"逾期单据，月底禁止整批放行，请逐条处理（已逾期 8 天）"}]',
             2, '李主任',
             'all_overdue_blocked',
             '所选 3 张单据全部逾期（INSP-06002/06006/06008），月底集中处理时按规则禁止整批放行，已全部拦截并生成失败留痕，车间主任需逐条打开详情处理'
@@ -314,7 +324,8 @@ def seed_batch_records(cursor):
         (
             'BATCH-DEMO-0602-PARTIAL',
             4, 2, 2,
-            '[{"id":6,"order_no":"INSP-2026-06006","reason":"登记前未完成检验/不良判定，需先补正"},{"id":2,"order_no":"INSP-2026-06002","reason":"缺材料未处理，请补正后再处理"}]',
+            '[{"id":1,"order_no":"INSP-2026-06001"},{"id":7,"order_no":"INSP-2026-06007"}]',
+            '[{"id":6,"order_no":"INSP-2026-06006","reason":"登记业务线前未完成检验/不良判定，需先补正"},{"id":2,"order_no":"INSP-2026-06002","reason":"缺材料未处理，请补正后再提交"}]',
             2, '李主任',
             'partial_with_overdue',
             '4 张单据混合批量（含部分逾期）：INSP-06001/06007 处理成功；INSP-06006 因 registration 前置条件不满足失败；INSP-06002 因缺材料+逾期未处理失败'
@@ -322,17 +333,18 @@ def seed_batch_records(cursor):
         (
             'BATCH-DEMO-0603-MANAGER-SYNC',
             3, 2, 1,
-            '[{"id":4,"order_no":"INSP-2026-06004","reason":"并发冲突版本不匹配，请刷新后重试"}]',
+            '[{"id":1,"order_no":"INSP-2026-06001"},{"id":7,"order_no":"INSP-2026-06007"}]',
+            '[{"id":4,"order_no":"INSP-2026-06004","reason":"并发冲突版本不匹配，请刷新后重试（当前冲突版本 v3）"}]',
             3, '王经理',
             'manager_sync_with_conflict',
-            '厂务经理月底批量复核同步：INSP-06001/06007 成功同步 ERP；INSP-06004 因多人同时编辑产生并发冲突，冲突版本 v3，失败后建议手动打开详情复核'
+            '厂务经理月底批量复核同步：INSP-06001/06007 成功同步 ERP 闭环；INSP-06004 因多人同时编辑产生并发冲突，失败后建议手动打开详情复核处理'
         ),
     ]
     for rec in batch_records:
         cursor.execute('''
-            INSERT OR IGNORE INTO batch_records
-            (batch_no, order_count, success_count, fail_count, fail_details, operator_id, operator_name, rule_type, audit_summary)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO batch_records
+            (batch_no, order_count, success_count, fail_count, success_details, fail_details, operator_id, operator_name, rule_type, audit_summary)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', rec)
     print(f'批量记录初始化完成，共 {len(batch_records)} 条（含逾期拦截/部分失败/并发冲突三类演示）')
 
