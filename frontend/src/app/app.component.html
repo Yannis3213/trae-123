@@ -1,0 +1,24 @@
+<div *ngIf="auth.isLoggedIn" class="app-layout">
+  <header class="app-header">
+    <div class="header-left">
+      <h1 class="app-title">环境检测公司-批量导入后校验整改复测单系统</h1>
+    </div>
+    <div class="header-right">
+      <span class="user-info">{{auth.displayName}}（{{auth.roleLabel}}）</span>
+      <button class="btn btn-outline" (click)="logout()">退出登录</button>
+    </div>
+  </header>
+  <nav class="app-nav">
+    <a routerLink="/registration" class="nav-link" [class.active]="isActive('/registration')">整改复测单登记</a>
+    <a routerLink="/verification" class="nav-link" [class.active]="isActive('/verification')">过程核验</a>
+    <a routerLink="/archive" class="nav-link" [class.active]="isActive('/archive')">复核归档</a>
+    <a routerLink="/ledger" class="nav-link" [class.active]="isActive('/ledger')">整改复测单台账</a>
+    <a routerLink="/batch-import" class="nav-link" [class.active]="isActive('/batch-import')">批量导入</a>
+  </nav>
+  <main class="app-main">
+    <router-outlet></router-outlet>
+  </main>
+</div>
+<div *ngIf="!auth.isLoggedIn">
+  <router-outlet></router-outlet>
+</div>

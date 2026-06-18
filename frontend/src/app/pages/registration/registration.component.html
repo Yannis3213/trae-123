@@ -1,0 +1,151 @@
+<div class="page-section">
+  <div class="section-header">
+    <h2>整改复测单登记</h2>
+    <p class="section-desc">采样员维护入口数据，填写整改复测单信息并提交审核</p>
+  </div>
+
+  <div class="filter-bar">
+    <select [(ngModel)]="filterStatus" (change)="applyFilter()">
+      <option value="">全部状态</option>
+      <option value="pending_review">待审核</option>
+      <option value="review_passed">审核通过</option>
+      <option value="synced">已同步</option>
+    </select>
+    <input type="text" [(ngModel)]="filterCustomer" (input)="applyFilter()" placeholder="按客户名称筛选" />
+    <button class="btn btn-primary" (click)="openCreateForm()">新建整改复测单</button>
+  </div>
+
+  <div *ngIf="error" class="alert alert-error">{{error}}</div>
+  <div *ngIf="success" class="alert alert-success">{{success}}</div>
+
+  <div *ngIf="showForm" class="modal-overlay">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>{{editingId ? '编辑' : '新建'}}整改复测单</h3>
+        <button class="btn-close" (click)="cancelForm()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group">
+            <label>单号 *</label>
+            <input type="text" [(ngModel)]="formModel.order_no" [disabled]="!!editingId" placeholder="如 ZGCS-2026-XXX" />
+          </div>
+          <div class="form-group">
+            <label>客户名称 *</label>
+            <input type="text" [(ngModel)]="formModel.customer_name" placeholder="受检单位全称" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>检测项目 *</label>
+            <input type="text" [(ngModel)]="formModel.test_item" placeholder="如：废水COD" />
+          </div>
+          <div class="form-group">
+            <label>原检测结果</label>
+            <input type="text" [(ngModel)]="formModel.original_result" placeholder="超标情况描述" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>整改要求</label>
+            <input type="text" [(ngModel)]="formModel.rectification_requirement" placeholder="整改后复测要求" />
+          </div>
+          <div class="form-group">
+            <label>复测日期</label>
+            <input type="date" [(ngModel)]="formModel.retest_date" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>复测结果</label>
+            <input type="text" [(ngModel)]="formModel.retest_result" placeholder="复测达标情况" />
+          </div>
+          <div class="form-group">
+            <label>状态</label>
+            <select [(ngModel)]="formModel.status">
+              <option value="pending_review">待审核</option>
+              <option value="review_passed">审核通过</option>
+              <option value="synced">已同步</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>采样员</label>
+            <select [(ngModel)]="formModel.sampler_id">
+              <option *ngFor="let s of samplers" [value]="s.id">{{s.display_name}}</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>检测主管</label>
+            <select [(ngModel)]="formModel.supervisor_id">
+              <option *ngFor="let s of supervisors" [value]="s.id">{{s.display_name}}</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>项目负责人</label>
+            <select [(ngModel)]="formModel.project_manager_id">
+              <option *ngFor="let p of pms" [value]="p.id">{{p.display_name}}</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>证据材料</label>
+            <input type="text" [(ngModel)]="formModel.evidence" placeholder="多个用分号分隔，如：报告.pdf;照片.jpg" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>异常原因</label>
+          <input type="text" [(ngModel)]="formModel.exception_reason" placeholder="如：缺复测报告、逾期未复测等" />
+        </div>
+        <div class="form-group">
+          <label>补正说明</label>
+          <textarea [(ngModel)]="formModel.correction_note" rows="2" placeholder="退回补正时填写补正要求"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" (click)="cancelForm()">取消</button>
+        <button class="btn btn-primary" (click)="saveOrder()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="table-container">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>单号</th>
+          <th>客户名称</th>
+          <th>检测项目</th>
+          <th>原检测结果</th>
+          <th>复测日期</th>
+          <th>状态</th>
+          <th>异常原因</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr *ngFor="let o of filteredOrders">
+          <td class="link-cell" (click)="goToDetail(o.id)">{{o.order_no}}</td>
+          <td>{{o.customer_name}}</td>
+          <td>{{o.test_item}}</td>
+          <td>{{o.original_result}}</td>
+          <td>{{o.retest_date}}</td>
+          <td><span class="status-badge" [class]="statusClass(o.status)">{{statusLabel(o.status)}}</span></td>
+          <td>
+            <span *ngIf="o.exception_reason" class="exception-badge" [class]="exceptionTag(o.exception_reason)">{{o.exception_reason}}</span>
+            <span *ngIf="!o.exception_reason">—</span>
+          </td>
+          <td>
+            <button class="btn btn-sm btn-outline" (click)="openEditForm(o)">编辑</button>
+            <button class="btn btn-sm btn-outline" (click)="goToDetail(o.id)">详情</button>
+          </td>
+        </tr>
+        <tr *ngIf="filteredOrders.length === 0">
+          <td colspan="8" class="empty-cell">暂无数据</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>

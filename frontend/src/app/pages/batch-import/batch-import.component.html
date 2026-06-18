@@ -1,0 +1,86 @@
+<div class="page-section">
+  <div class="section-header">
+    <h2>批量导入</h2>
+    <p class="section-desc">批量导入整改复测单数据，系统自动校验并检测与线上记录的差异</p>
+  </div>
+
+  <div *ngIf="error" class="alert alert-error">{{error}}</div>
+
+  <div class="import-form">
+    <div class="form-group">
+      <label>批次号（可选）</label>
+      <input type="text" [(ngModel)]="batchNo" placeholder="留空自动生成" />
+    </div>
+    <div class="form-group">
+      <label>导入数据（JSON 数组格式）</label>
+      <textarea [(ngModel)]="importJson" rows="12" placeholder='[{"order_no":"ZGCS-2026-XXX","customer_name":"...","test_item":"..."}]'></textarea>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-outline" (click)="fillSample()">填入示例数据</button>
+      <button class="btn btn-primary" (click)="doImport()" [disabled]="importing">{{importing ? '导入中...' : '开始导入校验'}}</button>
+    </div>
+  </div>
+
+  <div *ngIf="result" class="import-result">
+    <h3>导入校验结果</h3>
+    <div class="result-summary">
+      <span class="result-success">成功：{{result.success?.length || 0}} 条</span>
+      <span class="result-failed">失败：{{result.failed?.length || 0}} 条</span>
+      <span class="result-discrepancy">差异：{{result.discrepancies?.length || 0}} 条</span>
+    </div>
+
+    <div *ngIf="result.success && result.success.length > 0" class="result-section">
+      <h4>成功导入 / 匹配</h4>
+      <table class="data-table">
+        <thead>
+          <tr><th>单号</th><th>ID</th><th>操作</th></tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let s of result.success">
+            <td>{{s.order_no}}</td>
+            <td>{{s.order_id}}</td>
+            <td>{{s.action === 'created' ? '新建' : '匹配已有'}}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div *ngIf="result.failed && result.failed.length > 0" class="result-section">
+      <h4>导入失败</h4>
+      <table class="data-table">
+        <thead>
+          <tr><th>单号</th><th>错误原因</th></tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let f of result.failed">
+            <td>{{f.order_no || '—'}}</td>
+            <td class="val-import">{{f.error}}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div *ngIf="result.discrepancies && result.discrepancies.length > 0" class="result-section">
+      <h4>差异检测</h4>
+      <p class="section-desc">以下字段在线上记录与导入数据之间存在差异，请前往详情页查看并处理</p>
+      <div *ngFor="let d of result.discrepancies" class="discrepancy-card">
+        <div class="discrepancy-header">
+          <span class="discrepancy-order">{{d.order_no}}</span>
+          <span class="badge-unresolved">{{d.fields.length}} 项差异</span>
+        </div>
+        <table class="data-table discrepancy-table">
+          <thead>
+            <tr><th>字段</th><th>线上值</th><th>导入值</th></tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let f of d.fields">
+              <td><strong>{{f.field_name}}</strong></td>
+              <td class="val-online">{{f.online_value || '（空）'}}</td>
+              <td class="val-import">{{f.import_value || '（空）'}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>

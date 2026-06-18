@@ -1,0 +1,165 @@
+<div class="page-section">
+  <div class="section-header">
+    <h2>复核归档</h2>
+    <p class="section-desc">项目负责人确认结果，审核通过后同步归档</p>
+  </div>
+
+  <div class="filter-bar">
+    <select [(ngModel)]="filterStatus" (change)="loadOrders()">
+      <option value="">全部状态</option>
+      <option value="pending_review">待审核</option>
+      <option value="review_passed">审核通过</option>
+      <option value="synced">已同步</option>
+    </select>
+  </div>
+
+  <div *ngIf="error" class="alert alert-error">{{error}}</div>
+  <div *ngIf="success" class="alert alert-success">{{success}}</div>
+
+  <div class="table-container">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>单号</th>
+          <th>客户名称</th>
+          <th>检测项目</th>
+          <th>复测结果</th>
+          <th>状态</th>
+          <th>异常原因</th>
+          <th>归档操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr *ngFor="let o of orders">
+          <td>{{o.order_no}}</td>
+          <td>{{o.customer_name}}</td>
+          <td>{{o.test_item}}</td>
+          <td>{{o.retest_result || '—'}}</td>
+          <td><span class="status-badge" [class]="statusClass(o.status)">{{statusLabel(o.status)}}</span></td>
+          <td>
+            <span *ngIf="o.exception_reason" class="exception-badge" [class]="exceptionTag(o.exception_reason)">{{o.exception_reason}}</span>
+            <span *ngIf="!o.exception_reason">—</span>
+          </td>
+          <td>
+            <button class="btn btn-sm btn-primary" (click)="openDetail(o)" [disabled]="o.status === 'synced'">复核</button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div *ngIf="detailOrder" class="modal-overlay">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>复核归档 - {{detailOrder.order_no}}</h3>
+        <button class="btn-close" (click)="closeDetail()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="detail-grid">
+          <div class="detail-item">
+            <span class="detail-label">客户名称</span>
+            <span class="detail-value">{{detailOrder.customer_name}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">检测项目</span>
+            <span class="detail-value">{{detailOrder.test_item}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">原检测结果</span>
+            <span class="detail-value">{{detailOrder.original_result}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">整改要求</span>
+            <span class="detail-value">{{detailOrder.rectification_requirement}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">复测日期</span>
+            <span class="detail-value">{{detailOrder.retest_date}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">复测结果</span>
+            <span class="detail-value">{{detailOrder.retest_result || '未录入'}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">当前状态</span>
+            <span class="detail-value"><span class="status-badge" [class]="statusClass(detailOrder.status)">{{statusLabel(detailOrder.status)}}</span></span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">异常原因</span>
+            <span class="detail-value">{{detailOrder.exception_reason || '无'}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">证据材料</span>
+            <span class="detail-value">{{detailOrder.evidence || '无'}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">补正说明</span>
+            <span class="detail-value">{{detailOrder.correction_note || '无'}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">数据来源</span>
+            <span class="detail-value">{{detailOrder.import_source === 'import' ? '批量导入' : '线上录入'}}</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">批次号</span>
+            <span class="detail-value">{{detailOrder.batch_no || '—'}}</span>
+          </div>
+        </div>
+
+        <div *ngIf="detailOrder.discrepancies && detailOrder.discrepancies.length > 0" class="discrepancy-section">
+          <h4 class="subsection-title">差异字段（线上 vs 导入）</h4>
+          <table class="data-table discrepancy-table">
+            <thead>
+              <tr>
+                <th>字段</th>
+                <th>线上值</th>
+                <th>导入值</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let d of detailOrder.discrepancies">
+                <td>{{d.field_name}}</td>
+                <td class="val-online">{{d.online_value || '（空）'}}</td>
+                <td class="val-import">{{d.import_value || '（空）'}}</td>
+                <td>
+                  <span *ngIf="d.resolved" class="badge-resolved">已解决</span>
+                  <span *ngIf="!d.resolved" class="badge-unresolved">未解决</span>
+                </td>
+                <td>
+                  <button *ngIf="!d.resolved" class="btn btn-sm btn-outline" (click)="resolveDiscrepancy(d.id)">确认解决</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div *ngIf="detailOrder.operation_logs && detailOrder.operation_logs.length > 0" class="log-section">
+          <h4 class="subsection-title">操作记录</h4>
+          <div class="timeline">
+            <div *ngFor="let log of detailOrder.operation_logs" class="timeline-item">
+              <div class="timeline-dot"></div>
+              <div class="timeline-content">
+                <span class="timeline-action">{{log.action}}</span>
+                <span class="timeline-operator">{{log.operator_name}}</span>
+                <span class="timeline-time">{{log.created_at}}</span>
+                <span *ngIf="log.detail" class="timeline-detail">{{log.detail}}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-top:16px">
+          <label>归档意见</label>
+          <textarea [(ngModel)]="archiveNote" rows="3" placeholder="填写确认归档意见或退回原因"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" (click)="closeDetail()">关闭</button>
+        <button class="btn btn-warning" (click)="returnToReview(detailOrder)" [disabled]="detailOrder.status === 'synced'">退回重审</button>
+        <button class="btn btn-success" (click)="syncOrder(detailOrder)" [disabled]="detailOrder.status !== 'review_passed'">确认归档同步</button>
+      </div>
+    </div>
+  </div>
+</div>

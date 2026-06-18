@@ -1,0 +1,86 @@
+<div class="page-section">
+  <div class="section-header">
+    <h2>整改复测单台账</h2>
+    <p class="section-desc">沉淀处理结果，支持按客户整改线索筛选，追踪复测安排与结论归档的核验状态</p>
+  </div>
+
+  <div *ngIf="stats" class="stats-row">
+    <div class="stat-card">
+      <div class="stat-value">{{stats.total}}</div>
+      <div class="stat-label">整改复测单总数</div>
+    </div>
+    <div class="stat-card stat-pending">
+      <div class="stat-value">{{stats.by_status?.pending_review || 0}}</div>
+      <div class="stat-label">待审核</div>
+    </div>
+    <div class="stat-card stat-passed">
+      <div class="stat-value">{{stats.by_status?.review_passed || 0}}</div>
+      <div class="stat-label">审核通过</div>
+    </div>
+    <div class="stat-card stat-synced">
+      <div class="stat-value">{{stats.by_status?.synced || 0}}</div>
+      <div class="stat-label">已同步</div>
+    </div>
+    <div class="stat-card stat-discrepancy">
+      <div class="stat-value">{{stats.unresolved_discrepancies || 0}}</div>
+      <div class="stat-label">未解决差异</div>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <input type="text" [(ngModel)]="filterCustomer" (input)="applyFilter()" placeholder="按客户名称筛选" />
+    <input type="text" [(ngModel)]="filterOrderNo" (input)="applyFilter()" placeholder="按单号筛选" />
+    <select [(ngModel)]="filterStatus" (change)="applyFilter()">
+      <option value="">全部状态</option>
+      <option value="pending_review">待审核</option>
+      <option value="review_passed">审核通过</option>
+      <option value="synced">已同步</option>
+    </select>
+    <select [(ngModel)]="filterImportSource" (change)="applyFilter()">
+      <option value="">全部来源</option>
+      <option value="online">线上录入</option>
+      <option value="import">批量导入</option>
+    </select>
+  </div>
+
+  <div class="table-container">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>单号</th>
+          <th>客户名称</th>
+          <th>检测项目</th>
+          <th>原检测结果</th>
+          <th>复测日期</th>
+          <th>复测结果</th>
+          <th>状态</th>
+          <th>异常原因</th>
+          <th>数据来源</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr *ngFor="let o of filteredOrders">
+          <td class="link-cell" (click)="goToDetail(o.id)">{{o.order_no}}</td>
+          <td>{{o.customer_name}}</td>
+          <td>{{o.test_item}}</td>
+          <td>{{o.original_result}}</td>
+          <td>{{o.retest_date}}</td>
+          <td>{{o.retest_result || '—'}}</td>
+          <td><span class="status-badge" [class]="statusClass(o.status)">{{statusLabel(o.status)}}</span></td>
+          <td>
+            <span *ngIf="o.exception_reason" class="exception-badge" [class]="exceptionTag(o.exception_reason)">{{o.exception_reason}}</span>
+            <span *ngIf="!o.exception_reason">—</span>
+          </td>
+          <td>{{sourceLabel(o.import_source)}}</td>
+          <td>
+            <button class="btn btn-sm btn-outline" (click)="goToDetail(o.id)">查看详情</button>
+          </td>
+        </tr>
+        <tr *ngIf="filteredOrders.length === 0">
+          <td colspan="10" class="empty-cell">暂无数据</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>

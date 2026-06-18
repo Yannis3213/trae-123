@@ -1,0 +1,207 @@
+<div class="page-section" *ngIf="order">
+  <div class="section-header">
+    <h2>整改复测单详情 - {{order.order_no}}</h2>
+    <button class="btn" [class.btn-primary]="!editMode" [class.btn-outline]="editMode" (click)="toggleEdit()">
+      {{editMode ? '取消编辑' : '编辑'}}
+    </button>
+  </div>
+
+  <div *ngIf="error" class="alert alert-error">{{error}}</div>
+  <div *ngIf="success" class="alert alert-success">{{success}}</div>
+
+  <div *ngIf="!editMode" class="detail-grid detail-grid-full">
+    <div class="detail-item">
+      <span class="detail-label">单号</span>
+      <span class="detail-value">{{order.order_no}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">客户名称</span>
+      <span class="detail-value">{{order.customer_name}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">检测项目</span>
+      <span class="detail-value">{{order.test_item}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">原检测结果</span>
+      <span class="detail-value">{{order.original_result}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">整改要求</span>
+      <span class="detail-value">{{order.rectification_requirement}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">复测日期</span>
+      <span class="detail-value">{{order.retest_date}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">复测结果</span>
+      <span class="detail-value">{{order.retest_result || '未录入'}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">状态</span>
+      <span class="detail-value"><span class="status-badge" [class]="statusClass(order.status)">{{statusLabel(order.status)}}</span></span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">异常原因</span>
+      <span class="detail-value">{{order.exception_reason || '无'}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">证据材料</span>
+      <span class="detail-value">{{order.evidence || '无'}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">补正说明</span>
+      <span class="detail-value">{{order.correction_note || '无'}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">数据来源</span>
+      <span class="detail-value">{{sourceLabel(order.import_source)}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">批次号</span>
+      <span class="detail-value">{{order.batch_no || '—'}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">创建时间</span>
+      <span class="detail-value">{{order.created_at}}</span>
+    </div>
+    <div class="detail-item">
+      <span class="detail-label">更新时间</span>
+      <span class="detail-value">{{order.updated_at}}</span>
+    </div>
+  </div>
+
+  <div *ngIf="editMode" class="edit-form">
+    <div class="form-row">
+      <div class="form-group">
+        <label>客户名称</label>
+        <input type="text" [(ngModel)]="editModel.customer_name" />
+      </div>
+      <div class="form-group">
+        <label>检测项目</label>
+        <input type="text" [(ngModel)]="editModel.test_item" />
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>原检测结果</label>
+        <input type="text" [(ngModel)]="editModel.original_result" />
+      </div>
+      <div class="form-group">
+        <label>整改要求</label>
+        <input type="text" [(ngModel)]="editModel.rectification_requirement" />
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>复测日期</label>
+        <input type="date" [(ngModel)]="editModel.retest_date" />
+      </div>
+      <div class="form-group">
+        <label>复测结果</label>
+        <input type="text" [(ngModel)]="editModel.retest_result" />
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>状态</label>
+        <select [(ngModel)]="editModel.status">
+          <option value="pending_review">待审核</option>
+          <option value="review_passed">审核通过</option>
+          <option value="synced">已同步</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>采样员</label>
+        <select [(ngModel)]="editModel.sampler_id">
+          <option *ngFor="let s of samplers" [value]="s.id">{{s.display_name}}</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>检测主管</label>
+        <select [(ngModel)]="editModel.supervisor_id">
+          <option *ngFor="let s of supervisors" [value]="s.id">{{s.display_name}}</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>项目负责人</label>
+        <select [(ngModel)]="editModel.project_manager_id">
+          <option *ngFor="let p of pms" [value]="p.id">{{p.display_name}}</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>证据材料</label>
+      <input type="text" [(ngModel)]="editModel.evidence" placeholder="多个用分号分隔" />
+    </div>
+    <div class="form-group">
+      <label>异常原因</label>
+      <input type="text" [(ngModel)]="editModel.exception_reason" />
+    </div>
+    <div class="form-group">
+      <label>补正说明</label>
+      <textarea [(ngModel)]="editModel.correction_note" rows="2"></textarea>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-outline" (click)="toggleEdit()">取消</button>
+      <button class="btn btn-primary" (click)="saveEdit()">保存</button>
+    </div>
+  </div>
+
+  <div *ngIf="order.discrepancies && order.discrepancies.length > 0" class="discrepancy-section">
+    <h3 class="subsection-title">差异字段（线上记录 vs 导入来源）</h3>
+    <p class="section-desc">线上记录和导入来源不一致时，展示具体差异字段对比</p>
+    <table class="data-table discrepancy-table">
+      <thead>
+        <tr>
+          <th>字段名</th>
+          <th>线上值</th>
+          <th>导入值</th>
+          <th>记录时间</th>
+          <th>状态</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr *ngFor="let d of order.discrepancies">
+          <td><strong>{{d.field_name}}</strong></td>
+          <td class="val-online">{{d.online_value || '（空）'}}</td>
+          <td class="val-import">{{d.import_value || '（空）'}}</td>
+          <td>{{d.created_at}}</td>
+          <td>
+            <span *ngIf="d.resolved" class="badge-resolved">已解决</span>
+            <span *ngIf="!d.resolved" class="badge-unresolved">未解决</span>
+          </td>
+          <td>
+            <button *ngIf="!d.resolved" class="btn btn-sm btn-outline" (click)="resolveDiscrepancy(d.id)">确认解决</button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div *ngIf="order.operation_logs && order.operation_logs.length > 0" class="log-section">
+    <h3 class="subsection-title">处理记录</h3>
+    <div class="timeline">
+      <div *ngFor="let log of order.operation_logs" class="timeline-item">
+        <div class="timeline-dot"></div>
+        <div class="timeline-content">
+          <div class="timeline-header">
+            <span class="timeline-action">{{log.action}}</span>
+            <span class="timeline-operator">{{log.operator_name}}</span>
+            <span class="timeline-time">{{log.created_at}}</span>
+          </div>
+          <div *ngIf="log.from_status || log.to_status" class="timeline-status-change">
+            <span *ngIf="log.from_status">{{statusLabel(log.from_status)}}</span>
+            <span *ngIf="log.from_status && log.to_status" class="arrow">&rarr;</span>
+            <span *ngIf="log.to_status">{{statusLabel(log.to_status)}}</span>
+          </div>
+          <div *ngIf="log.detail" class="timeline-detail">{{log.detail}}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
