@@ -3,14 +3,16 @@ from litestar.exceptions import HTTPException
 from litestar.params import Parameter
 from typing import Optional, List
 from datetime import datetime
+import os
+import uuid
 
 from database import (
     SessionLocal, ReturnOrder, OrderStatus, OrderType, Role,
-    ProcessingTrack, ImportDetail, User
+    ProcessingTrack, ImportDetail, User, Attachment
 )
 from schemas import (
     ReturnOrderList, ReturnOrderDetail, OrderStatusTransition,
-    OrderStatistics, ApiResponse
+    OrderStatistics, ApiResponse, AttachmentBase
 )
 from auth import get_current_user
 
@@ -257,6 +259,120 @@ class OrderController(Controller):
         except Exception as e:
             db.rollback()
             raise HTTPException(status_code=500, detail=f"状态流转失败: {str(e)}")
+        finally:
+            db.close()
+
+    @post("/{order_id:int}/attachments")
+    async def upload_attachment(
+        self,
+        request: Request,
+        order_id: int,
+    ) -> dict:
+        user = get_current_user(request)
+        db = SessionLocal()
+        try:
+            order = db.query(ReturnOrder).filter(ReturnOrder.id == order_id).first()
+            if not order:
+                raise HTTPException(status_code=404, detail="退货入库单不存在")
+
+            if user.role == Role.WAREHOUSE_KEEPER and order.status != OrderStatus.PENDING_ASSIGN:
+                raise HTTPException(status_code=403, detail="无权上传附件，仅待分派单据可由库管员上传")
+            if user.role == Role.WAREHOUSE_MANAGER and order.status != OrderStatus.TRANSFERRED:
+                raise HTTPException(status_code=403, detail="无权上传附件，仅已转办单据可由仓储主管上传")
+            if user.role == Role.OPERATION_MANAGER and order.status != OrderStatus.VISITED:
+                raise HTTPException(status_code=403, detail="无权上传附件，仅已回访单据可由运营经理上传")
+
+            form_data = await request.form()
+            file_item = form_data.get("file")
+            if not file_item:
+                raise HTTPException(status_code=400, detail="请选择要上传的文件")
+
+            uploads_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "uploads")
+            os.makedirs(uploads_dir, exist_ok=True)
+
+            filename = getattr(file_item, "filename", "attachment")
+            file_ext = os.path.splitext(filename)[1] or ".bin"
+            saved_filename = f"{uuid.uuid4().hex}{file_ext}"
+            saved_path = os.path.join(uploads_dir, saved_filename)
+
+            file_content = await file_item.read()
+            file_size = len(file_content)
+
+            if file_size > 10 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="文件大小不能超过 10MB")
+
+            with open(saved_path, "wb") as f:
+                f.write(file_content)
+
+            attachment = Attachment(
+                order_id=order.id,
+                file_name=filename,
+                file_path=saved_path,
+                file_size=file_size,
+                uploaded_by_id=user.id,
+            )
+            db.add(attachment)
+            db.commit()
+            db.refresh(attachment)
+
+            track = ProcessingTrack(
+                order_id=order.id,
+                from_status=order.status,
+                to_status=order.status,
+                handler_id=user.id,
+                handler_name=user.real_name,
+                handler_role=user.role,
+                action=f"上传附件：{filename}",
+                comment=f"文件大小：{(file_size/1024):.1f} KB"
+            )
+            db.add(track)
+            db.commit()
+
+            return {
+                "success": True,
+                "message": "附件上传成功",
+                "data": AttachmentBase.model_validate(attachment).model_dump()
+            }
+        except HTTPException:
+            db.rollback()
+            raise
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(status_code=500, detail=f"附件上传失败: {str(e)}")
+        finally:
+            db.close()
+
+    @get("/{order_id:int}/attachments")
+    async def list_attachments(
+        self,
+        request: Request,
+        order_id: int,
+    ) -> dict:
+        user = get_current_user(request)
+        db = SessionLocal()
+        try:
+            order = db.query(ReturnOrder).filter(ReturnOrder.id == order_id).first()
+            if not order:
+                raise HTTPException(status_code=404, detail="退货入库单不存在")
+
+            if user.role == Role.WAREHOUSE_KEEPER and order.status != OrderStatus.PENDING_ASSIGN:
+                raise HTTPException(status_code=403, detail="无权查看该单据的附件")
+            if user.role == Role.WAREHOUSE_MANAGER and order.status != OrderStatus.TRANSFERRED:
+                raise HTTPException(status_code=403, detail="无权查看该单据的附件")
+            if user.role == Role.OPERATION_MANAGER and order.status != OrderStatus.VISITED:
+                raise HTTPException(status_code=403, detail="无权查看该单据的附件")
+
+            attachments = db.query(Attachment).filter(
+                Attachment.order_id == order_id
+            ).order_by(Attachment.uploaded_at.desc()).all()
+
+            return {
+                "success": True,
+                "data": [
+                    AttachmentBase.model_validate(a).model_dump()
+                    for a in attachments
+                ]
+            }
         finally:
             db.close()
 

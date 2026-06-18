@@ -70,6 +70,7 @@ export interface ImportDetail {
   order_no: string
   success: boolean
   error_message?: string | null
+  order_id?: number | null
 }
 
 export interface BatchImportDetail extends BatchImport {

@@ -153,12 +153,15 @@ export default function ImportDetailPage() {
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     失败原因
                   </th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-32">
+                    操作
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {filteredDetails.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-4 py-12 text-center text-gray-500">
+                    <td colSpan={5} className="px-4 py-12 text-center text-gray-500">
                       暂无数据
                     </td>
                   </tr>
@@ -170,7 +173,7 @@ export default function ImportDetailPage() {
                       </td>
                       <td className="px-4 py-3">
                         <span className="font-mono text-sm font-medium text-gray-900">
-                          {d.order_no}
+                          {d.order_no || <span className="text-red-500">（空）</span>}
                         </span>
                       </td>
                       <td className="px-4 py-3">
@@ -191,6 +194,23 @@ export default function ImportDetailPage() {
                           </div>
                         ) : (
                           <span className="text-xs text-gray-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {d.order_id ? (
+                          <Link
+                            href={`/complaints/${d.order_id}`}
+                            className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800 font-medium"
+                          >
+                            <span>📄</span>
+                            查看详情
+                          </Link>
+                        ) : (
+                          d.success ? (
+                            <span className="text-xs text-gray-400">已创建</span>
+                          ) : (
+                            <span className="text-xs text-gray-400">无法跳转</span>
+                          )
                         )}
                       </td>
                     </tr>

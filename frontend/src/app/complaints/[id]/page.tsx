@@ -33,6 +33,9 @@ export default function ComplaintDetailPage() {
     location_code: '',
   })
   const [activeTab, setActiveTab] = useState<'info' | 'tracks' | 'attachments'>('info')
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState('')
+  const [uploadSuccess, setUploadSuccess] = useState('')
 
   const fetchOrder = useCallback(async () => {
     if (!orderId) return
@@ -143,6 +146,42 @@ export default function ComplaintDetailPage() {
   }
 
   const actions = getAvailableActions()
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (!order) return
+
+    setUploading(true)
+    setUploadError('')
+    setUploadSuccess('')
+
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const response = await apiRequest<any>(`/api/orders/${order.id}/attachments`, {
+        method: 'POST',
+        body: formData,
+      })
+
+      setUploadSuccess(`附件上传成功：${response.data.file_name}`)
+      fetchOrder()
+    } catch (err: any) {
+      setUploadError(err.message || '附件上传失败')
+    } finally {
+      setUploading(false)
+      e.target.value = ''
+    }
+  }
+
+  const canUploadAttachment = () => {
+    if (!order || !user) return false
+    if (user.role === '库管员' && order.status === '待分派') return true
+    if (user.role === '仓储主管' && order.status === '已转办') return true
+    if (user.role === '运营经理' && order.status === '已回访') return true
+    return false
+  }
 
   if (loading) {
     return (
@@ -398,44 +437,93 @@ export default function ComplaintDetailPage() {
                 {order.tracks.length === 0 ? (
                   <div className="text-center py-12 text-gray-500">暂无处理轨迹</div>
                 ) : (
-                  <div className="relative">
-                    <div className="absolute left-5 top-3 bottom-3 w-0.5 bg-gray-200" />
-                    <div className="space-y-6">
-                      {order.tracks.map((track, index) => (
-                        <div key={track.id} className="relative pl-14">
-                          <div className="absolute left-0 top-1 w-10 h-10 bg-white border-2 border-gray-300 rounded-full flex items-center justify-center text-lg shadow-sm">
-                            {index === 0 ? '🚀' : index === order.tracks.length - 1 ? '✅' : '➡️'}
-                          </div>
-                          <div className="bg-gray-50 rounded-xl p-4">
-                            <div className="flex items-center justify-between mb-2">
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium text-gray-900">{track.action}</span>
-                                <span
-                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_COLORS[track.to_status]}`}
-                                >
-                                  {track.to_status}
+                  <div>
+                    <div className="mb-6 bg-gradient-to-r from-blue-50 via-purple-50 to-green-50 rounded-xl p-5">
+                      <h4 className="font-semibold text-gray-800 mb-3 flex items-center gap-2">
+                        <span>🔗</span>
+                        责任链处理顺序
+                      </h4>
+                      <div className="flex items-center justify-between gap-2 text-sm">
+                        <div className={`flex-1 text-center py-2 px-3 rounded-lg font-medium ${
+                          order.tracks.some(t => t.handler_role === '库管员') 
+                            ? 'bg-blue-100 text-blue-800 border border-blue-200' 
+                            : 'bg-gray-100 text-gray-400'
+                        }`}>
+                          <div className="text-lg mb-1">📥</div>
+                          <div>库管员</div>
+                          <div className="text-xs mt-1 opacity-80">退货入库</div>
+                        </div>
+                        <div className="text-gray-400 text-xl">→</div>
+                        <div className={`flex-1 text-center py-2 px-3 rounded-lg font-medium ${
+                          order.tracks.some(t => t.handler_role === '仓储主管') 
+                            ? 'bg-purple-100 text-purple-800 border border-purple-200' 
+                            : 'bg-gray-100 text-gray-400'
+                        }`}>
+                          <div className="text-lg mb-1">🔍</div>
+                          <div>仓储主管</div>
+                          <div className="text-xs mt-1 opacity-80">质检判定</div>
+                        </div>
+                        <div className="text-gray-400 text-xl">→</div>
+                        <div className={`flex-1 text-center py-2 px-3 rounded-lg font-medium ${
+                          order.tracks.some(t => t.handler_role === '运营经理') 
+                            ? 'bg-green-100 text-green-800 border border-green-200' 
+                            : 'bg-gray-100 text-gray-400'
+                        }`}>
+                          <div className="text-lg mb-1">📍</div>
+                          <div>运营经理</div>
+                          <div className="text-xs mt-1 opacity-80">货位分配</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="relative">
+                      <div className="absolute left-5 top-3 bottom-3 w-0.5 bg-gradient-to-b from-blue-200 via-purple-200 to-green-200" />
+                      <div className="space-y-6">
+                        {order.tracks.map((track, index) => (
+                          <div key={track.id} className="relative pl-14">
+                            <div className={`absolute left-0 top-1 w-10 h-10 rounded-full flex items-center justify-center text-lg shadow-sm border-2 ${
+                              track.handler_role === '库管员' ? 'bg-blue-50 border-blue-300 text-blue-600' :
+                              track.handler_role === '仓储主管' ? 'bg-purple-50 border-purple-300 text-purple-600' :
+                              'bg-green-50 border-green-300 text-green-600'
+                            }`}>
+                              {index === 0 ? '📥' : index === order.tracks.length - 1 ? '📍' : '🔍'}
+                            </div>
+                            <div className="bg-gray-50 rounded-xl p-4 border border-gray-100">
+                              <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-medium text-gray-900">{track.action}</span>
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_COLORS[track.to_status]}`}
+                                  >
+                                    {track.to_status}
+                                  </span>
+                                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
+                                    track.handler_role === '库管员' ? 'bg-blue-50 text-blue-700' :
+                                    track.handler_role === '仓储主管' ? 'bg-purple-50 text-purple-700' :
+                                    'bg-green-50 text-green-700'
+                                  }`}>
+                                    {track.handler_role}
+                                  </span>
+                                </div>
+                                <span className="text-xs text-gray-500">
+                                  {new Date(track.processed_at).toLocaleString('zh-CN')}
                                 </span>
                               </div>
-                              <span className="text-xs text-gray-500">
-                                {new Date(track.processed_at).toLocaleString('zh-CN')}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-3 text-sm text-gray-600">
-                              <span>处理人：{track.handler_name}</span>
-                              <span className="text-gray-300">|</span>
-                              <span>角色：{track.handler_role}</span>
-                            </div>
-                            {track.comment && (
-                              <div className="mt-3 pt-3 border-t border-gray-200">
-                                <p className="text-sm text-gray-700">
-                                  <span className="text-gray-500">备注：</span>
-                                  {track.comment}
-                                </p>
+                              <div className="flex items-center gap-3 text-sm text-gray-600">
+                                <span>👤 处理人：{track.handler_name}</span>
                               </div>
-                            )}
+                              {track.comment && (
+                                <div className="mt-3 pt-3 border-t border-gray-200">
+                                  <p className="text-sm text-gray-700">
+                                    <span className="text-gray-500">备注：</span>
+                                    {track.comment}
+                                  </p>
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -444,17 +532,75 @@ export default function ComplaintDetailPage() {
 
             {activeTab === 'attachments' && (
               <div>
+                {canUploadAttachment() && (
+                  <div className="mb-6 border-2 border-dashed border-blue-200 rounded-xl p-6 bg-blue-50/50 hover:bg-blue-50 transition">
+                    <div className="flex items-center justify-between flex-wrap gap-4">
+                      <div>
+                        <h4 className="font-semibold text-gray-800 mb-1 flex items-center gap-2">
+                          <span className="text-xl">📎</span>
+                          上传退货附件
+                        </h4>
+                        <p className="text-sm text-gray-500">
+                          支持上传退货签收单、质检报告、照片等凭证文件，单个文件不超过 10MB
+                        </p>
+                      </div>
+                      <label className="cursor-pointer">
+                        <input
+                          type="file"
+                          className="hidden"
+                          onChange={handleFileUpload}
+                          disabled={uploading}
+                        />
+                        <span className={`inline-flex items-center px-5 py-2.5 rounded-lg font-medium text-sm transition ${
+                          uploading
+                            ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                            : 'bg-blue-600 hover:bg-blue-700 text-white'
+                        }`}>
+                          {uploading ? '上传中...' : '选择文件上传'}
+                        </span>
+                      </label>
+                    </div>
+                    {uploadError && (
+                      <div className="mt-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
+                        <span className="font-medium">上传失败：</span>{uploadError}
+                      </div>
+                    )}
+                    {uploadSuccess && (
+                      <div className="mt-4 bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg text-sm">
+                        ✓ {uploadSuccess}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!canUploadAttachment() && order.attachments.length === 0 && (
+                  <div className="mb-4 bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm text-amber-700">
+                    ⚠️ 当前状态下您无法上传附件，仅对应阶段的处理角色可上传
+                  </div>
+                )}
+
+                <h4 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
+                  <span>📁</span>
+                  附件列表
+                  <span className="text-xs text-gray-500 font-normal">（共 {order.attachments.length} 个）</span>
+                </h4>
+
                 {order.attachments.length === 0 ? (
-                  <div className="text-center py-12 text-gray-500">
+                  <div className="text-center py-12 text-gray-500 bg-gray-50 rounded-xl border border-dashed border-gray-200">
                     <div className="text-4xl mb-3">📎</div>
                     <div>暂无附件</div>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {order.attachments.map((att) => (
-                      <div key={att.id} className="border border-gray-200 rounded-xl p-4 hover:bg-gray-50 transition">
+                      <div key={att.id} className="border border-gray-200 rounded-xl p-4 hover:bg-gray-50 hover:border-blue-200 transition">
                         <div className="flex items-start gap-3">
-                          <span className="text-2xl">📄</span>
+                          <span className="text-2xl">
+                            {att.file_name.toLowerCase().endsWith('.pdf') ? '📕' :
+                             att.file_name.toLowerCase().match(/\.(jpg|jpeg|png|gif|webp)$/) ? '🖼️' :
+                             att.file_name.toLowerCase().match(/\.(xls|xlsx)$/) ? '📊' :
+                             '📄'}
+                          </span>
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium text-gray-900 truncate">
                               {att.file_name}

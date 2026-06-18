@@ -106,6 +106,7 @@ class ImportDetailItem(BaseModel):
     order_no: str
     success: bool
     error_message: Optional[str] = None
+    order_id: Optional[int] = None
 
     class Config:
         from_attributes = True
