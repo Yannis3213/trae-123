@@ -6,6 +6,9 @@ import type {
   AuditLog,
   Correction,
   User,
+  Attachment,
+  StatusUpdateRequest,
+  CorrectionRequest,
 } from '../types';
 
 const API_BASE = '/api';
@@ -99,10 +102,10 @@ export const reportsApi = {
       body: JSON.stringify({ comment }),
     }),
 
-  reject: (id: number, comment?: string): Promise<ProgressReport> =>
+  reject: (id: number, data: StatusUpdateRequest): Promise<ProgressReport> =>
     request<ProgressReport>(`/reports/${id}/reject`, {
       method: 'POST',
-      body: JSON.stringify({ comment }),
+      body: JSON.stringify(data),
     }),
 
   archive: (id: number, comment?: string): Promise<ProgressReport> =>
@@ -122,6 +125,36 @@ export const reportsApi = {
       method: 'POST',
       body: JSON.stringify({ comment }),
     }),
+
+  uploadAttachment: (reportId: number, file: File, stage?: string): Promise<Attachment> => {
+    const formData = new FormData();
+    formData.append('data', file);
+    const token = getToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const query = stage ? `?stage=${encodeURIComponent(stage)}` : '';
+    return fetch(`${API_BASE}/reports/${reportId}/attachments${query}`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    }).then(res => {
+      if (!res.ok) throw new Error('Upload failed');
+      return res.json();
+    });
+  },
+
+  getAttachments: (reportId: number): Promise<Attachment[]> =>
+    request<Attachment[]>(`/reports/${reportId}/attachments`),
+
+  downloadAttachment: (attachmentId: number): string =>
+    `${API_BASE}/reports/attachments/${attachmentId}?token=${getToken()}`,
+
+  deleteAttachment: (attachmentId: number): Promise<void> =>
+    request<void>(`/reports/attachments/${attachmentId}`, {
+      method: 'DELETE',
+    }),
 };
 
 export const auditApi = {
@@ -133,15 +166,15 @@ export const correctionsApi = {
   getReportCorrections: (reportId: number): Promise<Correction[]> =>
     request<Correction[]>(`/corrections/report/${reportId}`),
 
-  create: (reportId: number, reason: string, content?: string): Promise<Correction> =>
+  create: (reportId: number, data: CorrectionRequest): Promise<Correction> =>
     request<Correction>(`/corrections/report/${reportId}`, {
       method: 'POST',
-      body: JSON.stringify({ reason, content }),
+      body: JSON.stringify(data),
     }),
 
-  resolve: (correctionId: number, content?: string): Promise<Correction> =>
+  resolve: (correctionId: number, data: CorrectionRequest): Promise<Correction> =>
     request<Correction>(`/corrections/${correctionId}/resolve`, {
       method: 'POST',
-      body: JSON.stringify({ content }),
+      body: JSON.stringify(data),
     }),
 };

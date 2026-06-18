@@ -10,8 +10,21 @@ export function formatDate(dateStr: string | null | undefined): string {
   return `${year}-${month}-${day} ${hours}:${minutes}`;
 }
 
+export function formatDateTime(dateStr: string | null | undefined): string {
+  return formatDate(dateStr);
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes === 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+}
+
 export function getStatusText(status: string): string {
   const statusMap: Record<string, string> = {
+    draft: '草稿',
     pending_review: '待审核',
     reviewed: '审核通过',
     archived: '已归档',
@@ -23,6 +36,7 @@ export function getStatusText(status: string): string {
 
 export function getStatusClass(status: string): string {
   const classMap: Record<string, string> = {
+    draft: 'status-draft',
     pending_review: 'status-pending',
     reviewed: 'status-reviewed',
     archived: 'status-archived',
@@ -42,10 +56,30 @@ export function getBusinessLineText(line: string): string {
   return lineMap[line] || line;
 }
 
+export function getStageText(stage: string | null): string {
+  const map: Record<string, string> = {
+    registration: '登记环节',
+    verification: '核验环节',
+    archiving: '归档环节',
+  };
+  return stage ? (map[stage] || stage) : '登记环节';
+}
+
+export function getFileIcon(fileType: string | null): string {
+  if (!fileType) return '📄';
+  if (fileType.startsWith('image/')) return '🖼️';
+  if (fileType.startsWith('video/')) return '🎬';
+  if (fileType.includes('pdf')) return '📕';
+  if (fileType.includes('word') || fileType.includes('document')) return '📘';
+  if (fileType.includes('sheet') || fileType.includes('excel')) return '📗';
+  return '📄';
+}
+
 export function getActionText(action: string): string {
   const actionMap: Record<string, string> = {
     create_report: '创建报告',
     update_report: '更新报告',
+    upload_attachment: '上传附件',
     submit_report: '提交审核',
     review_approve: '审核通过',
     review_reject: '审核退回',

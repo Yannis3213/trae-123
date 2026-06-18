@@ -1,7 +1,9 @@
 import { html, css, LitElement } from 'lit';
 import { customElement, state, property } from 'lit/decorators.js';
 import { reportsApi } from '../services/api';
-import type { ProgressReport } from '../types';
+import type { ProgressReport, Attachment } from '../types';
+import { formatFileSize, formatDateTime } from '../utils/format';
+import { AuthStore } from '../store/auth';
 import '../styles/global.css';
 
 @customElement('report-form')
@@ -27,6 +29,12 @@ export class ReportForm extends LitElement {
   };
 
   @state()
+  private attachments: Attachment[] = [];
+
+  @state()
+  private uploading = false;
+
+  @state()
   private loading = false;
 
   @state()
@@ -34,6 +42,8 @@ export class ReportForm extends LitElement {
 
   @state()
   private initialLoading = false;
+
+  private authStore = AuthStore.getInstance();
 
   static styles = css`
     .back-btn {
@@ -98,6 +108,7 @@ export class ReportForm extends LitElement {
       border-radius: 4px;
       transition: border-color 0.2s;
       font-family: inherit;
+      box-sizing: border-box;
     }
 
     .form-input:focus,
@@ -172,12 +183,117 @@ export class ReportForm extends LitElement {
       padding: 48px;
       color: #999;
     }
+
+    .upload-area {
+      border: 2px dashed #d9d9d9;
+      border-radius: 8px;
+      padding: 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s;
+      margin-bottom: 16px;
+    }
+
+    .upload-area:hover {
+      border-color: #1890ff;
+      background: #e6f7ff;
+    }
+
+    .upload-area.dragover {
+      border-color: #1890ff;
+      background: #e6f7ff;
+    }
+
+    .upload-icon {
+      font-size: 32px;
+      color: #8c8c8c;
+      margin-bottom: 8px;
+    }
+
+    .upload-hint {
+      color: #8c8c8c;
+      font-size: 14px;
+    }
+
+    .attachment-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .attachment-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
+      background: #fafafa;
+      border: 1px solid #f0f0f0;
+      border-radius: 6px;
+    }
+
+    .attachment-icon {
+      width: 40px;
+      height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #e6f7ff;
+      border-radius: 6px;
+      font-size: 18px;
+      color: #1890ff;
+    }
+
+    .attachment-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .attachment-name {
+      font-size: 14px;
+      color: #262626;
+      margin-bottom: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .attachment-meta {
+      font-size: 12px;
+      color: #8c8c8c;
+    }
+
+    .attachment-stage {
+      display: inline-block;
+      padding: 2px 8px;
+      background: #f0f5ff;
+      color: #1890ff;
+      border-radius: 4px;
+      font-size: 12px;
+      margin-right: 8px;
+    }
+
+    .attachment-delete {
+      color: #ff4d4f;
+      cursor: pointer;
+      padding: 4px 8px;
+      font-size: 14px;
+    }
+
+    .attachment-delete:hover {
+      background: #fff1f0;
+      border-radius: 4px;
+    }
+
+    .hidden-input {
+      display: none;
+    }
   `;
 
   connectedCallback() {
     super.connectedCallback();
     if (this.mode === 'edit' && this.reportId) {
       this.loadReport();
+      this.loadAttachments();
     }
   }
 
@@ -188,6 +304,7 @@ export class ReportForm extends LitElement {
     ) {
       if (this.mode === 'edit' && this.reportId) {
         this.loadReport();
+        this.loadAttachments();
       } else {
         this.resetForm();
       }
@@ -207,6 +324,7 @@ export class ReportForm extends LitElement {
       content: '',
       anomaly_reason: '',
     };
+    this.attachments = [];
   }
 
   private async loadReport() {
@@ -233,9 +351,93 @@ export class ReportForm extends LitElement {
     }
   }
 
+  private async loadAttachments() {
+    try {
+      const attachments = await reportsApi.getAttachments(this.reportId);
+      this.attachments = attachments;
+    } catch (err) {
+      console.error('Failed to load attachments:', err);
+    }
+  }
+
   private handleInput(e: Event, field: keyof typeof this.form) {
     const target = e.target as HTMLInputElement | HTMLTextAreaElement;
     this.form = { ...this.form, [field]: target.value };
+  }
+
+  private async handleFileSelect(e: Event) {
+    const target = e.target as HTMLInputElement;
+    const files = target.files;
+    if (files && files.length > 0) {
+      await this.uploadFiles(Array.from(files));
+    }
+    target.value = '';
+  }
+
+  private handleDrop(e: DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const files = e.dataTransfer?.files;
+    if (files && files.length > 0) {
+      this.uploadFiles(Array.from(files));
+    }
+  }
+
+  private handleDragOver(e: DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  private async uploadFiles(files: File[]) {
+    if (this.mode === 'create') {
+      alert('请先保存报告后再上传附件');
+      return;
+    }
+
+    this.uploading = true;
+    const businessLine = this.authStore.getBusinessLine();
+    const stage = businessLine === 'all' ? 'registration' : businessLine;
+
+    try {
+      for (const file of files) {
+        const attachment = await reportsApi.uploadAttachment(this.reportId, file, stage);
+        this.attachments = [...this.attachments, attachment];
+      }
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : '上传失败';
+    } finally {
+      this.uploading = false;
+    }
+  }
+
+  private async deleteAttachment(id: number) {
+    if (!confirm('确定要删除该附件吗？')) return;
+
+    try {
+      await reportsApi.deleteAttachment(id);
+      this.attachments = this.attachments.filter(a => a.id !== id);
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : '删除失败';
+    }
+  }
+
+  private getFileIcon(fileType: string | null): string {
+    if (!fileType) return '📄';
+    if (fileType.startsWith('image/')) return '🖼️';
+    if (fileType.startsWith('video/')) return '🎬';
+    if (fileType.includes('pdf')) return '📕';
+    if (fileType.includes('word') || fileType.includes('document')) return '📘';
+    if (fileType.includes('sheet') || fileType.includes('excel')) return '📗';
+    return '📄';
+  }
+
+  private getStageText(stage: string | null): string {
+    const map: Record<string, string> = {
+      registration: '登记环节',
+      verification: '核验环节',
+      archiving: '归档环节',
+    };
+    return stage ? (map[stage] || stage) : '登记环节';
   }
 
   private validate(): boolean {
@@ -260,12 +462,14 @@ export class ReportForm extends LitElement {
       const data: Partial<ProgressReport> = { ...this.form };
 
       if (this.mode === 'create') {
-        await reportsApi.create(data);
+        const result = await reportsApi.create(data);
+        this.reportId = result.id;
+        this.mode = 'edit';
+        this.dispatchEvent(new CustomEvent('saved', { detail: { id: result.id } }));
       } else {
         await reportsApi.update(this.reportId, data);
+        this.dispatchEvent(new CustomEvent('saved', { detail: { id: this.reportId } }));
       }
-
-      this.dispatchEvent(new CustomEvent('saved'));
     } catch (err) {
       this.error = err instanceof Error ? err.message : '保存失败';
     } finally {
@@ -402,6 +606,51 @@ export class ReportForm extends LitElement {
         </div>
 
         <div class="form-section">
+          <h3 class="form-section-title">证据材料</h3>
+          <div
+            class="upload-area"
+            @click=${() => this.shadowRoot?.querySelector('#fileInput')?.dispatchEvent(new MouseEvent('click'))}
+            @drop=${this.handleDrop}
+            @dragover=${this.handleDragOver}
+          >
+            <div class="upload-icon">📎</div>
+            <div class="upload-hint">
+              ${this.uploading ? '上传中...' : '点击或拖拽文件到此处上传' + (this.mode === 'create' ? '（保存后可上传附件）' : '')}
+            </div>
+          </div>
+          <input
+            type="file"
+            id="fileInput"
+            class="hidden-input"
+            multiple
+            @change=${this.handleFileSelect}
+            ?disabled=${this.mode === 'create'}
+          />
+
+          ${this.attachments.length > 0 ? html`
+            <div class="attachment-list">
+              ${this.attachments.map(att => html`
+                <div class="attachment-item">
+                  <div class="attachment-icon">${this.getFileIcon(att.file_type)}</div>
+                  <div class="attachment-info">
+                    <div class="attachment-name">${att.file_name}</div>
+                    <div class="attachment-meta">
+                      <span class="attachment-stage">${this.getStageText(att.stage)}</span>
+                      ${formatFileSize(att.file_size || 0)} · ${formatDateTime(att.created_at)}
+                    </div>
+                  </div>
+                  ${att.uploaded_by === this.authStore.user?.id || this.authStore.user?.role === 'review_chief' ? html`
+                    <div class="attachment-delete" @click=${() => this.deleteAttachment(att.id)}>
+                      删除
+                    </div>
+                  ` : ''}
+                </div>
+              `)}
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="form-section">
           <h3 class="form-section-title">异常信息</h3>
           <div class="form-item">
             <label class="form-label">异常原因</label>
@@ -415,15 +664,15 @@ export class ReportForm extends LitElement {
         </div>
 
         <div class="form-footer">
-          <button class="btn" @click=${this.handleCancel} ?disabled=${this.loading}>
+          <button class="btn" @click=${this.handleCancel} ?disabled=${this.loading || this.uploading}>
             取消
           </button>
           <button
             class="btn btn-primary"
             @click=${this.handleSubmit}
-            ?disabled=${this.loading}
+            ?disabled=${this.loading || this.uploading}
           >
-            ${this.loading ? '保存中...' : '保存'}
+            ${this.loading ? '保存中...' : (this.mode === 'create' ? '保存并继续' : '保存')}
           </button>
         </div>
       </div>

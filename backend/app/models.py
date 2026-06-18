@@ -58,14 +58,17 @@ class Attachment(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     report_id = Column(Integer, ForeignKey("progress_reports.id"))
+    correction_id = Column(Integer, ForeignKey("corrections.id"))
     file_name = Column(String(255), nullable=False)
     file_path = Column(String(500), nullable=False)
     file_type = Column(String(50))
     file_size = Column(Integer)
     uploaded_by = Column(Integer, ForeignKey("users.id"))
+    stage = Column(String(50), default="registration")
     created_at = Column(DateTime, default=datetime.utcnow)
 
     report = relationship("ProgressReport", back_populates="attachments")
+    correction = relationship("Correction", back_populates="attachments")
 
 
 class AuditLog(Base):
@@ -93,10 +96,14 @@ class Correction(Base):
     correction_no = Column(String(50), nullable=False)
     reason = Column(Text, nullable=False)
     content = Column(Text)
+    anomaly_reason = Column(Text)
     raised_by = Column(Integer, ForeignKey("users.id"))
     raised_at = Column(DateTime, default=datetime.utcnow)
     resolved_by = Column(Integer, ForeignKey("users.id"))
     resolved_at = Column(DateTime)
+    resolved_content = Column(Text)
     status = Column(String(50), default="pending", nullable=False)
+    stage = Column(String(50), nullable=False)
 
     report = relationship("ProgressReport", back_populates="corrections")
+    attachments = relationship("Attachment", back_populates="correction")

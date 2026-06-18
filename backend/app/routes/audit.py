@@ -1,3 +1,4 @@
+from typing import List
 from litestar import Request, Router, get
 from litestar.controller import Controller
 from litestar.di import Provide
@@ -11,10 +12,15 @@ from app.auth import get_current_user_from_token
 
 
 def get_user_from_request(request: Request, db: Session) -> User:
+    token = None
     auth_header = request.headers.get("authorization", "")
-    if not auth_header.startswith("Bearer "):
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+    else:
+        token = request.query_params.get("token")
+    
+    if not token:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    token = auth_header[7:]
     return get_current_user_from_token(token, db)
 
 
@@ -28,7 +34,7 @@ class AuditController(Controller):
         report_id: int,
         request: Request,
         db: Session
-    ) -> list:
+    ) -> List[AuditLogResponse]:
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:

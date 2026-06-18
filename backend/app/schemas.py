@@ -38,10 +38,13 @@ class AttachmentBase(BaseModel):
     file_path: str
     file_type: Optional[str] = None
     file_size: Optional[int] = None
+    stage: Optional[str] = None
 
 
 class AttachmentResponse(AttachmentBase):
     id: int
+    report_id: Optional[int] = None
+    correction_id: Optional[int] = None
     uploaded_by: int
     created_at: datetime
 
@@ -73,11 +76,15 @@ class CorrectionResponse(CorrectionBase):
     id: int
     report_id: int
     correction_no: str
+    anomaly_reason: Optional[str] = None
+    resolved_content: Optional[str] = None
     raised_by: int
     raised_at: datetime
     resolved_by: Optional[int] = None
     resolved_at: Optional[datetime] = None
     status: str
+    stage: str
+    attachments: List[AttachmentResponse] = []
 
     class Config:
         from_attributes = True
@@ -134,11 +141,15 @@ class ProgressReportDetailResponse(ProgressReportResponse):
 
 class StatusUpdateRequest(BaseModel):
     comment: Optional[str] = None
+    anomaly_reason: Optional[str] = None
+    attachment_ids: Optional[List[int]] = None
 
 
 class CorrectionRequest(BaseModel):
-    reason: str
+    reason: Optional[str] = None
     content: Optional[str] = None
+    anomaly_reason: Optional[str] = None
+    attachment_ids: Optional[List[int]] = None
 
 
 class BatchActionRequest(BaseModel):

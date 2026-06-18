@@ -11,10 +11,15 @@ from datetime import timedelta
 
 
 def get_user_from_request(request: Request, db: Session) -> User:
+    token = None
     auth_header = request.headers.get("authorization", "")
-    if not auth_header.startswith("Bearer "):
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+    else:
+        token = request.query_params.get("token")
+    
+    if not token:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    token = auth_header[7:]
     return get_current_user_from_token(token, db)
 
 

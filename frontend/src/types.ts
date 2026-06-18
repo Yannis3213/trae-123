@@ -44,12 +44,14 @@ export interface ProgressReport {
 
 export interface Attachment {
   id: number;
-  report_id: number;
+  report_id: number | null;
+  correction_id: number | null;
   file_name: string;
   file_path: string;
   file_type: string | null;
   file_size: number | null;
   uploaded_by: number;
+  stage: string | null;
   created_at: string;
 }
 
@@ -71,11 +73,15 @@ export interface Correction {
   correction_no: string;
   reason: string;
   content: string | null;
+  anomaly_reason: string | null;
+  resolved_content: string | null;
   raised_by: number;
   raised_at: string;
   resolved_by: number | null;
   resolved_at: string | null;
   status: string;
+  stage: string;
+  attachments: Attachment[];
 }
 
 export interface PaginatedResponse<T> {
@@ -89,4 +95,17 @@ export interface ProgressReportDetail extends ProgressReport {
   attachments: Attachment[];
   audit_logs: AuditLog[];
   corrections: Correction[];
+}
+
+export interface StatusUpdateRequest {
+  comment?: string;
+  anomaly_reason?: string;
+  attachment_ids?: number[];
+}
+
+export interface CorrectionRequest {
+  reason: string;
+  content?: string;
+  anomaly_reason?: string;
+  attachment_ids?: number[];
 }

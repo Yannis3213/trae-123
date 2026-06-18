@@ -1,11 +1,15 @@
-from typing import Optional
-from litestar import Request, Router, get, post, put
+from typing import Optional, List
+from litestar import Request, Router, get, post, put, delete
 from litestar.controller import Controller
 from litestar.di import Provide
 from litestar.exceptions import HTTPException
+from litestar.datastructures import UploadFile
+from litestar.enums import RequestEncodingType
+from litestar.params import Body
+from litestar.response import File
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import User, ProgressReport, AuditLog
+from app.models import User, ProgressReport, AuditLog, Attachment
 from app.schemas import (
     ProgressReportCreate,
     ProgressReportUpdate,
@@ -13,18 +17,26 @@ from app.schemas import (
     ProgressReportDetailResponse,
     StatusUpdateRequest,
     BatchActionRequest,
-    PaginatedResponse
+    PaginatedResponse,
+    AttachmentResponse
 )
 from app.auth import get_current_user_from_token
 from datetime import datetime
 import uuid
+import os
+import shutil
 
 
 def get_user_from_request(request: Request, db: Session) -> User:
+    token = None
     auth_header = request.headers.get("authorization", "")
-    if not auth_header.startswith("Bearer "):
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+    else:
+        token = request.query_params.get("token")
+    
+    if not token:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    token = auth_header[7:]
     return get_current_user_from_token(token, db)
 
 
@@ -57,6 +69,9 @@ class ReportsController(Controller):
 
     def _get_report_no(self) -> str:
         return f"PR-{datetime.now().strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}"
+
+    def _get_correction_no(self) -> str:
+        return f"COR-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:4].upper()}"
 
     @get("/")
     async def list_reports(
@@ -109,8 +124,15 @@ class ReportsController(Controller):
             raise HTTPException(status_code=404, detail="Report not found")
 
         user_business_line = self._get_business_line(current_user.role)
-        if user_business_line != "all" and report.business_line != user_business_line:
-            raise HTTPException(status_code=403, detail="Permission denied")
+        if user_business_line != "all":
+            if report.status == "correction_required":
+                if current_user.role not in ["progress_registrar", "review_supervisor", "review_chief"]:
+                    raise HTTPException(status_code=403, detail="Permission denied")
+            elif report.business_line != user_business_line:
+                raise HTTPException(status_code=403, detail="Permission denied")
+
+        attachments = db.query(Attachment).filter(Attachment.report_id == report_id).all()
+        report.attachments = attachments
 
         return ProgressReportDetailResponse.model_validate(report)
 
@@ -286,7 +308,33 @@ class ReportsController(Controller):
         report.business_line = "registration"
         report.updated_at = datetime.utcnow()
 
+        stage = "verification" if current_user.role == "review_supervisor" else "archiving"
         action = "review_reject" if current_user.role == "review_supervisor" else "archive_reject"
+
+        from app.models import Correction
+        correction = Correction(
+            report_id=report_id,
+            correction_no=self._get_correction_no(),
+            reason=data.comment or "退回补正",
+            content=data.comment,
+            anomaly_reason=data.anomaly_reason,
+            raised_by=current_user.id,
+            status="pending",
+            stage=stage
+        )
+        db.add(correction)
+        db.flush()
+
+        if data.attachment_ids:
+            from app.models import Attachment
+            db.query(Attachment).filter(Attachment.id.in_(data.attachment_ids)).update(
+                {"correction_id": correction.id},
+                synchronize_session=False
+            )
+
+        if data.anomaly_reason:
+            report.anomaly_reason = data.anomaly_reason
+
         self._add_audit_log(db, report.id, current_user, action,
                            old_status=old_status, new_status=report.status,
                            remark=data.comment or "退回补正")
@@ -400,6 +448,109 @@ class ReportsController(Controller):
         db.refresh(report)
 
         return ProgressReportResponse.model_validate(report)
+
+    @post("/{report_id:int}/attachments")
+    async def upload_attachment(
+        self,
+        report_id: int,
+        request: Request,
+        db: Session,
+        data: UploadFile = Body(media_type=RequestEncodingType.MULTI_PART),
+        stage: Optional[str] = "registration"
+    ) -> AttachmentResponse:
+        current_user = get_user_from_request(request, db)
+        report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
+        if not report:
+            raise HTTPException(status_code=404, detail="Report not found")
+
+        allowed_roles = ["progress_registrar", "review_supervisor", "review_chief"]
+        if current_user.role not in allowed_roles:
+            raise HTTPException(status_code=403, detail="Permission denied")
+
+        business_line = self._get_business_line(current_user.role)
+        if business_line != "all" and report.business_line != business_line:
+            raise HTTPException(status_code=400, detail="Permission denied for current business line")
+
+        upload_dir = f"/tmp/attachments/{report_id}"
+        os.makedirs(upload_dir, exist_ok=True)
+
+        file_path = os.path.join(upload_dir, f"{uuid.uuid4().hex}_{data.filename}")
+        with open(file_path, "wb") as f:
+            shutil.copyfileobj(data.file, f)
+
+        file_size = os.path.getsize(file_path)
+        attachment = Attachment(
+            report_id=report_id,
+            file_name=data.filename or "unnamed",
+            file_path=file_path,
+            file_type=data.content_type,
+            file_size=file_size,
+            uploaded_by=current_user.id,
+            stage=stage
+        )
+        db.add(attachment)
+        db.commit()
+        db.refresh(attachment)
+
+        return AttachmentResponse.model_validate(attachment)
+
+    @get("/{report_id:int}/attachments")
+    async def list_attachments(
+        self,
+        report_id: int,
+        request: Request,
+        db: Session
+    ) -> List[AttachmentResponse]:
+        current_user = get_user_from_request(request, db)
+        report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
+        if not report:
+            raise HTTPException(status_code=404, detail="Report not found")
+
+        attachments = db.query(Attachment).filter(Attachment.report_id == report_id).all()
+        return [AttachmentResponse.model_validate(a) for a in attachments]
+
+    @get("/attachments/{attachment_id:int}")
+    async def download_attachment(
+        self,
+        attachment_id: int,
+        request: Request,
+        db: Session
+    ) -> File:
+        current_user = get_user_from_request(request, db)
+        attachment = db.query(Attachment).filter(Attachment.id == attachment_id).first()
+        if not attachment:
+            raise HTTPException(status_code=404, detail="Attachment not found")
+
+        if not os.path.exists(attachment.file_path):
+            raise HTTPException(status_code=404, detail="File not found on disk")
+
+        return File(
+            path=attachment.file_path,
+            filename=attachment.file_name,
+            media_type=attachment.file_type or "application/octet-stream"
+        )
+
+    @delete("/attachments/{attachment_id:int}", status_code=200)
+    async def delete_attachment(
+        self,
+        attachment_id: int,
+        request: Request,
+        db: Session
+    ) -> dict:
+        current_user = get_user_from_request(request, db)
+        attachment = db.query(Attachment).filter(Attachment.id == attachment_id).first()
+        if not attachment:
+            raise HTTPException(status_code=404, detail="Attachment not found")
+
+        if attachment.uploaded_by != current_user.id and current_user.role != "review_chief":
+            raise HTTPException(status_code=403, detail="Permission denied")
+
+        if os.path.exists(attachment.file_path):
+            os.remove(attachment.file_path)
+
+        db.delete(attachment)
+        db.commit()
+        return {"status": "success", "message": "Attachment deleted"}
 
 
 reports_router = Router(path="/reports", route_handlers=[ReportsController])

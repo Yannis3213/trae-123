@@ -182,31 +182,178 @@ def init_db():
 
         db.flush()
 
+        attachments = [
+            {
+                "report": created_reports["PR-202412-0001"],
+                "file_name": "施工进度横道图.png",
+                "file_path": "/tmp/attachments/sample/gantt.png",
+                "file_type": "image/png",
+                "file_size": 1024000,
+                "uploaded_by": created_users["progress_registrar"].id,
+                "stage": "registration",
+                "created_at": datetime.utcnow() - timedelta(days=3)
+            },
+            {
+                "report": created_reports["PR-202412-0001"],
+                "file_name": "质量检验批记录表.xlsx",
+                "file_path": "/tmp/attachments/sample/quality.xlsx",
+                "file_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "file_size": 256000,
+                "uploaded_by": created_users["progress_registrar"].id,
+                "stage": "registration",
+                "created_at": datetime.utcnow() - timedelta(days=3)
+            },
+            {
+                "report": created_reports["PR-202412-0002"],
+                "file_name": "材料进场验收单.pdf",
+                "file_path": "/tmp/attachments/sample/material.pdf",
+                "file_type": "application/pdf",
+                "file_size": 512000,
+                "uploaded_by": created_users["progress_registrar"].id,
+                "stage": "registration",
+                "created_at": datetime.utcnow() - timedelta(days=7)
+            },
+            {
+                "report": created_reports["PR-202412-0002"],
+                "file_name": "安全隐患整改通知书.docx",
+                "file_path": "/tmp/attachments/sample/safety.docx",
+                "file_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "file_size": 128000,
+                "uploaded_by": created_users["review_supervisor"].id,
+                "stage": "verification",
+                "created_at": datetime.utcnow() - timedelta(days=4)
+            },
+            {
+                "report": created_reports["PR-202412-0003"],
+                "file_name": "绿化种植验收记录.pdf",
+                "file_path": "/tmp/attachments/sample/planting.pdf",
+                "file_type": "application/pdf",
+                "file_size": 768000,
+                "uploaded_by": created_users["progress_registrar"].id,
+                "stage": "registration",
+                "created_at": datetime.utcnow() - timedelta(days=12)
+            },
+            {
+                "report": created_reports["PR-202412-0003"],
+                "file_name": "工程变更签证单.xlsx",
+                "file_path": "/tmp/attachments/sample/change.xlsx",
+                "file_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "file_size": 89000,
+                "uploaded_by": created_users["review_supervisor"].id,
+                "stage": "verification",
+                "created_at": datetime.utcnow() - timedelta(days=9)
+            },
+            {
+                "report": created_reports["PR-202412-0003"],
+                "file_name": "归档审批表.pdf",
+                "file_path": "/tmp/attachments/sample/archive.pdf",
+                "file_type": "application/pdf",
+                "file_size": 345000,
+                "uploaded_by": created_users["review_chief"].id,
+                "stage": "archiving",
+                "created_at": datetime.utcnow() - timedelta(days=5)
+            },
+            {
+                "report": created_reports["PR-202411-0099"],
+                "file_name": "地下管线探测报告.pdf",
+                "file_path": "/tmp/attachments/sample/pipeline.pdf",
+                "file_type": "application/pdf",
+                "file_size": 1200000,
+                "uploaded_by": created_users["progress_registrar"].id,
+                "stage": "registration",
+                "created_at": datetime.utcnow() - timedelta(days=22)
+            },
+            {
+                "report": created_reports["PR-202411-0099"],
+                "file_name": "深基坑支护方案.pdf",
+                "file_path": "/tmp/attachments/sample/foundation.pdf",
+                "file_type": "application/pdf",
+                "file_size": 2100000,
+                "uploaded_by": created_users["progress_registrar"].id,
+                "stage": "registration",
+                "created_at": datetime.utcnow() - timedelta(days=21)
+            }
+        ]
+
+        created_attachments = {}
+        for idx, a in enumerate(attachments):
+            attachment = Attachment(
+                report_id=a["report"].id,
+                file_name=a["file_name"],
+                file_path=a["file_path"],
+                file_type=a["file_type"],
+                file_size=a["file_size"],
+                uploaded_by=a["uploaded_by"],
+                stage=a["stage"],
+                created_at=a["created_at"]
+            )
+            db.add(attachment)
+            db.flush()
+            created_attachments[f"attach_{idx}"] = attachment
+
+        db.flush()
+
         audit_logs = [
             {
                 "report": created_reports["PR-202412-0001"],
                 "user": created_users["progress_registrar"],
                 "action": "create_report",
-                "new_status": "pending_review",
-                "remark": "创建进度报告",
-                "created_at": datetime.utcnow() - timedelta(days=3)
+                "new_status": "draft",
+                "remark": "创建进度报告：城东新区市政道路工程",
+                "created_at": datetime.utcnow() - timedelta(days=4)
+            },
+            {
+                "report": created_reports["PR-202412-0001"],
+                "user": created_users["progress_registrar"],
+                "action": "upload_attachment",
+                "old_status": "draft",
+                "new_status": "draft",
+                "remark": "上传附件：施工进度横道图.png、质量检验批记录表.xlsx",
+                "created_at": datetime.utcnow() - timedelta(days=3, hours=12)
             },
             {
                 "report": created_reports["PR-202412-0001"],
                 "user": created_users["progress_registrar"],
                 "action": "submit_report",
-                "old_status": "pending_review",
+                "old_status": "draft",
                 "new_status": "pending_review",
-                "remark": "提交审核",
+                "remark": "提交审核，附进度横道图及质量检验记录",
                 "created_at": datetime.utcnow() - timedelta(days=2)
             },
             {
                 "report": created_reports["PR-202412-0002"],
                 "user": created_users["progress_registrar"],
                 "action": "create_report",
-                "new_status": "pending_review",
-                "remark": "创建进度报告",
+                "new_status": "draft",
+                "remark": "创建进度报告：高新区标准厂房建设项目",
+                "created_at": datetime.utcnow() - timedelta(days=8)
+            },
+            {
+                "report": created_reports["PR-202412-0002"],
+                "user": created_users["progress_registrar"],
+                "action": "upload_attachment",
+                "old_status": "draft",
+                "new_status": "draft",
+                "remark": "上传附件：材料进场验收单.pdf",
                 "created_at": datetime.utcnow() - timedelta(days=7)
+            },
+            {
+                "report": created_reports["PR-202412-0002"],
+                "user": created_users["progress_registrar"],
+                "action": "submit_report",
+                "old_status": "draft",
+                "new_status": "pending_review",
+                "remark": "提交审核，附材料进场验收记录",
+                "created_at": datetime.utcnow() - timedelta(days=6)
+            },
+            {
+                "report": created_reports["PR-202412-0002"],
+                "user": created_users["review_supervisor"],
+                "action": "upload_attachment",
+                "old_status": "pending_review",
+                "new_status": "pending_review",
+                "remark": "上传核验材料：安全隐患整改通知书.docx",
+                "created_at": datetime.utcnow() - timedelta(days=4)
             },
             {
                 "report": created_reports["PR-202412-0002"],
@@ -214,16 +361,43 @@ def init_db():
                 "action": "review_approve",
                 "old_status": "pending_review",
                 "new_status": "reviewed",
-                "remark": "审核通过，请按计划推进后续工作",
+                "remark": "审核通过，请按计划推进后续工作。注意：存在2项安全隐患已要求整改。异常原因：材料供应延迟",
                 "created_at": datetime.utcnow() - timedelta(days=3)
             },
             {
                 "report": created_reports["PR-202412-0003"],
                 "user": created_users["progress_registrar"],
                 "action": "create_report",
-                "new_status": "pending_review",
-                "remark": "创建进度报告",
+                "new_status": "draft",
+                "remark": "创建进度报告：市民公园景观提升工程",
+                "created_at": datetime.utcnow() - timedelta(days=13)
+            },
+            {
+                "report": created_reports["PR-202412-0003"],
+                "user": created_users["progress_registrar"],
+                "action": "upload_attachment",
+                "old_status": "draft",
+                "new_status": "draft",
+                "remark": "上传附件：绿化种植验收记录.pdf",
                 "created_at": datetime.utcnow() - timedelta(days=12)
+            },
+            {
+                "report": created_reports["PR-202412-0003"],
+                "user": created_users["progress_registrar"],
+                "action": "submit_report",
+                "old_status": "draft",
+                "new_status": "pending_review",
+                "remark": "提交审核，附绿化种植验收记录",
+                "created_at": datetime.utcnow() - timedelta(days=11)
+            },
+            {
+                "report": created_reports["PR-202412-0003"],
+                "user": created_users["review_supervisor"],
+                "action": "upload_attachment",
+                "old_status": "pending_review",
+                "new_status": "pending_review",
+                "remark": "上传核验材料：工程变更签证单.xlsx",
+                "created_at": datetime.utcnow() - timedelta(days=9)
             },
             {
                 "report": created_reports["PR-202412-0003"],
@@ -231,8 +405,17 @@ def init_db():
                 "action": "review_approve",
                 "old_status": "pending_review",
                 "new_status": "reviewed",
-                "remark": "审核通过",
-                "created_at": datetime.utcnow() - timedelta(days=10)
+                "remark": "审核通过，绿化种植质量优良，整体进度符合预期",
+                "created_at": datetime.utcnow() - timedelta(days=8)
+            },
+            {
+                "report": created_reports["PR-202412-0003"],
+                "user": created_users["review_chief"],
+                "action": "upload_attachment",
+                "old_status": "reviewed",
+                "new_status": "reviewed",
+                "remark": "上传归档材料：归档审批表.pdf",
+                "created_at": datetime.utcnow() - timedelta(days=5, hours=2)
             },
             {
                 "report": created_reports["PR-202412-0003"],
@@ -240,16 +423,34 @@ def init_db():
                 "action": "archive",
                 "old_status": "reviewed",
                 "new_status": "archived",
-                "remark": "符合归档要求",
+                "remark": "符合归档要求，资料完整",
                 "created_at": datetime.utcnow() - timedelta(days=5)
             },
             {
                 "report": created_reports["PR-202411-0099"],
                 "user": created_users["progress_registrar"],
                 "action": "create_report",
-                "new_status": "pending_review",
-                "remark": "创建进度报告",
+                "new_status": "draft",
+                "remark": "创建进度报告：旧城区管网改造工程",
+                "created_at": datetime.utcnow() - timedelta(days=23)
+            },
+            {
+                "report": created_reports["PR-202411-0099"],
+                "user": created_users["progress_registrar"],
+                "action": "upload_attachment",
+                "old_status": "draft",
+                "new_status": "draft",
+                "remark": "上传附件：地下管线探测报告.pdf、深基坑支护方案.pdf",
                 "created_at": datetime.utcnow() - timedelta(days=22)
+            },
+            {
+                "report": created_reports["PR-202411-0099"],
+                "user": created_users["progress_registrar"],
+                "action": "submit_report",
+                "old_status": "draft",
+                "new_status": "pending_review",
+                "remark": "提交审核，附管线探测报告及基坑支护方案",
+                "created_at": datetime.utcnow() - timedelta(days=21)
             },
             {
                 "report": created_reports["PR-202411-0099"],
@@ -257,7 +458,7 @@ def init_db():
                 "action": "review_reject",
                 "old_status": "pending_review",
                 "new_status": "correction_required",
-                "remark": "安全隐患未整改，请补正后重新提交",
+                "remark": "安全隐患未整改，请补正后重新提交。异常原因：地下管线复杂，施工难度大",
                 "created_at": datetime.utcnow() - timedelta(days=18)
             }
         ]
@@ -279,9 +480,12 @@ def init_db():
                 "report": created_reports["PR-202411-0099"],
                 "correction_no": "COR-20241201-0001",
                 "reason": "深基坑作业安全防护措施不到位",
-                "content": "请补充深基坑作业安全防护方案及验收记录",
+                "content": "请补充深基坑作业安全防护方案及验收记录，附相关影像资料证明防护措施已落实",
+                "anomaly_reason": "地下管线复杂，施工难度大，深基坑作业存在安全隐患",
                 "raised_by": created_users["review_supervisor"].id,
                 "status": "pending",
+                "stage": "verification",
+                "attachments": [created_attachments["attach_7"], created_attachments["attach_8"]],
                 "created_at": datetime.utcnow() - timedelta(days=18)
             }
         ]
@@ -292,11 +496,25 @@ def init_db():
                 correction_no=c["correction_no"],
                 reason=c["reason"],
                 content=c["content"],
+                anomaly_reason=c["anomaly_reason"],
                 raised_by=c["raised_by"],
                 status=c["status"],
+                stage=c["stage"],
                 raised_at=c["created_at"]
             )
             db.add(correction)
+            db.flush()
+
+            for att in c.get("attachments", []):
+                att.correction_id = correction.id
+
+        import os
+        os.makedirs("/tmp/attachments/sample", exist_ok=True)
+        sample_content = "This is a sample attachment file for demo purposes."
+        for a in attachments:
+            if not os.path.exists(a["file_path"]):
+                with open(a["file_path"], "w") as f:
+                    f.write(f"{sample_content}\nFile: {a['file_name']}\nReport: {a['report'].project_name}")
 
         db.commit()
         print("Database seeding completed successfully!")

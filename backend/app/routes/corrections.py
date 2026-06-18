@@ -1,3 +1,4 @@
+from typing import List
 from litestar import Request, Router, get, post
 from litestar.controller import Controller
 from litestar.di import Provide
@@ -12,10 +13,15 @@ import uuid
 
 
 def get_user_from_request(request: Request, db: Session) -> User:
+    token = None
     auth_header = request.headers.get("authorization", "")
-    if not auth_header.startswith("Bearer "):
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+    else:
+        token = request.query_params.get("token")
+    
+    if not token:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    token = auth_header[7:]
     return get_current_user_from_token(token, db)
 
 
@@ -32,7 +38,7 @@ class CorrectionsController(Controller):
         report_id: int,
         request: Request,
         db: Session
-    ) -> list:
+    ) -> List[CorrectionResponse]:
         current_user = get_user_from_request(request, db)
         report = db.query(ProgressReport).filter(ProgressReport.id == report_id).first()
         if not report:
@@ -61,16 +67,29 @@ class CorrectionsController(Controller):
         if current_user.role not in ["review_supervisor", "review_chief"]:
             raise HTTPException(status_code=403, detail="Permission denied")
 
+        stage = "verification" if current_user.role == "review_supervisor" else "archiving"
         correction = Correction(
             report_id=report_id,
             correction_no=self._get_correction_no(),
             reason=data.reason,
             content=data.content,
+            anomaly_reason=data.anomaly_reason,
             raised_by=current_user.id,
-            status="pending"
+            status="pending",
+            stage=stage
         )
         db.add(correction)
         db.flush()
+
+        if data.attachment_ids:
+            from app.models import Attachment
+            db.query(Attachment).filter(Attachment.id.in_(data.attachment_ids)).update(
+                {"correction_id": correction.id},
+                synchronize_session=False
+            )
+
+        if data.anomaly_reason:
+            report.anomaly_reason = data.anomaly_reason
 
         old_status = report.status
         report.status = "correction_required"
@@ -113,7 +132,15 @@ class CorrectionsController(Controller):
         correction.status = "resolved"
         correction.resolved_by = current_user.id
         correction.resolved_at = datetime.utcnow()
+        correction.resolved_content = data.content
         correction.content = data.content or correction.content
+
+        if data.attachment_ids:
+            from app.models import Attachment
+            db.query(Attachment).filter(Attachment.id.in_(data.attachment_ids)).update(
+                {"correction_id": correction.id},
+                synchronize_session=False
+            )
 
         report = db.query(ProgressReport).filter(ProgressReport.id == correction.report_id).first()
         if report:
@@ -121,6 +148,8 @@ class CorrectionsController(Controller):
             report.status = "pending_review"
             report.business_line = "verification"
             report.updated_at = datetime.utcnow()
+            if report.anomaly_reason:
+                report.anomaly_reason = None
 
             audit = AuditLog(
                 report_id=report.id,
@@ -128,7 +157,7 @@ class CorrectionsController(Controller):
                 action="resolve_correction",
                 old_status=old_status,
                 new_status="pending_review",
-                remark=f"完成补正: {correction.reason}"
+                remark=f"完成补正: {correction.reason}. 补正内容: {data.content or '无'}"
             )
             db.add(audit)
 
