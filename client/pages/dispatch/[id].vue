@@ -4,11 +4,14 @@
       <DispatchDetail
         :detail="detail"
         :operation-error="operationError"
+        :attachment-error="attachmentError"
         @submit="handleSubmit"
         @review="handleReview"
         @confirm="handleConfirm"
         @return="handleReturn"
         @clear-error="clearOperationError"
+        @upload-attachment="handleUploadAttachment"
+        @clear-attachment-error="clearAttachmentError"
       />
     </div>
     <div v-else-if="loading" class="py-20 text-center text-gray-400">
@@ -28,6 +31,7 @@ const route = useRoute()
 const detail = ref<DispatchDetailResponse | null>(null)
 const loading = ref(true)
 const operationError = ref<ApiErrorResponse | null>(null)
+const attachmentError = ref<ApiErrorResponse | null>(null)
 
 const id = route.params.id as string
 
@@ -53,6 +57,10 @@ function handleOperationError(e: any) {
 
 function clearOperationError() {
   operationError.value = null
+}
+
+function clearAttachmentError() {
+  attachmentError.value = null
 }
 
 async function handleSubmit() {
@@ -94,6 +102,19 @@ async function handleReturn() {
     await fetchData()
   } catch (e: any) {
     handleOperationError(e)
+  }
+}
+
+async function handleUploadAttachment(file: File) {
+  attachmentError.value = null
+  const fd = new FormData()
+  fd.append('file', file)
+  try {
+    await api.upload(`/dispatches/${id}/attachments`, fd)
+    await fetchData()
+  } catch (e: any) {
+    attachmentError.value = extractApiError(e)
+    fetchData()
   }
 }
 

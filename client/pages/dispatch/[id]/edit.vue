@@ -7,6 +7,7 @@
         :initial-data="dispatch"
         :is-edit="true"
         :field-errors="fieldErrors"
+        :attachment-error="attachmentError"
         @submit="handleUpdate"
       />
       <div v-else-if="loading" class="py-20 text-center text-gray-400">
@@ -17,7 +18,7 @@
 </template>
 
 <script setup lang="ts">
-import type { DispatchDetailResponse, FieldError } from '~/types'
+import type { DispatchDetailResponse, FieldError, ApiErrorResponse } from '~/types'
 import DispatchForm from '~/components/DispatchForm.vue'
 import { useApi, extractApiError, formatApiError } from '~/composables/useApi'
 
@@ -28,6 +29,7 @@ const router = useRouter()
 const dispatch = ref<any>(null)
 const loading = ref(true)
 const fieldErrors = ref<FieldError[]>([])
+const attachmentError = ref<ApiErrorResponse | null>(null)
 
 const id = route.params.id as string
 
@@ -54,21 +56,36 @@ onMounted(async () => {
 })
 
 async function handleUpdate(form: any, files: File[]) {
+  fieldErrors.value = []
+  attachmentError.value = null
+
   try {
     await api.put(`/dispatches/${id}`, form)
-    if (files.length > 0) {
-      for (const file of files) {
-        const fd = new FormData()
-        fd.append('file', file)
-        await api.upload(`/dispatches/${id}/attachments`, fd)
-      }
-    }
-    router.push(`/dispatch/${id}`)
   } catch (e: any) {
     fieldErrors.value = extractApiError(e)?.errors || []
     if (!fieldErrors.value.length) {
       alert(formatApiError(e))
     }
+    return
   }
+
+  if (files.length > 0) {
+    let hasAttachmentError = false
+    for (const file of files) {
+      const fd = new FormData()
+      fd.append('file', file)
+      try {
+        await api.upload(`/dispatches/${id}/attachments`, fd)
+      } catch (e: any) {
+        attachmentError.value = extractApiError(e)
+        hasAttachmentError = true
+      }
+    }
+    if (hasAttachmentError) {
+      return
+    }
+  }
+
+  router.push(`/dispatch/${id}`)
 }
 </script>

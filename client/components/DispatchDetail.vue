@@ -74,7 +74,7 @@
         <div v-if="operationError.errors && operationError.errors.length > 0" class="space-y-1.5">
           <p class="text-xs font-medium text-red-700">字段级错误：</p>
           <ul class="pl-5 list-disc space-y-0.5">
-            <li v-for="fe in operationError.errors" :key="fe.field" class="text-xs text-red-600">
+            <li v-for="fe in operationError.errors" :key="fe.field + fe.message" class="text-xs text-red-600">
               <span class="font-medium">{{ fe.field }}</span>：{{ fe.message }}
             </li>
           </ul>
@@ -162,9 +162,72 @@
           </div>
         </div>
 
-        <div v-if="detail.attachments.length > 0" class="border-t border-gray-200 pt-4 mt-4">
-          <p class="text-xs text-gray-500 mb-2">附件</p>
-          <div class="flex flex-wrap gap-2">
+        <div class="border-t border-gray-200 pt-4 mt-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-gray-800">附件</h3>
+            <span v-if="detail.attachments.length > 0" class="text-xs text-gray-400">{{ detail.attachments.length }} 个附件</span>
+          </div>
+
+          <div v-if="showUploadArea" class="mb-4">
+            <div class="flex items-center gap-3">
+              <label class="flex-1 flex items-center gap-2 px-3 py-2 border border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-primary hover:bg-primary-50/30 transition-colors">
+                <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                </svg>
+                <span class="text-sm text-gray-500">{{ selectedFileName || '点击选择文件' }}</span>
+                <input
+                  type="file"
+                  class="hidden"
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.zip,.rar"
+                  @change="handleFileSelect"
+                />
+              </label>
+              <button
+                class="px-4 py-2 bg-primary text-white rounded-lg text-sm hover:bg-primary-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                :disabled="!selectedFile || uploading"
+                @click="handleUploadClick"
+              >
+                {{ uploading ? '上传中...' : '上传' }}
+              </button>
+            </div>
+            <p class="text-xs text-gray-400 mt-1.5">
+              支持 PDF/Word/Excel/图片/压缩包，单文件最大 10MB
+            </p>
+          </div>
+
+          <div v-if="attachmentError" class="mb-4 p-3 rounded-lg border border-red-200 bg-red-50">
+            <div class="flex items-start justify-between">
+              <div class="flex items-start gap-2">
+                <svg class="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <div>
+                  <p class="text-xs font-medium text-red-800">{{ attachmentErrorTitle }}</p>
+                  <div v-if="attachmentError.errors && attachmentError.errors.length > 0" class="mt-1.5 space-y-0.5">
+                    <p v-for="fe in attachmentError.errors" :key="fe.field + fe.message" class="text-xs text-red-600">
+                      · {{ fe.message }}
+                    </p>
+                  </div>
+                  <p v-if="attachmentError.message && (!attachmentError.errors || attachmentError.errors.length === 0)" class="text-xs text-red-600 mt-1">
+                    {{ attachmentError.message }}
+                  </p>
+                  <p class="text-xs text-red-400 mt-1.5">
+                    💡 失败原因已写入下方操作轨迹
+                  </p>
+                </div>
+              </div>
+              <button
+                class="text-red-400 hover:text-red-600 transition-colors"
+                @click="emit('clearAttachmentError')"
+              >
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="detail.attachments.length > 0" class="flex flex-wrap gap-2">
             <a
               v-for="att in detail.attachments"
               :key="att.id"
@@ -177,6 +240,9 @@
               </svg>
               {{ att.file_name }}
             </a>
+          </div>
+          <div v-else class="py-3 text-center">
+            <p class="text-xs text-gray-400">暂无附件</p>
           </div>
         </div>
 
@@ -284,6 +350,7 @@ import AuditTimeline from '~/components/AuditTimeline.vue'
 const props = defineProps<{
   detail: DispatchDetailResponse
   operationError: ApiErrorResponse | null
+  attachmentError: ApiErrorResponse | null
 }>()
 
 const emit = defineEmits<{
@@ -292,16 +359,26 @@ const emit = defineEmits<{
   confirm: []
   return: []
   clearError: []
+  uploadAttachment: [file: File]
+  clearAttachmentError: []
 }>()
 
 const authStore = useAuthStore()
 const activeTab = ref('dispatch')
+const selectedFile = ref<File | null>(null)
+const uploading = ref(false)
 
 const tabs = [
   { key: 'dispatch', label: '导游派遣' },
   { key: 'confirmation', label: '行程确认' },
   { key: 'evaluation', label: '团后评价' }
 ]
+
+const selectedFileName = computed(() => selectedFile.value?.name || '')
+
+const showUploadArea = computed(() =>
+  props.detail.guide_dispatch.status === 'pending_correction' && authStore.userRole === 'ops_specialist'
+)
 
 const stageLabel = computed(() => {
   const map: Record<string, string> = {
@@ -354,6 +431,31 @@ const errorSubtitle = computed(() => {
   }
   return map[props.operationError?.type || ''] || '请查看下方详细原因'
 })
+
+const attachmentErrorTitle = computed(() => {
+  const map: Record<string, string> = {
+    validation_error: '附件校验失败',
+    permission_error: '无上传权限',
+    state_conflict: '当前状态禁止上传',
+    not_found: '派单不存在',
+    internal_error: '上传异常',
+    auth_error: '认证失败',
+    business_error: '上传参数异常'
+  }
+  return map[props.attachmentError?.type || ''] || '附件上传失败'
+})
+
+function handleFileSelect(e: Event) {
+  const input = e.target as HTMLInputElement
+  selectedFile.value = input.files?.[0] || null
+}
+
+function handleUploadClick() {
+  if (!selectedFile.value || uploading.value) return
+  uploading.value = true
+  emit('uploadAttachment', selectedFile.value)
+  selectedFile.value = null
+}
 
 function handleSubmit() { emit('submit') }
 function handleReview() { emit('review') }

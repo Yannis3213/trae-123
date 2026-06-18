@@ -152,9 +152,29 @@
         <input
           type="file"
           multiple
+          accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.zip,.rar"
           class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-medium file:bg-primary-50 file:text-primary hover:file:bg-primary-100"
           @change="handleFileChange"
         />
+        <p class="text-xs text-gray-400 mt-1">支持 PDF/Word/Excel/图片/压缩包，单文件最大 10MB</p>
+        <div v-if="props.attachmentError" class="mt-2 p-3 rounded-lg border border-red-200 bg-red-50">
+          <div class="flex items-start gap-2">
+            <svg class="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <div>
+              <p class="text-xs font-medium text-red-800">
+                {{ props.attachmentError.type === 'validation_error' ? '附件校验失败' : '附件上传失败' }}
+              </p>
+              <div v-if="props.attachmentError.errors && props.attachmentError.errors.length > 0" class="mt-1 space-y-0.5">
+                <p v-for="fe in props.attachmentError.errors" :key="fe.field + fe.message" class="text-xs text-red-600">· {{ fe.message }}</p>
+              </div>
+              <p v-if="props.attachmentError.message && (!props.attachmentError.errors || props.attachmentError.errors.length === 0)" class="text-xs text-red-600 mt-1">
+                {{ props.attachmentError.message }}
+              </p>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
     <div class="flex justify-end gap-3 mt-6 pt-4 border-t border-gray-200">
@@ -177,13 +197,14 @@
 </template>
 
 <script setup lang="ts">
-import type { GuideDispatch, DispatchInfo, FieldError } from '~/types'
+import type { GuideDispatch, DispatchInfo, FieldError, ApiErrorResponse } from '~/types'
 
 type FormData = GuideDispatch & Partial<DispatchInfo> & { attachments?: any[] }
 
 const props = defineProps<{
   initialData?: Partial<GuideDispatch & DispatchInfo>
   fieldErrors?: FieldError[]
+  attachmentError?: ApiErrorResponse | null
   isEdit?: boolean
 }>()
 

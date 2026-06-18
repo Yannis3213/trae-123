@@ -835,6 +835,10 @@ func (s *Service) CreateAttachment(dispatchID int64, fileName, filePath string, 
 	return a, nil
 }
 
+func (s *Service) CreateAttachmentFailedTrail(dispatchID int64, userID int64, detail string) {
+	s.createTrail(dispatchID, userID, "upload_attachment_failed", "上传附件失败："+detail)
+}
+
 func (s *Service) GetAuditTrails(dispatchID int64) ([]model.AuditTrail, error) {
 	return s.repo.GetAuditTrails(dispatchID)
 }
