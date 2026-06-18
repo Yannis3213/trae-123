@@ -8,15 +8,21 @@ class AppRoot extends LitElement {
   static properties = {
     route: { type: String },
     user: { type: Object },
+    listKey: { type: Number },
   };
 
   constructor() {
     super();
     this.user = getUser();
     this.route = this.parseRoute();
+    this.listKey = 0;
     window.addEventListener('hashchange', () => {
+      const prev = this.route;
       this.route = this.parseRoute();
       this.user = getUser();
+      if (prev.startsWith('#/orders/') && this.route.startsWith('#/orders') && !this.route.startsWith('#/orders/')) {
+        this.listKey++;
+      }
     });
   }
 
@@ -63,7 +69,7 @@ class AppRoot extends LitElement {
     }
     if (this.route.startsWith('#/orders') || this.route === '') {
       if (!user) return html`<login-page @logged-in=${this.onLoggedIn}></login-page>`;
-      return html`<orders-page></orders-page>`;
+      return html`<orders-page .key=${this.listKey}></orders-page>`;
     }
     return html`<login-page @logged-in=${this.onLoggedIn}></login-page>`;
   }

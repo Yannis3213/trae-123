@@ -69,20 +69,24 @@ def allowed_actions(order: VerificationOrder, user: User) -> List[str]:
             actions.append("assign")
 
     if status == STATUS_PROCESSING:
-        if role == ROLE_REGISTRAR and order.current_handler_id == user.id and not order.supervisor_id:
-            actions.append("submit_supervisor")
-            actions.append("update_registrar")
-        elif role == ROLE_REGISTRAR and order.current_handler_id == user.id:
-            actions.append("update_registrar")
+        if role == ROLE_REGISTRAR:
+            if order.current_handler_id == user.id and order.registrar_id == user.id:
+                actions.append("update_registrar")
+                if not order.supervisor_id:
+                    actions.append("submit_supervisor")
 
-        if role == ROLE_SUPERVISOR and order.current_handler_id == user.id and order.supervisor_id == user.id:
-            actions.append("submit_manager")
-            actions.append("update_supervisor")
-            actions.append("reject_registrar")
+        if role == ROLE_SUPERVISOR:
+            if order.current_handler_id == user.id and order.supervisor_id == user.id:
+                actions.append("update_supervisor")
+                actions.append("reject_registrar")
+                if not order.manager_id:
+                    actions.append("submit_manager")
 
-        if role == ROLE_MANAGER and order.current_handler_id == user.id and order.manager_id == user.id:
-            actions.append("archive")
-            actions.append("reject_supervisor")
+        if role == ROLE_MANAGER:
+            if order.current_handler_id == user.id and order.manager_id == user.id:
+                actions.append("reject_supervisor")
+                actions.append("archive")
+                actions.append("update_manager_remark")
 
     if role == ROLE_MANAGER:
         actions.append("view_all")

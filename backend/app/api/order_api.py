@@ -138,23 +138,21 @@ class OrderController(Controller):
                 if o.status == STATUS_PROCESSING
                 and o.current_handler_id == user.id
                 and not o.supervisor_id
-            ) or sum(
-                1 for o in orders
-                if o.status == STATUS_PROCESSING
-                and o.current_handler_id == user.id
             )
         elif user.role == ROLE_SUPERVISOR:
             my_pending = sum(
                 1 for o in orders
-                if o.status == STATUS_PROCESSING and o.current_handler_id == user.id and o.supervisor_id == user.id and not o.manager_id
-            ) or sum(
-                1 for o in orders
-                if o.status == STATUS_PROCESSING and o.current_handler_id == user.id
+                if o.status == STATUS_PROCESSING
+                and o.current_handler_id == user.id
+                and o.supervisor_id == user.id
+                and not o.manager_id
             )
         elif user.role == ROLE_MANAGER:
             my_pending = sum(
                 1 for o in orders
-                if o.status == STATUS_PROCESSING and o.current_handler_id == user.id and o.manager_id == user.id
+                if o.status == STATUS_PROCESSING
+                and o.current_handler_id == user.id
+                and o.manager_id == user.id
             )
 
         return DashboardStats(
@@ -215,20 +213,7 @@ class OrderController(Controller):
             items=[self._build_simple(o) for o in items],
         )
 
-    @get("/{order_id:int}", tags=["交易核查单"])
-    async def get_order(self, request: Request, db: Session, order_id: int) -> OrderDetail:
-        user: User = request.state.current_user
-        o = db.query(VerificationOrder).filter(VerificationOrder.id == order_id).first()
-        if not o:
-            raise NotFoundException("交易核查单不存在")
-
-        role = user.role
-        if role == ROLE_REGISTRAR and o.registrar_id != user.id and o.created_by != user.id:
-            raise PermissionDeniedException("您无权查看该交易核查单")
-        if role == ROLE_SUPERVISOR and o.supervisor_id != user.id and o.status != STATUS_PENDING and o.registrar_id is None:
-            if o.created_by != user.id:
-                raise PermissionDeniedException("您无权查看该交易核查单")
-
+    def _build_detail(self, o: VerificationOrder, user: User) -> OrderDetail:
         logs = sorted(o.audit_logs, key=lambda x: x.created_at, reverse=True)
         return OrderDetail(
             id=o.id,
@@ -271,13 +256,32 @@ class OrderController(Controller):
             ],
         )
 
+    def _get_order_or_404(self, db: Session, order_id: int) -> VerificationOrder:
+        o = db.query(VerificationOrder).filter(VerificationOrder.id == order_id).first()
+        if not o:
+            raise NotFoundException("交易核查单不存在")
+        return o
+
+    @get("/{order_id:int}", tags=["交易核查单"])
+    async def get_order(self, request: Request, db: Session, order_id: int) -> OrderDetail:
+        user: User = request.state.current_user
+        o = self._get_order_or_404(db, order_id)
+
+        role = user.role
+        if role == ROLE_REGISTRAR and o.registrar_id != user.id and o.created_by != user.id:
+            raise PermissionDeniedException("您无权查看该交易核查单")
+        if role == ROLE_SUPERVISOR and o.supervisor_id != user.id and o.status != STATUS_PENDING and o.registrar_id is None:
+            if o.created_by != user.id:
+                raise PermissionDeniedException("您无权查看该交易核查单")
+
+        return self._build_detail(o, user)
+
     @post("/", tags=["交易核查单"])
     async def create_order(self, request: Request, db: Session, data: OrderCreate) -> OrderDetail:
         user: User = request.state.current_user
         if user.role == ROLE_REGISTRAR:
-            raise PermissionDeniedException("理财顾问无权限创建交易核查单")
+            raise PermissionDeniedException("理财顾问（登记员）无权限创建交易核查单，仅主管/经理可创建")
         now = datetime.now()
-        order_no = f"V{now.year}{now.month:02d}{now.day:02d}{db.query(func.max(VerificationOrder.id)).scalar() or 0 + 1:03d}"
         counter = (db.query(func.count(VerificationOrder.id)).scalar() or 0) + 1
         order_no = f"V{now.year}{counter:03d}"
         order = VerificationOrder(
@@ -299,7 +303,7 @@ class OrderController(Controller):
             db, order, user,
             action="创建交易核查单",
             from_status="", to_status=STATUS_PENDING,
-            remark=f"创建人：{user.full_name}",
+            remark=f"创建人：{user.full_name}，异常类型：{data.exception_type}",
         )
 
         if data.registrar_id and user.role in (ROLE_MANAGER, ROLE_SUPERVISOR):
@@ -318,7 +322,7 @@ class OrderController(Controller):
 
         db.commit()
         db.refresh(order)
-        return await self.get_order(request, db, order.id)
+        return self._build_detail(order, user)
 
     @put("/{order_id:int}", tags=["交易核查单"])
     async def update_order(self, request: Request, db: Session, order_id: int, data: OrderUpdate) -> OrderDetail:
@@ -327,36 +331,51 @@ class OrderController(Controller):
         if not o:
             raise NotFoundException("交易核查单不存在")
 
+        if o.status == STATUS_CLOSED:
+            raise PermissionDeniedException("交易核查单已归档关闭，不可再编辑")
+
         changed = False
         audit_remark = []
+
         if user.role in (ROLE_MANAGER, ROLE_SUPERVISOR):
-            if data.client_name and data.client_name != o.client_name:
+            if data.client_name is not None and data.client_name != o.client_name:
                 o.client_name = data.client_name; changed = True; audit_remark.append(f"客户姓名→{data.client_name}")
-            if data.client_account and data.client_account != o.client_account:
+            if data.client_account is not None and data.client_account != o.client_account:
                 o.client_account = data.client_account; changed = True; audit_remark.append(f"资金账号→{data.client_account}")
-            if data.exception_type and data.exception_type != o.exception_type:
+            if data.exception_type is not None and data.exception_type != o.exception_type:
                 o.exception_type = data.exception_type; changed = True; audit_remark.append(f"异常类型→{data.exception_type}")
             if data.exception_reason is not None and data.exception_reason != o.exception_reason:
                 o.exception_reason = data.exception_reason; changed = True; audit_remark.append("异常说明已更新")
             if data.evidence is not None and data.evidence != o.evidence:
                 o.evidence = data.evidence; changed = True; audit_remark.append("证据材料已更新")
 
-        if user.role == ROLE_REGISTRAR and o.current_handler_id == user.id:
+        if user.role == ROLE_REGISTRAR:
+            if o.status != STATUS_PROCESSING:
+                raise PermissionDeniedException("登记员仅可在处理中状态编辑")
+            if o.current_handler_id != user.id:
+                raise PermissionDeniedException("当前非您处理，无法编辑")
+            if o.registrar_id != user.id:
+                raise PermissionDeniedException("您不是该核查单的登记员，无法编辑")
             if data.registrar_remark is not None and data.registrar_remark != o.registrar_remark:
                 o.registrar_remark = data.registrar_remark; changed = True; audit_remark.append("理财顾问补正记录已更新")
             if data.evidence is not None and data.evidence != o.evidence:
                 o.evidence = data.evidence; changed = True; audit_remark.append("证据材料已补正")
 
-        if user.role == ROLE_SUPERVISOR and o.current_handler_id == user.id and o.supervisor_id == user.id:
+        if user.role == ROLE_SUPERVISOR:
+            if o.current_handler_id != user.id or o.supervisor_id != user.id:
+                raise PermissionDeniedException("当前非您审核，无法编辑合规意见")
             if data.supervisor_remark is not None and data.supervisor_remark != o.supervisor_remark:
                 o.supervisor_remark = data.supervisor_remark; changed = True; audit_remark.append("合规专员审核意见已更新")
 
-        if user.role == ROLE_MANAGER and o.current_handler_id == user.id and o.manager_id == user.id:
+        if user.role == ROLE_MANAGER:
+            if o.current_handler_id != user.id or o.manager_id != user.id:
+                raise PermissionDeniedException("当前非您复核，无法编辑经理意见")
             if data.manager_remark is not None and data.manager_remark != o.manager_remark:
                 o.manager_remark = data.manager_remark; changed = True; audit_remark.append("营业部经理复核意见已更新")
 
         if changed:
             o.version += 1
+            o.updated_at = datetime.now()
             add_audit(
                 db, o, user,
                 action="更新交易核查单",
@@ -365,7 +384,7 @@ class OrderController(Controller):
             )
             db.commit()
             db.refresh(o)
-        return await self.get_order(request, db, o.id)
+        return self._build_detail(o, user)
 
     @post("/{order_id:int}/assign", tags=["交易核查单"])
     async def assign_order(self, request: Request, db: Session, order_id: int, data: OrderAssign) -> OrderDetail:
@@ -375,7 +394,7 @@ class OrderController(Controller):
         if not o:
             raise NotFoundException("交易核查单不存在")
         if o.status != STATUS_PENDING:
-            raise PermissionDeniedException("仅待派发状态可派发任务")
+            raise PermissionDeniedException(f"当前状态为「{o.status}」，仅「待派发」状态可派发任务")
         target = db.query(User).filter(User.id == data.registrar_id, User.role == ROLE_REGISTRAR).first()
         if not target:
             raise NotFoundException("目标理财顾问不存在")
@@ -388,11 +407,11 @@ class OrderController(Controller):
             db, o, user,
             action="派发任务",
             from_status=from_status, to_status=o.status,
-            remark=f"派发至理财顾问：{target.full_name}",
+            remark=f"派发至理财顾问：{target.full_name}，责任人：{target.full_name}",
         )
         db.commit()
         db.refresh(o)
-        return await self.get_order(request, db, o.id)
+        return self._build_detail(o, user)
 
     @post("/{order_id:int}/submit-supervisor", tags=["交易核查单"])
     async def submit_to_supervisor(self, request: Request, db: Session, order_id: int, data: OrderProgress) -> OrderDetail:
@@ -401,8 +420,16 @@ class OrderController(Controller):
         o = db.query(VerificationOrder).filter(VerificationOrder.id == order_id).first()
         if not o:
             raise NotFoundException("交易核查单不存在")
-        if o.status != STATUS_PROCESSING or o.current_handler_id != user.id or o.supervisor_id:
-            raise PermissionDeniedException("当前不能提交合规专员审核")
+        if o.status != STATUS_PROCESSING:
+            raise PermissionDeniedException(f"当前状态为「{o.status}」，仅「处理中」可提交审核")
+        if o.current_handler_id != user.id:
+            raise PermissionDeniedException("当前非您处理，无法提交合规审核")
+        if o.registrar_id != user.id:
+            raise PermissionDeniedException("您不是该核查单的登记员，无法提交")
+        if o.supervisor_id:
+            raise PermissionDeniedException("该核查单已提交合规审核，请勿重复提交")
+        if not o.registrar_remark and not data.remark:
+            raise PermissionDeniedException("提交合规审核前，请先填写补正记录或备注说明")
         supervisors = db.query(User).filter(User.role == ROLE_SUPERVISOR).all()
         if not supervisors:
             raise NotFoundException("暂无合规专员，请联系管理员")
@@ -412,15 +439,16 @@ class OrderController(Controller):
         o.supervisor_id = target.id
         o.current_handler_id = target.id
         o.version += 1
+        o.updated_at = datetime.now()
         add_audit(
             db, o, user,
             action="提交合规审核",
             from_status=STATUS_PROCESSING, to_status=STATUS_PROCESSING,
-            remark=f"提交给合规专员：{target.full_name}" + (f"，备注：{data.remark}" if data.remark else ""),
+            remark=f"提交给合规专员：{target.full_name}，责任人变更为：{target.full_name}" + (f"，备注：{data.remark}" if data.remark else ""),
         )
         db.commit()
         db.refresh(o)
-        return await self.get_order(request, db, o.id)
+        return self._build_detail(o, user)
 
     @post("/{order_id:int}/reject-registrar", tags=["交易核查单"])
     async def reject_to_registrar(self, request: Request, db: Session, order_id: int, data: OrderProgress) -> OrderDetail:
@@ -429,25 +457,31 @@ class OrderController(Controller):
         o = db.query(VerificationOrder).filter(VerificationOrder.id == order_id).first()
         if not o:
             raise NotFoundException("交易核查单不存在")
-        if o.status != STATUS_PROCESSING or o.current_handler_id != user.id or o.supervisor_id != user.id:
-            raise PermissionDeniedException("当前不能退回理财顾问")
-        if data.remark:
-            o.supervisor_remark = (o.supervisor_remark or "") + ("\n" if o.supervisor_remark else "") + "[退回]" + data.remark
+        if o.status != STATUS_PROCESSING:
+            raise PermissionDeniedException(f"当前状态为「{o.status}」，仅「处理中」可退回")
+        if o.current_handler_id != user.id or o.supervisor_id != user.id:
+            raise PermissionDeniedException("当前非您审核，无法退回理财顾问")
         if not o.registrar_id:
-            raise PermissionDeniedException("没有可退回的理财顾问")
+            raise PermissionDeniedException("没有可退回的理财顾问，该核查单尚未派发登记员")
+        if not data.remark:
+            raise PermissionDeniedException("退回理财顾问时必须填写退回原因")
+        o.supervisor_remark = (o.supervisor_remark or "") + ("\n" if o.supervisor_remark else "") + "[退回]" + data.remark
         target_id = o.registrar_id
         o.supervisor_id = None
+        o.manager_id = None
         o.current_handler_id = target_id
         o.version += 1
+        o.updated_at = datetime.now()
+        registrar_name = user_name(o.registrar)
         add_audit(
             db, o, user,
             action="退回理财顾问补正",
             from_status=STATUS_PROCESSING, to_status=STATUS_PROCESSING,
-            remark=f"退回理财顾问：{o.registrar.full_name}" + (f"，原因：{data.remark}" if data.remark else ""),
+            remark=f"退回登记员：{registrar_name}，原因：{data.remark}，责任人变更为：{registrar_name}",
         )
         db.commit()
         db.refresh(o)
-        return await self.get_order(request, db, o.id)
+        return self._build_detail(o, user)
 
     @post("/{order_id:int}/submit-manager", tags=["交易核查单"])
     async def submit_to_manager(self, request: Request, db: Session, order_id: int, data: OrderProgress) -> OrderDetail:
@@ -456,8 +490,14 @@ class OrderController(Controller):
         o = db.query(VerificationOrder).filter(VerificationOrder.id == order_id).first()
         if not o:
             raise NotFoundException("交易核查单不存在")
-        if o.status != STATUS_PROCESSING or o.current_handler_id != user.id or o.supervisor_id != user.id or o.manager_id:
-            raise PermissionDeniedException("当前不能提交营业部经理复核")
+        if o.status != STATUS_PROCESSING:
+            raise PermissionDeniedException(f"当前状态为「{o.status}」，仅「处理中」可提交经理复核")
+        if o.current_handler_id != user.id or o.supervisor_id != user.id:
+            raise PermissionDeniedException("当前非您审核，无法提交营业部经理复核")
+        if o.manager_id:
+            raise PermissionDeniedException("该核查单已提交经理复核，请勿重复提交")
+        if not o.supervisor_remark and not data.remark:
+            raise PermissionDeniedException("提交经理复核前，请先填写审核意见或备注说明")
         managers = db.query(User).filter(User.role == ROLE_MANAGER).all()
         if not managers:
             raise NotFoundException("暂无营业部经理，请联系管理员")
@@ -467,15 +507,16 @@ class OrderController(Controller):
         o.manager_id = target.id
         o.current_handler_id = target.id
         o.version += 1
+        o.updated_at = datetime.now()
         add_audit(
             db, o, user,
             action="提交经理复核",
             from_status=STATUS_PROCESSING, to_status=STATUS_PROCESSING,
-            remark=f"提交给营业部经理：{target.full_name}" + (f"，备注：{data.remark}" if data.remark else ""),
+            remark=f"提交给营业部经理：{target.full_name}，责任人变更为：{target.full_name}" + (f"，备注：{data.remark}" if data.remark else ""),
         )
         db.commit()
         db.refresh(o)
-        return await self.get_order(request, db, o.id)
+        return self._build_detail(o, user)
 
     @post("/{order_id:int}/reject-supervisor", tags=["交易核查单"])
     async def reject_to_supervisor(self, request: Request, db: Session, order_id: int, data: OrderProgress) -> OrderDetail:
@@ -484,25 +525,30 @@ class OrderController(Controller):
         o = db.query(VerificationOrder).filter(VerificationOrder.id == order_id).first()
         if not o:
             raise NotFoundException("交易核查单不存在")
-        if o.status != STATUS_PROCESSING or o.current_handler_id != user.id or o.manager_id != user.id:
-            raise PermissionDeniedException("当前不能退回合规专员")
+        if o.status != STATUS_PROCESSING:
+            raise PermissionDeniedException(f"当前状态为「{o.status}」，仅「处理中」可退回")
+        if o.current_handler_id != user.id or o.manager_id != user.id:
+            raise PermissionDeniedException("当前非您复核，无法退回合规专员")
         if not o.supervisor_id:
-            raise PermissionDeniedException("没有可退回的合规专员")
-        if data.remark:
-            o.manager_remark = (o.manager_remark or "") + ("\n" if o.manager_remark else "") + "[退回]" + data.remark
+            raise PermissionDeniedException("没有可退回的合规专员，该核查单尚未分配合规审核")
+        if not data.remark:
+            raise PermissionDeniedException("退回合规专员时必须填写退回原因")
+        o.manager_remark = (o.manager_remark or "") + ("\n" if o.manager_remark else "") + "[退回]" + data.remark
         target_id = o.supervisor_id
         o.manager_id = None
         o.current_handler_id = target_id
         o.version += 1
+        o.updated_at = datetime.now()
+        supervisor_name = user_name(o.supervisor)
         add_audit(
             db, o, user,
             action="退回合规专员",
             from_status=STATUS_PROCESSING, to_status=STATUS_PROCESSING,
-            remark=f"退回合规专员：{o.supervisor.full_name}" + (f"，原因：{data.remark}" if data.remark else ""),
+            remark=f"退回合规专员：{supervisor_name}，原因：{data.remark}，责任人变更为：{supervisor_name}",
         )
         db.commit()
         db.refresh(o)
-        return await self.get_order(request, db, o.id)
+        return self._build_detail(o, user)
 
     @post("/{order_id:int}/archive", tags=["交易核查单"])
     async def archive_order(self, request: Request, db: Session, order_id: int, data: OrderProgress) -> OrderDetail:
@@ -511,23 +557,30 @@ class OrderController(Controller):
         o = db.query(VerificationOrder).filter(VerificationOrder.id == order_id).first()
         if not o:
             raise NotFoundException("交易核查单不存在")
-        if o.status != STATUS_PROCESSING or o.current_handler_id != user.id or o.manager_id != user.id:
-            raise PermissionDeniedException("当前不能归档")
+        if o.status != STATUS_PROCESSING:
+            raise PermissionDeniedException(f"当前状态为「{o.status}」，仅「处理中」可归档")
+        if o.current_handler_id != user.id or o.manager_id != user.id:
+            raise PermissionDeniedException("当前非您复核，无法归档")
+        if not o.registrar_remark:
+            raise PermissionDeniedException("登记员尚未填写补正记录，不可归档")
+        if not o.supervisor_remark:
+            raise PermissionDeniedException("合规专员尚未填写审核意见，不可归档")
         if data.remark:
             o.manager_remark = (o.manager_remark or "") + ("\n" if o.manager_remark else "") + data.remark
         from_status = o.status
         o.status = STATUS_CLOSED
         o.current_handler_id = None
         o.version += 1
+        o.updated_at = datetime.now()
         add_audit(
             db, o, user,
             action="复核归档",
             from_status=from_status, to_status=STATUS_CLOSED,
-            remark="核查完整，予以归档。" + (f"备注：{data.remark}" if data.remark else ""),
+            remark="核查完整，予以归档关闭。" + (f"备注：{data.remark}" if data.remark else ""),
         )
         db.commit()
         db.refresh(o)
-        return await self.get_order(request, db, o.id)
+        return self._build_detail(o, user)
 
     @post("/batch", tags=["交易核查单"])
     async def batch_action(self, request: Request, db: Session, data: BatchActionRequest) -> BatchResult:
@@ -544,7 +597,7 @@ class OrderController(Controller):
                     continue
                 if data.action == "assign" and user.role in (ROLE_MANAGER, ROLE_SUPERVISOR):
                     if o.status != STATUS_PENDING:
-                        raise PermissionDeniedException("非待派发状态")
+                        raise PermissionDeniedException(f"状态为「{o.status}」，非待派发不可派发")
                     if not data.target_id:
                         raise PermissionDeniedException("未指定理财顾问")
                     target = db.query(User).filter(User.id == data.target_id, User.role == ROLE_REGISTRAR).first()
@@ -556,10 +609,14 @@ class OrderController(Controller):
                     o.status = STATUS_PROCESSING
                     o.version += 1
                     add_audit(db, o, user, action="批量派发", from_status=from_status, to_status=STATUS_PROCESSING,
-                              remark=f"派发至{target.full_name}" + (f"，{data.remark}" if data.remark else ""))
+                              remark=f"派发至{target.full_name}，责任人：{target.full_name}" + (f"，{data.remark}" if data.remark else ""))
                 elif data.action == "archive" and user.role == ROLE_MANAGER:
-                    if o.status != STATUS_PROCESSING or o.manager_id != user.id or o.current_handler_id != user.id:
-                        raise PermissionDeniedException("状态不满足")
+                    if o.status != STATUS_PROCESSING:
+                        raise PermissionDeniedException(f"状态为「{o.status}」，不可归档")
+                    if o.manager_id != user.id or o.current_handler_id != user.id:
+                        raise PermissionDeniedException("非您复核的核查单不可归档")
+                    if not o.registrar_remark or not o.supervisor_remark:
+                        raise PermissionDeniedException("登记员/合规专员记录不完整，不可归档")
                     from_status = o.status
                     o.status = STATUS_CLOSED
                     o.current_handler_id = None
