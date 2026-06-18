@@ -28,6 +28,7 @@ const OrderDetail: React.FC = () => {
   const [reviews, setReviews] = useState<ElectricityReview[]>([]);
   const [compensations, setCompensations] = useState<CompensationConfirmation[]>([]);
   const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const [evidenceLoadError, setEvidenceLoadError] = useState<string | null>(null);
 
   const [showStatusModal, setShowStatusModal] = useState(false);
   const [statusAction, setStatusAction] = useState<'accept' | 'approve' | 'feedback'>('accept');
@@ -76,6 +77,7 @@ const OrderDetail: React.FC = () => {
     if (!id) return;
     
     setEvidenceLoading(true);
+    setEvidenceLoadError(null);
     try {
       const orderId = parseInt(id);
       const [warningRes, reviewRes, compensationRes] = await Promise.all([
@@ -86,8 +88,9 @@ const OrderDetail: React.FC = () => {
       setWarnings(warningRes.data.list);
       setReviews(reviewRes.data.list);
       setCompensations(compensationRes.data.list);
-    } catch (error) {
-      console.error('获取相关证据失败:', error);
+    } catch (err: any) {
+      console.error('获取相关证据失败:', err);
+      setEvidenceLoadError(err.message || '获取证据列表失败，请稍后重试或联系风控经理');
     } finally {
       setEvidenceLoading(false);
     }
@@ -474,6 +477,11 @@ const OrderDetail: React.FC = () => {
 
         {activeTab === 'evidence' && (
           <div>
+            {evidenceLoadError && (
+              <div className="alert alert-danger" style={{ marginBottom: '16px' }}>
+                ⚠️ {evidenceLoadError}
+              </div>
+            )}
             {evidenceLoading ? (
               <div style={{ textAlign: 'center', padding: '40px' }}>加载中...</div>
             ) : (
@@ -481,8 +489,12 @@ const OrderDetail: React.FC = () => {
                 <div className="detail-section">
                   <h4>预警记录</h4>
                   {warnings.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: '20px', color: '#999' }}>
-                      暂无预警记录
+                    <div style={{ textAlign: 'center', padding: '24px', color: '#999' }}>
+                      <div style={{ fontSize: '24px', marginBottom: '6px' }}>📭</div>
+                      当前订单暂无预警记录
+                      <div style={{ fontSize: '12px', color: '#bbb', marginTop: '4px' }}>
+                        如确认应存在预警，请联系风控经理核查
+                      </div>
                     </div>
                   ) : (
                     <div style={{ display: 'grid', gap: '12px' }}>
@@ -521,8 +533,12 @@ const OrderDetail: React.FC = () => {
                 <div className="detail-section">
                   <h4>复盘记录</h4>
                   {reviews.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: '20px', color: '#999' }}>
-                      暂无复盘记录
+                    <div style={{ textAlign: 'center', padding: '24px', color: '#999' }}>
+                      <div style={{ fontSize: '24px', marginBottom: '6px' }}>📭</div>
+                      当前订单暂无复盘记录
+                      <div style={{ fontSize: '12px', color: '#bbb', marginTop: '4px' }}>
+                        如确认应存在复盘，请联系风控经理核查
+                      </div>
                     </div>
                   ) : (
                     <div style={{ display: 'grid', gap: '12px' }}>
@@ -560,8 +576,12 @@ const OrderDetail: React.FC = () => {
                 <div className="detail-section">
                   <h4>补偿确认</h4>
                   {compensations.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: '20px', color: '#999' }}>
-                      暂无补偿确认
+                    <div style={{ textAlign: 'center', padding: '24px', color: '#999' }}>
+                      <div style={{ fontSize: '24px', marginBottom: '6px' }}>📭</div>
+                      当前订单暂无补偿确认
+                      <div style={{ fontSize: '12px', color: '#bbb', marginTop: '4px' }}>
+                        如确认应存在补偿记录，请联系风控经理核查
+                      </div>
                     </div>
                   ) : (
                     <div style={{ display: 'grid', gap: '12px' }}>

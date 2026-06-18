@@ -94,36 +94,80 @@ func GetWarningDetail(c *gin.Context) {
 	user := middleware.GetCurrentUser(c)
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ID格式错误"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "预警ID格式错误"})
 		return
 	}
-	reqOrderID, _ := strconv.ParseInt(c.Query("order_id"), 10, 64)
+
+	reqOrderIDStr := c.Query("order_id")
+	if reqOrderIDStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": fmt.Sprintf("缺少订单上下文参数 order_id。%s如需查看预警详情，请从订单详情页的\"相关证据\"入口进入，或在风控经理授权下访问。",
+				roleBasedHint(user.Role)),
+		})
+		return
+	}
+	reqOrderID, err := strconv.ParseInt(reqOrderIDStr, 10, 64)
+	if err != nil || reqOrderID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": fmt.Sprintf("订单上下文 order_id 参数非法（%s）。%s",
+				reqOrderIDStr, roleBasedHint(user.Role)),
+		})
+		return
+	}
 
 	var warning models.DeviationWarning
 	if err := database.DB.First(&warning, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "预警不存在"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "预警记录不存在或已被移除"})
 		return
 	}
 
-	if reqOrderID > 0 && warning.OrderID != reqOrderID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "该预警不属于当前订单，无法查看"})
+	if warning.OrderID != reqOrderID {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": fmt.Sprintf("该预警不属于当前订单（ID=%d），归属不匹配。%s",
+				reqOrderID, roleBasedHint(user.Role)),
+		})
 		return
 	}
 
-	if user.Role != config.RoleRiskManager && warning.OrderID > 0 {
+	if user.Role != config.RoleRiskManager {
 		var order models.DeviationOrder
-		if err := database.DB.First(&order, warning.OrderID).Error; err == nil {
-			if order.ResponsibleID != user.UserID {
-				c.JSON(http.StatusForbidden, gin.H{
-					"error": fmt.Sprintf("您不是该预警所属订单（%s）的责任人，无权限查看。如需查看请联系风控经理或订单责任人 %s。",
-						order.OrderNo, order.ResponsibleName),
-				})
-				return
-			}
+		if err := database.DB.First(&order, warning.OrderID).Error; err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": "预警关联订单不存在，无权限访问"})
+			return
+		}
+		if order.ResponsibleID != user.UserID {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": fmt.Sprintf("您不是该预警所属订单（%s）的责任人，无权限查看。%s",
+					order.OrderNo, roleBasedHint(user.Role, order.ResponsibleName)),
+			})
+			return
 		}
 	}
 
 	c.JSON(http.StatusOK, warning)
+}
+
+func roleBasedHint(role string, names ...string) string {
+	responsibleName := ""
+	if len(names) > 0 {
+		responsibleName = names[0]
+	}
+	switch role {
+	case config.RoleRiskManager:
+		return "您作为风控经理有权查看全部订单的证据，可在列表中使用正确的订单上下文重新进入。"
+	case config.RoleTradingSpecialist:
+		if responsibleName != "" {
+			return fmt.Sprintf("如业务需要，请联系风控经理或订单责任人 %s。", responsibleName)
+		}
+		return "您作为交易专员仅可查看本人负责订单的证据，如需扩大权限请联系风控经理。"
+	case config.RoleAccountManager:
+		if responsibleName != "" {
+			return fmt.Sprintf("如业务需要，请联系风控经理或订单责任人 %s。", responsibleName)
+		}
+		return "您作为客户经理仅可查看本人负责订单的证据，如需扩大权限请联系风控经理。"
+	default:
+		return "如需扩大访问范围，请联系风控经理。"
+	}
 }
 
 func GetReviews(c *gin.Context) {
@@ -175,32 +219,53 @@ func GetReviewDetail(c *gin.Context) {
 	user := middleware.GetCurrentUser(c)
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ID格式错误"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "复盘ID格式错误"})
 		return
 	}
-	reqOrderID, _ := strconv.ParseInt(c.Query("order_id"), 10, 64)
+
+	reqOrderIDStr := c.Query("order_id")
+	if reqOrderIDStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": fmt.Sprintf("缺少订单上下文参数 order_id。%s如需查看复盘详情，请从订单详情页的\"相关证据\"入口进入，或在风控经理授权下访问。",
+				roleBasedHint(user.Role)),
+		})
+		return
+	}
+	reqOrderID, err := strconv.ParseInt(reqOrderIDStr, 10, 64)
+	if err != nil || reqOrderID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": fmt.Sprintf("订单上下文 order_id 参数非法（%s）。%s",
+				reqOrderIDStr, roleBasedHint(user.Role)),
+		})
+		return
+	}
 
 	var review models.ElectricityReview
 	if err := database.DB.First(&review, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "复盘记录不存在"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "复盘记录不存在或已被移除"})
 		return
 	}
 
-	if reqOrderID > 0 && review.OrderID != reqOrderID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "该复盘记录不属于当前订单，无法查看"})
+	if review.OrderID != reqOrderID {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": fmt.Sprintf("该复盘不属于当前订单（ID=%d），归属不匹配。%s",
+				reqOrderID, roleBasedHint(user.Role)),
+		})
 		return
 	}
 
-	if user.Role != config.RoleRiskManager && review.OrderID > 0 {
+	if user.Role != config.RoleRiskManager {
 		var order models.DeviationOrder
-		if err := database.DB.First(&order, review.OrderID).Error; err == nil {
-			if order.ResponsibleID != user.UserID {
-				c.JSON(http.StatusForbidden, gin.H{
-					"error": fmt.Sprintf("您不是该复盘所属订单（%s）的责任人，无权限查看。如需查看请联系风控经理或订单责任人 %s。",
-						order.OrderNo, order.ResponsibleName),
-				})
-				return
-			}
+		if err := database.DB.First(&order, review.OrderID).Error; err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": "复盘关联订单不存在，无权限访问"})
+			return
+		}
+		if order.ResponsibleID != user.UserID {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": fmt.Sprintf("您不是该复盘所属订单（%s）的责任人，无权限查看。%s",
+					order.OrderNo, roleBasedHint(user.Role, order.ResponsibleName)),
+			})
+			return
 		}
 	}
 
@@ -256,32 +321,53 @@ func GetCompensationDetail(c *gin.Context) {
 	user := middleware.GetCurrentUser(c)
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ID格式错误"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "补偿确认ID格式错误"})
 		return
 	}
-	reqOrderID, _ := strconv.ParseInt(c.Query("order_id"), 10, 64)
+
+	reqOrderIDStr := c.Query("order_id")
+	if reqOrderIDStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": fmt.Sprintf("缺少订单上下文参数 order_id。%s如需查看补偿确认详情，请从订单详情页的\"相关证据\"入口进入，或在风控经理授权下访问。",
+				roleBasedHint(user.Role)),
+		})
+		return
+	}
+	reqOrderID, err := strconv.ParseInt(reqOrderIDStr, 10, 64)
+	if err != nil || reqOrderID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": fmt.Sprintf("订单上下文 order_id 参数非法（%s）。%s",
+				reqOrderIDStr, roleBasedHint(user.Role)),
+		})
+		return
+	}
 
 	var compensation models.CompensationConfirmation
 	if err := database.DB.First(&compensation, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "补偿确认不存在"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "补偿确认不存在或已被移除"})
 		return
 	}
 
-	if reqOrderID > 0 && compensation.OrderID != reqOrderID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "该补偿确认不属于当前订单，无法查看"})
+	if compensation.OrderID != reqOrderID {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": fmt.Sprintf("该补偿确认不属于当前订单（ID=%d），归属不匹配。%s",
+				reqOrderID, roleBasedHint(user.Role)),
+		})
 		return
 	}
 
-	if user.Role != config.RoleRiskManager && compensation.OrderID > 0 {
+	if user.Role != config.RoleRiskManager {
 		var order models.DeviationOrder
-		if err := database.DB.First(&order, compensation.OrderID).Error; err == nil {
-			if order.ResponsibleID != user.UserID {
-				c.JSON(http.StatusForbidden, gin.H{
-					"error": fmt.Sprintf("您不是该补偿所属订单（%s）的责任人，无权限查看。如需查看请联系风控经理或订单责任人 %s。",
-						order.OrderNo, order.ResponsibleName),
-				})
-				return
-			}
+		if err := database.DB.First(&order, compensation.OrderID).Error; err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": "补偿确认关联订单不存在，无权限访问"})
+			return
+		}
+		if order.ResponsibleID != user.UserID {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": fmt.Sprintf("您不是该补偿确认所属订单（%s）的责任人，无权限查看。%s",
+					order.OrderNo, roleBasedHint(user.Role, order.ResponsibleName)),
+			})
+			return
 		}
 	}
 
