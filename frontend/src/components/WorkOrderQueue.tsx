@@ -20,7 +20,7 @@ export default function WorkOrderQueue() {
     try {
       setLoading(true);
       const params = filterMode === 'my' && currentUser
-        ? { role: currentUser.role }
+        ? { handler_id: currentUser.id }
         : undefined;
       const data = await listWorkOrders(params);
       setOrders(data);
@@ -81,10 +81,10 @@ export default function WorkOrderQueue() {
         <div className="card" style={{ marginBottom: '20px', borderColor: 'var(--color-primary-light)' }}>
           <div className="card-body" style={{ padding: '12px 16px', fontSize: '13px' }}>
             <span style={{ color: 'var(--color-primary)', fontWeight: 600 }}>
-              当前角色：{roleLabelMap[currentUser.role] || currentUser.role}
+              当前处理人：{currentUser.display_name}（{roleLabelMap[currentUser.role] || currentUser.role}）
             </span>
             <span style={{ color: 'var(--color-gray-500)', marginLeft: '12px' }}>
-              仅显示分配给您角色的工单
+              仅显示当前分配给您办理的工单
             </span>
           </div>
         </div>

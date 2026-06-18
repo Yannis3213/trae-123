@@ -28,7 +28,7 @@ export default function WorkOrderList() {
       setError('');
       const params: ListQueryParams = {};
       if (filterMode === 'my' && currentUser) {
-        params.role = currentUser.role;
+        params.handler_id = currentUser.id;
       }
       if (roleFilter) params.role = roleFilter;
       if (statusFilter) params.status = statusFilter;
@@ -87,10 +87,10 @@ export default function WorkOrderList() {
         <div className="card" style={{ marginBottom: '20px', borderColor: 'var(--color-primary-light)' }}>
           <div className="card-body" style={{ padding: '12px 16px', fontSize: '13px' }}>
             <span style={{ color: 'var(--color-primary)', fontWeight: 600 }}>
-              当前角色：{roleLabelMap[currentUser.role] || currentUser.role}
+              当前处理人：{currentUser.display_name}（{roleLabelMap[currentUser.role] || currentUser.role}）
             </span>
             <span style={{ color: 'var(--color-gray-500)', marginLeft: '12px' }}>
-              仅显示分配给您角色的工单，可通过左侧筛选器调整
+              仅显示当前分配给您办理的工单，可通过左侧筛选器调整
             </span>
           </div>
         </div>
@@ -114,6 +114,8 @@ export default function WorkOrderList() {
               <option value="pending_submit">待提交</option>
               <option value="returned">已退回</option>
               <option value="resubmitted">重新提交</option>
+              <option value="approved">审核通过</option>
+              <option value="archived">已归档</option>
             </select>
           </div>
           <div style={{ minWidth: '140px' }}>

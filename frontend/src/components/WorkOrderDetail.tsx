@@ -231,36 +231,40 @@ export default function WorkOrderDetail({ workOrderId }: Props) {
 
   function getAvailableTransitions(): { to: string; label: string; variant: string }[] {
     const transitions: { to: string; label: string; variant: string }[] = [];
-    const role = currentUser?.role || '';
+    if (!currentUser) return transitions;
 
-    if (order.status === 'pending_submit') {
-      if (role === 'supervisor' || role === 'reviewer') {
-        transitions.push({ to: 'returned', label: '退回工单', variant: 'btn-danger' });
-      }
+    const isCurrentHandler = order.current_handler_id === currentUser.id;
+    if (!isCurrentHandler) return transitions;
+
+    const role = currentUser.role;
+
+    if (order.status === 'pending_submit' && role === 'supervisor') {
+      transitions.push({ to: 'returned', label: '退回工单', variant: 'btn-danger' });
     }
-    if (order.status === 'returned') {
-      if (role === 'registrar') {
-        transitions.push({ to: 'resubmitted', label: '补正提交', variant: 'btn-success' });
-      }
+    if (order.status === 'returned' && role === 'registrar') {
+      transitions.push({ to: 'resubmitted', label: '补正提交', variant: 'btn-success' });
     }
-    if (order.status === 'resubmitted') {
-      if (role === 'supervisor' || role === 'reviewer') {
-        transitions.push({ to: 'returned', label: '退回工单', variant: 'btn-danger' });
-      }
+    if (order.status === 'resubmitted' && role === 'supervisor') {
+      transitions.push({ to: 'returned', label: '退回工单', variant: 'btn-danger' });
     }
-    if (order.status === 'approved') {
-      if (role === 'reviewer') {
-        transitions.push({ to: 'returned', label: '复核退回', variant: 'btn-danger' });
-      }
+    if (order.status === 'approved' && role === 'reviewer') {
+      transitions.push({ to: 'returned', label: '复核退回', variant: 'btn-danger' });
     }
     return transitions;
   }
 
   const transitions = getAvailableTransitions();
-  const canAddCorrection = currentUser?.role === 'registrar' && order.status === 'returned';
-  const canEditEvidence = currentUser?.role === 'registrar' && order.status === 'returned';
-  const canApprove = currentUser?.role === 'supervisor' && (order.status === 'pending_submit' || order.status === 'resubmitted');
-  const canArchive = currentUser?.role === 'reviewer' && order.status === 'approved';
+  const isCurrentHandler = currentUser?.id === order.current_handler_id;
+  const canEditEvidence = currentUser?.role === 'registrar'
+    && order.status === 'returned'
+    && isCurrentHandler;
+  const canAddCorrection = canEditEvidence;
+  const canApprove = currentUser?.role === 'supervisor'
+    && (order.status === 'pending_submit' || order.status === 'resubmitted')
+    && isCurrentHandler;
+  const canArchive = currentUser?.role === 'reviewer'
+    && order.status === 'approved'
+    && isCurrentHandler;
 
   function ConflictBlock({ conflicts, type, title, icon }: {
     conflicts: StatusConflict[];

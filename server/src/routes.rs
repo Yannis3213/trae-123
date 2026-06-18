@@ -1107,14 +1107,12 @@ fn archive_work_order(
 fn validate_transition(from: &str, to: &str, role: &str) -> (bool, String) {
     match (from, to, role) {
         ("pending_submit", "returned", "supervisor") => (true, String::new()),
-        ("pending_submit", "returned", "reviewer") => (true, String::new()),
         ("pending_submit", "approved", "supervisor") => (true, String::new()),
 
         ("returned", "resubmitted", "registrar") => (true, String::new()),
         ("returned", "resubmitted", _) => (false, format!("角色「{}」无权限提交补正，仅仲裁登记员可操作", role_label(role))),
 
         ("resubmitted", "returned", "supervisor") => (true, String::new()),
-        ("resubmitted", "returned", "reviewer") => (true, String::new()),
         ("resubmitted", "approved", "supervisor") => (true, String::new()),
 
         ("approved", "returned", "reviewer") => (true, String::new()),
@@ -1122,7 +1120,7 @@ fn validate_transition(from: &str, to: &str, role: &str) -> (bool, String) {
 
         ("archived", _, _) => (false, "工单已归档，不可变更状态".to_string()),
 
-        _ => (false, format!("不允许的状态流转：{} -> {}", status_label(from), status_label(to))),
+        _ => (false, format!("不允许的状态流转：{} -> {}（当前角色：{}）", status_label(from), status_label(to), role_label(role))),
     }
 }
 
