@@ -184,8 +184,11 @@ export default function AuditTrail() {
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <div>
                     <span style={{ fontWeight: 600 }}>批次 {br.batch_id}</span>
+                    <span style={{ marginLeft: 8, fontSize: 12, color: "#888" }}>
+                      {br.operation_display}
+                    </span>
                     <span style={{ marginLeft: 12, fontSize: 13, color: "#666" }}>
-                      总计 {br.total} 条
+                      总计 {br.total_count} 条
                     </span>
                     <span style={{ marginLeft: 8, fontSize: 13, color: "#2e7d32" }}>
                       成功 {br.success_count}
@@ -195,15 +198,56 @@ export default function AuditTrail() {
                         失败 {br.fail_count}
                       </span>
                     )}
+                    {br.operator_name && (
+                      <span style={{ marginLeft: 8, fontSize: 12, color: "#888" }}>
+                        操作人: {br.operator_name}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#888" }}>
+                    {new Date(br.created_at).toLocaleString("zh-CN")}
                   </div>
                 </div>
-                {br.failures?.length > 0 && (
-                  <div style={{ marginTop: 8 }}>
-                    {br.failures.map((f, i) => (
-                      <div key={i} style={{ fontSize: 12, color: "#c62828" }}>
-                        {f.form_number}: {f.reason}
+                {br.items?.length > 0 && (
+                  <div style={{ marginTop: 10 }}>
+                    {br.items.map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          padding: "6px 10px",
+                          marginBottom: 4,
+                          background: item.success ? "#f9fff9" : "#ffebee",
+                          borderRadius: 4,
+                          fontSize: 12,
+                          color: item.success ? "#2e7d32" : "#c62828",
+                        }}
+                      >
+                        <span style={{ fontWeight: 500 }}>{item.form_number}</span>
+                        {item.success ? (
+                          <span style={{ marginLeft: 8 }}>
+                            成功 v{item.version}
+                            {item.from_status && item.to_status && (
+                              <span style={{ color: "#888", marginLeft: 8 }}>
+                                ({STATUS_MAP[item.from_status] || item.from_status} →{" "}
+                                {STATUS_MAP[item.to_status] || item.to_status})
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span style={{ marginLeft: 8 }}>失败: {item.error_reason}</span>
+                        )}
+                        {item.audit_remark && (
+                          <span style={{ color: "#888", marginLeft: 8, fontSize: 11 }}>
+                            备注: {item.audit_remark}
+                          </span>
+                        )}
                       </div>
                     ))}
+                  </div>
+                )}
+                {br.remark && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: "#888" }}>
+                    批次备注: {br.remark}
                   </div>
                 )}
               </div>

@@ -36,7 +36,14 @@ function QueuePage() {
       setRemark("");
       queryClient.invalidateQueries({ queryKey: ["forms"] });
       queryClient.invalidateQueries({ queryKey: ["batch-results"] });
+      queryClient.invalidateQueries({ queryKey: ["batch-results", result.batch_id] });
       queryClient.invalidateQueries({ queryKey: ["audit-trail"] });
+      result.items?.forEach((item: any) => {
+        if (item.form_id) {
+          queryClient.invalidateQueries({ queryKey: ["forms", item.form_id] });
+          queryClient.invalidateQueries({ queryKey: ["forms", item.form_id, "audit-trail"] });
+        }
+      });
     },
   });
 
@@ -212,14 +219,29 @@ function QueuePage() {
           }}
         >
           <div style={{ fontWeight: 600, marginBottom: 4 }}>
-            批次 {batchResult.batch_id}：成功 {batchResult.success_count} 条
+            批次 {batchResult.batch_id}：总计 {batchResult.total_count} 条，成功 {batchResult.success_count} 条
             {batchResult.fail_count > 0 && `，失败 ${batchResult.fail_count} 条`}
           </div>
-          {batchResult.failures?.length > 0 && (
-            <div>
-              {batchResult.failures.map((f: any, i: number) => (
-                <div key={i} style={{ color: "#c62828" }}>
-                  {f.form_number}: {f.reason}
+          {batchResult.items?.length > 0 && (
+            <div style={{ marginTop: 8 }}>
+              {batchResult.items.map((item: any) => (
+                <div
+                  key={item.id}
+                  style={{
+                    padding: "4px 8px",
+                    marginBottom: 2,
+                    background: item.success ? "transparent" : "#ffebee",
+                    borderRadius: 4,
+                    color: item.success ? "#2e7d32" : "#c62828",
+                    fontSize: 12,
+                  }}
+                >
+                  <span style={{ fontWeight: 500 }}>{item.form_number}</span>
+                  {item.success ? (
+                    <span> 成功 (v{item.version})</span>
+                  ) : (
+                    <span> 失败：{item.error_reason}</span>
+                  )}
                 </div>
               ))}
             </div>

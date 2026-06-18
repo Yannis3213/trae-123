@@ -1,6 +1,5 @@
 import React, { useState } from "react";
-import { api } from "../lib/api";
-import { BatchResult } from "../lib/api";
+import { api, BatchResult } from "../lib/api";
 
 interface Props {
   userId: string;
@@ -122,7 +121,7 @@ export default function BatchImport({ userId }: Props) {
             <span>批次号: <strong>{result.batch_id}</strong></span>
           </div>
           <div style={{ fontSize: 14, marginBottom: 8 }}>
-            总计 {result.total} 条，成功{" "}
+            总计 {result.total_count} 条，成功{" "}
             <span style={{ color: "#2e7d32", fontWeight: 600 }}>
               {result.success_count}
             </span>{" "}
@@ -137,24 +136,28 @@ export default function BatchImport({ userId }: Props) {
               </>
             )}
           </div>
-          {result.failures?.length > 0 && (
+          {result.items?.length > 0 && (
             <div style={{ marginTop: 12 }}>
-              <h4 style={{ margin: "0 0 8px", fontSize: 14, color: "#c62828" }}>
-                失败详情
-              </h4>
-              {result.failures.map((f, i) => (
+              <h4 style={{ margin: "0 0 8px", fontSize: 14 }}>处理明细</h4>
+              {result.items.map((item) => (
                 <div
-                  key={i}
+                  key={item.id}
                   style={{
-                    background: "#ffebee",
+                    background: item.success ? "#f9fff9" : "#ffebee",
                     padding: "8px 12px",
                     borderRadius: 4,
                     marginBottom: 4,
                     fontSize: 13,
-                    color: "#c62828",
+                    color: item.success ? "#2e7d32" : "#c62828",
                   }}
                 >
-                  <strong>{f.form_number}</strong>: {f.reason}
+                  <strong>{item.form_number}</strong>:{" "}
+                  {item.success ? `成功 v${item.version}` : `失败 - ${item.error_reason}`}
+                  {item.audit_remark && (
+                    <span style={{ color: "#888", marginLeft: 8 }}>
+                      ({item.audit_remark})
+                    </span>
+                  )}
                 </div>
               ))}
             </div>

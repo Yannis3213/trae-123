@@ -53,12 +53,34 @@ export interface AuditRecord {
   created_at: string;
 }
 
+export interface BatchItem {
+  id: string;
+  form_number: string;
+  form_id: string | null;
+  operator_id: string | null;
+  operator_name: string | null;
+  success: boolean;
+  error_reason: string;
+  version: number;
+  audit_remark: string;
+  from_status: string;
+  to_status: string;
+  created_at: string;
+}
+
 export interface BatchResult {
+  id: string;
   batch_id: string;
-  total: number;
+  operation: string;
+  operation_display: string;
+  operator_id: string | null;
+  operator_name: string | null;
+  total_count: number;
   success_count: number;
   fail_count: number;
-  failures: { form_number: string; reason: string }[];
+  remark: string;
+  items: BatchItem[];
+  created_at: string;
 }
 
 export const api = {
@@ -112,4 +134,6 @@ export const api = {
     const query = qs.toString();
     return request<BatchResult[]>(`/batch-results${query ? `?${query}` : ""}`);
   },
+  getBatchResult: (batchId: string) =>
+    request<BatchResult>(`/batch-results/${batchId}`),
 };
