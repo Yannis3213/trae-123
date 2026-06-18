@@ -38,6 +38,11 @@ const OrderDetail: React.FC = () => {
   const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
   const [statusLoading, setStatusLoading] = useState(false);
 
+  const [showEvidenceModal, setShowEvidenceModal] = useState(false);
+  const [evidenceType, setEvidenceType] = useState<'warning' | 'review' | 'compensation'>('warning');
+  const [evidenceDetail, setEvidenceDetail] = useState<any>(null);
+  const [evidenceDetailLoading, setEvidenceDetailLoading] = useState(false);
+
   const fetchData = async () => {
     if (!id) return;
     
@@ -175,6 +180,39 @@ const OrderDetail: React.FC = () => {
     { key: 'evidence', label: '相关证据' },
   ];
 
+  const viewEvidenceDetail = async (type: 'warning' | 'review' | 'compensation', evidenceId: number) => {
+    setEvidenceType(type);
+    setShowEvidenceModal(true);
+    setEvidenceDetail(null);
+    setEvidenceDetailLoading(true);
+
+    try {
+      let res;
+      if (type === 'warning') {
+        res = await warningApi.getDetail(evidenceId);
+      } else if (type === 'review') {
+        res = await reviewApi.getDetail(evidenceId);
+      } else {
+        res = await compensationApi.getDetail(evidenceId);
+      }
+      setEvidenceDetail(res.data);
+    } catch (error) {
+      console.error('获取证据详情失败:', error);
+      alert('获取证据详情失败');
+    } finally {
+      setEvidenceDetailLoading(false);
+    }
+  };
+
+  const getEvidenceTitle = () => {
+    switch (evidenceType) {
+      case 'warning': return '预警详情';
+      case 'review': return '复盘详情';
+      case 'compensation': return '补偿确认详情';
+      default: return '详情';
+    }
+  };
+
   if (loading) {
     return (
       <div className="container">
@@ -290,6 +328,16 @@ const OrderDetail: React.FC = () => {
                   <span className="label">截止时间：</span>
                   <span className="value">{order.due_date}</span>
                 </div>
+                {order.batch_id && (
+                  <div className="detail-item">
+                    <span className="label">关联批次：</span>
+                    <span className="value">
+                      <a href="javascript:void(0)" onClick={() => navigate(`/batch/${order.batch_id}`)} style={{ color: '#1890ff' }}>
+                        查看批次详情 →
+                      </a>
+                    </span>
+                  </div>
+                )}
                 <div className="detail-item">
                   <span className="label">创建时间：</span>
                   <span className="value">{order.created_at}</span>
@@ -430,11 +478,20 @@ const OrderDetail: React.FC = () => {
                               创建时间：{warning.created_at}
                             </div>
                           </div>
-                          {warning.evidence_url && (
-                            <a href={warning.evidence_url} target="_blank" rel="noopener noreferrer">
-                              查看证据
-                            </a>
-                          )}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
+                            <button
+                              className="btn btn-default"
+                              style={{ fontSize: '12px', padding: '4px 10px' }}
+                              onClick={() => viewEvidenceDetail('warning', warning.id)}
+                            >
+                              查看详情
+                            </button>
+                            {warning.evidence_url && (
+                              <a href={warning.evidence_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: '13px' }}>
+                                查看证据
+                              </a>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -460,11 +517,20 @@ const OrderDetail: React.FC = () => {
                               分析：{review.analysis}
                             </div>
                           </div>
-                          {review.evidence_url && (
-                            <a href={review.evidence_url} target="_blank" rel="noopener noreferrer">
-                              查看证据
-                            </a>
-                          )}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
+                            <button
+                              className="btn btn-default"
+                              style={{ fontSize: '12px', padding: '4px 10px' }}
+                              onClick={() => viewEvidenceDetail('review', review.id)}
+                            >
+                              查看详情
+                            </button>
+                            {review.evidence_url && (
+                              <a href={review.evidence_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: '13px' }}>
+                                查看证据
+                              </a>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -493,11 +559,20 @@ const OrderDetail: React.FC = () => {
                               {compensation.confirmed_at && ` · 确认时间：${compensation.confirmed_at}`}
                             </div>
                           </div>
-                          {compensation.evidence_url && (
-                            <a href={compensation.evidence_url} target="_blank" rel="noopener noreferrer">
-                              查看证据
-                            </a>
-                          )}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
+                            <button
+                              className="btn btn-default"
+                              style={{ fontSize: '12px', padding: '4px 10px' }}
+                              onClick={() => viewEvidenceDetail('compensation', compensation.id)}
+                            >
+                              查看详情
+                            </button>
+                            {compensation.evidence_url && (
+                              <a href={compensation.evidence_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: '13px' }}>
+                                查看证据
+                              </a>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -508,6 +583,161 @@ const OrderDetail: React.FC = () => {
           </div>
         )}
       </div>
+
+      {showEvidenceModal && (
+        <div className="modal-overlay" onClick={() => setShowEvidenceModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '500px' }}>
+            <div className="modal-header">
+              <h3>{getEvidenceTitle()}</h3>
+              <button className="close-btn" onClick={() => setShowEvidenceModal(false)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              {evidenceDetailLoading ? (
+                <div style={{ textAlign: 'center', padding: '40px' }}>加载中...</div>
+              ) : evidenceDetail ? (
+                <div>
+                  {evidenceType === 'warning' && (
+                    <>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">预警类型：</span>
+                        <span className="value">{evidenceDetail.warning_type}</span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">预警等级：</span>
+                        <span className="value">{renderTag(evidenceDetail.level, WARNING_LEVEL_COLORS)}</span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">关联订单：</span>
+                        <span className="value">{evidenceDetail.order_id || '无'}</span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">预警内容：</span>
+                        <div style={{ flex: 1, background: '#f5f5f5', padding: '10px', borderRadius: '4px' }}>
+                          {evidenceDetail.content}
+                        </div>
+                      </div>
+                      {evidenceDetail.evidence_url && (
+                        <div className="detail-item">
+                          <span className="label">证据链接：</span>
+                          <span className="value">
+                            <a href={evidenceDetail.evidence_url} target="_blank" rel="noopener noreferrer" style={{ color: '#1890ff' }}>
+                              查看证据 →
+                            </a>
+                          </span>
+                        </div>
+                      )}
+                      <div className="detail-item" style={{ marginTop: '12px' }}>
+                        <span className="label">创建时间：</span>
+                        <span className="value">{evidenceDetail.created_at}</span>
+                      </div>
+                    </>
+                  )}
+
+                  {evidenceType === 'review' && (
+                    <>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">客户名称：</span>
+                        <span className="value">{evidenceDetail.customer_name}</span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">复盘月份：</span>
+                        <span className="value">{evidenceDetail.review_month}</span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">实际用电量：</span>
+                        <span className="value">{evidenceDetail.actual_usage} kWh</span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">预测用电量：</span>
+                        <span className="value">{evidenceDetail.forecast_usage} kWh</span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">偏差量：</span>
+                        <span className="value" style={{ color: evidenceDetail.deviation > 0 ? '#ff4d4f' : '#52c41a' }}>
+                          {evidenceDetail.deviation > 0 ? '+' : ''}{evidenceDetail.deviation} kWh
+                        </span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">分析内容：</span>
+                        <div style={{ flex: 1, background: '#f5f5f5', padding: '10px', borderRadius: '4px' }}>
+                          {evidenceDetail.analysis}
+                        </div>
+                      </div>
+                      {evidenceDetail.evidence_url && (
+                        <div className="detail-item">
+                          <span className="label">证据链接：</span>
+                          <span className="value">
+                            <a href={evidenceDetail.evidence_url} target="_blank" rel="noopener noreferrer" style={{ color: '#1890ff' }}>
+                              查看证据 →
+                            </a>
+                          </span>
+                        </div>
+                      )}
+                      <div className="detail-item" style={{ marginTop: '12px' }}>
+                        <span className="label">创建时间：</span>
+                        <span className="value">{evidenceDetail.created_at}</span>
+                      </div>
+                    </>
+                  )}
+
+                  {evidenceType === 'compensation' && (
+                    <>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">客户名称：</span>
+                        <span className="value">{evidenceDetail.customer_name}</span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">补偿金额：</span>
+                        <span className="value">¥{evidenceDetail.compensation_amount.toLocaleString()}</span>
+                      </div>
+                      <div className="detail-item" style={{ marginBottom: '12px' }}>
+                        <span className="label">确认状态：</span>
+                        <span className="value">
+                          <span className="tag" style={{
+                            background: evidenceDetail.confirmation_status === '已确认' ? '#52c41a' : '#faad14',
+                            color: '#fff'
+                          }}>
+                            {evidenceDetail.confirmation_status}
+                          </span>
+                        </span>
+                      </div>
+                      {evidenceDetail.evidence_url && (
+                        <div className="detail-item" style={{ marginBottom: '12px' }}>
+                          <span className="label">证据链接：</span>
+                          <span className="value">
+                            <a href={evidenceDetail.evidence_url} target="_blank" rel="noopener noreferrer" style={{ color: '#1890ff' }}>
+                              查看证据 →
+                            </a>
+                          </span>
+                        </div>
+                      )}
+                      {evidenceDetail.confirmed_at && (
+                        <div className="detail-item" style={{ marginBottom: '12px' }}>
+                          <span className="label">确认时间：</span>
+                          <span className="value">{evidenceDetail.confirmed_at}</span>
+                        </div>
+                      )}
+                      <div className="detail-item">
+                        <span className="label">创建时间：</span>
+                        <span className="value">{evidenceDetail.created_at}</span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div style={{ textAlign: 'center', padding: '40px', color: '#999' }}>暂无数据</div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-primary" onClick={() => setShowEvidenceModal(false)}>
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showStatusModal && (
         <div className="modal-overlay" onClick={() => setShowStatusModal(false)}>
