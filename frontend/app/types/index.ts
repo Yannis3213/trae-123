@@ -1,0 +1,138 @@
+export type TicketStatus =
+  | "pending_correction"
+  | "under_review"
+  | "completed";
+
+export type ProcessModule =
+  | "production_order"
+  | "process_inspection"
+  | "finished_warehousing";
+
+export type WarningLevel =
+  | "normal"
+  | "attention"
+  | "urgent"
+  | "critical";
+
+export type Role =
+  | "material_clerk"
+  | "quality_engineer"
+  | "production_manager";
+
+export interface ProductionTicket {
+  id: string;
+  ticket_no: string;
+  product_name: string;
+  product_model: string;
+  batch_no: string;
+  quantity: number;
+  process_module: string;
+  status: string;
+  current_handler: string;
+  responsible_person: string;
+  deadline: string;
+  warning_level: string;
+  version: number;
+  audit_remark: string | null;
+  correction_required: boolean;
+  correction_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuditLog {
+  id: string;
+  ticket_id: string;
+  ticket_no: string;
+  operator: string;
+  operator_role: string;
+  action: string;
+  from_status: string;
+  to_status: string;
+  failure_reason: string | null;
+  remark: string | null;
+  created_at: string;
+}
+
+export interface BatchFailure {
+  ticket_id: string;
+  ticket_no: string;
+  reason: string;
+}
+
+export interface BatchUpdateResult {
+  success_count: number;
+  failed_count: number;
+  failures: BatchFailure[];
+}
+
+export interface TicketListResponse {
+  tickets: ProductionTicket[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface AuditLogListResponse {
+  logs: AuditLog[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface TicketQueryParams {
+  status?: string;
+  process_module?: string;
+  warning_level?: string;
+  responsible_person?: string;
+  keyword?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface TicketUpdateRequest {
+  status?: string;
+  correction_note?: string;
+  remark?: string;
+  operator: string;
+  operator_role: string;
+}
+
+export interface BatchUpdateRequest {
+  ticket_ids: string[];
+  status: string;
+  remark?: string;
+  operator: string;
+  operator_role: string;
+}
+
+export interface UserInfo {
+  username: string;
+  role: string;
+  role_display: string;
+}
+
+export const TicketStatusDisplay: Record<string, string> = {
+  pending_correction: "待补正",
+  under_review: "复核中",
+  completed: "办结",
+};
+
+export const ProcessModuleDisplay: Record<string, string> = {
+  production_order: "工单投产",
+  process_inspection: "制程巡检",
+  finished_warehousing: "完工入库",
+};
+
+export const WarningLevelDisplay: Record<string, string> = {
+  normal: "正常",
+  attention: "注意",
+  urgent: "紧急",
+  critical: "特急",
+};
+
+export const RoleDisplay: Record<string, string> = {
+  material_clerk: "物料员",
+  quality_engineer: "品质工程师",
+  production_manager: "生产经理",
+};
