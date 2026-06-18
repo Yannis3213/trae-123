@@ -11,9 +11,9 @@ export default function ImportPage() {
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [batchId, setBatchId] = useState<string | null>(null);
-  const [uploadResult, setUploadResult] = useState<{ batch_id: string; total: number; passed: number; failed: number; errors: ImportValidationResult[] } | null>(null);
-  const [importResult, setImportResult] = useState<{ imported: number } | null>(null);
+  const [batchId, setBatchId] = useState<number | null>(null);
+  const [uploadResult, setUploadResult] = useState<{ batch_id: number; batch_no: string; total_count: number; passed_count: number; failed_count: number; has_errors: boolean; errors: ImportValidationResult[] } | null>(null);
+  const [importResult, setImportResult] = useState<{ success: boolean; batch_id: number; batch_no: string; imported_count: number } | null>(null);
   const [error, setError] = useState('');
 
   const handleFileDrop = useCallback((e: React.DragEvent) => {
@@ -47,7 +47,7 @@ export default function ImportPage() {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const result = await api.upload<{ batch_id: string; total: number; passed: number; failed: number; errors: ImportValidationResult[] }>('/api/import/upload', formData);
+      const result = await api.upload<{ batch_id: number; batch_no: string; total_count: number; passed_count: number; failed_count: number; has_errors: boolean; errors: ImportValidationResult[] }>('/api/import/upload', formData);
       setBatchId(result.batch_id);
       setUploadResult(result);
     } catch (err) {
@@ -62,7 +62,7 @@ export default function ImportPage() {
     setUploading(true);
     setError('');
     try {
-      const result = await api.post<{ imported: number }>('/api/import/confirm', { batch_id: batchId });
+      const result = await api.post<{ success: boolean; batch_id: number; batch_no: string; imported_count: number }>('/api/import/confirm', { batch_id: batchId });
       setImportResult(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : '确认失败');
@@ -71,7 +71,7 @@ export default function ImportPage() {
     }
   };
 
-  const hasErrors = uploadResult && uploadResult.failed > 0;
+  const hasErrors = uploadResult?.has_errors === true;
 
   return (
     <ProtectedRoute allowedRoles={['registrar']}>
@@ -146,7 +146,7 @@ export default function ImportPage() {
               <CheckCircle2 size={20} className="text-green-600" />
               <div className="text-sm">
                 <span className="text-green-800 font-medium">导入成功！</span>
-                <span className="text-green-700 ml-2">共导入 {importResult.imported} 条</span>
+                <span className="text-green-700 ml-2">共导入 {importResult.imported_count} 条</span>
               </div>
             </div>
           )}
@@ -156,7 +156,7 @@ export default function ImportPage() {
               <div className="flex items-center gap-2 mb-2">
                 <AlertCircle size={16} className="text-orange-500" />
                 <span className="text-sm font-medium text-orange-700">
-                  发现 {uploadResult.errors.length} 个问题，请修正后重新上传
+                  发现 {uploadResult.failed_count} 个问题（通过 {uploadResult.passed_count}/{uploadResult.total_count}），请修正后重新上传
                 </span>
               </div>
               <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
@@ -191,7 +191,7 @@ export default function ImportPage() {
           {uploadResult && !hasErrors && !importResult && (
             <div className="mt-4 p-4 rounded-md bg-green-50 border border-green-200 flex items-center gap-2">
               <CheckCircle2 size={20} className="text-green-600" />
-              <span className="text-sm text-green-800">数据验证通过，可以导入</span>
+              <span className="text-sm text-green-800">数据验证通过（{uploadResult.passed_count} 条），可以导入</span>
             </div>
           )}
         </main>

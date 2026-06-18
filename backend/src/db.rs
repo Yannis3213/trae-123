@@ -174,7 +174,8 @@ fn seed_data(conn: &Connection) {
             (2, 'CP-2024-002', '某门店服务态度投诉', 'under_review', 2, 1, '2024-12-15', 'BATCH-001', '线下台账', '2024-02-10 09:00:00', '2024-02-20 16:00:00'),
             (3, 'CP-2024-003', '某门店卫生问题投诉', 'submitted', 2, 1, '2024-06-01', 'BATCH-002', '批量导入', '2024-03-01 11:30:00', '2024-03-01 11:30:00'),
             (4, 'CP-2024-004', '某门店退款纠纷', 'returned', 1, 1, '2024-12-20', 'BATCH-002', '批量导入', '2024-04-05 08:00:00', '2024-05-10 12:00:00'),
-            (5, 'CP-2024-005', '某门店价格欺诈投诉', 'under_review', 2, 1, '2024-12-30', 'BATCH-003', '线下台账', '2024-05-15 10:00:00', '2024-06-01 09:00:00');
+            (5, 'CP-2024-005', '某门店价格欺诈投诉', 'under_review', 2, 1, '2024-12-30', 'BATCH-003', '线下台账', '2024-05-15 10:00:00', '2024-06-01 09:00:00'),
+            (6, 'CP-2024-006', '某门店外卖配送超时投诉', 'archived', 3, 1, '2024-09-30', 'BATCH-004', '线下台账', '2024-07-01 09:00:00', '2024-09-15 16:00:00');
         ",
     )
     .expect("Failed to seed complaints");
@@ -186,7 +187,8 @@ fn seed_data(conn: &Connection) {
             (2, 2, '服务质量', '店员态度恶劣，拒绝提供退换货服务', '2024-02-09', '海淀区学院路店', NULL, '钱女士', '13900139002', '加强员工培训，给予顾客补偿', '2024-02-10 09:00:00', '2024-02-15 11:00:00'),
             (3, 3, '环境卫生', '门店卫生条件差，地面油腻，操作台脏乱', '2024-02-28', '西城区西单店', NULL, '孙先生', '13700137003', NULL, '2024-03-01 11:30:00', '2024-03-01 11:30:00'),
             (4, 4, '退款问题', '顾客要求退款但门店拒绝，引发纠纷', '2024-04-04', '东城区王府井店', '外卖套餐', '李先生', '13600136004', '协调退款事宜', '2024-04-05 08:00:00', '2024-04-08 10:00:00'),
-            (5, 5, '价格问题', '门店标价与实际收费不一致，存在价格欺诈嫌疑', '2024-05-14', '丰台区方庄店', '套餐A', '周先生', '13500135005', '核实价格差异，按规定赔偿差价', '2024-05-15 10:00:00', '2024-05-15 10:00:00');
+            (5, 5, '价格问题', '门店标价与实际收费不一致，存在价格欺诈嫌疑', '2024-05-14', '丰台区方庄店', '套餐A', '周先生', '13500135005', '核实价格差异，按规定赔偿差价', '2024-05-15 10:00:00', '2024-05-15 10:00:00'),
+            (6, 6, '配送超时', '外卖订单配送严重超时，导致餐品变凉，顾客不满', '2024-06-30', '朝阳区望京店', '外卖套餐B', '吴女士', '13400134006', '免除配送费并补偿优惠券，优化配送流程', '2024-07-01 09:00:00', '2024-07-05 11:00:00');
         ",
     )
     .expect("Failed to seed complaint_handling");
@@ -198,7 +200,8 @@ fn seed_data(conn: &Connection) {
             (2, 2, '优惠券', NULL, '服务态度投诉补偿', NULL, NULL, NULL, '2024-02-10 09:00:00', '2024-02-10 09:00:00'),
             (3, 3, '整改通知', 0, '卫生问题需整改', 'pending', NULL, NULL, '2024-03-01 11:30:00', '2024-03-01 11:30:00'),
             (4, 4, '退款', 299.00, '退还顾客购买金额', 'pending', NULL, NULL, '2024-04-05 08:00:00', '2024-04-08 10:00:00'),
-            (5, 5, '差价赔偿', 50.00, '价格差异赔偿', 'approved', '审核主管-李四', '2024-05-25 10:00:00', '2024-05-15 10:00:00', '2024-05-25 10:00:00');
+            (5, 5, '差价赔偿', 50.00, '价格差异赔偿', 'approved', '审核主管-李四', '2024-05-25 10:00:00', '2024-05-15 10:00:00', '2024-05-25 10:00:00'),
+            (6, 6, '优惠券', 100.00, '配送超时补偿顾客', 'approved', '审核主管-李四', '2024-07-20 10:00:00', '2024-07-01 09:00:00', '2024-07-20 10:00:00');
         ",
     )
     .expect("Failed to seed compensation_registration");
@@ -207,7 +210,8 @@ fn seed_data(conn: &Connection) {
         "
         INSERT INTO return_visit_closure (id, complaint_id, visit_method, visit_result, customer_satisfaction, closure_evidence, visited_by, visited_at, created_at, updated_at) VALUES
             (1, 1, '电话回访', '顾客表示满意', '满意', '回访录音', '客诉登记员-张三', '2024-02-01 14:00:00', '2024-01-15 10:00:00', '2024-02-01 14:00:00'),
-            (2, 5, '电话回访', '顾客要求进一步赔偿', NULL, '回访记录-部分', '客诉登记员-张三', '2024-05-28 14:00:00', '2024-05-15 10:00:00', '2024-05-28 14:00:00');
+            (2, 5, '电话回访', '顾客要求进一步赔偿', NULL, '回访记录-部分', '客诉登记员-张三', '2024-05-28 14:00:00', '2024-05-15 10:00:00', '2024-05-28 14:00:00'),
+            (3, 6, '电话回访', '顾客表示满意', '满意', '回访录音及满意度确认书', '复核负责人-王五', '2024-08-20 14:00:00', '2024-07-01 09:00:00', '2024-08-20 14:00:00');
         ",
     )
     .expect("Failed to seed return_visit_closure");
@@ -241,7 +245,18 @@ fn seed_data(conn: &Connection) {
             (5, 1, 'submit', 'draft', 'submitted', '提交价格欺诈投诉', NULL, '2024-05-16 09:00:00'),
             (5, 2, 'process', 'submitted', 'under_review', '开始处理价格欺诈问题', NULL, '2024-05-20 10:00:00'),
             (5, 2, 'approve_blocked', 'under_review', NULL, '尝试审批但回访关闭不完整', '顾客满意度未填写，无法归档', '2024-06-01 08:30:00'),
-            (5, 1, 'update_handling', NULL, NULL, NULL, 'Updated complaint handling data during review', '2024-05-22 14:00:00');
+            (5, 1, 'update_handling', NULL, NULL, NULL, 'Updated complaint handling data during review', '2024-05-22 14:00:00'),
+            (6, 1, 'create', NULL, 'draft', NULL, NULL, '2024-07-01 09:00:00'),
+            (6, 1, 'assign', NULL, 'draft', NULL, 'Auto-assigned to reviewer: 审核主管-李四 (ID:2)', '2024-07-01 09:00:01'),
+            (6, 1, 'submit', 'draft', 'submitted', '提交配送超时投诉', NULL, '2024-07-02 10:00:00'),
+            (6, 1, 'assign', 'submitted', NULL, NULL, 'Auto-assigned to reviewer: 审核主管-李四 (ID:2)', '2024-07-02 10:00:01'),
+            (6, 2, 'process', 'submitted', 'under_review', '开始处理配送超时问题', NULL, '2024-07-05 09:00:00'),
+            (6, 2, 'update_compensation', NULL, NULL, NULL, 'Updated compensation registration data', '2024-07-20 10:00:00'),
+            (6, 2, 'approve', 'under_review', 'reviewed', '审核通过，补偿方案合理', NULL, '2024-07-22 11:00:00'),
+            (6, 2, 'assign', 'reviewed', NULL, NULL, 'Auto-assigned to archiver: 复核负责人-王五 (ID:3)', '2024-07-22 11:00:01'),
+            (6, 3, 'review', 'reviewed', 'under_archive', '复核通过，可以进行归档', NULL, '2024-08-15 09:00:00'),
+            (6, 3, 'update_return_visit', NULL, NULL, NULL, 'Updated return visit closure data', '2024-08-20 14:00:00'),
+            (6, 3, 'archive', 'under_archive', 'archived', '归档完成', NULL, '2024-09-15 16:00:00');
         ",
     )
     .expect("Failed to seed additional audit_trail");
@@ -261,7 +276,10 @@ fn seed_data(conn: &Connection) {
             (4, 2, '退款申请表.pdf', 'data/uploads/退款申请表.pdf', 'pdf', 88000, 'compensation', '2024-04-10 11:00:00'),
             (5, 1, '价格标签照片.jpg', 'data/uploads/价格标签照片.jpg', 'jpg', 220000, 'handling', '2024-05-15 11:00:00'),
             (5, 1, '消费小票.jpg', 'data/uploads/消费小票.jpg', 'jpg', 175000, 'handling', '2024-05-15 11:30:00'),
-            (5, 2, '差价赔偿凭证.pdf', 'data/uploads/差价赔偿凭证.pdf', 'pdf', 92000, 'compensation', '2024-05-25 10:30:00');
+            (5, 2, '差价赔偿凭证.pdf', 'data/uploads/差价赔偿凭证.pdf', 'pdf', 92000, 'compensation', '2024-05-25 10:30:00'),
+            (6, 1, '配送超时截图.jpg', 'data/uploads/配送超时截图.jpg', 'jpg', 195000, 'handling', '2024-07-01 10:00:00'),
+            (6, 2, '补偿审批单.pdf', 'data/uploads/补偿审批单.pdf', 'pdf', 110000, 'compensation', '2024-07-20 10:30:00'),
+            (6, 3, '回访录音.mp3', 'data/uploads/回访录音_006.mp3', 'mp3', 480000, 'visit', '2024-08-20 14:30:00');
         ",
     )
     .expect("Failed to seed attachments");
@@ -271,7 +289,8 @@ fn seed_data(conn: &Connection) {
         INSERT INTO import_batches (id, batch_no, operator_id, total_count, passed_count, failed_count, source_file, status, created_at) VALUES
             (1, 'BATCH-001', 1, 2, 2, 0, '客诉台账批次1.csv', 'confirmed', '2024-01-10 09:00:00'),
             (2, 'BATCH-002', 1, 2, 2, 0, '客诉台账批次2.csv', 'confirmed', '2024-02-28 14:00:00'),
-            (3, 'BATCH-003', 1, 1, 1, 0, '客诉台账批次3.csv', 'pending', '2024-05-14 16:00:00');
+            (3, 'BATCH-003', 1, 1, 1, 0, '客诉台账批次3.csv', 'pending', '2024-05-14 16:00:00'),
+            (4, 'BATCH-004', 1, 1, 1, 0, '客诉台账批次4.csv', 'confirmed', '2024-06-30 14:00:00');
         ",
     )
     .expect("Failed to seed import_batches");
@@ -465,4 +484,29 @@ pub fn update_complaint_status(conn: &Connection, id: i64, status: &str) {
         rusqlite::params![status, id],
     )
     .expect("Failed to update complaint status");
+}
+
+pub fn query_first_user_by_role(conn: &Connection, role: &str) -> Option<models::User> {
+    let mut stmt = conn
+        .prepare("SELECT id, username, password_hash, role, display_name, created_at FROM users WHERE role = ?1 LIMIT 1")
+        .ok()?;
+    stmt.query_row([role], |row| {
+        Ok(models::User {
+            id: row.get(0)?,
+            username: row.get(1)?,
+            password_hash: row.get(2)?,
+            role: row.get(3)?,
+            display_name: row.get(4)?,
+            created_at: row.get(5)?,
+        })
+    })
+    .ok()
+}
+
+pub fn update_complaint_assignee(conn: &Connection, id: i64, assignee_id: i64) {
+    conn.execute(
+        "UPDATE complaints SET assignee_id = ?1, updated_at = datetime('now') WHERE id = ?2",
+        rusqlite::params![assignee_id, id],
+    )
+    .expect("Failed to update complaint assignee");
 }

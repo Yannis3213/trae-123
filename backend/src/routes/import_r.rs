@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader};
 use std::sync::Mutex;
 
 use crate::auth;
+use crate::db;
 use crate::models;
 
 #[derive(FromForm)]
@@ -205,6 +206,7 @@ pub async fn upload(
         "total_count": total_count,
         "passed_count": passed_count,
         "failed_count": failed_count,
+        "has_errors": failed_count > 0,
         "errors": errors
     })))
 }
@@ -232,12 +234,26 @@ pub fn confirm(
         return Err((rocket::http::Status::Forbidden, "Only the batch creator can confirm".to_string()));
     }
 
+    let failed_count: i64 = lock
+        .query_row(
+            "SELECT COUNT(*) FROM import_errors WHERE batch_id = ?1",
+            rusqlite::params![req.batch_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+
+    if failed_count > 0 {
+        return Err((rocket::http::Status::BadRequest, format!("Cannot confirm: batch has {} error(s), fix and re-upload", failed_count)));
+    }
+
     let file = fs::File::open(&source_file)
         .map_err(|e| (rocket::http::Status::InternalServerError, format!("Failed to open source file: {}", e)))?;
     let reader = BufReader::new(file);
 
     let mut imported_count: i64 = 0;
     let mut seen_in_batch: HashSet<String> = HashSet::new();
+
+    let reviewer_id: Option<i64> = db::query_first_user_by_role(&lock, "reviewer").map(|u| u.id);
 
     for (idx, line_result) in reader.lines().enumerate() {
         let line = match line_result {
@@ -290,8 +306,8 @@ pub fn confirm(
         let customer_contact = fields.get(7).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| v.to_string());
 
         lock.execute(
-            "INSERT INTO complaints (complaint_no, title, status, creator_id, batch_no, source) VALUES (?1, ?2, 'draft', ?3, ?4, '批量导入')",
-            rusqlite::params![complaint_no, title, operator_id, batch_no],
+            "INSERT INTO complaints (complaint_no, title, status, assignee_id, creator_id, batch_no, source) VALUES (?1, ?2, 'draft', ?3, ?4, ?5, '批量导入')",
+            rusqlite::params![complaint_no, title, reviewer_id, operator_id, batch_no],
         )
         .map_err(|e| (rocket::http::Status::InternalServerError, e.to_string()))?;
 
@@ -322,6 +338,9 @@ pub fn confirm(
         .ok();
 
         imported_count += 1;
+        if let Some(aid) = reviewer_id {
+            db::insert_audit_trail(&lock, complaint_id, operator_id, "assign", None, Some("draft"), None, Some(&format!("Auto-assigned to reviewer ID:{}", aid)));
+        }
     }
 
     lock.execute(

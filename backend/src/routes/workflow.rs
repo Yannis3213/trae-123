@@ -75,6 +75,10 @@ pub fn submit(
 
     let from_status = complaint.status.clone();
     db::update_complaint_status(&lock, id, "submitted");
+    if let Some(reviewer) = db::query_first_user_by_role(&lock, "reviewer") {
+        db::update_complaint_assignee(&lock, id, reviewer.id);
+        db::insert_audit_trail(&lock, id, user.0.id, "assign", Some("submitted"), None, None, Some(&format!("Auto-assigned to reviewer: {} (ID:{})", reviewer.display_name, reviewer.id)));
+    }
     db::insert_audit_trail(
         &lock,
         id,
@@ -116,6 +120,7 @@ pub fn process(
     check_deadline(&lock, &complaint, user.0.id, "process");
 
     db::update_complaint_status(&lock, id, "under_review");
+    db::update_complaint_assignee(&lock, id, user.0.id);
     db::insert_audit_trail(
         &lock,
         id,
@@ -175,6 +180,10 @@ pub fn approve(
     let audit_note = req.as_ref().and_then(|r| r.audit_note.clone());
 
     db::update_complaint_status(&lock, id, "reviewed");
+    if let Some(archiver) = db::query_first_user_by_role(&lock, "archiver") {
+        db::update_complaint_assignee(&lock, id, archiver.id);
+        db::insert_audit_trail(&lock, id, user.0.id, "assign", Some("reviewed"), None, None, Some(&format!("Auto-assigned to archiver: {} (ID:{})", archiver.display_name, archiver.id)));
+    }
     db::insert_audit_trail(
         &lock,
         id,
@@ -219,6 +228,8 @@ pub fn reject(
     let audit_note = req.as_ref().and_then(|r| r.audit_note.clone());
 
     db::update_complaint_status(&lock, id, "returned");
+    db::update_complaint_assignee(&lock, id, complaint.creator_id);
+    db::insert_audit_trail(&lock, id, user.0.id, "assign", Some("returned"), None, None, Some(&format!("Reassigned to creator: ID:{}", complaint.creator_id)));
     db::insert_audit_trail(
         &lock,
         id,
@@ -260,6 +271,7 @@ pub fn review(
     check_deadline(&lock, &complaint, user.0.id, "review");
 
     db::update_complaint_status(&lock, id, "under_archive");
+    db::update_complaint_assignee(&lock, id, user.0.id);
     db::insert_audit_trail(
         &lock,
         id,

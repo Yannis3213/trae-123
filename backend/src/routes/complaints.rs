@@ -124,12 +124,16 @@ pub fn create(
 
     let complaint_no = format!("CP-{}", chrono::Utc::now().format("%Y%m%d%H%M%S"));
 
+    let resolved_assignee_id = req.assignee_id.or_else(|| {
+        db::query_first_user_by_role(&lock, "reviewer").map(|u| u.id)
+    });
+
     lock.execute(
         "INSERT INTO complaints (complaint_no, title, status, assignee_id, creator_id, deadline, batch_no, source) VALUES (?1, ?2, 'draft', ?3, ?4, ?5, ?6, ?7)",
         rusqlite::params![
             complaint_no,
             req.title,
-            req.assignee_id,
+            resolved_assignee_id,
             user.0.id,
             req.deadline,
             req.batch_no,
@@ -157,6 +161,10 @@ pub fn create(
         rusqlite::params![id],
     )
     .ok();
+
+    if let Some(aid) = resolved_assignee_id {
+        db::update_complaint_assignee(&lock, id, aid);
+    }
 
     let complaint = db::query_complaint_by_id(&lock, id)
         .ok_or((rocket::http::Status::InternalServerError, "Failed to fetch created complaint".to_string()))?;

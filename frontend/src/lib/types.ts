@@ -120,9 +120,10 @@ export interface PaginatedResponse<T> {
 
 export interface ImportValidationResult {
   row: number;
-  field: string;
+  field?: string;
   error_type: string;
   detail: string;
+  original_value?: string;
 }
 
 export interface StatisticsData {
