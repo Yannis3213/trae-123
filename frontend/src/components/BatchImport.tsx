@@ -209,71 +209,144 @@ export default function BatchImport() {
                     {expandedBatch === b.id && (
                       <tr style={{ backgroundColor: '#f8fafc' }}>
                         <td colSpan={8} style={{ padding: '16px 24px' }}>
-                          <div style={{ marginBottom: '16px' }}>
-                            <h4 style={{ margin: '0 0 8px', fontSize: '14px', fontWeight: 600 }}>明细</h4>
+                          <div style={{ marginBottom: '20px' }}>
+                            <h4 style={{ margin: '0 0 12px', fontSize: '14px', fontWeight: 600 }}>
+                              导入明细 <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: '12px', marginLeft: '6px' }}>共 {expandedDetails.length} 条，成功 {expandedDetails.filter(x => x.validation_result === '校验通过').length}，失败 {expandedDetails.filter(x => x.validation_result !== '校验通过').length}</span>
+                            </h4>
                             {expandedDetails.length > 0 ? (
                               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                                 <thead>
-                                  <tr style={{ borderBottom: '1px solid #e2e8f0' }}>
-                                    <th style={{ padding: '6px', textAlign: 'left', width: '40px' }}>#</th>
-                                    <th style={{ padding: '6px', textAlign: 'left' }}>行数据</th>
-                                    <th style={{ padding: '6px', textAlign: 'left', width: '80px' }}>校验</th>
-                                    <th style={{ padding: '6px', textAlign: 'left', width: '80px' }}>状态</th>
-                                    <th style={{ padding: '6px', textAlign: 'left' }}>错误</th>
+                                  <tr style={{ borderBottom: '2px solid #e2e8f0', backgroundColor: '#fff' }}>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '44px' }}>#</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '110px' }}>领用单号</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left' }}>试剂 / 规格</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '70px' }}>数量</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '80px' }}>校验</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '90px' }}>导入状态</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '90px' }}>单据状态</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '80px' }}>当前处理人</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '80px' }}>异常</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left' }}>失败原因 / 备注</th>
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {expandedDetails.map((d, j) => (
-                                    <tr key={j} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                      <td style={{ padding: '6px', color: '#94a3b8' }}>{j + 1}</td>
-                                      <td style={{ padding: '6px', fontFamily: 'monospace', fontSize: '12px', maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                        {d.row_data}
-                                      </td>
-                                      <td style={{ padding: '6px' }}>
-                                        <span style={{
-                                          padding: '1px 8px', borderRadius: '8px', fontSize: '11px',
-                                          backgroundColor: d.validation_result === '校验通过' ? '#dcfce7' : '#fee2e2',
-                                          color: d.validation_result === '校验通过' ? '#166534' : '#991b1b',
-                                        }}>{d.validation_result}</span>
-                                      </td>
-                                      <td style={{ padding: '6px' }}>{d.status}</td>
-                                      <td style={{ padding: '6px', color: '#dc2626' }}>{d.error_message || '-'}</td>
-                                    </tr>
-                                  ))}
+                                  {expandedDetails.map((d, j) => {
+                                    let row = {};
+                                    try { row = typeof d.row_data === 'string' ? JSON.parse(d.row_data) : (d.row_data || {}); } catch (_) {}
+                                    const isFail = d.validation_result !== '校验通过';
+                                    return (
+                                      <tr key={j} style={{ borderBottom: '1px solid #f1f5f9', backgroundColor: isFail ? '#fff5f5' : undefined }}>
+                                        <td style={{ padding: '8px 6px', color: '#94a3b8' }}>{j + 1}</td>
+                                        <td style={{ padding: '8px 6px', whiteSpace: 'nowrap' }}>
+                                          {d.requisition_id && d.order_no ? (
+                                            <a href={`/requisitions/${d.requisition_id}`} style={{ color: '#2563eb', textDecoration: 'none', fontWeight: 600 }}>{d.order_no}</a>
+                                          ) : (
+                                            <span style={{ color: '#cbd5e1' }}>—</span>
+                                          )}
+                                        </td>
+                                        <td style={{ padding: '8px 6px' }}>
+                                          <div style={{ fontWeight: 500 }}>{row.reagent_name || '-'}</div>
+                                          <div style={{ fontSize: '12px', color: '#64748b' }}>{row.reagent_spec}</div>
+                                        </td>
+                                        <td style={{ padding: '8px 6px' }}>{row.quantity}{row.unit}</td>
+                                        <td style={{ padding: '8px 6px' }}>
+                                          <span style={{
+                                            padding: '2px 10px', borderRadius: '10px', fontSize: '12px',
+                                            backgroundColor: isFail ? '#fee2e2' : '#dcfce7',
+                                            color: isFail ? '#991b1b' : '#166534', fontWeight: 500,
+                                          }}>{d.validation_result}</span>
+                                        </td>
+                                        <td style={{ padding: '8px 6px' }}>
+                                          <span style={{
+                                            padding: '2px 8px', borderRadius: '8px', fontSize: '12px',
+                                            backgroundColor: d.status === '已导入' ? '#dbeafe' : '#e2e8f0',
+                                            color: d.status === '已导入' ? '#1e40af' : '#475569',
+                                          }}>{d.status}</span>
+                                        </td>
+                                        <td style={{ padding: '8px 6px' }}>
+                                          {d.requisition_status ? (
+                                            <span style={{
+                                              padding: '2px 10px', borderRadius: '10px', fontSize: '12px',
+                                              backgroundColor: d.requisition_status === '已完成' ? '#dcfce7' :
+                                                d.requisition_status === '已退回' ? '#fee2e2' :
+                                                d.requisition_status === '待复核' ? '#fef3c7' :
+                                                d.requisition_status === '处理中' ? '#dbeafe' : '#f1f5f9',
+                                              color: d.requisition_status === '已完成' ? '#166534' :
+                                                d.requisition_status === '已退回' ? '#991b1b' :
+                                                d.requisition_status === '待复核' ? '#92400e' :
+                                                d.requisition_status === '处理中' ? '#1e40af' : '#475569',
+                                            }}>{d.requisition_status}</span>
+                                          ) : <span style={{ color: '#cbd5e1' }}>—</span>}
+                                        </td>
+                                        <td style={{ padding: '8px 6px', fontSize: '12px' }}>{d.current_handler_name || d.applicant_name || '-'}</td>
+                                        <td style={{ padding: '8px 6px' }}>
+                                          {d.exception_tag ? (
+                                            <span style={{ padding: '2px 8px', borderRadius: '8px', fontSize: '12px', backgroundColor: '#fef3c7', color: '#92400e' }}>{d.exception_tag}</span>
+                                          ) : <span style={{ color: '#cbd5e1' }}>无</span>}
+                                        </td>
+                                        <td style={{ padding: '8px 6px', color: isFail ? '#dc2626' : '#64748b', fontSize: '12px', maxWidth: '280px' }}>
+                                          {d.error_message ? (
+                                            <div style={{ padding: '4px 8px', backgroundColor: isFail ? '#fef2f2' : '#f8fafc', borderRadius: '4px', borderLeft: `3px solid ${isFail ? '#dc2626' : '#94a3b8'}` }}>
+                                              {d.error_message}
+                                            </div>
+                                          ) : '-'}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
                                 </tbody>
                               </table>
                             ) : <p style={{ fontSize: '13px', color: '#94a3b8', margin: 0 }}>无明细</p>}
                           </div>
                           <div>
-                            <h4 style={{ margin: '0 0 8px', fontSize: '14px', fontWeight: 600 }}>批量审计</h4>
+                            <h4 style={{ margin: '0 0 12px', fontSize: '14px', fontWeight: 600 }}>
+                              批量审计轨迹 <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: '12px', marginLeft: '6px' }}>共 {expandedAudit.length} 条</span>
+                            </h4>
                             {expandedAudit.length > 0 ? (
                               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                                 <thead>
-                                  <tr style={{ borderBottom: '1px solid #e2e8f0' }}>
-                                    <th style={{ padding: '6px', textAlign: 'left' }}>时间</th>
-                                    <th style={{ padding: '6px', textAlign: 'left' }}>领用单</th>
-                                    <th style={{ padding: '6px', textAlign: 'left' }}>操作</th>
-                                    <th style={{ padding: '6px', textAlign: 'left' }}>状态变更</th>
-                                    <th style={{ padding: '6px', textAlign: 'left' }}>操作人</th>
-                                    <th style={{ padding: '6px', textAlign: 'left' }}>备注</th>
+                                  <tr style={{ borderBottom: '2px solid #e2e8f0', backgroundColor: '#fff' }}>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '140px' }}>时间</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '110px' }}>领用单号</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '120px' }}>操作</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '180px' }}>状态变更</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left', width: '100px' }}>操作人</th>
+                                    <th style={{ padding: '8px 6px', textAlign: 'left' }}>备注</th>
                                   </tr>
                                 </thead>
                                 <tbody>
                                   {expandedAudit.map((a, j) => (
                                     <tr key={j} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                      <td style={{ padding: '6px', whiteSpace: 'nowrap', color: '#64748b', fontSize: '12px' }}>{a.created_at}</td>
-                                      <td style={{ padding: '6px' }}>
-                                        <a href={`/requisitions/${a.requisition_id}`} style={{ color: '#2563eb', textDecoration: 'none' }}>{a.order_no || a.requisition_id}</a>
+                                      <td style={{ padding: '8px 6px', whiteSpace: 'nowrap', color: '#64748b', fontSize: '12px' }}>{a.created_at}</td>
+                                      <td style={{ padding: '8px 6px', whiteSpace: 'nowrap' }}>
+                                        <a href={`/requisitions/${a.requisition_id}`} style={{ color: '#2563eb', textDecoration: 'none', fontWeight: 500 }}>{a.order_no || `#${a.requisition_id}`}</a>
                                       </td>
-                                      <td style={{ padding: '6px', fontWeight: 500 }}>{a.action}</td>
-                                      <td style={{ padding: '6px' }}>{a.from_status && a.to_status ? `${a.from_status} → ${a.to_status}` : '-'}</td>
-                                      <td style={{ padding: '6px' }}>{a.operator_name}</td>
-                                      <td style={{ padding: '6px', color: '#64748b' }}>{a.remark || '-'}</td>
+                                      <td style={{ padding: '8px 6px' }}>
+                                        <span style={{
+                                          padding: '2px 10px', borderRadius: '10px', fontSize: '12px',
+                                          backgroundColor: ['复核通过'].includes(a.action) ? '#dcfce7' :
+                                            ['复核驳回', '退回'].includes(a.action) ? '#fee2e2' : '#dbeafe',
+                                          color: ['复核通过'].includes(a.action) ? '#166534' :
+                                            ['复核驳回', '退回'].includes(a.action) ? '#991b1b' : '#1e40af',
+                                          fontWeight: 500,
+                                        }}>{a.action}</span>
+                                      </td>
+                                      <td style={{ padding: '8px 6px' }}>
+                                        {a.from_status && a.to_status ? (
+                                          <span style={{ fontSize: '12px' }}>
+                                            <span style={{ color: '#64748b' }}>{a.from_status}</span>
+                                            <span style={{ color: '#94a3b8', margin: '0 6px' }}>→</span>
+                                            <span style={{ color: '#1e293b', fontWeight: 600 }}>{a.to_status}</span>
+                                          </span>
+                                        ) : <span style={{ color: '#94a3b8' }}>-</span>}
+                                      </td>
+                                      <td style={{ padding: '8px 6px' }}>{a.operator_name}</td>
+                                      <td style={{ padding: '8px 6px', color: '#64748b', fontSize: '12px' }}>{a.remark || '-'}</td>
                                     </tr>
                                   ))}
                                 </tbody>
                               </table>
-                            ) : <p style={{ fontSize: '13px', color: '#94a3b8', margin: 0 }}>暂无审计记录</p>}
+                            ) : <p style={{ fontSize: '13px', color: '#94a3b8', margin: 0 }}>暂无审计记录（导入成功的领用单在执行提交/处理等操作后会生成轨迹）</p>}
                           </div>
                         </td>
                       </tr>

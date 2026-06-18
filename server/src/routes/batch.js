@@ -49,7 +49,7 @@ app.post('/import', async (c) => {
     const batchId = batchInfo.lastInsertRowid;
 
     const insertDetail = db.prepare(
-      'INSERT INTO batch_import_details (batch_id, row_data, validation_result, error_message, status) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO batch_import_details (batch_id, requisition_id, row_data, validation_result, error_message, status) VALUES (?, ?, ?, ?, ?, ?)'
     );
 
     for (const item of items) {
@@ -74,22 +74,23 @@ app.post('/import', async (c) => {
 
       if (errors.length > 0) {
         failCount++;
-        insertDetail.run(batchId, rowData, '校验失败', errors.join('；'), '导入失败');
-        details.push({ row_data: item, result: '校验失败', error: errors.join('；') });
+        insertDetail.run(batchId, null, rowData, '校验失败', errors.join('；'), '导入失败');
+        details.push({ row_data: item, result: '校验失败', error: errors.join('；'), requisition_id: null });
       } else {
         const orderNo = generateOrderNo(db);
         const reqInfo = db.prepare(
           `INSERT INTO requisitions (order_no, reagent_name, reagent_spec, quantity, unit, purpose, applicant_id, responsible_person, priority, deadline) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(orderNo, reagent_name, reagent_spec, quantity, unit, purpose || null, user.id, responsible_person || null, priority || '普通', deadline || null);
+        const requisitionId = reqInfo.lastInsertRowid;
 
         const insertAudit = db.prepare(
           'INSERT INTO audit_trails (requisition_id, action, from_status, to_status, operator_id, operator_name, remark) VALUES (?, ?, ?, ?, ?, ?, ?)'
         );
-        insertAudit.run(reqInfo.lastInsertRowid, '批量导入创建', null, '待提交', user.id, user.name, `批量导入 ${batchNo}`);
+        insertAudit.run(requisitionId, '批量导入创建', null, '待提交', user.id, user.name, `批量导入 ${batchNo}`);
 
         successCount++;
-        insertDetail.run(batchId, rowData, '校验通过', null, '已导入');
-        details.push({ row_data: item, result: '校验通过', error: null });
+        insertDetail.run(batchId, requisitionId, rowData, '校验通过', null, '已导入');
+        details.push({ row_data: item, result: '校验通过', error: null, requisition_id: requisitionId, order_no: orderNo });
       }
     }
 
@@ -135,7 +136,15 @@ app.get('/:batchId', (c) => {
     'SELECT b.*, u.name as operator_name FROM batch_imports b LEFT JOIN users u ON b.operator_id = u.id WHERE b.id = ?'
   ).get(batchId);
   if (!batch) return c.json({ error: '批次不存在' }, 404);
-  const details = db.prepare('SELECT * FROM batch_import_details WHERE batch_id = ?').all(batchId);
+  const details = db.prepare(`
+    SELECT d.*, r.order_no, r.status as requisition_status, r.exception_tag, r.applicant_id,
+           u.name as applicant_name, r.current_handler_id, u2.name as current_handler_name
+    FROM batch_import_details d
+    LEFT JOIN requisitions r ON d.requisition_id = r.id
+    LEFT JOIN users u ON r.applicant_id = u.id
+    LEFT JOIN users u2 ON r.current_handler_id = u2.id
+    WHERE d.batch_id = ? ORDER BY d.id ASC
+  `).all(batchId);
   return c.json({ batch, details });
 });
 
