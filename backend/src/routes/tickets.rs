@@ -146,6 +146,32 @@ fn add_audit_log(
     failure_reason: Option<&str>,
     remark: Option<&str>,
 ) -> Result<(), rusqlite::Error> {
+    add_audit_log_str(
+        conn,
+        &ticket_id.to_string(),
+        ticket_no,
+        operator,
+        operator_role,
+        action,
+        from_status,
+        to_status,
+        failure_reason,
+        remark,
+    )
+}
+
+fn add_audit_log_str(
+    conn: &rusqlite::Connection,
+    ticket_id: &str,
+    ticket_no: &str,
+    operator: &str,
+    operator_role: &str,
+    action: &str,
+    from_status: &str,
+    to_status: &str,
+    failure_reason: Option<&str>,
+    remark: Option<&str>,
+) -> Result<(), rusqlite::Error> {
     let log_id = Uuid::new_v4();
     let now = Utc::now();
 
@@ -156,7 +182,7 @@ fn add_audit_log(
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             log_id.to_string(),
-            ticket_id.to_string(),
+            ticket_id,
             ticket_no,
             operator,
             operator_role,
@@ -181,6 +207,33 @@ fn get_next_handler(status: &str) -> &'static str {
     }
 }
 
+fn validate_role_permission(from_status: &str, to_status: &str, operator_role: &str) -> Result<(), String> {
+    let allowed = match (from_status, to_status, operator_role) {
+        ("pending_correction", "under_review", "material_clerk") => true,
+        ("under_review", "completed", "quality_engineer") => true,
+        ("under_review", "pending_correction", "quality_engineer") => true,
+        ("completed", "under_review", "production_manager") => true,
+        _ => false,
+    };
+
+    if !allowed {
+        let role_display = match operator_role {
+            "material_clerk" => "物料员",
+            "quality_engineer" => "品质工程师",
+            "production_manager" => "生产经理",
+            _ => operator_role,
+        };
+        let from_display = status_display(from_status);
+        let to_display = status_display(to_status);
+        return Err(format!(
+            "权限不足：{} 无法执行从「{}」到「{}」的状态流转",
+            role_display, from_display, to_display
+        ));
+    }
+
+    Ok(())
+}
+
 #[put("/tickets/<id>", data = "<req>")]
 pub fn update_ticket(
     state: &State<DbState>,
@@ -199,13 +252,26 @@ pub fn update_ticket(
     let mut new_correction_note = ticket.correction_note.clone();
     let mut new_remark = ticket.audit_remark.clone();
     let mut action = "更新工单".to_string();
+    let from_status = ticket.status.clone();
 
     if let Some(s) = &req.status {
         if TicketStatus::from_str(s).is_none() {
-            return Err(Json("无效的状态值".to_string()));
+            let reason = "无效的状态值".to_string();
+            let _ = add_audit_log(
+                &conn,
+                &ticket.id,
+                &ticket.ticket_no,
+                &req.operator,
+                &req.operator_role,
+                "更新失败",
+                &from_status,
+                &from_status,
+                Some(&reason),
+                req.remark.as_deref(),
+            );
+            return Err(Json(reason));
         }
 
-        let from_status = ticket.status.clone();
         let to_status = s.clone();
 
         let valid_transition = match (from_status.as_str(), to_status.as_str()) {
@@ -217,7 +283,36 @@ pub fn update_ticket(
         };
 
         if !valid_transition {
-            return Err(Json(format!("无效的状态流转: {} -> {}", from_status, to_status)));
+            let reason = format!("无效的状态流转: {} -> {}", from_status, to_status);
+            let _ = add_audit_log(
+                &conn,
+                &ticket.id,
+                &ticket.ticket_no,
+                &req.operator,
+                &req.operator_role,
+                "更新失败",
+                &from_status,
+                &from_status,
+                Some(&reason),
+                req.remark.as_deref(),
+            );
+            return Err(Json(reason));
+        }
+
+        if let Err(reason) = validate_role_permission(&from_status, &to_status, &req.operator_role) {
+            let _ = add_audit_log(
+                &conn,
+                &ticket.id,
+                &ticket.ticket_no,
+                &req.operator,
+                &req.operator_role,
+                "更新失败",
+                &from_status,
+                &from_status,
+                Some(&reason),
+                req.remark.as_deref(),
+            );
+            return Err(Json(reason));
         }
 
         action = format!("状态变更: {} -> {}", from_status, to_status);
@@ -239,7 +334,7 @@ pub fn update_ticket(
     let new_version = ticket.version + 1;
     let now = Utc::now();
 
-    conn.execute(
+    let update_result = conn.execute(
         "UPDATE production_tickets SET
             status = ?, current_handler = ?, version = ?,
             audit_remark = ?, correction_note = ?, updated_at = ?
@@ -253,28 +348,48 @@ pub fn update_ticket(
             now.to_rfc3339(),
             id,
         ],
-    ).map_err(|e| Json(format!("更新失败: {}", e)))?;
-
-    let _ = add_audit_log(
-        &conn,
-        &ticket.id,
-        &ticket.ticket_no,
-        &req.operator,
-        &req.operator_role,
-        &action,
-        &ticket.status,
-        &new_status,
-        None,
-        req.remark.as_deref(),
     );
 
-    let updated = conn.query_row(
-        "SELECT * FROM production_tickets WHERE id = ?",
-        params![id],
-        |row| row_to_ticket(row),
-    ).unwrap();
+    match update_result {
+        Ok(_) => {
+            let _ = add_audit_log(
+                &conn,
+                &ticket.id,
+                &ticket.ticket_no,
+                &req.operator,
+                &req.operator_role,
+                &action,
+                &ticket.status,
+                &new_status,
+                None,
+                req.remark.as_deref(),
+            );
 
-    Ok(Json(updated))
+            let updated = conn.query_row(
+                "SELECT * FROM production_tickets WHERE id = ?",
+                params![id],
+                |row| row_to_ticket(row),
+            ).unwrap();
+
+            Ok(Json(updated))
+        }
+        Err(e) => {
+            let reason = format!("更新失败: {}", e);
+            let _ = add_audit_log(
+                &conn,
+                &ticket.id,
+                &ticket.ticket_no,
+                &req.operator,
+                &req.operator_role,
+                "更新失败",
+                &ticket.status,
+                &ticket.status,
+                Some(&reason),
+                req.remark.as_deref(),
+            );
+            Err(Json(reason))
+        }
+    }
 }
 
 #[post("/tickets/batch", data = "<req>")]
@@ -287,6 +402,20 @@ pub fn batch_update_tickets(
     let mut failures: Vec<BatchFailure> = Vec::new();
 
     if TicketStatus::from_str(&req.status).is_none() {
+        for ticket_id in &req.ticket_ids {
+            let _ = add_audit_log_str(
+                &conn,
+                &ticket_id.to_string(),
+                "未知",
+                &req.operator,
+                &req.operator_role,
+                "批量更新失败",
+                "未知",
+                "未知",
+                Some("无效的目标状态"),
+                req.remark.as_deref(),
+            );
+        }
         return Json(BatchUpdateResult {
             success_count: 0,
             failed_count: req.ticket_ids.len(),
@@ -298,6 +427,8 @@ pub fn batch_update_tickets(
         });
     }
 
+    let target_status = req.status.clone();
+
     for ticket_id in &req.ticket_ids {
         let ticket_result = conn.query_row(
             "SELECT * FROM production_tickets WHERE id = ?",
@@ -308,7 +439,7 @@ pub fn batch_update_tickets(
         match ticket_result {
             Ok(ticket) => {
                 let from_status = ticket.status.clone();
-                let to_status = req.status.clone();
+                let to_status = target_status.clone();
 
                 let valid_transition = match (from_status.as_str(), to_status.as_str()) {
                     ("pending_correction", "under_review") => true,
@@ -319,10 +450,44 @@ pub fn batch_update_tickets(
                 };
 
                 if !valid_transition {
+                    let reason = format!("无效的状态流转: {} -> {}", from_status, to_status);
+                    let _ = add_audit_log(
+                        &conn,
+                        &ticket.id,
+                        &ticket.ticket_no,
+                        &req.operator,
+                        &req.operator_role,
+                        "批量更新失败",
+                        &from_status,
+                        &from_status,
+                        Some(&reason),
+                        req.remark.as_deref(),
+                    );
                     failures.push(BatchFailure {
                         ticket_id: ticket.id,
                         ticket_no: ticket.ticket_no.clone(),
-                        reason: format!("无效的状态流转: {} -> {}", from_status, to_status),
+                        reason,
+                    });
+                    continue;
+                }
+
+                if let Err(reason) = validate_role_permission(&from_status, &to_status, &req.operator_role) {
+                    let _ = add_audit_log(
+                        &conn,
+                        &ticket.id,
+                        &ticket.ticket_no,
+                        &req.operator,
+                        &req.operator_role,
+                        "批量更新失败",
+                        &from_status,
+                        &from_status,
+                        Some(&reason),
+                        req.remark.as_deref(),
+                    );
+                    failures.push(BatchFailure {
+                        ticket_id: ticket.id,
+                        ticket_no: ticket.ticket_no.clone(),
+                        reason,
                     });
                     continue;
                 }
@@ -362,19 +527,45 @@ pub fn batch_update_tickets(
                         successes += 1;
                     }
                     Err(e) => {
+                        let reason = format!("更新失败: {}", e);
+                        let _ = add_audit_log(
+                            &conn,
+                            &ticket.id,
+                            &ticket.ticket_no,
+                            &req.operator,
+                            &req.operator_role,
+                            "批量更新失败",
+                            &from_status,
+                            &from_status,
+                            Some(&reason),
+                            req.remark.as_deref(),
+                        );
                         failures.push(BatchFailure {
                             ticket_id: ticket.id,
                             ticket_no: ticket.ticket_no.clone(),
-                            reason: format!("更新失败: {}", e),
+                            reason,
                         });
                     }
                 }
             }
             Err(_) => {
+                let reason = "工单不存在".to_string();
+                let _ = add_audit_log_str(
+                    &conn,
+                    &ticket_id.to_string(),
+                    "未知",
+                    &req.operator,
+                    &req.operator_role,
+                    "批量更新失败",
+                    "未知",
+                    "未知",
+                    Some(&reason),
+                    req.remark.as_deref(),
+                );
                 failures.push(BatchFailure {
                     ticket_id: *ticket_id,
                     ticket_no: "未知".to_string(),
-                    reason: "工单不存在".to_string(),
+                    reason,
                 });
             }
         }

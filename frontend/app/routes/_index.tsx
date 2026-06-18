@@ -10,8 +10,13 @@ import {
   TicketStatusDisplay,
   ProcessModuleDisplay,
   WarningLevelDisplay,
+  getAllowedActions,
 } from "~/types";
-import type { TicketListResponse, ProductionTicket } from "~/types";
+import type {
+  TicketListResponse,
+  ProductionTicket,
+  AllowedAction,
+} from "~/types";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
@@ -107,6 +112,40 @@ export default function Index() {
     } catch (error) {
       const err = error as Error;
       setErrorMessage(err.message || "提交失败，请重试");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleStatusChange = async (
+    ticket: ProductionTicket,
+    action: AllowedAction
+  ) => {
+    if (isSubmitting) return;
+
+    if (
+      confirm(
+        `确定要对 [${ticket.ticket_no}] 执行「${action.label}」操作吗？`
+      ) !== true
+    )
+      return;
+
+    setIsSubmitting(true);
+    setErrorMessage(null);
+
+    try {
+      await updateTicket(ticket.id, {
+        status: action.targetStatus,
+        operator: user.username,
+        operator_role: user.role,
+      });
+
+      window.location.reload();
+    } catch (error) {
+      const err = error as Error;
+      setErrorMessage(
+        `${ticket.ticket_no} 操作失败：${err.message || "请重试"}`
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -261,6 +300,7 @@ export default function Index() {
           showCheckbox={true}
           showActions={true}
           onCorrection={handleCorrection}
+          onStatusChange={handleStatusChange}
           currentUserRole={user.role}
         />
 

@@ -15,8 +15,10 @@ import {
   ProcessModuleDisplay,
   WarningLevelDisplay,
   RoleDisplay,
+  getAllowedActions,
+  canEditCorrection,
 } from "~/types";
-import type { ProductionTicket, AuditLog } from "~/types";
+import type { ProductionTicket, AuditLog, AllowedAction } from "~/types";
 
 export async function loader({ params }: LoaderFunctionArgs) {
   const id = params.id;
@@ -47,6 +49,10 @@ export default function TicketDetail() {
 
   const [isCorrectionModalOpen, setIsCorrectionModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const allowedActions = getAllowedActions(user.role, ticket.status);
+  const canEdit = canEditCorrection(user.role, ticket.status);
 
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
@@ -60,22 +66,15 @@ export default function TicketDetail() {
     });
   };
 
-  const canSubmitCorrection =
-    ticket.status === "pending_correction" &&
-    user.role === "material_clerk";
-
-  const canReview =
-    ticket.status === "under_review" &&
-    user.role === "quality_engineer";
-
-  const canReopen =
-    ticket.status === "completed" &&
-    user.role === "production_manager";
-
-  const handleStatusChange = async (newStatus: string, remark?: string) => {
+  const handleStatusChange = async (
+    newStatus: string,
+    actionLabel: string,
+    remark?: string
+  ) => {
     if (isSubmitting) return;
 
     setIsSubmitting(true);
+    setErrorMessage(null);
     try {
       await updateTicket(ticket.id, {
         status: newStatus,
@@ -86,16 +85,23 @@ export default function TicketDetail() {
 
       window.location.reload();
     } catch (error) {
-      alert("操作失败，请重试");
+      const err = error as Error;
+      setErrorMessage(
+        `「${actionLabel}」操作失败：${err.message || "请重试"}`
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleCorrectionSubmit = async (correctionNote: string, remark?: string) => {
+  const handleCorrectionSubmit = async (
+    correctionNote: string,
+    remark?: string
+  ) => {
     if (isSubmitting) return;
 
     setIsSubmitting(true);
+    setErrorMessage(null);
     try {
       await updateTicket(ticket.id, {
         status: "under_review",
@@ -108,29 +114,32 @@ export default function TicketDetail() {
       setIsCorrectionModalOpen(false);
       window.location.reload();
     } catch (error) {
-      alert("提交失败，请重试");
+      const err = error as Error;
+      setErrorMessage(
+        `补正提交失败：${err.message || "请重试"}`
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handlePassReview = () => {
-    if (confirm("确认审核通过？工单将进入办结状态。")) {
-      handleStatusChange("completed");
-    }
-  };
+  const handleActionClick = (action: AllowedAction) => {
+    if (
+      confirm(
+        `确定要执行「${action.label}」操作吗？\n状态将从「${
+          TicketStatusDisplay[ticket.status]
+        }」变更为「${TicketStatusDisplay[action.targetStatus]}」`
+      ) !== true
+    )
+      return;
 
-  const handleRejectReview = () => {
-    const remark = prompt("请输入退回原因：");
-    if (remark !== null) {
-      handleStatusChange("pending_correction", remark);
+    let remark: string | undefined;
+    if (action.targetStatus === "pending_correction") {
+      remark = prompt("请输入退回原因：") || undefined;
+      if (remark === undefined) return;
     }
-  };
 
-  const handleReopen = () => {
-    if (confirm("确认重启复核？工单将退回至复核中状态。")) {
-      handleStatusChange("under_review");
-    }
+    handleStatusChange(action.targetStatus, action.label, remark);
   };
 
   return (
@@ -149,46 +158,47 @@ export default function TicketDetail() {
         </div>
 
         <div className="flex items-center gap-3">
-          {canSubmitCorrection && (
+          {canEdit && (
             <button
               onClick={() => setIsCorrectionModalOpen(true)}
               disabled={isSubmitting}
               className="px-4 py-2 text-sm font-medium text-white bg-yellow-600 rounded-md hover:bg-yellow-700 disabled:opacity-50"
             >
-              提交补正
+              补录信息
             </button>
           )}
 
-          {canReview && (
-            <>
-              <button
-                onClick={handleRejectReview}
-                disabled={isSubmitting}
-                className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700 disabled:opacity-50"
-              >
-                退回补正
-              </button>
-              <button
-                onClick={handlePassReview}
-                disabled={isSubmitting}
-                className="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700 disabled:opacity-50"
-              >
-                审核通过
-              </button>
-            </>
-          )}
-
-          {canReopen && (
+          {allowedActions.map((action) => (
             <button
-              onClick={handleReopen}
+              key={action.targetStatus}
+              onClick={() => handleActionClick(action)}
               disabled={isSubmitting}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50"
+              className={`px-4 py-2 text-sm font-medium text-white rounded-md disabled:opacity-50 ${
+                action.targetStatus === "completed"
+                  ? "bg-green-600 hover:bg-green-700"
+                  : action.targetStatus === "pending_correction"
+                  ? "bg-red-600 hover:bg-red-700"
+                  : "bg-blue-600 hover:bg-blue-700"
+              }`}
             >
-              重启复核
+              {action.label}
             </button>
+          ))}
+
+          {ticket.current_handler === user.role && (
+            <span className="text-sm text-gray-600 bg-gray-100 px-3 py-2 rounded">
+              待您处理
+            </span>
           )}
         </div>
       </div>
+
+      {errorMessage && (
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
+          <span className="font-medium">操作失败：</span>
+          {errorMessage}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">

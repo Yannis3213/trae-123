@@ -136,3 +136,86 @@ export const RoleDisplay: Record<string, string> = {
   quality_engineer: "品质工程师",
   production_manager: "生产经理",
 };
+
+export interface AllowedAction {
+  status: string;
+  label: string;
+  targetStatus: string;
+}
+
+export function getAllowedActions(role: string, currentStatus: string): AllowedAction[] {
+  const actions: AllowedAction[] = [];
+
+  switch (role) {
+    case "material_clerk":
+      if (currentStatus === "pending_correction") {
+        actions.push({
+          status: currentStatus,
+          label: "提交复核",
+          targetStatus: "under_review",
+        });
+      }
+      break;
+    case "quality_engineer":
+      if (currentStatus === "under_review") {
+        actions.push({
+          status: currentStatus,
+          label: "复核通过",
+          targetStatus: "completed",
+        });
+        actions.push({
+          status: currentStatus,
+          label: "退回补正",
+          targetStatus: "pending_correction",
+        });
+      }
+      break;
+    case "production_manager":
+      if (currentStatus === "completed") {
+        actions.push({
+          status: currentStatus,
+          label: "重启复核",
+          targetStatus: "under_review",
+        });
+      }
+      break;
+  }
+
+  return actions;
+}
+
+export function canEditCorrection(role: string, currentStatus: string): boolean {
+  return (
+    (role === "material_clerk" && currentStatus === "pending_correction") ||
+    (role === "quality_engineer" && currentStatus === "under_review")
+  );
+}
+
+export function getBatchAllowedStatuses(role: string): string[] {
+  switch (role) {
+    case "material_clerk":
+      return ["under_review"];
+    case "quality_engineer":
+      return ["completed", "pending_correction"];
+    case "production_manager":
+      return ["under_review"];
+    default:
+      return [];
+  }
+}
+
+export function canSelectForBatch(role: string, ticketStatus: string, targetStatus: string): boolean {
+  switch (role) {
+    case "material_clerk":
+      return ticketStatus === "pending_correction" && targetStatus === "under_review";
+    case "quality_engineer":
+      return (
+        (ticketStatus === "under_review" && targetStatus === "completed") ||
+        (ticketStatus === "under_review" && targetStatus === "pending_correction")
+      );
+    case "production_manager":
+      return ticketStatus === "completed" && targetStatus === "under_review";
+    default:
+      return false;
+  }
+}

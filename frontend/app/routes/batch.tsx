@@ -1,12 +1,20 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useLoaderData, useNavigate } from "@remix-run/react";
 import { json, type LoaderFunctionArgs } from "@remix-run/node";
 import { TicketTable } from "~/components/TicketTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { getTickets, batchUpdateTickets } from "~/lib/api";
 import { getCurrentUser } from "~/lib/auth";
-import { TicketStatusDisplay } from "~/types";
-import type { TicketListResponse, BatchUpdateResult } from "~/types";
+import {
+  TicketStatusDisplay,
+  getBatchAllowedStatuses,
+  canSelectForBatch,
+} from "~/types";
+import type {
+  TicketListResponse,
+  BatchUpdateResult,
+  ProductionTicket,
+} from "~/types";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
@@ -44,37 +52,50 @@ export default function BatchPage() {
   const [remark, setRemark] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [batchResult, setBatchResult] = useState<BatchUpdateResult | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const getAvailableTransitions = () => {
-    const statuses: string[] = [];
+  const availableTransitions = getBatchAllowedStatuses(user.role);
 
-    if (user.role === "material_clerk") {
-      statuses.push("under_review");
+  const processableTickets = useMemo(() => {
+    if (!targetStatus) return data.tickets;
+    return data.tickets.filter((t) =>
+      canSelectForBatch(user.role, t.status, targetStatus)
+    );
+  }, [data.tickets, targetStatus, user.role]);
+
+  const nonProcessableCount =
+    data.tickets.length - processableTickets.length;
+
+  const handleSelectChange = (ids: string[]) => {
+    if (!targetStatus) {
+      setSelectedIds(ids);
+      return;
     }
-
-    if (user.role === "quality_engineer") {
-      statuses.push("completed", "pending_correction");
-    }
-
-    if (user.role === "production_manager") {
-      statuses.push("under_review");
-    }
-
-    return statuses;
+    const validIds = ids.filter((id) => {
+      const ticket = data.tickets.find((t) => t.id === id);
+      return (
+        ticket &&
+        canSelectForBatch(user.role, ticket.status, targetStatus)
+      );
+    });
+    setSelectedIds(validIds);
   };
 
   const handleBatchSubmit = async () => {
-    if (!targetStatus || selectedIds.length === 0 || isSubmitting) return;
+    if (!targetStatus || selectedIds.length === 0 || isSubmitting)
+      return;
 
     if (
-      !confirm(
-        `确认将选中的 ${selectedIds.length} 张工单状态变更为 ${TicketStatusDisplay[targetStatus]} 吗？`
-      )
+      confirm(
+        `确认将选中的 ${selectedIds.length} 张工单状态变更为「${TicketStatusDisplay[targetStatus]}」吗？`
+      ) !== true
     ) {
       return;
     }
 
     setIsSubmitting(true);
+    setBatchResult(null);
+    setErrorMessage(null);
     try {
       const result = await batchUpdateTickets({
         ticket_ids: selectedIds,
@@ -89,16 +110,22 @@ export default function BatchPage() {
       if (result.success_count > 0) {
         setTimeout(() => {
           window.location.reload();
-        }, 2000);
+        }, 3000);
       }
     } catch (error) {
-      alert("批量操作失败");
+      const err = error as Error;
+      setErrorMessage(`批量操作失败：${err.message || "请重试"}`);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const availableTransitions = getAvailableTransitions();
+  const handleTargetStatusChange = (status: string) => {
+    setTargetStatus(status);
+    setSelectedIds([]);
+    setBatchResult(null);
+    setErrorMessage(null);
+  };
 
   return (
     <div className="space-y-4">
@@ -114,6 +141,13 @@ export default function BatchPage() {
         </div>
       </div>
 
+      {errorMessage && (
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
+          <span className="font-medium">操作失败：</span>
+          {errorMessage}
+        </div>
+      )}
+
       {batchResult && (
         <div
           className={`p-4 rounded-lg ${
@@ -127,21 +161,58 @@ export default function BatchPage() {
             成功 {batchResult.success_count} 条，失败 {batchResult.failed_count} 条
           </div>
           {batchResult.failures.length > 0 && (
-            <div className="mt-2 text-sm text-red-600">
-              <div className="font-medium mb-1">失败详情：</div>
-              <ul className="list-disc list-inside">
-                {batchResult.failures.map((failure) => (
-                  <li key={failure.ticket_id}>
-                    {failure.ticket_no} - {failure.reason}
-                  </li>
-                ))}
-              </ul>
+            <div className="mt-3">
+              <div className="font-medium text-sm text-red-700 mb-2">
+                失败详情（{batchResult.failures.length} 条）：
+              </div>
+              <div className="bg-white border border-red-200 rounded-md overflow-hidden max-h-60 overflow-y-auto">
+                <table className="min-w-full divide-y divide-red-100">
+                  <thead className="bg-red-50">
+                    <tr>
+                      <th className="px-4 py-2 text-left text-xs font-medium text-red-700">
+                        流转单号
+                      </th>
+                      <th className="px-4 py-2 text-left text-xs font-medium text-red-700">
+                        失败原因
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-red-100">
+                    {batchResult.failures.map((failure) => (
+                      <tr key={failure.ticket_id} className="bg-red-50/30">
+                        <td className="px-4 py-2 text-sm font-medium text-gray-900">
+                          {failure.ticket_no}
+                        </td>
+                        <td className="px-4 py-2 text-sm text-red-600">
+                          {failure.reason}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          {batchResult.success_count > 0 && (
+            <div className="mt-2 text-xs text-green-600">
+              成功的工单将在 3 秒后自动刷新...
             </div>
           )}
         </div>
       )}
 
       <div className="bg-white rounded-lg shadow p-4">
+        {targetStatus && nonProcessableCount > 0 && (
+          <div className="mb-4 bg-blue-50 border border-blue-200 rounded-md p-3">
+            <p className="text-sm text-blue-700">
+              <span className="font-medium">提示：</span>
+              当前选择的目标状态为「{TicketStatusDisplay[targetStatus]}」，
+              共 {data.tickets.length} 条记录中，有 {nonProcessableCount} 条不符合流转条件，已自动过滤。
+              下方仅显示可处理的 {processableTickets.length} 条工单。
+            </p>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -175,7 +246,7 @@ export default function BatchPage() {
             </label>
             <select
               value={targetStatus}
-              onChange={(e) => setTargetStatus(e.target.value)}
+              onChange={(e) => handleTargetStatusChange(e.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">请选择目标状态</option>
@@ -185,6 +256,11 @@ export default function BatchPage() {
                 </option>
               ))}
             </select>
+            {availableTransitions.length === 0 && (
+              <p className="mt-1 text-xs text-red-500">
+                您当前的角色没有可用的批量操作权限
+              </p>
+            )}
           </div>
 
           <div>
@@ -194,11 +270,16 @@ export default function BatchPage() {
             <button
               onClick={handleBatchSubmit}
               disabled={
-                selectedIds.length === 0 || !targetStatus || isSubmitting
+                selectedIds.length === 0 ||
+                !targetStatus ||
+                isSubmitting ||
+                availableTransitions.length === 0
               }
               className="w-full px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isSubmitting ? "处理中..." : `批量处理 (${selectedIds.length} 条)`}
+              {isSubmitting
+                ? "处理中..."
+                : `批量处理 (${selectedIds.length} 条)`}
             </button>
           </div>
         </div>
@@ -221,6 +302,11 @@ export default function BatchPage() {
         <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
           <div className="text-sm text-gray-600">
             共 <span className="font-medium">{data.total}</span> 条记录
+            {targetStatus && (
+              <span className="ml-2 text-blue-600">
+                （可处理 {processableTickets.length} 条）
+              </span>
+            )}
           </div>
           {selectedIds.length > 0 && (
             <div className="text-sm text-blue-600">
@@ -230,10 +316,11 @@ export default function BatchPage() {
         </div>
 
         <TicketTable
-          tickets={data.tickets}
+          tickets={targetStatus ? processableTickets : data.tickets}
           selectedIds={selectedIds}
-          onSelectChange={setSelectedIds}
-          showCheckbox={true}
+          onSelectChange={handleSelectChange}
+          showCheckbox={availableTransitions.length > 0}
+          currentUserRole={user.role}
         />
 
         {data.total > data.page_size && (
@@ -244,12 +331,16 @@ export default function BatchPage() {
       </div>
 
       <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-        <h3 className="text-sm font-medium text-blue-900 mb-2">操作说明</h3>
+        <h3 className="text-sm font-medium text-blue-900 mb-2">
+          操作说明（当前角色：{user.role_display}）
+        </h3>
         <ul className="text-sm text-blue-700 space-y-1 list-disc list-inside">
           <li>物料员：可批量将待补正工单提交至复核中</li>
           <li>品质工程师：可批量将复核中工单通过或退回</li>
           <li>生产经理：可批量将已办结工单重启复核</li>
-          <li>批量操作会跳过无效的状态流转，仅处理有效的工单</li>
+          <li>选择目标状态后，系统会自动过滤不可处理的工单</li>
+          <li>失败工单会逐条显示具体原因，可针对性处理后重试</li>
+          <li>所有操作均会记录审计日志，包含操作人、前后状态和失败原因</li>
         </ul>
       </div>
     </div>

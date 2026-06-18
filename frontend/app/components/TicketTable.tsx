@@ -1,7 +1,12 @@
 import { Link } from "@remix-run/react";
 import { StatusBadge } from "~/components/StatusBadge";
-import { ProcessModuleDisplay, RoleDisplay } from "~/types";
-import type { ProductionTicket } from "~/types";
+import {
+  ProcessModuleDisplay,
+  RoleDisplay,
+  getAllowedActions,
+  canEditCorrection,
+} from "~/types";
+import type { ProductionTicket, AllowedAction } from "~/types";
 
 interface TicketTableProps {
   tickets: ProductionTicket[];
@@ -10,6 +15,7 @@ interface TicketTableProps {
   showCheckbox?: boolean;
   showActions?: boolean;
   onCorrection?: (ticket: ProductionTicket) => void;
+  onStatusChange?: (ticket: ProductionTicket, action: AllowedAction) => void;
   currentUserRole?: string;
 }
 
@@ -20,6 +26,7 @@ export function TicketTable({
   showCheckbox = false,
   showActions = false,
   onCorrection,
+  onStatusChange,
   currentUserRole,
 }: TicketTableProps) {
   const handleSelectAll = (checked: boolean) => {
@@ -174,30 +181,54 @@ export function TicketTable({
                 </td>
                 {showActions && (
                   <td className="px-4 py-3 whitespace-nowrap text-sm">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <Link
                         to={`/tickets/${ticket.id}`}
                         className="text-blue-600 hover:text-blue-800"
                       >
                         详情
                       </Link>
-                      {currentUserRole === "material_clerk" &&
-                        ticket.status === "pending_correction" &&
-                        onCorrection && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onCorrection(ticket);
-                            }}
-                            className="text-yellow-600 hover:text-yellow-800 font-medium"
-                          >
-                            补录
-                          </button>
-                        )}
-                      {currentUserRole === "quality_engineer" &&
-                        ticket.status === "under_review" && (
-                          <span className="text-blue-600">处理中</span>
-                        )}
+                      {currentUserRole && (
+                        <>
+                          {canEditCorrection(currentUserRole, ticket.status) &&
+                            onCorrection && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCorrection(ticket);
+                                }}
+                                className="text-yellow-600 hover:text-yellow-800 font-medium"
+                              >
+                                补录
+                              </button>
+                            )}
+                          {getAllowedActions(currentUserRole, ticket.status).map(
+                            (action) => (
+                              <button
+                                key={action.targetStatus}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onStatusChange?.(ticket, action);
+                                }}
+                                className={`px-2 py-1 text-xs font-medium rounded ${
+                                  action.targetStatus === "completed"
+                                    ? "bg-green-100 text-green-800 hover:bg-green-200"
+                                    : action.targetStatus === "pending_correction"
+                                    ? "bg-red-100 text-red-800 hover:bg-red-200"
+                                    : "bg-blue-100 text-blue-800 hover:bg-blue-200"
+                                }`}
+                              >
+                                {action.label}
+                              </button>
+                            )
+                          )}
+                          {ticket.current_handler === currentUserRole && (
+                            <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded">
+                              待您处理
+                            </span>
+                          )}
+                        </>
+                      )}
                     </div>
                   </td>
                 )}
