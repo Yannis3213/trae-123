@@ -4,12 +4,67 @@ export type InspectionStatus = 'pending_sign' | 'exception_return' | 'sign_compl
 
 export type DataCategory = 'smooth' | 'missing_material' | 'timeout' | 'return_correction' | 'status_conflict'
 
+export type CurrentStep = 'draft' | 'pending_supervisor' | 'correction_resubmitted' | 'pending_chief' | 'correction_pending' | 'completed'
+
 export interface UserInfo {
   id: string
   username: string
   display_name: string
   role: UserRole
   role_display: string
+}
+
+export interface ActionInfo {
+  action: string
+  action_display: string
+  required_role: UserRole
+  required_role_display: string
+}
+
+export interface AssigneeInfo {
+  role: UserRole
+  role_display: string
+  user_id: string | null
+  user_name: string | null
+}
+
+export interface InspectionCommonFields {
+  id: string
+  batch_no: string
+  unit_name: string
+  unit_address: string
+  unit_contact: string
+  unit_phone: string
+  inspection_type: string
+  import_source: string
+  status: InspectionStatus
+  status_display: string
+  data_category: DataCategory
+  data_category_display: string
+  created_by: string
+  handled_by: string | null
+  reviewed_by: string | null
+  created_at: string
+  updated_at: string
+  submitted_at: string | null
+  handled_at: string | null
+  reviewed_at: string | null
+  current_step: CurrentStep
+  current_step_display: string
+  current_assignee: AssigneeInfo
+  available_actions: ActionInfo[]
+}
+
+export interface InspectionSummaryResponse extends InspectionCommonFields {}
+
+export interface InspectionDetailResponse extends InspectionCommonFields {
+  evidence: string | null
+  exception_reason: string | null
+  correction_note: string | null
+  imported_record_json: string | null
+  online_record_json: string | null
+  diff_fields: InspectionDiffField[]
+  has_diff: boolean
 }
 
 export interface UnitInspection {
@@ -152,4 +207,16 @@ export function roleLabel(role: UserRole): string {
     station_chief: '站点负责人',
   }
   return map[role] || role
+}
+
+export function stepLabel(step: CurrentStep): { label: string; color: string } {
+  const map: Record<CurrentStep, { label: string; color: string }> = {
+    draft: { label: '草稿', color: 'text-gray-700 bg-gray-100' },
+    pending_supervisor: { label: '待监督员办理', color: 'text-yellow-700 bg-yellow-100' },
+    correction_resubmitted: { label: '补正重提', color: 'text-orange-700 bg-orange-100' },
+    pending_chief: { label: '待负责人复核', color: 'text-blue-700 bg-blue-100' },
+    correction_pending: { label: '待文员补正', color: 'text-purple-700 bg-purple-100' },
+    completed: { label: '已完成', color: 'text-green-700 bg-green-100' },
+  }
+  return map[step] || { label: step, color: 'text-gray-700 bg-gray-100' }
 }

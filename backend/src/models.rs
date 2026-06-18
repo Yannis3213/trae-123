@@ -264,3 +264,333 @@ pub struct Claims {
 pub fn new_id() -> String {
     Uuid::new_v4().to_string()
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum CurrentStep {
+    Draft,
+    PendingSupervisor,
+    CorrectionResubmitted,
+    PendingChief,
+    CorrectionPending,
+    Completed,
+}
+
+impl CurrentStep {
+    pub fn from_inspection(inspection: &UnitInspection) -> Self {
+        let status = InspectionStatus::from_str(&inspection.status);
+        match status {
+            Some(InspectionStatus::ExceptionReturn) => CurrentStep::CorrectionPending,
+            Some(InspectionStatus::SignCompleted) => CurrentStep::Completed,
+            Some(InspectionStatus::PendingSign) => {
+                if inspection.reviewed_by.is_some() {
+                    CurrentStep::PendingChief
+                } else if inspection.handled_by.is_some() {
+                    CurrentStep::PendingChief
+                } else if inspection.data_category == DataCategory::ReturnCorrection.to_str()
+                    && inspection.submitted_at.is_some()
+                {
+                    CurrentStep::CorrectionResubmitted
+                } else if inspection.submitted_at.is_some() {
+                    CurrentStep::PendingSupervisor
+                } else {
+                    CurrentStep::Draft
+                }
+            }
+            None => CurrentStep::Draft,
+        }
+    }
+
+    pub fn to_str(&self) -> &'static str {
+        match self {
+            CurrentStep::Draft => "draft",
+            CurrentStep::PendingSupervisor => "pending_supervisor",
+            CurrentStep::CorrectionResubmitted => "correction_resubmitted",
+            CurrentStep::PendingChief => "pending_chief",
+            CurrentStep::CorrectionPending => "correction_pending",
+            CurrentStep::Completed => "completed",
+        }
+    }
+
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            CurrentStep::Draft => "草稿",
+            CurrentStep::PendingSupervisor => "待监督员办理",
+            CurrentStep::CorrectionResubmitted => "补正重提",
+            CurrentStep::PendingChief => "待负责人复核",
+            CurrentStep::CorrectionPending => "待文员补正",
+            CurrentStep::Completed => "已完成",
+        }
+    }
+
+    pub fn get_assignee(&self, inspection: &UnitInspection) -> AssigneeInfo {
+        match self {
+            CurrentStep::Draft => AssigneeInfo {
+                role: UserRole::Clerk.to_str().to_string(),
+                role_display: UserRole::Clerk.display_name().to_string(),
+                user_id: Some(inspection.created_by.clone()),
+                user_name: None,
+            },
+            CurrentStep::PendingSupervisor | CurrentStep::CorrectionResubmitted => AssigneeInfo {
+                role: UserRole::Supervisor.to_str().to_string(),
+                role_display: UserRole::Supervisor.display_name().to_string(),
+                user_id: None,
+                user_name: None,
+            },
+            CurrentStep::PendingChief => AssigneeInfo {
+                role: UserRole::StationChief.to_str().to_string(),
+                role_display: UserRole::StationChief.display_name().to_string(),
+                user_id: None,
+                user_name: None,
+            },
+            CurrentStep::CorrectionPending => AssigneeInfo {
+                role: UserRole::Clerk.to_str().to_string(),
+                role_display: UserRole::Clerk.display_name().to_string(),
+                user_id: Some(inspection.created_by.clone()),
+                user_name: None,
+            },
+            CurrentStep::Completed => AssigneeInfo {
+                role: "".to_string(),
+                role_display: "".to_string(),
+                user_id: None,
+                user_name: None,
+            },
+        }
+    }
+
+    pub fn get_available_actions(&self, _inspection: &UnitInspection) -> Vec<ActionInfo> {
+        let mut actions: Vec<AvailableAction> = Vec::new();
+        match self {
+            CurrentStep::Draft => {
+                actions.push(AvailableAction::ClerkSubmit);
+            }
+            CurrentStep::PendingSupervisor | CurrentStep::CorrectionResubmitted => {
+                actions.push(AvailableAction::SupervisorVerifyPass);
+                actions.push(AvailableAction::SupervisorExceptionReturn);
+            }
+            CurrentStep::PendingChief => {
+                actions.push(AvailableAction::ChiefConfirm);
+            }
+            CurrentStep::CorrectionPending => {
+                actions.push(AvailableAction::ClerkCorrectionSubmit);
+            }
+            CurrentStep::Completed => {}
+        }
+        actions.iter().map(ActionInfo::from_enum).collect()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum AvailableAction {
+    ClerkSubmit,
+    ClerkCorrectionSubmit,
+    SupervisorVerifyPass,
+    SupervisorExceptionReturn,
+    ChiefConfirm,
+}
+
+impl AvailableAction {
+    pub fn to_str(&self) -> &'static str {
+        match self {
+            AvailableAction::ClerkSubmit => "clerk_submit",
+            AvailableAction::ClerkCorrectionSubmit => "clerk_correction_submit",
+            AvailableAction::SupervisorVerifyPass => "supervisor_verify_pass",
+            AvailableAction::SupervisorExceptionReturn => "supervisor_exception_return",
+            AvailableAction::ChiefConfirm => "chief_confirm",
+        }
+    }
+
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            AvailableAction::ClerkSubmit => "提交检查单",
+            AvailableAction::ClerkCorrectionSubmit => "补正后重新提交",
+            AvailableAction::SupervisorVerifyPass => "核验通过",
+            AvailableAction::SupervisorExceptionReturn => "异常回传",
+            AvailableAction::ChiefConfirm => "确认归档",
+        }
+    }
+
+    pub fn required_role(&self) -> UserRole {
+        match self {
+            AvailableAction::ClerkSubmit => UserRole::Clerk,
+            AvailableAction::ClerkCorrectionSubmit => UserRole::Clerk,
+            AvailableAction::SupervisorVerifyPass => UserRole::Supervisor,
+            AvailableAction::SupervisorExceptionReturn => UserRole::Supervisor,
+            AvailableAction::ChiefConfirm => UserRole::StationChief,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionInfo {
+    pub action: String,
+    pub action_display: String,
+    pub required_role: String,
+    pub required_role_display: String,
+}
+
+impl ActionInfo {
+    pub fn from_enum(action: &AvailableAction) -> Self {
+        ActionInfo {
+            action: action.to_str().to_string(),
+            action_display: action.display_name().to_string(),
+            required_role: action.required_role().to_str().to_string(),
+            required_role_display: action.required_role().display_name().to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssigneeInfo {
+    pub role: String,
+    pub role_display: String,
+    pub user_id: Option<String>,
+    pub user_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InspectionDetailResponse {
+    pub id: String,
+    pub batch_no: String,
+    pub unit_name: String,
+    pub unit_address: String,
+    pub unit_contact: String,
+    pub unit_phone: String,
+    pub inspection_type: String,
+    pub import_source: String,
+    pub status: String,
+    pub status_display: String,
+    pub data_category: String,
+    pub data_category_display: String,
+    pub evidence: Option<String>,
+    pub exception_reason: Option<String>,
+    pub correction_note: Option<String>,
+    pub imported_record_json: Option<String>,
+    pub online_record_json: Option<String>,
+    pub created_by: String,
+    pub handled_by: Option<String>,
+    pub reviewed_by: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub submitted_at: Option<DateTime<Utc>>,
+    pub handled_at: Option<DateTime<Utc>>,
+    pub reviewed_at: Option<DateTime<Utc>>,
+    pub diff_fields: Vec<InspectionDiffField>,
+    pub has_diff: bool,
+    pub current_step: String,
+    pub current_step_display: String,
+    pub current_assignee: AssigneeInfo,
+    pub available_actions: Vec<ActionInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InspectionSummaryResponse {
+    pub id: String,
+    pub batch_no: String,
+    pub unit_name: String,
+    pub unit_address: String,
+    pub unit_contact: String,
+    pub unit_phone: String,
+    pub inspection_type: String,
+    pub import_source: String,
+    pub status: String,
+    pub status_display: String,
+    pub data_category: String,
+    pub data_category_display: String,
+    pub created_by: String,
+    pub handled_by: Option<String>,
+    pub reviewed_by: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub submitted_at: Option<DateTime<Utc>>,
+    pub handled_at: Option<DateTime<Utc>>,
+    pub reviewed_at: Option<DateTime<Utc>>,
+    pub current_step: String,
+    pub current_step_display: String,
+    pub current_assignee: AssigneeInfo,
+    pub available_actions: Vec<ActionInfo>,
+}
+
+pub fn build_detail_response(
+    inspection: UnitInspection,
+    diff_fields: Vec<InspectionDiffField>,
+) -> InspectionDetailResponse {
+    let has_diff = !diff_fields.is_empty();
+    let status = InspectionStatus::from_str(&inspection.status)
+        .unwrap_or(InspectionStatus::PendingSign);
+    let data_category = DataCategory::from_str(&inspection.data_category)
+        .unwrap_or(DataCategory::Smooth);
+    let current_step = CurrentStep::from_inspection(&inspection);
+    let current_assignee = current_step.get_assignee(&inspection);
+    let available_actions = current_step.get_available_actions(&inspection);
+
+    InspectionDetailResponse {
+        id: inspection.id,
+        batch_no: inspection.batch_no,
+        unit_name: inspection.unit_name,
+        unit_address: inspection.unit_address,
+        unit_contact: inspection.unit_contact,
+        unit_phone: inspection.unit_phone,
+        inspection_type: inspection.inspection_type,
+        import_source: inspection.import_source,
+        status: inspection.status,
+        status_display: status.display_name().to_string(),
+        data_category: inspection.data_category,
+        data_category_display: data_category.display_name().to_string(),
+        evidence: inspection.evidence,
+        exception_reason: inspection.exception_reason,
+        correction_note: inspection.correction_note,
+        imported_record_json: inspection.imported_record_json,
+        online_record_json: inspection.online_record_json,
+        created_by: inspection.created_by,
+        handled_by: inspection.handled_by,
+        reviewed_by: inspection.reviewed_by,
+        created_at: inspection.created_at,
+        updated_at: inspection.updated_at,
+        submitted_at: inspection.submitted_at,
+        handled_at: inspection.handled_at,
+        reviewed_at: inspection.reviewed_at,
+        diff_fields,
+        has_diff,
+        current_step: current_step.to_str().to_string(),
+        current_step_display: current_step.display_name().to_string(),
+        current_assignee,
+        available_actions,
+    }
+}
+
+pub fn build_summary_response(inspection: UnitInspection) -> InspectionSummaryResponse {
+    let status = InspectionStatus::from_str(&inspection.status)
+        .unwrap_or(InspectionStatus::PendingSign);
+    let data_category = DataCategory::from_str(&inspection.data_category)
+        .unwrap_or(DataCategory::Smooth);
+    let current_step = CurrentStep::from_inspection(&inspection);
+    let current_assignee = current_step.get_assignee(&inspection);
+    let available_actions = current_step.get_available_actions(&inspection);
+
+    InspectionSummaryResponse {
+        id: inspection.id,
+        batch_no: inspection.batch_no,
+        unit_name: inspection.unit_name,
+        unit_address: inspection.unit_address,
+        unit_contact: inspection.unit_contact,
+        unit_phone: inspection.unit_phone,
+        inspection_type: inspection.inspection_type,
+        import_source: inspection.import_source,
+        status: inspection.status,
+        status_display: status.display_name().to_string(),
+        data_category: inspection.data_category,
+        data_category_display: data_category.display_name().to_string(),
+        created_by: inspection.created_by,
+        handled_by: inspection.handled_by,
+        reviewed_by: inspection.reviewed_by,
+        created_at: inspection.created_at,
+        updated_at: inspection.updated_at,
+        submitted_at: inspection.submitted_at,
+        handled_at: inspection.handled_at,
+        reviewed_at: inspection.reviewed_at,
+        current_step: current_step.to_str().to_string(),
+        current_step_display: current_step.display_name().to_string(),
+        current_assignee,
+        available_actions,
+    }
+}

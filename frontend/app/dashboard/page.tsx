@@ -22,10 +22,11 @@ import { getUser, hasRole } from '@/lib/auth'
 import type {
   InspectionStatus,
   InspectionStatistics,
-  UnitInspection,
+  InspectionSummaryResponse,
   DataCategory,
+  ActionInfo,
 } from '@/types'
-import { categoryLabel } from '@/types'
+import { categoryLabel, stepLabel } from '@/types'
 
 type TabKey = InspectionStatus
 
@@ -72,10 +73,14 @@ function updateQuery(params: Record<string, string | number | undefined>) {
   window.history.replaceState({}, '', newUrl)
 }
 
+function filterActionsByRole(actions: ActionInfo[], role: string): ActionInfo[] {
+  return actions.filter((a) => a.required_role === role)
+}
+
 export default function DashboardPage() {
   const router = useRouter()
   const [statistics, setStatistics] = useState<InspectionStatistics | null>(null)
-  const [inspections, setInspections] = useState<UnitInspection[]>([])
+  const [inspections, setInspections] = useState<InspectionSummaryResponse[]>([])
   const [loading, setLoading] = useState(false)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -87,6 +92,8 @@ export default function DashboardPage() {
 
   const user = getUser()
   const isClerk = hasRole('clerk')
+  const isSupervisor = hasRole('supervisor')
+  const isStationChief = hasRole('station_chief')
 
   useEffect(() => {
     setMounted(true)
@@ -280,13 +287,10 @@ export default function DashboardPage() {
                   {[
                     '批次号',
                     '单位名称',
-                    '单位地址',
-                    '联系人',
-                    '电话',
-                    '检查类型',
-                    '导入来源',
                     '数据类别',
                     '状态',
+                    '办理阶段',
+                    '当前待办人',
                     '创建时间',
                     '操作',
                   ].map((header) => (
@@ -303,7 +307,7 @@ export default function DashboardPage() {
                 {loading ? (
                   <tr>
                     <td
-                      colSpan={11}
+                      colSpan={8}
                       className="px-4 py-8 text-center text-sm text-gray-500"
                     >
                       加载中...
@@ -312,58 +316,73 @@ export default function DashboardPage() {
                 ) : inspections.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={11}
+                      colSpan={8}
                       className="px-4 py-8 text-center text-sm text-gray-500"
                     >
                       暂无数据
                     </td>
                   </tr>
                 ) : (
-                  inspections.map((item) => (
-                    <tr key={item.id} className="hover:bg-gray-50">
-                      <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
-                        {item.batch_no}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-900">
-                        {item.unit_name}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-gray-600 max-w-xs truncate">
-                        {item.unit_address}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
-                        {item.unit_contact}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
-                        {item.unit_phone}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
-                        {item.inspection_type}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
-                        {item.import_source}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <CategoryBadge category={item.data_category} />
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <StatusBadge status={item.status} />
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
-                        {new Date(item.created_at).toLocaleString('zh-CN')}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-sm">
-                        <button
-                          onClick={() =>
-                            router.push(`/inspections/${item.id}`)
-                          }
-                          className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        >
-                          <Eye className="h-4 w-4 mr-1" />
-                          查看
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                  inspections.map((item) => {
+                    const myActions = user
+                      ? filterActionsByRole(item.available_actions, user.role)
+                      : []
+                    const stepStyle = stepLabel(item.current_step)
+
+                    return (
+                      <tr key={item.id} className="hover:bg-gray-50">
+                        <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
+                          {item.batch_no}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-900">
+                          {item.unit_name}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <CategoryBadge category={item.data_category} />
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <StatusBadge status={item.status} />
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span
+                            className={clsx(
+                              'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+                              stepStyle.color
+                            )}
+                          >
+                            {stepStyle.label}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
+                          {item.current_assignee?.role_display || '-'}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
+                          {new Date(item.created_at).toLocaleString('zh-CN')}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm space-x-2">
+                          <button
+                            onClick={() =>
+                              router.push(`/inspections/${item.id}`)
+                            }
+                            className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          >
+                            <Eye className="h-4 w-4 mr-1" />
+                            查看
+                          </button>
+                          {myActions.length > 0 && (
+                            <button
+                              onClick={() =>
+                                router.push(`/inspections/${item.id}`)
+                              }
+                              className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-green-600 bg-green-50 rounded-md hover:bg-green-100 focus:outline-none focus:ring-2 focus:ring-green-500"
+                            >
+                              办理
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })
                 )}
               </tbody>
             </table>

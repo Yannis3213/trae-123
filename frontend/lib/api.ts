@@ -3,7 +3,9 @@ import type {
   AuditLog,
   CreateInspectionRequest,
   InspectionDetail,
+  InspectionDetailResponse,
   InspectionStatistics,
+  InspectionSummaryResponse,
   LoginRequest,
   LoginResponse,
   PaginatedResponse,
@@ -59,38 +61,38 @@ interface ListInspectionsParams {
 
 export async function getInspections(
   params?: ListInspectionsParams
-): Promise<PaginatedResponse<UnitInspection>> {
-  const res = await api.get<PaginatedResponse<UnitInspection>>('/inspections', {
+): Promise<PaginatedResponse<InspectionSummaryResponse>> {
+  const res = await api.get<PaginatedResponse<InspectionSummaryResponse>>('/inspections', {
     params,
   })
   return res.data
 }
 
-export async function getInspection(id: string): Promise<InspectionDetail> {
-  const res = await api.get<InspectionDetail>(`/inspections/${id}`)
+export async function getInspection(id: string): Promise<InspectionDetailResponse> {
+  const res = await api.get<InspectionDetailResponse>(`/inspections/${id}`)
   return res.data
 }
 
 export async function createInspection(
   data: CreateInspectionRequest
-): Promise<UnitInspection> {
-  const res = await api.post<UnitInspection>('/inspections', data)
+): Promise<InspectionDetailResponse> {
+  const res = await api.post<InspectionDetailResponse>('/inspections', data)
   return res.data
 }
 
 export async function updateInspection(
   id: string,
   data: UpdateInspectionRequest
-): Promise<UnitInspection> {
-  const res = await api.put<UnitInspection>(`/inspections/${id}`, data)
+): Promise<InspectionDetailResponse> {
+  const res = await api.put<InspectionDetailResponse>(`/inspections/${id}`, data)
   return res.data
 }
 
 export async function transitionStatus(
   id: string,
   data: StatusTransitionRequest
-): Promise<UnitInspection> {
-  const res = await api.post<UnitInspection>(`/inspections/${id}/transition`, data)
+): Promise<InspectionDetailResponse> {
+  const res = await api.post<InspectionDetailResponse>(`/inspections/${id}/transition`, data)
   return res.data
 }
 

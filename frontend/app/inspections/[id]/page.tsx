@@ -25,13 +25,13 @@ import {
 } from '@/lib/api'
 import { hasRole, getUser } from '@/lib/auth'
 import type {
-  InspectionDetail,
+  InspectionDetailResponse,
   AuditLog,
   InspectionStatus,
   UserRole,
   DataCategory,
 } from '@/types'
-import { statusLabel, roleLabel } from '@/types'
+import { statusLabel, roleLabel, stepLabel } from '@/types'
 
 interface Toast {
   id: number
@@ -45,7 +45,7 @@ export default function InspectionDetailPage() {
   const id = params.id as string
   const user = getUser()
 
-  const [inspection, setInspection] = useState<InspectionDetail | null>(null)
+  const [inspection, setInspection] = useState<InspectionDetailResponse | null>(null)
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([])
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -198,6 +198,10 @@ export default function InspectionDetailPage() {
   const canShowAction =
     isClerk || isSupervisor || isStationChief
 
+  const hasAction = (action: string): boolean => {
+    return inspection?.available_actions.some((a) => a.action === action) ?? false
+  }
+
   if (loading) {
     return (
       <Layout>
@@ -217,15 +221,7 @@ export default function InspectionDetailPage() {
     )
   }
 
-  const getSubStageLabel = (): { label: string; color: string } | null => {
-    if (inspection.status !== 'pending_sign') return null
-    if (inspection.reviewed_by) return { label: '站点负责人确认中', color: 'text-purple-700 bg-purple-100' }
-    if (inspection.handled_by) return { label: '监督员已办理，待站点负责人确认', color: 'text-blue-700 bg-blue-100' }
-    if (inspection.submitted_at) return { label: '已提交，待监督员办理', color: 'text-yellow-700 bg-yellow-100' }
-    return null
-  }
-
-  const subStage = getSubStageLabel()
+  const stepStyle = stepLabel(inspection.current_step)
 
   return (
     <Layout>
@@ -272,11 +268,14 @@ export default function InspectionDetailPage() {
                 <div className="flex items-center gap-2 mt-1">
                   <CategoryBadge category={inspection.data_category} />
                   <StatusBadge status={inspection.status} />
-                  {subStage && (
-                    <span className={clsx('text-xs px-2 py-0.5 rounded-full font-medium', subStage.color)}>
-                      {subStage.label}
-                    </span>
-                  )}
+                  <span
+                    className={clsx(
+                      'text-xs px-2 py-0.5 rounded-full font-medium',
+                      stepStyle.color
+                    )}
+                  >
+                    {stepStyle.label}
+                  </span>
                   <span className="text-sm text-gray-500">
                     批次号：{inspection.batch_no}
                   </span>
@@ -568,7 +567,7 @@ export default function InspectionDetailPage() {
               业务操作
             </h2>
             <div className="flex flex-wrap gap-3">
-              {isClerk && inspection.status === 'pending_sign' && (
+              {isClerk && hasAction('clerk_submit') && (
                 <button
                   onClick={() => handleTransition('pending_sign', { remark: '消防文员提交' })}
                   disabled={submitting}
@@ -578,7 +577,7 @@ export default function InspectionDetailPage() {
                   提交给监督员
                 </button>
               )}
-              {isClerk && inspection.status === 'exception_return' && (
+              {isClerk && hasAction('clerk_correction_submit') && (
                 <button
                   onClick={() => handleTransition('pending_sign', { correction_note: correctionNote || undefined })}
                   disabled={submitting}
@@ -588,7 +587,7 @@ export default function InspectionDetailPage() {
                   补正后重新提交
                 </button>
               )}
-              {isSupervisor && inspection.status === 'pending_sign' && !inspection.handled_by && (
+              {isSupervisor && hasAction('supervisor_verify_pass') && (
                 <>
                   <button
                     onClick={() => handleTransition('pending_sign', { remark: '监督员核验通过，流转至站点负责人确认' })}
@@ -608,7 +607,7 @@ export default function InspectionDetailPage() {
                   </button>
                 </>
               )}
-              {isStationChief && inspection.status === 'pending_sign' && inspection.handled_by && (
+              {isStationChief && hasAction('chief_confirm') && (
                 <button
                   onClick={() => handleTransition('sign_completed', { remark: '站点负责人确认签收' })}
                   disabled={submitting}
@@ -618,11 +617,11 @@ export default function InspectionDetailPage() {
                   确认签收完成
                 </button>
               )}
-              {!isClerk && !isSupervisor && !isStationChief && (
-                <span className="text-sm text-gray-500">当前角色无可用操作</span>
-              )}
-              {inspection.status === 'sign_completed' && (
+              {inspection.available_actions.length === 0 && (
                 <span className="text-sm text-gray-500">该检查单已完成签收</span>
+              )}
+              {inspection.available_actions.length > 0 && !isClerk && !isSupervisor && !isStationChief && (
+                <span className="text-sm text-gray-500">当前角色无可用操作</span>
               )}
             </div>
           </div>

@@ -38,7 +38,7 @@ export default function Layout({ children }: LayoutProps) {
           <div className="flex justify-between items-center h-16">
             <div className="flex items-center">
               <h1 className="text-xl font-bold text-gray-900">
-                消防救援站单位检查单校验系统
+                消防救援站-批量导入后校验单位检查单系统
               </h1>
             </div>
             <div className="flex items-center space-x-4">

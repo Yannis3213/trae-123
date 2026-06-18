@@ -234,6 +234,22 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
             Some(&chief_id),
             None,
         ),
+        (
+            "BATCH-2024-003",
+            "城西大型超市",
+            "江城区商业大道88号",
+            "刘经理",
+            "13800138007",
+            "人员密集场所检查",
+            "Excel 批量导入",
+            DataCategory::Smooth,
+            InspectionStatus::PendingSign,
+            Some("消防通道畅通，灭火器有效"),
+            None,
+            Some(&supervisor_id),
+            None,
+            None,
+        ),
     ];
 
     for (i, data) in demo_data.iter().enumerate() {
@@ -398,17 +414,19 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
                     &supervisor_id,
                     Some(InspectionStatus::PendingSign.to_str()),
                     Some(InspectionStatus::PendingSign.to_str()),
-                    Some("监督员核验通过，流转至站点负责人确认")
+                    Some("监督员核验通过，流转至站点负责人确认（待负责人复核）")
                 );
-                add_log!(
-                    "review",
-                    UserRole::StationChief,
-                    "张站长",
-                    &chief_id,
-                    Some(InspectionStatus::PendingSign.to_str()),
-                    Some(InspectionStatus::SignCompleted.to_str()),
-                    Some("站点负责人确认签收完成，流程闭环")
-                );
+                if data.12.is_some() {
+                    add_log!(
+                        "review",
+                        UserRole::StationChief,
+                        "张站长",
+                        &chief_id,
+                        Some(InspectionStatus::PendingSign.to_str()),
+                        Some(InspectionStatus::SignCompleted.to_str()),
+                        Some("站点负责人确认签收完成，流程闭环")
+                    );
+                }
             }
             DataCategory::MissingMaterial => {
                 add_log!(
@@ -418,11 +436,19 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
                     &supervisor_id,
                     Some(InspectionStatus::PendingSign.to_str()),
                     Some(InspectionStatus::ExceptionReturn.to_str()),
-                    Some("监督员核验发现缺少材料，异常回传给文员")
+                    Some("监督员核验发现缺少材料，异常回传给文员（待文员补正）")
                 );
             }
             DataCategory::Timeout => {
-                // 仅创建+提交，等待监督员办理
+                add_log!(
+                    "remark",
+                    UserRole::Clerk,
+                    "李文员",
+                    &clerk_id,
+                    None::<&str>,
+                    None::<&str>,
+                    Some("该检查单距上次检查已超过规定时限30天（待监督员办理）")
+                );
             }
             DataCategory::ReturnCorrection => {
                 add_log!(
@@ -432,7 +458,7 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
                     &supervisor_id,
                     Some(InspectionStatus::PendingSign.to_str()),
                     Some(InspectionStatus::ExceptionReturn.to_str()),
-                    Some("监督员核验：消防通道宽度不达标，退回补正")
+                    Some("监督员核验：消防通道宽度不达标，退回补正（待文员补正）")
                 );
                 add_log!(
                     "correction_submit",
@@ -441,7 +467,7 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
                     &clerk_id,
                     Some(InspectionStatus::ExceptionReturn.to_str()),
                     Some(InspectionStatus::PendingSign.to_str()),
-                    Some("文员补正材料后重新提交，待监督员再次核验")
+                    Some("文员补正材料后重新提交（补正重提，待监督员再次核验）")
                 );
             }
             DataCategory::StatusConflict => {
@@ -452,7 +478,7 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
                     &supervisor_id,
                     Some(InspectionStatus::PendingSign.to_str()),
                     Some(InspectionStatus::ExceptionReturn.to_str()),
-                    Some("监督员核验：导入记录与线上系统状态冲突，异常回传")
+                    Some("监督员核验：导入记录与线上系统状态冲突，异常回传（待文员补正）")
                 );
             }
         }

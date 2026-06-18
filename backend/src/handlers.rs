@@ -149,8 +149,13 @@ pub async fn list_inspections(
     }
     .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
+    let summary_items: Vec<InspectionSummaryResponse> = items
+        .into_iter()
+        .map(build_summary_response)
+        .collect();
+
     Ok(JsonResponse(PaginatedResponse {
-        items,
+        items: summary_items,
         total,
         page,
         page_size,
@@ -174,19 +179,8 @@ pub async fn get_inspection(
         inspection.online_record_json.as_deref(),
     );
 
-    #[derive(serde::Serialize)]
-    struct DetailResponse {
-        #[serde(flatten)]
-        inspection: UnitInspection,
-        diff_fields: Vec<InspectionDiffField>,
-        has_diff: bool,
-    }
-
-    Ok(JsonResponse(DetailResponse {
-        has_diff: !diffs.is_empty(),
-        diff_fields: diffs,
-        inspection,
-    }))
+    let response = build_detail_response(inspection, diffs);
+    Ok(JsonResponse(response))
 }
 
 pub async fn create_inspection(
@@ -256,7 +250,13 @@ pub async fn create_inspection(
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    Ok((StatusCode::CREATED, JsonResponse(inspection)))
+    let diffs = compute_diff(
+        inspection.imported_record_json.as_deref(),
+        inspection.online_record_json.as_deref(),
+    );
+
+    let response = build_detail_response(inspection, diffs);
+    Ok((StatusCode::CREATED, JsonResponse(response)))
 }
 
 pub async fn update_inspection(
@@ -332,7 +332,13 @@ pub async fn update_inspection(
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    Ok(JsonResponse(inspection))
+    let diffs = compute_diff(
+        inspection.imported_record_json.as_deref(),
+        inspection.online_record_json.as_deref(),
+    );
+
+    let response = build_detail_response(inspection, diffs);
+    Ok(JsonResponse(response))
 }
 
 pub async fn transition_status(
@@ -461,7 +467,13 @@ pub async fn transition_status(
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    Ok(JsonResponse(inspection))
+    let diffs = compute_diff(
+        inspection.imported_record_json.as_deref(),
+        inspection.online_record_json.as_deref(),
+    );
+
+    let response = build_detail_response(inspection, diffs);
+    Ok(JsonResponse(response))
 }
 
 fn validate_transition(
