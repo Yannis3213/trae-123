@@ -10,8 +10,8 @@ import {
   AlertCircle,
   CheckCircle2,
   Send,
-  Edit3,
   RotateCcw,
+  X,
 } from 'lucide-react'
 import clsx from 'clsx'
 import Layout from '@/components/Layout'
@@ -29,8 +29,15 @@ import type {
   AuditLog,
   InspectionStatus,
   UserRole,
+  DataCategory,
 } from '@/types'
 import { statusLabel, roleLabel } from '@/types'
+
+interface Toast {
+  id: number
+  type: 'success' | 'error'
+  message: string
+}
 
 export default function InspectionDetailPage() {
   const router = useRouter()
@@ -42,17 +49,32 @@ export default function InspectionDetailPage() {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([])
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
-  const [isEditing, setIsEditing] = useState(false)
+  const [savingA, setSavingA] = useState(false)
+  const [savingB, setSavingB] = useState(false)
+  const [toasts, setToasts] = useState<Toast[]>([])
 
-  const [evidence, setEvidence] = useState('')
-  const [exceptionReason, setExceptionReason] = useState('')
-  const [correctionNote, setCorrectionNote] = useState('')
-  const [importedRecordJson, setImportedRecordJson] = useState('')
-  const [onlineRecordJson, setOnlineRecordJson] = useState('')
+  const [batchNo, setBatchNo] = useState('')
   const [unitName, setUnitName] = useState('')
   const [unitAddress, setUnitAddress] = useState('')
   const [unitContact, setUnitContact] = useState('')
   const [unitPhone, setUnitPhone] = useState('')
+  const [inspectionType, setInspectionType] = useState('')
+  const [importSource, setImportSource] = useState('')
+  const [dataCategory, setDataCategory] = useState<DataCategory>('smooth')
+  const [importedRecordJson, setImportedRecordJson] = useState('')
+  const [onlineRecordJson, setOnlineRecordJson] = useState('')
+
+  const [evidence, setEvidence] = useState('')
+  const [exceptionReason, setExceptionReason] = useState('')
+  const [correctionNote, setCorrectionNote] = useState('')
+
+  const showToast = (type: 'success' | 'error', message: string) => {
+    const id = Date.now()
+    setToasts((prev) => [...prev, { id, type, message }])
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id))
+    }, 3000)
+  }
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -63,17 +85,22 @@ export default function InspectionDetailPage() {
       ])
       setInspection(detail)
       setAuditLogs(logs)
-      setEvidence(detail.evidence || '')
-      setExceptionReason(detail.exception_reason || '')
-      setCorrectionNote(detail.correction_note || '')
-      setImportedRecordJson(detail.imported_record_json || '')
-      setOnlineRecordJson(detail.online_record_json || '')
+      setBatchNo(detail.batch_no)
       setUnitName(detail.unit_name)
       setUnitAddress(detail.unit_address)
       setUnitContact(detail.unit_contact)
       setUnitPhone(detail.unit_phone)
+      setInspectionType(detail.inspection_type)
+      setImportSource(detail.import_source)
+      setDataCategory(detail.data_category)
+      setImportedRecordJson(detail.imported_record_json || '')
+      setOnlineRecordJson(detail.online_record_json || '')
+      setEvidence(detail.evidence || '')
+      setExceptionReason(detail.exception_reason || '')
+      setCorrectionNote(detail.correction_note || '')
     } catch (err) {
       console.error('Failed to load inspection detail:', err)
+      showToast('error', '加载失败，请刷新页面重试')
     } finally {
       setLoading(false)
     }
@@ -88,49 +115,65 @@ export default function InspectionDetailPage() {
     extra?: { evidence?: string; exception_reason?: string; correction_note?: string; remark?: string }
   ) => {
     if (targetStatus === 'exception_return' && !exceptionReason.trim()) {
-      alert('请填写异常原因')
+      showToast('error', '请填写异常原因')
       return
     }
 
     setSubmitting(true)
     try {
       await transitionStatus(id, {
-      target_status: targetStatus,
-      evidence: evidence.trim() || undefined,
-      exception_reason: exceptionReason.trim() || undefined,
-      correction_note: correctionNote.trim() || undefined,
-      ...extra,
-    })
+        target_status: targetStatus,
+        evidence: evidence.trim() || undefined,
+        exception_reason: exceptionReason.trim() || undefined,
+        correction_note: correctionNote.trim() || undefined,
+        ...extra,
+      })
+      showToast('success', '操作成功')
       await loadData()
     } catch (err) {
       console.error('Failed to transition status:', err)
-      alert('操作失败，请重试')
+      showToast('error', '操作失败，请重试')
     } finally {
       setSubmitting(false)
     }
   }
 
-  const handleSaveEdit = async () => {
-    setSubmitting(true)
+  const handleSaveRegistration = async () => {
+    setSavingA(true)
     try {
       await updateInspection(id, {
         unit_name: unitName,
         unit_address: unitAddress,
         unit_contact: unitContact,
         unit_phone: unitPhone,
-        evidence: evidence.trim() || undefined,
-        exception_reason: exceptionReason.trim() || undefined,
-        correction_note: correctionNote.trim() || undefined,
         imported_record_json: importedRecordJson.trim() || undefined,
         online_record_json: onlineRecordJson.trim() || undefined,
       })
-      setIsEditing(false)
+      showToast('success', '登记信息保存成功')
       await loadData()
     } catch (err) {
-      console.error('Failed to save edit:', err)
-      alert('保存失败，请重试')
+      console.error('Failed to save registration:', err)
+      showToast('error', '保存登记信息失败，请重试')
     } finally {
-      setSubmitting(false)
+      setSavingA(false)
+    }
+  }
+
+  const handleSaveVerification = async () => {
+    setSavingB(true)
+    try {
+      await updateInspection(id, {
+        evidence: evidence.trim() || undefined,
+        exception_reason: exceptionReason.trim() || undefined,
+        correction_note: correctionNote.trim() || undefined,
+      })
+      showToast('success', '核验信息保存成功')
+      await loadData()
+    } catch (err) {
+      console.error('Failed to save verification:', err)
+      showToast('error', '保存核验信息失败，请重试')
+    } finally {
+      setSavingB(false)
     }
   }
 
@@ -173,6 +216,31 @@ export default function InspectionDetailPage() {
   return (
     <Layout>
       <div className="space-y-6">
+        <div className="fixed top-4 right-4 z-50 space-y-2">
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={clsx(
+                'flex items-center gap-2 px-4 py-3 rounded-lg shadow-lg text-white min-w-[240px] animate-in slide-in-from-right',
+                toast.type === 'success' ? 'bg-green-600' : 'bg-red-600'
+              )}
+            >
+              {toast.type === 'success' ? (
+                <CheckCircle2 className="h-5 w-5 flex-shrink-0" />
+              ) : (
+                <AlertCircle className="h-5 w-5 flex-shrink-0" />
+              )}
+              <span className="flex-1 text-sm">{toast.message}</span>
+              <button
+                onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
+                className="hover:opacity-80"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <button
@@ -183,147 +251,164 @@ export default function InspectionDetailPage() {
               返回列表
             </button>
             <div>
-              <h1 className="text-xl font-bold text-gray-900">
-                {inspection.unit_name}
-              </h1>
-              <div className="flex items-center gap-2 mt-1">
-                <CategoryBadge category={inspection.data_category} />
-                <StatusBadge status={inspection.status} />
-                <span className="text-sm text-gray-500">
-                  批次号：{inspection.batch_no}
-                </span>
+              <div>
+                <h1 className="text-xl font-bold text-gray-900">
+                  {inspection.unit_name}
+                </h1>
+                <div className="flex items-center gap-2 mt-1">
+                  <CategoryBadge category={inspection.data_category} />
+                  <StatusBadge status={inspection.status} />
+                  <span className="text-sm text-gray-500">
+                    批次号：{inspection.batch_no}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {canShowAction && (
-              <button
-                onClick={() => setIsEditing(!isEditing)}
-                className={clsx(
-                  'inline-flex items-center px-3 py-2 text-sm font-medium rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500',
-                  isEditing
-                    ? 'text-gray-700 bg-gray-100 hover:bg-gray-200'
-                    : 'text-white bg-blue-600 hover:bg-blue-700'
-                )}
-                disabled={submitting}
-              >
-                <Edit3 className="h-4 w-4 mr-1" />
-                {isEditing ? '取消编辑' : '编辑信息'}
-              </button>
-            )}
-            {isEditing && (
-              <button
-                onClick={handleSaveEdit}
-                disabled={submitting}
-                className="inline-flex items-center px-3 py-2 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:opacity-50"
-              >
-                <CheckCircle2 className="h-4 w-4 mr-1" />
-                保存修改
-              </button>
-            )}
           </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white rounded-lg border border-gray-200 p-5">
-            <h2 className="text-base font-semibold text-gray-900 mb-4 flex items-center">
-              <User className="h-5 w-5 mr-2 text-blue-600" />
-              A. 单位检查单登记
-            </h2>
-            <div className="space-y-3">
-              <InfoRow label="批次号" value={inspection.batch_no} />
-              <InfoRow
-                label="单位名称"
-              >
-                {isEditing ? (
-                  <input
-                    type="text"
-                    value={unitName}
-                    onChange={(e) => setUnitName(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                ) : (
-                    inspection.unit_name
-                  )}
-              </InfoRow>
-              <InfoRow
-                label="单位地址"
-              >
-                {isEditing ? (
-                  <input
-                    type="text"
-                    value={unitAddress}
-                    onChange={(e) => setUnitAddress(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                ) : (
-                    inspection.unit_address
-                  )}
-              </InfoRow>
-              <InfoRow
-                label="联系人"
-              >
-                {isEditing ? (
-                  <input
-                    type="text"
-                    value={unitContact}
-                    onChange={(e) => setUnitContact(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                ) : (
-                    inspection.unit_contact
-                  )}
-              </InfoRow>
-              <InfoRow
-                label="电话"
-              >
-                {isEditing ? (
-                  <input
-                    type="text"
-                    value={unitPhone}
-                    onChange={(e) => setUnitPhone(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                ) : (
-                    inspection.unit_phone
-                  )}
-              </InfoRow>
-              <InfoRow label="检查类型" value={inspection.inspection_type} />
-              <InfoRow label="导入来源" value={inspection.import_source} />
-              <InfoRow>
-                <span className="text-sm text-gray-500">数据类别</span>
-                <CategoryBadge category={inspection.data_category} />
-              </InfoRow>
-              <div className="pt-2">
-                <div className="text-sm text-gray-500 mb-1">导入记录 JSON</div>
-                {isEditing ? (
-                  <textarea
-                    value={importedRecordJson}
-                    onChange={(e) => setImportedRecordJson(e.target.value)}
-                    rows={6}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                ) : (
-                  <pre className="bg-gray-50 border border-gray-200 rounded-md p-3 text-xs font-mono text-gray-700 overflow-x-auto max-h-48 overflow-y-auto">
-{formatJson(inspection.imported_record_json)}
-                  </pre>
-                )}
+          <div className="bg-white rounded-lg border border-gray-200 p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+              <h2 className="text-base font-semibold text-gray-900 flex items-center">
+                <User className="h-5 w-5 mr-2 text-blue-600" />
+                A. 单位检查单登记
+              </h2>
+            </div>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">批次号</label>
+                <input
+                  type="text"
+                  value={batchNo}
+                  onChange={(e) => setBatchNo(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
               </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">单位名称</label>
+                <input
+                  type="text"
+                  value={unitName}
+                  onChange={(e) => setUnitName(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">单位地址</label>
+                <input
+                  type="text"
+                  value={unitAddress}
+                  onChange={(e) => setUnitAddress(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">联系人</label>
+                <input
+                  type="text"
+                  value={unitContact}
+                  onChange={(e) => setUnitContact(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">电话</label>
+                <input
+                  type="text"
+                  value={unitPhone}
+                  onChange={(e) => setUnitPhone(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">检查类型</label>
+                <input
+                  type="text"
+                  value={inspectionType}
+                  onChange={(e) => setInspectionType(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">导入来源</label>
+                <input
+                  type="text"
+                  value={importSource}
+                  onChange={(e) => setImportSource(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">数据类别</label>
+                <select
+                  value={dataCategory}
+                  onChange={(e) => setDataCategory(e.target.value as DataCategory)}
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                >
+                  <option value="smooth">顺利</option>
+                  <option value="missing_material">缺料</option>
+                  <option value="timeout">超时</option>
+                  <option value="return_correction">退回补正</option>
+                  <option value="status_conflict">状态冲突</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">导入记录 JSON</label>
+                <textarea
+                  value={importedRecordJson}
+                  onChange={(e) => setImportedRecordJson(e.target.value)}
+                  rows={6}
+                  placeholder="请输入或粘贴导入记录 JSON..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">线上记录 JSON</label>
+                <textarea
+                  value={onlineRecordJson}
+                  onChange={(e) => setOnlineRecordJson(e.target.value)}
+                  rows={6}
+                  placeholder="请输入或粘贴线上记录 JSON..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+            <div className="pt-4 mt-4 border-t border-gray-100">
+              <button
+                onClick={handleSaveRegistration}
+                disabled={savingA}
+                className="w-full inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {savingA ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                    保存中...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4 mr-2" />
+                    保存登记信息
+                  </>
+                )}
+              </button>
             </div>
           </div>
 
-          <div className="bg-white rounded-lg border border-gray-200 p-5">
-            <h2 className="text-base font-semibold text-gray-900 mb-4 flex items-center">
-              <AlertCircle className="h-5 w-5 mr-2 text-orange-600" />
-              B. 过程核验区
-            </h2>
-            <div className="space-y-3">
-              <InfoRow>
+          <div className="bg-white rounded-lg border border-gray-200 p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+              <h2 className="text-base font-semibold text-gray-900 flex items-center">
+                <AlertCircle className="h-5 w-5 mr-2 text-orange-600" />
+                B. 过程核验区
+              </h2>
+            </div>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-500">当前状态</span>
                 <StatusBadge status={inspection.status} />
-              </InfoRow>
+              </div>
               <div>
-                <div className="text-sm text-gray-500 mb-1">证据</div>
+                <label className="block text-sm text-gray-500 mb-1">证据</label>
                 <textarea
                   value={evidence}
                   onChange={(e) => setEvidence(e.target.value)}
@@ -333,7 +418,7 @@ export default function InspectionDetailPage() {
                 />
               </div>
               <div>
-                <div className="text-sm text-gray-500 mb-1">异常原因</div>
+                <label className="block text-sm text-gray-500 mb-1">异常原因</label>
                 <textarea
                   value={exceptionReason}
                   onChange={(e) => setExceptionReason(e.target.value)}
@@ -343,7 +428,7 @@ export default function InspectionDetailPage() {
                 />
               </div>
               <div>
-                <div className="text-sm text-gray-500 mb-1">退回补正说明</div>
+                <label className="block text-sm text-gray-500 mb-1">退回补正说明</label>
                 <textarea
                   value={correctionNote}
                   onChange={(e) => setCorrectionNote(e.target.value)}
@@ -352,29 +437,35 @@ export default function InspectionDetailPage() {
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
-              <div className="pt-2">
-                <div className="text-sm text-gray-500 mb-1">线上记录 JSON</div>
-                {isEditing ? (
-                  <textarea
-                    value={onlineRecordJson}
-                    onChange={(e) => setOnlineRecordJson(e.target.value)}
-                    rows={6}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+            </div>
+            <div className="pt-4 mt-4 border-t border-gray-100">
+              <button
+                onClick={handleSaveVerification}
+                disabled={savingB}
+                className="w-full inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-orange-600 rounded-md hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {savingB ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                    保存中...
+                  </>
                 ) : (
-                  <pre className="bg-gray-50 border border-gray-200 rounded-md p-3 text-xs font-mono text-gray-700 overflow-x-auto max-h-48 overflow-y-auto">
-{formatJson(inspection.online_record_json)}
-                  </pre>
+                  <>
+                    <CheckCircle2 className="h-4 w-4 mr-2" />
+                    保存核验信息
+                  </>
                 )}
-              </div>
+              </button>
             </div>
           </div>
 
-          <div className="bg-white rounded-lg border border-gray-200 p-5">
-            <h2 className="text-base font-semibold text-gray-900 mb-4 flex items-center">
-              <CheckCircle2 className="h-5 w-5 mr-2 text-green-600" />
-              C. 复核归档区
-            </h2>
+          <div className="bg-white rounded-lg border border-gray-200 p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+              <h2 className="text-base font-semibold text-gray-900 flex items-center">
+                <CheckCircle2 className="h-5 w-5 mr-2 text-green-600" />
+                C. 复核归档区
+              </h2>
+            </div>
             <div className="space-y-3">
               <InfoRow label="创建人" value={inspection.created_by} />
               <InfoRow
@@ -411,7 +502,7 @@ export default function InspectionDetailPage() {
         </div>
 
         {inspection.has_diff && inspection.diff_fields.length > 0 && (
-          <div className="bg-white rounded-lg border border-gray-200 p-5">
+          <div className="bg-white rounded-lg border border-gray-200 p-5 shadow-sm">
             <h2 className="text-base font-semibold text-gray-900 mb-4 flex items-center">
               <AlertCircle className="h-5 w-5 mr-2 text-red-600" />
               差异字段对比
@@ -452,7 +543,7 @@ export default function InspectionDetailPage() {
         )}
 
         {canShowAction && (
-          <div className="bg-white rounded-lg border border-gray-200 p-5">
+          <div className="bg-white rounded-lg border border-gray-200 p-5 shadow-sm">
             <h2 className="text-base font-semibold text-gray-900 mb-4 flex items-center">
               <Send className="h-5 w-5 mr-2 text-blue-600" />
               业务操作
@@ -518,7 +609,7 @@ export default function InspectionDetailPage() {
           </div>
         )}
 
-        <div className="bg-white rounded-lg border border-gray-200 p-5">
+        <div className="bg-white rounded-lg border border-gray-200 p-5 shadow-sm">
           <h2 className="text-base font-semibold text-gray-900 mb-4 flex items-center">
             <Clock className="h-5 w-5 mr-2 text-gray-600" />
             审计轨迹

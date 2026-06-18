@@ -238,10 +238,10 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
 
     for (i, data) in demo_data.iter().enumerate() {
         let id = new_id();
-        let created_at = Utc::now()
-            .checked_sub_signed(chrono::Duration::hours((i * 5) as i64))
-            .unwrap_or(Utc::now())
-            .to_rfc3339();
+        let base_time = Utc::now()
+            .checked_sub_signed(chrono::Duration::hours(((5 - i) * 5 + 10) as i64))
+            .unwrap_or(Utc::now());
+        let created_at = base_time.to_rfc3339();
 
         let imported_record = serde_json::json!({
             "unit_name": data.1,
@@ -280,6 +280,24 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
             None
         };
 
+        let submitted_at = if data.11.is_some() || data.8 == InspectionStatus::PendingSign {
+            Some(base_time.checked_add_signed(chrono::Duration::minutes(5)).unwrap().to_rfc3339())
+        } else {
+            None
+        };
+        let handled_at = data.11.map(|_| {
+            base_time
+                .checked_add_signed(chrono::Duration::hours(1))
+                .unwrap()
+                .to_rfc3339()
+        });
+        let reviewed_at = data.12.map(|_| {
+            base_time
+                .checked_add_signed(chrono::Duration::hours(2))
+                .unwrap()
+                .to_rfc3339()
+        });
+
         sqlx::query(
             r#"
             INSERT INTO unit_inspections (
@@ -312,11 +330,131 @@ pub async fn seed_data(pool: &DbPool) -> Result<()> {
         .bind(data.12)
         .bind(&created_at)
         .bind(&created_at)
-        .bind(data.11.map(|_| &created_at))
-        .bind(data.11.map(|_| &created_at))
-        .bind(data.12.map(|_| &created_at))
+        .bind(&submitted_at)
+        .bind(&handled_at)
+        .bind(&reviewed_at)
         .execute(pool)
         .await?;
+
+        let mut offset_minutes = 0i64;
+        macro_rules! add_log {
+            ($action:expr, $role:expr, $user_name:expr, $user_id:expr, $from:expr, $to:expr, $remark:expr) => {{
+                offset_minutes += 10;
+                let log_id = new_id();
+                let t = base_time
+                    .checked_add_signed(chrono::Duration::minutes(offset_minutes))
+                    .unwrap()
+                    .to_rfc3339();
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO audit_logs (
+                        id, inspection_id, user_id, user_name, user_role, action,
+                        from_status, to_status, remark, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    "#,
+                )
+                .bind(&log_id)
+                .bind(&id)
+                .bind($user_id)
+                .bind($user_name)
+                .bind($role.to_str())
+                .bind($action)
+                .bind($from)
+                .bind($to)
+                .bind($remark)
+                .bind(&t)
+                .execute(pool)
+                .await;
+            }};
+        }
+
+        add_log!(
+            "create",
+            UserRole::Clerk,
+            "李文员",
+            &clerk_id,
+            None::<&str>,
+            Some(InspectionStatus::PendingSign.to_str()),
+            Some("创建单位检查单")
+        );
+
+        add_log!(
+            "submit",
+            UserRole::Clerk,
+            "李文员",
+            &clerk_id,
+            Some(InspectionStatus::PendingSign.to_str()),
+            Some(InspectionStatus::PendingSign.to_str()),
+            Some("消防文员提交，待监督员办理")
+        );
+
+        match data.7 {
+            DataCategory::Smooth => {
+                add_log!(
+                    "handle",
+                    UserRole::Supervisor,
+                    "王监督员",
+                    &supervisor_id,
+                    Some(InspectionStatus::PendingSign.to_str()),
+                    Some(InspectionStatus::PendingSign.to_str()),
+                    Some("监督员核验通过，流转至站点负责人确认")
+                );
+                add_log!(
+                    "review",
+                    UserRole::StationChief,
+                    "张站长",
+                    &chief_id,
+                    Some(InspectionStatus::PendingSign.to_str()),
+                    Some(InspectionStatus::SignCompleted.to_str()),
+                    Some("站点负责人确认签收完成，流程闭环")
+                );
+            }
+            DataCategory::MissingMaterial => {
+                add_log!(
+                    "exception_return",
+                    UserRole::Supervisor,
+                    "王监督员",
+                    &supervisor_id,
+                    Some(InspectionStatus::PendingSign.to_str()),
+                    Some(InspectionStatus::ExceptionReturn.to_str()),
+                    Some("监督员核验发现缺少材料，异常回传")
+                );
+            }
+            DataCategory::Timeout => {
+                // 仅创建+提交，等待监督员办理
+            }
+            DataCategory::ReturnCorrection => {
+                add_log!(
+                    "exception_return",
+                    UserRole::Supervisor,
+                    "王监督员",
+                    &supervisor_id,
+                    Some(InspectionStatus::PendingSign.to_str()),
+                    Some(InspectionStatus::ExceptionReturn.to_str()),
+                    Some("监督员核验：消防通道宽度不达标，退回补正")
+                );
+                add_log!(
+                    "correction_submit",
+                    UserRole::Clerk,
+                    "李文员",
+                    &clerk_id,
+                    Some(InspectionStatus::ExceptionReturn.to_str()),
+                    Some(InspectionStatus::PendingSign.to_str()),
+                    Some("文员补正材料后重新提交")
+                );
+            }
+            DataCategory::StatusConflict => {
+                add_log!(
+                    "exception_return",
+                    UserRole::Supervisor,
+                    "王监督员",
+                    &supervisor_id,
+                    Some(InspectionStatus::PendingSign.to_str()),
+                    Some(InspectionStatus::ExceptionReturn.to_str()),
+                    Some("监督员核验：导入记录与线上系统状态冲突，异常回传")
+                );
+            }
+        }
     }
 
     Ok(())

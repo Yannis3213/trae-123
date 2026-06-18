@@ -345,7 +345,7 @@ pub async fn transition_status(
     let to_status = InspectionStatus::from_str(&req.target_status)
         .ok_or(err(StatusCode::BAD_REQUEST, "目标状态无效"))?;
 
-    validate_transition(&auth.role, &from_status, &to_status)?;
+    validate_transition(&auth.role, &from_status, &to_status, &inspection, &auth.user_id)?;
 
     let now = Utc::now();
     let now_str = now.to_rfc3339();
@@ -455,15 +455,89 @@ fn validate_transition(
     role: &UserRole,
     from: &InspectionStatus,
     to: &InspectionStatus,
+    inspection: &UnitInspection,
+    user_id: &str,
 ) -> Result<(), AppError> {
     match (role, from, to) {
-        (UserRole::Clerk, InspectionStatus::PendingSign, InspectionStatus::PendingSign) => Ok(()),
-        (UserRole::Clerk, InspectionStatus::ExceptionReturn, InspectionStatus::PendingSign) => Ok(()),
-        (UserRole::Supervisor, InspectionStatus::PendingSign, InspectionStatus::ExceptionReturn) => {
+        (UserRole::Clerk, InspectionStatus::PendingSign, InspectionStatus::PendingSign) => {
+            if inspection.created_by != user_id {
+                return Err(err(StatusCode::FORBIDDEN, "仅创建该检查单的文员可提交"));
+            }
+            if inspection.handled_by.is_some() {
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    "该检查单已进入监督员办理阶段，文员不可再次提交",
+                ));
+            }
             Ok(())
         }
-        (UserRole::Supervisor, InspectionStatus::PendingSign, InspectionStatus::PendingSign) => Ok(()),
+        (UserRole::Clerk, InspectionStatus::ExceptionReturn, InspectionStatus::PendingSign) => {
+            if inspection.created_by != user_id {
+                return Err(err(StatusCode::FORBIDDEN, "仅创建该检查单的文员可补正重提"));
+            }
+            Ok(())
+        }
+        (UserRole::Supervisor, InspectionStatus::PendingSign, InspectionStatus::ExceptionReturn) => {
+            if inspection.submitted_at.is_none() {
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    "文员尚未提交，监督员不可办理",
+                ));
+            }
+            if inspection.reviewed_by.is_some() {
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    "该检查单已进入站点负责人复核阶段",
+                ));
+            }
+            if let Some(h) = &inspection.handled_by {
+                if h != user_id {
+                    return Err(err(
+                        StatusCode::FORBIDDEN,
+                        "该检查单已由其他监督员办理",
+                    ));
+                }
+            }
+            Ok(())
+        }
+        (UserRole::Supervisor, InspectionStatus::PendingSign, InspectionStatus::PendingSign) => {
+            if inspection.submitted_at.is_none() {
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    "文员尚未提交，监督员不可办理",
+                ));
+            }
+            if inspection.reviewed_by.is_some() {
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    "该检查单已进入站点负责人复核阶段",
+                ));
+            }
+            if let Some(h) = &inspection.handled_by {
+                if h != user_id {
+                    return Err(err(
+                        StatusCode::FORBIDDEN,
+                        "该检查单已由其他监督员办理",
+                    ));
+                }
+            }
+            Ok(())
+        }
         (UserRole::StationChief, InspectionStatus::PendingSign, InspectionStatus::SignCompleted) => {
+            if inspection.handled_by.is_none() || inspection.handled_at.is_none() {
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    "监督员尚未核验通过，站点负责人不可确认",
+                ));
+            }
+            if let Some(r) = &inspection.reviewed_by {
+                if r != user_id {
+                    return Err(err(
+                        StatusCode::FORBIDDEN,
+                        "该检查单已由其他站点负责人确认",
+                    ));
+                }
+            }
             Ok(())
         }
         _ => Err(err(
