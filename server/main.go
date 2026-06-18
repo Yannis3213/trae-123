@@ -31,6 +31,8 @@ func main() {
 	app.Post("/api/orders", handlers.CreateOrder)
 	app.Put("/api/orders/:id", handlers.UpdateOrder)
 	app.Post("/api/orders/:id/confirm-work", handlers.ConfirmWork)
+	app.Post("/api/orders/:id/verify", handlers.VerifyOrder)
+	app.Post("/api/orders/:id/settle-fee", handlers.SettleFee)
 	app.Post("/api/orders/transition", handlers.TransitionStatus)
 	app.Post("/api/orders/batch-import", handlers.BatchImport)
 	app.Post("/api/orders/batch-import/:batchNo/retry", handlers.RetryImport)

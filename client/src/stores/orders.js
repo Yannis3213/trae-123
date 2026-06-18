@@ -2,8 +2,8 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import {
   fetchOrders, fetchOrder, createOrder, updateOrder,
-  confirmWork, transitionStatus, batchImport, retryImport,
-  fetchImportRecords, fetchStats, fetchOperationLogs,
+  confirmWork, verifyOrder, settleFee, transitionStatus,
+  batchImport, retryImport, fetchImportRecords, fetchStats, fetchOperationLogs,
 } from '../api'
 
 export const useOrderStore = defineStore('orders', () => {
@@ -29,6 +29,10 @@ export const useOrderStore = defineStore('orders', () => {
   const pendingSignOrders = computed(() => orders.value.filter(o => o.status === 'pending_sign'))
   const anomalyReturnOrders = computed(() => orders.value.filter(o => o.status === 'anomaly_return'))
   const signCompletedOrders = computed(() => orders.value.filter(o => o.status === 'sign_completed'))
+
+  async function refreshAll() {
+    await Promise.all([loadStats(), loadOrders()])
+  }
 
   async function loadOrders(resetPage = false) {
     if (resetPage) page.value = 1
@@ -58,13 +62,14 @@ export const useOrderStore = defineStore('orders', () => {
 
   async function addOrder(data) {
     const res = await createOrder(data)
-    await loadOrders()
+    await refreshAll()
     return res.data
   }
 
   async function editOrder(id, data) {
     const res = await updateOrder(id, data)
     await loadOrder(id)
+    await refreshAll()
     return res.data
   }
 
@@ -73,13 +78,28 @@ export const useOrderStore = defineStore('orders', () => {
     if (currentOrder.value && currentOrder.value.id === data.order_id) {
       await loadOrder(data.order_id)
     }
-    await loadOrders()
+    await refreshAll()
     return res.data
   }
 
   async function doConfirmWork(id, operator) {
     const res = await confirmWork(id, { operator })
     await loadOrder(id)
+    await refreshAll()
+    return res.data
+  }
+
+  async function doVerify(id, data) {
+    const res = await verifyOrder(id, data)
+    await loadOrder(id)
+    await refreshAll()
+    return res.data
+  }
+
+  async function doSettleFee(id, data) {
+    const res = await settleFee(id, data)
+    await loadOrder(id)
+    await refreshAll()
     return res.data
   }
 
@@ -88,8 +108,7 @@ export const useOrderStore = defineStore('orders', () => {
     try {
       const res = await batchImport(data)
       importResult.value = res.data
-      await loadOrders()
-      await loadStats()
+      await refreshAll()
       return res.data
     } finally {
       loading.value = false
@@ -128,6 +147,7 @@ export const useOrderStore = defineStore('orders', () => {
     total, page, pageSize, loading, importResult, filters,
     pendingSignOrders, anomalyReturnOrders, signCompletedOrders,
     loadOrders, loadOrder, addOrder, editOrder, doTransition, doConfirmWork,
-    doBatchImport, doRetryImport, loadStats, loadImportRecords, loadOperationLogs,
+    doVerify, doSettleFee, doBatchImport, doRetryImport, refreshAll,
+    loadStats, loadImportRecords, loadOperationLogs,
   }
 })

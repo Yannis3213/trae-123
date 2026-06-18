@@ -33,7 +33,7 @@
 
     <div class="tab-bar">
       <div :class="['tab-item', { active: activeTab === 'reserve' }]" @click="activeTab = 'reserve'">农机预约</div>
-      <div :class="['tab-item', { active: activeTab === 'work' }]" @click="activeTab = 'work'">作业确认</div>
+      <div :class="['tab-item', { active: activeTab === 'work' }]" @click="activeTab = 'work'">作业核验</div>
       <div :class="['tab-item', { active: activeTab === 'fee' }]" @click="activeTab = 'fee'">费用结算</div>
       <div :class="['tab-item', { active: activeTab === 'audit' }]" @click="activeTab = 'audit'">审计追踪</div>
     </div>
@@ -105,8 +105,9 @@
     </div>
 
     <div v-if="activeTab === 'work'" class="card">
-      <div class="card-title">作业确认</div>
-      <div class="detail-grid">
+      <div class="card-title">作业核验</div>
+
+      <div class="detail-grid" style="margin-bottom:20px;">
         <div class="detail-field">
           <span class="field-label">作业确认状态</span>
           <span class="field-value">{{ order.work_confirmed ? '已确认' : '未确认' }}</span>
@@ -115,31 +116,76 @@
           <span class="field-label">确认时间</span>
           <span class="field-value">{{ order.work_confirm_at || '-' }}</span>
         </div>
+      </div>
+
+      <div class="card-title" style="font-size:14px;">核验补齐区</div>
+      <div class="detail-grid">
         <div class="detail-field">
           <span class="field-label">证据路径</span>
-          <span class="field-value">{{ order.evidence_path || '无' }}</span>
+          <input class="field-value" v-model="verifyForm.evidencePath" placeholder="/evidence/xxx.jpg" />
         </div>
         <div class="detail-field">
           <span class="field-label">异常原因</span>
-          <span class="field-value">{{ order.anomaly_reason || '无' }}</span>
+          <input class="field-value" v-model="verifyForm.anomalyReason" placeholder="填写异常原因" />
+        </div>
+        <div class="detail-field">
+          <span class="field-label">审计备注</span>
+          <input class="field-value" v-model="verifyForm.auditRemark" placeholder="填写审计备注" />
+        </div>
+        <div class="detail-field">
+          <span class="field-label">操作人角色</span>
+          <select class="field-value" v-model="verifyForm.operator">
+            <option value="田间管理员">田间管理员</option>
+            <option value="农技员">农技员</option>
+          </select>
         </div>
       </div>
       <div style="margin-top:16px;display:flex;gap:8px;">
-        <button v-if="!order.work_confirmed" class="btn btn-primary" @click="doConfirm">确认作业完成</button>
+        <button class="btn btn-primary" @click="doVerify">提交核验补齐</button>
+        <button v-if="!order.work_confirmed" class="btn btn-warning" @click="doConfirm">确认作业完成（农技员）</button>
       </div>
     </div>
 
     <div v-if="activeTab === 'fee'" class="card">
       <div class="card-title">费用结算</div>
-      <div class="detail-grid">
+
+      <div class="detail-grid" style="margin-bottom:20px;">
         <div class="detail-field">
-          <span class="field-label">费用金额</span>
+          <span class="field-label">当前费用金额</span>
           <span class="field-value">{{ order.fee_amount }} 元</span>
         </div>
         <div class="detail-field">
-          <span class="field-label">费用状态</span>
+          <span class="field-label">当前费用状态</span>
           <span class="field-value">{{ order.fee_status === 'settled' ? '已结算' : '未结算' }}</span>
         </div>
+      </div>
+
+      <div class="card-title" style="font-size:14px;">费用结算操作（合作社主任）</div>
+      <div class="detail-grid">
+        <div class="detail-field">
+          <span class="field-label">结算金额</span>
+          <input type="number" class="field-value" v-model.number="feeForm.feeAmount" />
+        </div>
+        <div class="detail-field">
+          <span class="field-label">结算状态</span>
+          <select class="field-value" v-model="feeForm.feeStatus">
+            <option value="unsettled">未结算</option>
+            <option value="settled">已结算</option>
+          </select>
+        </div>
+        <div class="detail-field">
+          <span class="field-label">审计备注</span>
+          <input class="field-value" v-model="feeForm.auditRemark" placeholder="填写结算备注" />
+        </div>
+        <div class="detail-field">
+          <span class="field-label">操作人</span>
+          <select class="field-value" v-model="feeForm.operator">
+            <option value="合作社主任">合作社主任</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-top:16px;">
+        <button class="btn btn-primary" @click="doSettleFee">执行费用结算</button>
       </div>
     </div>
 
@@ -151,8 +197,16 @@
           <span :class="['status-badge', `status-${order.status}`]">{{ statusLabel(order.status) }}</span>
         </div>
         <div class="detail-field">
-          <span class="field-label">审计备注</span>
+          <span class="field-label">当前审计备注</span>
           <span class="field-value">{{ order.audit_remark || '无' }}</span>
+        </div>
+        <div class="detail-field">
+          <span class="field-label">证据路径</span>
+          <span class="field-value">{{ order.evidence_path || '无' }}</span>
+        </div>
+        <div class="detail-field">
+          <span class="field-label">异常原因</span>
+          <span class="field-value">{{ order.anomaly_reason || '无' }}</span>
         </div>
       </div>
 
@@ -193,7 +247,12 @@
       <div class="timeline" v-if="store.currentLogs.length > 0">
         <div class="timeline-item" v-for="log in store.currentLogs" :key="log.id">
           <div class="time">{{ log.created_at }}</div>
-          <div class="action">{{ log.operator }} - {{ log.action }} <span v-if="log.from_status && log.to_status">({{ statusLabel(log.from_status) }} → {{ statusLabel(log.to_status) }})</span></div>
+          <div class="action">
+            {{ log.operator }}
+            <span v-if="log.role" style="font-size:11px;color:var(--text-secondary)">[{{ log.role }}]</span>
+            - {{ log.action }}
+            <span v-if="log.from_status && log.to_status">({{ statusLabel(log.from_status) }} → {{ statusLabel(log.to_status) }})</span>
+          </div>
           <div class="remark" v-if="log.remark">{{ log.remark }}</div>
         </div>
       </div>
@@ -215,6 +274,18 @@ const editing = ref(false)
 const order = computed(() => store.currentOrder)
 
 const editForm = ref({})
+const verifyForm = ref({
+  evidencePath: '',
+  anomalyReason: '',
+  auditRemark: '',
+  operator: '田间管理员',
+})
+const feeForm = ref({
+  feeAmount: 0,
+  feeStatus: 'unsettled',
+  auditRemark: '',
+  operator: '合作社主任',
+})
 const transitionForm = ref({
   toStatus: '',
   anomalyReason: '',
@@ -235,6 +306,18 @@ function loadDetail() {
   store.loadOrder(id).then(() => {
     if (order.value) {
       editForm.value = { ...order.value }
+      verifyForm.value = {
+        evidencePath: order.value.evidence_path || '',
+        anomalyReason: order.value.anomaly_reason || '',
+        auditRemark: '',
+        operator: '田间管理员',
+      }
+      feeForm.value = {
+        feeAmount: order.value.fee_amount || 0,
+        feeStatus: order.value.fee_status || 'unsettled',
+        auditRemark: '',
+        operator: '合作社主任',
+      }
     }
   })
 }
@@ -258,6 +341,36 @@ async function doConfirm() {
     await store.doConfirmWork(order.value.id, '农技员')
   } catch (e) {
     alert('确认失败: ' + (e.response?.data?.error || e.message))
+  }
+}
+
+async function doVerify() {
+  try {
+    await store.doVerify(order.value.id, {
+      order_id: order.value.id,
+      evidence_path: verifyForm.value.evidencePath,
+      anomaly_reason: verifyForm.value.anomalyReason,
+      audit_remark: verifyForm.value.auditRemark,
+      operator: verifyForm.value.operator,
+    })
+    verifyForm.value.auditRemark = ''
+  } catch (e) {
+    alert('核验失败: ' + (e.response?.data?.error || e.message))
+  }
+}
+
+async function doSettleFee() {
+  try {
+    await store.doSettleFee(order.value.id, {
+      order_id: order.value.id,
+      fee_amount: feeForm.value.feeAmount,
+      fee_status: feeForm.value.feeStatus,
+      audit_remark: feeForm.value.auditRemark,
+      operator: feeForm.value.operator,
+    })
+    feeForm.value.auditRemark = ''
+  } catch (e) {
+    alert('结算失败: ' + (e.response?.data?.error || e.message))
   }
 }
 

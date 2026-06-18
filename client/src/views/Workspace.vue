@@ -106,8 +106,7 @@ onMounted(() => {
 })
 
 function refreshAll() {
-  store.loadStats()
-  store.loadOrders()
+  store.refreshAll()
 }
 
 function goDetail(id) {

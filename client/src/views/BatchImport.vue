@@ -81,7 +81,7 @@
       <button class="btn btn-outline btn-sm" @click="loadRecords" style="margin-bottom:12px;">刷新记录</button>
       <table>
         <thead>
-          <tr><th>批次号</th><th>单号</th><th>模式</th><th>结果</th><th>详情</th><th>重试次数</th><th>最后重试</th></tr>
+          <tr><th>批次号</th><th>单号</th><th>模式</th><th>结果</th><th>详情</th><th>原始数据</th><th>重试状态</th><th>重试次数</th><th>最后重试</th><th>审计备注</th></tr>
         </thead>
         <tbody>
           <tr v-for="r in store.importRecords" :key="r.id">
@@ -90,8 +90,11 @@
             <td>{{ r.action }}</td>
             <td>{{ r.result }}</td>
             <td>{{ r.detail }}</td>
+            <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" :title="r.raw_payload">{{ r.raw_payload || '-' }}</td>
+            <td><span :class="['scene-badge', `scene-${retryStatusScene(r.retry_status)}`]">{{ retryStatusLabel(r.retry_status) }}</span></td>
             <td>{{ r.retry_count }}</td>
             <td>{{ r.last_retry_at || '-' }}</td>
+            <td>{{ r.audit_remark || '-' }}</td>
           </tr>
         </tbody>
       </table>
@@ -158,5 +161,15 @@ function loadSample() {
 function resultLabel(r) {
   const m = { created: '新增成功', overwritten: '覆盖更新', conflict: '冲突', failed: '失败' }
   return m[r] || r
+}
+
+function retryStatusLabel(s) {
+  const m = { none: '无需重试', pending: '待重试', retrying: '重试中', failed: '重试失败' }
+  return m[s] || s
+}
+
+function retryStatusScene(s) {
+  const m = { none: 'normal', pending: 'missing_evidence', retrying: 'returned_correction', failed: 'overdue' }
+  return m[s] || 'normal'
 }
 </script>

@@ -34,8 +34,11 @@ type ImportRecord struct {
 	Action      string    `json:"action"`
 	Result      string    `json:"result"`
 	Detail      string    `json:"detail"`
+	RawPayload  string    `json:"raw_payload"`
+	RetryStatus string    `json:"retry_status"`
 	RetryCount  int       `json:"retry_count"`
 	LastRetryAt *string   `json:"last_retry_at"`
+	AuditRemark string    `json:"audit_remark"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -44,6 +47,7 @@ type OperationLog struct {
 	OrderID   int64     `json:"order_id"`
 	OrderNo   string    `json:"order_no"`
 	Operator  string    `json:"operator"`
+	Role      string    `json:"role"`
 	Action    string    `json:"action"`
 	FromStatus string  `json:"from_status"`
 	ToStatus   string   `json:"to_status"`
@@ -78,14 +82,33 @@ type ServiceOrderInput struct {
 	Scene           string  `json:"scene"`
 	FeeAmount       float64 `json:"fee_amount"`
 	FeeStatus       string  `json:"fee_status"`
+	EvidencePath    string  `json:"evidence_path"`
+	AnomalyReason   string  `json:"anomaly_reason"`
+	AuditRemark     string  `json:"audit_remark"`
 }
 
 type StatusTransition struct {
-	OrderID      int64  `json:"order_id"`
-	ToStatus     string `json:"to_status"`
+	OrderID       int64  `json:"order_id"`
+	ToStatus      string `json:"to_status"`
 	AnomalyReason string `json:"anomaly_reason,omitempty"`
-	AuditRemark  string `json:"audit_remark,omitempty"`
-	Operator     string `json:"operator"`
+	AuditRemark   string `json:"audit_remark,omitempty"`
+	Operator      string `json:"operator"`
+}
+
+type VerifyUpdate struct {
+	OrderID       int64   `json:"order_id"`
+	Operator      string  `json:"operator"`
+	EvidencePath  string  `json:"evidence_path"`
+	AnomalyReason string  `json:"anomaly_reason"`
+	AuditRemark   string  `json:"audit_remark"`
+}
+
+type FeeSettle struct {
+	OrderID    int64   `json:"order_id"`
+	FeeAmount  float64 `json:"fee_amount"`
+	FeeStatus  string  `json:"fee_status"`
+	Operator   string  `json:"operator"`
+	AuditRemark string `json:"audit_remark"`
 }
 
 type OrderFilter struct {

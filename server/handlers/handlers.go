@@ -13,6 +13,25 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+var rolePermissions = map[string][]string{
+	"田间管理员": {"create", "update", "verify", "batch_import", "transition"},
+	"农技员":    {"confirm_work", "verify"},
+	"合作社主任":  {"transition", "fee_settle", "transition_sign"},
+}
+
+func hasPermission(role, action string) bool {
+	actions, ok := rolePermissions[role]
+	if !ok {
+		return false
+	}
+	for _, a := range actions {
+		if a == action {
+			return true
+		}
+	}
+	return false
+}
+
 func ListOrders(c *fiber.Ctx) error {
 	filter := models.OrderFilter{
 		ResponsibleName: c.Query("responsible_name", ""),
@@ -89,9 +108,9 @@ func ListOrders(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
-		"data":  orders,
-		"total": total,
-		"page":  filter.Page,
+		"data":      orders,
+		"total":     total,
+		"page":      filter.Page,
 		"page_size": filter.PageSize,
 	})
 }
@@ -138,20 +157,26 @@ func CreateOrder(c *fiber.Ctx) error {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "order_no is required"})
 	}
 
+	role := "田间管理员"
+	if !hasPermission(role, "create") {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "角色无创建权限"})
+	}
+
 	status := "pending_sign"
 	scene := detectScene(input)
 
 	result, err := database.DB.Exec(`INSERT INTO service_orders
-		(order_no, machine_name, machine_no, reserve_date, work_type, work_area, operator_name, responsible_name, priority, deadline, status, scene, fee_amount, fee_status)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(order_no, machine_name, machine_no, reserve_date, work_type, work_area, operator_name, responsible_name, priority, deadline, status, scene, fee_amount, fee_status, evidence_path, anomaly_reason, audit_remark)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		input.OrderNo, input.MachineName, input.MachineNo, input.ReserveDate, input.WorkType, input.WorkArea,
-		input.OperatorName, input.ResponsibleName, input.Priority, input.Deadline, status, scene, input.FeeAmount, input.FeeStatus)
+		input.OperatorName, input.ResponsibleName, input.Priority, input.Deadline, status, scene, input.FeeAmount, input.FeeStatus,
+		input.EvidencePath, input.AnomalyReason, input.AuditRemark)
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 
 	id, _ := result.LastInsertId()
-	logOperation(id, input.OrderNo, "田间管理员", "create", "", status, "创建服务单")
+	logOperation(id, input.OrderNo, role, role, "create", "", status, "创建服务单")
 
 	return c.Status(http.StatusCreated).JSON(fiber.Map{"id": id, "order_no": input.OrderNo, "status": status})
 }
@@ -167,23 +192,67 @@ func UpdateOrder(c *fiber.Ctx) error {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
 	}
 
+	role := "田间管理员"
+	if !hasPermission(role, "update") {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "角色无更新权限"})
+	}
+
 	scene := detectScene(input)
 
 	_, err = database.DB.Exec(`UPDATE service_orders SET
 		machine_name=?, machine_no=?, reserve_date=?, work_type=?, work_area=?,
 		operator_name=?, responsible_name=?, priority=?, deadline=?, scene=?,
-		fee_amount=?, fee_status=?, updated_at=CURRENT_TIMESTAMP
+		fee_amount=?, fee_status=?, evidence_path=?, anomaly_reason=?, audit_remark=?,
+		updated_at=CURRENT_TIMESTAMP
 		WHERE id=?`,
 		input.MachineName, input.MachineNo, input.ReserveDate, input.WorkType, input.WorkArea,
 		input.OperatorName, input.ResponsibleName, input.Priority, input.Deadline, scene,
-		input.FeeAmount, input.FeeStatus, id)
+		input.FeeAmount, input.FeeStatus, input.EvidencePath, input.AnomalyReason, input.AuditRemark, id)
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 
-	logOperation(id, input.OrderNo, "田间管理员", "update", "", "", "更新服务单信息")
+	logOperation(id, input.OrderNo, role, role, "update", "", "", "更新服务单信息")
 
 	return c.JSON(fiber.Map{"message": "updated"})
+}
+
+func VerifyOrder(c *fiber.Ctx) error {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+	}
+
+	var input models.VerifyUpdate
+	if err := c.BodyParser(&input); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
+	}
+
+	if !hasPermission(input.Operator, "verify") {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": fmt.Sprintf("角色[%s]无核验权限", input.Operator)})
+	}
+
+	var orderNo string
+	var currentAnomaly string
+	err = database.DB.QueryRow("SELECT order_no, anomaly_reason FROM service_orders WHERE id=?", id).Scan(&orderNo, &currentAnomaly)
+	if err != nil {
+		return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "order not found"})
+	}
+
+	newAnomaly := currentAnomaly
+	if input.AnomalyReason != "" {
+		newAnomaly = input.AnomalyReason
+	}
+
+	_, err = database.DB.Exec(`UPDATE service_orders SET evidence_path=?, anomaly_reason=?, audit_remark=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+		input.EvidencePath, newAnomaly, input.AuditRemark, id)
+	if err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	logOperation(id, orderNo, input.Operator, input.Operator, "verify", "", "", fmt.Sprintf("核验补齐: 证据=%s 异常=%s 备注=%s", input.EvidencePath, newAnomaly, input.AuditRemark))
+
+	return c.JSON(fiber.Map{"message": "verified"})
 }
 
 func TransitionStatus(c *fiber.Ctx) error {
@@ -194,6 +263,14 @@ func TransitionStatus(c *fiber.Ctx) error {
 
 	if !isValidStatus(input.ToStatus) {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid status, must be one of: pending_sign, anomaly_return, sign_completed"})
+	}
+
+	if !hasPermission(input.Operator, "transition") && !hasPermission(input.Operator, "transition_sign") {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": fmt.Sprintf("角色[%s]无状态流转权限", input.Operator)})
+	}
+
+	if input.ToStatus == "sign_completed" && !hasPermission(input.Operator, "transition_sign") && input.Operator != "合作社主任" {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "仅合作社主任可执行签收完成"})
 	}
 
 	var currentStatus string
@@ -215,7 +292,7 @@ func TransitionStatus(c *fiber.Ctx) error {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 
-	logOperation(input.OrderID, orderNo, input.Operator, "transition", currentStatus, input.ToStatus, input.AuditRemark)
+	logOperation(input.OrderID, orderNo, input.Operator, input.Operator, "transition", currentStatus, input.ToStatus, input.AuditRemark)
 
 	return c.JSON(fiber.Map{"message": "status updated", "from": currentStatus, "to": input.ToStatus})
 }
@@ -234,6 +311,10 @@ func ConfirmWork(c *fiber.Ctx) error {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
 	}
 
+	if !hasPermission(input.Operator, "confirm_work") {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": fmt.Sprintf("角色[%s]无作业确认权限，仅农技员可办理", input.Operator)})
+	}
+
 	now := time.Now().Format("2006-01-02 15:04:05")
 	var orderNo string
 	err = database.DB.QueryRow("SELECT order_no FROM service_orders WHERE id=?", id).Scan(&orderNo)
@@ -246,9 +327,45 @@ func ConfirmWork(c *fiber.Ctx) error {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 
-	logOperation(id, orderNo, input.Operator, "confirm_work", "", "", "确认作业完成")
+	logOperation(id, orderNo, input.Operator, input.Operator, "confirm_work", "", "", "确认作业完成")
 
 	return c.JSON(fiber.Map{"message": "work confirmed", "confirmed_at": now})
+}
+
+func SettleFee(c *fiber.Ctx) error {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+	}
+
+	var input models.FeeSettle
+	if err := c.BodyParser(&input); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
+	}
+
+	if !hasPermission(input.Operator, "fee_settle") {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": fmt.Sprintf("角色[%s]无费用结算权限，仅合作社主任可办理", input.Operator)})
+	}
+
+	if input.FeeStatus != "settled" && input.FeeStatus != "unsettled" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "fee_status must be settled or unsettled"})
+	}
+
+	var orderNo string
+	err = database.DB.QueryRow("SELECT order_no FROM service_orders WHERE id=?", id).Scan(&orderNo)
+	if err != nil {
+		return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "order not found"})
+	}
+
+	_, err = database.DB.Exec(`UPDATE service_orders SET fee_amount=?, fee_status=?, audit_remark=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+		input.FeeAmount, input.FeeStatus, input.AuditRemark, id)
+	if err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	logOperation(id, orderNo, input.Operator, input.Operator, "fee_settle", "", "", fmt.Sprintf("费用结算: %.2f元 状态=%s 备注=%s", input.FeeAmount, input.FeeStatus, input.AuditRemark))
+
+	return c.JSON(fiber.Map{"message": "fee settled", "fee_amount": input.FeeAmount, "fee_status": input.FeeStatus})
 }
 
 func BatchImport(c *fiber.Ctx) error {
@@ -271,9 +388,12 @@ func BatchImport(c *fiber.Ctx) error {
 	failCount := 0
 
 	for _, orderInput := range input.Orders {
+		payloadBytes, _ := json.Marshal(orderInput)
+		payload := string(payloadBytes)
+
 		if orderInput.OrderNo == "" {
 			failCount++
-			createImportRecord(batchNo, "", input.Mode, "failed", "order_no is empty")
+			createImportRecord(batchNo, "", input.Mode, "failed", "order_no is empty", payload, "none", "")
 			results = append(results, fiber.Map{"order_no": "", "result": "failed", "detail": "order_no is empty"})
 			continue
 		}
@@ -285,25 +405,26 @@ func BatchImport(c *fiber.Ctx) error {
 			status := "pending_sign"
 			scene := detectScene(orderInput)
 			res, err := database.DB.Exec(`INSERT INTO service_orders
-				(order_no, machine_name, machine_no, reserve_date, work_type, work_area, operator_name, responsible_name, priority, deadline, status, scene, fee_amount, fee_status)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				(order_no, machine_name, machine_no, reserve_date, work_type, work_area, operator_name, responsible_name, priority, deadline, status, scene, fee_amount, fee_status, evidence_path, anomaly_reason, audit_remark)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				orderInput.OrderNo, orderInput.MachineName, orderInput.MachineNo, orderInput.ReserveDate, orderInput.WorkType, orderInput.WorkArea,
-				orderInput.OperatorName, orderInput.ResponsibleName, orderInput.Priority, orderInput.Deadline, status, scene, orderInput.FeeAmount, orderInput.FeeStatus)
+				orderInput.OperatorName, orderInput.ResponsibleName, orderInput.Priority, orderInput.Deadline, status, scene, orderInput.FeeAmount, orderInput.FeeStatus,
+				orderInput.EvidencePath, orderInput.AnomalyReason, orderInput.AuditRemark)
 			if err != nil {
 				failCount++
-				createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "failed", err.Error())
+				createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "failed", err.Error(), payload, "pending", "导入失败待重试")
 				results = append(results, fiber.Map{"order_no": orderInput.OrderNo, "result": "failed", "detail": err.Error()})
 				continue
 			}
 			id, _ := res.LastInsertId()
-			logOperation(id, orderInput.OrderNo, "system", "import_create", "", status, "批量导入新增")
+			logOperation(id, orderInput.OrderNo, "system", "system", "import_create", "", status, "批量导入新增")
 			successCount++
-			createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "created", "新增成功")
+			createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "created", "新增成功", payload, "none", "")
 			results = append(results, fiber.Map{"order_no": orderInput.OrderNo, "result": "created", "detail": ""})
 		} else if err == nil {
 			if input.Mode == "add" {
 				failCount++
-				createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "conflict", "单号已存在且模式为新增")
+				createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "conflict", "单号已存在且模式为新增", payload, "failed", "冲突不可自动重试")
 				results = append(results, fiber.Map{"order_no": orderInput.OrderNo, "result": "conflict", "detail": "单号已存在且模式为新增"})
 				continue
 			}
@@ -313,14 +434,15 @@ func BatchImport(c *fiber.Ctx) error {
 				_, err := database.DB.Exec(`UPDATE service_orders SET
 					machine_name=?, machine_no=?, reserve_date=?, work_type=?, work_area=?,
 					operator_name=?, responsible_name=?, priority=?, deadline=?, scene=?,
-					fee_amount=?, fee_status=?, updated_at=CURRENT_TIMESTAMP
+					fee_amount=?, fee_status=?, evidence_path=?, anomaly_reason=?, audit_remark=?,
+					updated_at=CURRENT_TIMESTAMP
 					WHERE id=?`,
 					orderInput.MachineName, orderInput.MachineNo, orderInput.ReserveDate, orderInput.WorkType, orderInput.WorkArea,
 					orderInput.OperatorName, orderInput.ResponsibleName, orderInput.Priority, orderInput.Deadline, scene,
-					orderInput.FeeAmount, orderInput.FeeStatus, existingID)
+					orderInput.FeeAmount, orderInput.FeeStatus, orderInput.EvidencePath, orderInput.AnomalyReason, orderInput.AuditRemark, existingID)
 				if err != nil {
 					failCount++
-					createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "failed", err.Error())
+					createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "failed", err.Error(), payload, "retrying", "覆盖写入失败重试中")
 					results = append(results, fiber.Map{"order_no": orderInput.OrderNo, "result": "failed", "detail": err.Error()})
 					continue
 				}
@@ -328,24 +450,24 @@ func BatchImport(c *fiber.Ctx) error {
 				if input.Mode == "conflict" {
 					action = "冲突覆盖"
 				}
-				logOperation(existingID, orderInput.OrderNo, "system", "import_overwrite", "", "", action)
+				logOperation(existingID, orderInput.OrderNo, "system", "system", "import_overwrite", "", "", action)
 				successCount++
-				createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "overwritten", action)
+				createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "overwritten", action, payload, "none", "")
 				results = append(results, fiber.Map{"order_no": orderInput.OrderNo, "result": "overwritten", "detail": action})
 			}
 		} else {
 			failCount++
-			createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "failed", err.Error())
+			createImportRecord(batchNo, orderInput.OrderNo, input.Mode, "failed", err.Error(), payload, "pending", "查询异常待重试")
 			results = append(results, fiber.Map{"order_no": orderInput.OrderNo, "result": "failed", "detail": err.Error()})
 		}
 	}
 
 	return c.JSON(fiber.Map{
-		"batch_no":       batchNo,
-		"total":          len(input.Orders),
-		"success_count":  successCount,
-		"fail_count":     failCount,
-		"results":        results,
+		"batch_no":      batchNo,
+		"total":         len(input.Orders),
+		"success_count": successCount,
+		"fail_count":    failCount,
+		"results":       results,
 	})
 }
 
@@ -355,22 +477,23 @@ func RetryImport(c *fiber.Ctx) error {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "batch_no is required"})
 	}
 
-	rows, err := database.DB.Query(`SELECT order_no, action, detail FROM import_records WHERE batch_no=? AND result='failed'`, batchNo)
+	rows, err := database.DB.Query(`SELECT order_no, action, detail, raw_payload FROM import_records WHERE batch_no=? AND result IN ('failed', 'conflict')`, batchNo)
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	defer rows.Close()
 
 	type FailedRecord struct {
-		OrderNo string `json:"order_no"`
-		Action  string `json:"action"`
-		Detail  string `json:"detail"`
+		OrderNo    string `json:"order_no"`
+		Action     string `json:"action"`
+		Detail     string `json:"detail"`
+		RawPayload string `json:"raw_payload"`
 	}
 
 	var failed []FailedRecord
 	for rows.Next() {
 		var f FailedRecord
-		if err := rows.Scan(&f.OrderNo, &f.Action, &f.Detail); err != nil {
+		if err := rows.Scan(&f.OrderNo, &f.Action, &f.Detail, &f.RawPayload); err != nil {
 			continue
 		}
 		failed = append(failed, f)
@@ -382,7 +505,7 @@ func RetryImport(c *fiber.Ctx) error {
 
 	retried := 0
 	for _, f := range failed {
-		_, err := database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP WHERE batch_no=? AND order_no=? AND result='failed'`, batchNo, f.OrderNo)
+		_, err := database.DB.Exec(`UPDATE import_records SET retry_count=retry_count+1, last_retry_at=CURRENT_TIMESTAMP, retry_status='retrying' WHERE batch_no=? AND order_no=? AND result IN ('failed', 'conflict')`, batchNo, f.OrderNo)
 		if err != nil {
 			continue
 		}
@@ -390,8 +513,8 @@ func RetryImport(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
-		"message": fmt.Sprintf("marked %d records for retry", retried),
-		"retried": retried,
+		"message":        fmt.Sprintf("marked %d records for retry", retried),
+		"retried":        retried,
 		"failed_records": failed,
 	})
 }
@@ -406,7 +529,7 @@ func GetImportRecords(c *fiber.Ctx) error {
 		args = append(args, batchNo)
 	}
 
-	rows, err := database.DB.Query(fmt.Sprintf(`SELECT id, batch_no, order_no, action, result, detail, retry_count, last_retry_at, created_at FROM import_records %s ORDER BY created_at DESC LIMIT 200`, where), args...)
+	rows, err := database.DB.Query(fmt.Sprintf(`SELECT id, batch_no, order_no, action, result, detail, raw_payload, retry_status, retry_count, last_retry_at, audit_remark, created_at FROM import_records %s ORDER BY created_at DESC LIMIT 200`, where), args...)
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -416,7 +539,7 @@ func GetImportRecords(c *fiber.Ctx) error {
 	for rows.Next() {
 		var r models.ImportRecord
 		var lastRetryAt sql.NullString
-		err := rows.Scan(&r.ID, &r.BatchNo, &r.OrderNo, &r.Action, &r.Result, &r.Detail, &r.RetryCount, &lastRetryAt, &r.CreatedAt)
+		err := rows.Scan(&r.ID, &r.BatchNo, &r.OrderNo, &r.Action, &r.Result, &r.Detail, &r.RawPayload, &r.RetryStatus, &r.RetryCount, &lastRetryAt, &r.AuditRemark, &r.CreatedAt)
 		if err != nil {
 			continue
 		}
@@ -458,7 +581,7 @@ func GetOperationLogs(c *fiber.Ctx) error {
 		args = append(args, orderID)
 	}
 
-	rows, err := database.DB.Query(fmt.Sprintf(`SELECT id, order_id, order_no, operator, action, from_status, to_status, remark, created_at FROM operation_logs %s ORDER BY created_at DESC LIMIT ?`, where), append(args, limit)...)
+	rows, err := database.DB.Query(fmt.Sprintf(`SELECT id, order_id, order_no, operator, role, action, from_status, to_status, remark, created_at FROM operation_logs %s ORDER BY created_at DESC LIMIT ?`, where), append(args, limit)...)
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -467,7 +590,7 @@ func GetOperationLogs(c *fiber.Ctx) error {
 	logs := []models.OperationLog{}
 	for rows.Next() {
 		var l models.OperationLog
-		err := rows.Scan(&l.ID, &l.OrderID, &l.OrderNo, &l.Operator, &l.Action, &l.FromStatus, &l.ToStatus, &l.Remark, &l.CreatedAt)
+		err := rows.Scan(&l.ID, &l.OrderID, &l.OrderNo, &l.Operator, &l.Role, &l.Action, &l.FromStatus, &l.ToStatus, &l.Remark, &l.CreatedAt)
 		if err != nil {
 			continue
 		}
@@ -478,7 +601,7 @@ func GetOperationLogs(c *fiber.Ctx) error {
 }
 
 func getOrderLogs(orderID int64) ([]models.OperationLog, error) {
-	rows, err := database.DB.Query(`SELECT id, order_id, order_no, operator, action, from_status, to_status, remark, created_at FROM operation_logs WHERE order_id=? ORDER BY created_at DESC`, orderID)
+	rows, err := database.DB.Query(`SELECT id, order_id, order_no, operator, role, action, from_status, to_status, remark, created_at FROM operation_logs WHERE order_id=? ORDER BY created_at DESC`, orderID)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +610,7 @@ func getOrderLogs(orderID int64) ([]models.OperationLog, error) {
 	logs := []models.OperationLog{}
 	for rows.Next() {
 		var l models.OperationLog
-		err := rows.Scan(&l.ID, &l.OrderID, &l.OrderNo, &l.Operator, &l.Action, &l.FromStatus, &l.ToStatus, &l.Remark, &l.CreatedAt)
+		err := rows.Scan(&l.ID, &l.OrderID, &l.OrderNo, &l.Operator, &l.Role, &l.Action, &l.FromStatus, &l.ToStatus, &l.Remark, &l.CreatedAt)
 		if err != nil {
 			continue
 		}
@@ -496,14 +619,14 @@ func getOrderLogs(orderID int64) ([]models.OperationLog, error) {
 	return logs, nil
 }
 
-func logOperation(orderID int64, orderNo, operator, action, fromStatus, toStatus, remark string) {
-	database.DB.Exec(`INSERT INTO operation_logs (order_id, order_no, operator, action, from_status, to_status, remark) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		orderID, orderNo, operator, action, fromStatus, toStatus, remark)
+func logOperation(orderID int64, orderNo, operator, role, action, fromStatus, toStatus, remark string) {
+	database.DB.Exec(`INSERT INTO operation_logs (order_id, order_no, operator, role, action, from_status, to_status, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		orderID, orderNo, operator, role, action, fromStatus, toStatus, remark)
 }
 
-func createImportRecord(batchNo, orderNo, action, result, detail string) {
-	database.DB.Exec(`INSERT INTO import_records (batch_no, order_no, action, result, detail) VALUES (?, ?, ?, ?, ?)`,
-		batchNo, orderNo, action, result, detail)
+func createImportRecord(batchNo, orderNo, action, result, detail, rawPayload, retryStatus, auditRemark string) {
+	database.DB.Exec(`INSERT INTO import_records (batch_no, order_no, action, result, detail, raw_payload, retry_status, audit_remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		batchNo, orderNo, action, result, detail, rawPayload, retryStatus, auditRemark)
 }
 
 func isValidStatus(status string) bool {
@@ -529,8 +652,9 @@ func isValidTransition(from, to string) bool {
 }
 
 func detectScene(input models.ServiceOrderInput) string {
-	raw, _ := json.Marshal(input)
-	_ = raw
+	if input.AnomalyReason != "" && input.EvidencePath == "" {
+		return "missing_evidence"
+	}
 
 	if input.ReserveDate == "" && input.Deadline == "" {
 		return "status_conflict"
@@ -543,6 +667,10 @@ func detectScene(input models.ServiceOrderInput) string {
 				return "overdue"
 			}
 		}
+	}
+
+	if input.AnomalyReason != "" {
+		return "returned_correction"
 	}
 
 	return "normal"
