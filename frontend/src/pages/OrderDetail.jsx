@@ -1,4 +1,5 @@
-import { createSignal, onMount, Show, For, createEffect } from 'solid-js';
+import { createSignal, onMount, Show, For } from 'solid-js';
+import { createStore } from 'solid-js/store';
 import { useParams, useNavigate, A } from '../router.jsx';
 import { api, showToast, useAuthStore } from '../store/auth.jsx';
 import {
@@ -18,8 +19,10 @@ export default function OrderDetail() {
   const [editForm, setEditForm] = createSignal({});
 
   const [remark, setRemark] = createSignal('');
-  const [returnModal, setReturnModal] = createSignal({ open: false });
-  const [returnForm, setReturnForm] = createSignal({ reason: '', exception_type: 'missing_material', back_to_role: 'meeting_auditor' });
+  const [returnModal, setReturnModal] = createStore({ open: false });
+  const [returnForm, setReturnForm] = createStore({
+    reason: '', exception_type: 'missing_material', back_to_role: 'meeting_auditor'
+  });
 
   const id = () => Number(params.id);
 
@@ -144,17 +147,17 @@ export default function OrderDetail() {
   }
 
   async function doReturn() {
-    if (!returnForm().reason) { showToast('请填写退回原因', 'warning'); return; }
+    if (!returnForm.reason) { showToast('请填写退回原因', 'warning'); return; }
     try {
       setLoading(true);
       const o = await api.returnOrder(id(), {
-        reason: returnForm().reason,
-        exception_type: returnForm().exception_type,
-        back_to_role: returnForm().back_to_role,
+        reason: returnForm.reason,
+        exception_type: returnForm.exception_type,
+        back_to_role: returnForm.back_to_role,
         _version: order().version
       });
       setOrder(o);
-      setReturnModal({ open: false });
+      setReturnModal('open', false);
       setReturnForm({ reason: '', exception_type: 'missing_material', back_to_role: 'meeting_auditor' });
       showToast('已退回处理', 'success');
     } catch (e) {
@@ -217,7 +220,7 @@ export default function OrderDetail() {
       <div class="page-header">
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 4 }}>
-            <button class="small" onClick={() => navigate(-1)}>← 返回</button>
+            <button class="small" onClick={() => navigate('/orders')}>← 返回列表</button>
             <h2 class="page-title" style={{ margin: 0 }}>
               {order()?.title || '加载中...'}
               <span style={{
@@ -301,12 +304,12 @@ export default function OrderDetail() {
           </Show>
           <Show when={role() === 'meeting_auditor'}>
             <button class="primary" onClick={signOff}>签收办理</button>
-            <button class="danger" onClick={() => setReturnModal({ open: true })}>退回补正</button>
+            <button class="danger" onClick={() => setReturnModal('open', true)}>退回补正</button>
           </Show>
           <Show when={role() === 'group_reviewer' && order().current_handler_role === 'group_reviewer'}>
             <button onClick={review}>仅复核</button>
             <button class="success" onClick={archive}>复核并归档</button>
-            <button class="danger" onClick={() => setReturnModal({ open: true })}>退回办理</button>
+            <button class="danger" onClick={() => setReturnModal('open', true)}>退回办理</button>
           </Show>
           <Show when={editMode()}>
             <button onClick={() => { setEditMode(false); setEditForm({}); }}>取消编辑</button>
@@ -682,12 +685,12 @@ export default function OrderDetail() {
       </div>
 
       <Modal
-        open={returnModal().open}
+        open={returnModal.open}
         title={role() === 'group_reviewer' ? '退回办理（值班经理）' : '退回补正（客房主管）'}
-        onClose={() => setReturnModal({ open: false })}
+        onClose={() => setReturnModal('open', false)}
         footer={
           <>
-            <button onClick={() => setReturnModal({ open: false })}>取消</button>
+            <button onClick={() => setReturnModal('open', false)}>取消</button>
             <button class="danger" onClick={doReturn}>确认退回</button>
           </>
         }
@@ -696,7 +699,7 @@ export default function OrderDetail() {
           <div class="form-item" style={{ marginBottom: 16 }}>
             <label>退回到</label>
             <select
-              value={returnForm().back_to_role}
+              value={returnForm.back_to_role}
               onChange={e => setReturnForm('back_to_role', e.target.value)}
             >
               <option value="meeting_auditor">客房主管（重新办理）</option>
@@ -707,7 +710,7 @@ export default function OrderDetail() {
         <div class="form-item" style={{ marginBottom: 16 }}>
           <label>异常类型</label>
           <select
-            value={returnForm().exception_type}
+            value={returnForm.exception_type}
             onChange={e => setReturnForm('exception_type', e.target.value)}
           >
             {role() === 'meeting_auditor' && <option value="missing_material">缺材料</option>}
@@ -719,7 +722,7 @@ export default function OrderDetail() {
           <textarea
             placeholder="请详细说明退回原因，便于上游补正..."
             rows={5}
-            value={returnForm().reason}
+            value={returnForm.reason}
             onInput={e => setReturnForm('reason', e.target.value)}
           />
         </div>

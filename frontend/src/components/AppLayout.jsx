@@ -1,11 +1,11 @@
-import { A, useLocation, useNavigate } from '../router.jsx';
+import { A, useLocation, useNavigate, Outlet, Navigate } from '../router.jsx';
 import { useAuthStore, showToast, appStore } from '../store/auth.jsx';
 import { Show, onMount, createSignal } from 'solid-js';
 
-export default function AppLayout(props) {
+export default function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { currentUser, doLogout, userRole } = useAuthStore();
+  const { isAuthenticated, currentUser, doLogout, userRole } = useAuthStore();
   const [toast, setToast] = createSignal(null);
 
   onMount(() => {
@@ -37,6 +37,10 @@ export default function AppLayout(props) {
   ];
 
   const user = currentUser();
+
+  if (!isAuthenticated()) {
+    return <Navigate href="/login" />;
+  }
 
   return (
     <div class="app-container">
@@ -80,7 +84,7 @@ export default function AppLayout(props) {
           </div>
         </header>
         <main class="page">
-          {props.children}
+          <Outlet />
         </main>
       </div>
       <Show when={toast()}>

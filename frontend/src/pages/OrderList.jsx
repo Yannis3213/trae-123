@@ -1,4 +1,5 @@
-import { createSignal, onMount, Show, For, createEffect } from 'solid-js';
+import { createSignal, onMount, Show, For } from 'solid-js';
+import { createStore } from 'solid-js/store';
 import { useNavigate, A } from '../router.jsx';
 import { api, showToast, useAuthStore } from '../store/auth.jsx';
 import {
@@ -15,7 +16,7 @@ export default function OrderList() {
   const [page, setPage] = createSignal(1);
   const [perPage] = createSignal(10);
 
-  const [filters, setFilters] = createSignal({
+  const [filters, setFilters] = createStore({
     keyword: '',
     status: '',
     exception_type: '',
@@ -31,11 +32,13 @@ export default function OrderList() {
   const [form, setForm] = createSignal({});
   const [users, setUsers] = createSignal([]);
 
-  const [returnModal, setReturnModal] = createSignal({ open: false, forBatch: false });
-  const [returnForm, setReturnForm] = createSignal({ reason: '', exception_type: 'returned', back_to_role: 'meeting_auditor' });
+  const [returnModal, setReturnModal] = createStore({ open: false, forBatch: false });
+  const [returnForm, setReturnForm] = createStore({
+    reason: '', exception_type: 'returned', back_to_role: 'meeting_auditor'
+  });
 
-  const [deadlineModal, setDeadlineModal] = createSignal({ open: false });
-  const [deadlineForm, setDeadlineForm] = createSignal({ deadline: '' });
+  const [deadlineModal, setDeadlineModal] = createStore({ open: false });
+  const [deadlineForm, setDeadlineForm] = createStore({ deadline: '' });
 
   onMount(async () => {
     try {
@@ -50,9 +53,9 @@ export default function OrderList() {
       const params = {
         page: page(),
         per_page: perPage(),
-        ...Object.fromEntries(Object.entries(filters()).filter(([, v]) => v !== '' && v !== false))
+        ...Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== '' && v !== false))
       };
-      if (filters().only_my) params.only_my = 'true';
+      if (filters.only_my) params.only_my = 'true';
       const data = await api.listOrders(params);
       setOrders(data.items || []);
       setTotal(data.total || 0);
@@ -157,18 +160,41 @@ export default function OrderList() {
 
   async function doBatchSetDeadline() {
     if (selected().size === 0) { showToast('请先选择订单', 'warning'); return; }
-    if (!deadlineForm().deadline) { showToast('请选择截止时间', 'warning'); return; }
+    if (!deadlineForm.deadline) { showToast('请选择截止时间', 'warning'); return; }
     try {
       setLoading(true);
-      const iso = new Date(deadlineForm().deadline).toISOString();
+      const iso = new Date(deadlineForm.deadline).toISOString();
       const r = await api.batchAction({
         ids: [...selected()],
         action: 'set_deadline',
         deadline: iso
       });
       showToast(`批量设置截止时间：成功 ${r.success} 条，失败 ${r.failed} 条`, r.failed ? 'warning' : 'success');
-      setDeadlineModal({ open: false });
-      setDeadlineForm({ deadline: '' });
+      setDeadlineModal('open', false);
+      setDeadlineForm('deadline', '');
+      load();
+    } catch (e) {
+      showToast(e.message || '操作失败', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function doBatchReturn() {
+    if (selected().size === 0) { showToast('请先选择订单', 'warning'); return; }
+    if (!returnForm.reason) { showToast('请填写退回原因', 'warning'); return; }
+    try {
+      setLoading(true);
+      const r = await api.batchAction({
+        ids: [...selected()],
+        action: 'return_for_correction',
+        reason: returnForm.reason,
+        exception_type: returnForm.exception_type,
+        back_to_role: returnForm.back_to_role,
+      });
+      showToast(`批量退回：成功 ${r.success} 条，失败 ${r.failed} 条`, r.failed ? 'warning' : 'success');
+      setReturnModal('open', false);
+      setReturnForm({ reason: '', exception_type: 'returned', back_to_role: 'meeting_auditor' });
       load();
     } catch (e) {
       showToast(e.message || '操作失败', 'error');
@@ -202,14 +228,14 @@ export default function OrderList() {
           <label>关键词</label>
           <input
             placeholder="订单号/标题/部门/联系人"
-            value={filters().keyword}
+            value={filters.keyword}
             onInput={e => setFilters('keyword', e.target.value)}
           />
         </div>
         <div class="filter-item">
           <label>订单状态</label>
           <select
-            value={filters().status}
+            value={filters.status}
             onChange={e => setFilters('status', e.target.value)}
           >
             <option value="">全部</option>
@@ -221,7 +247,7 @@ export default function OrderList() {
         <div class="filter-item">
           <label>异常类型</label>
           <select
-            value={filters().exception_type}
+            value={filters.exception_type}
             onChange={e => setFilters('exception_type', e.target.value)}
           >
             <option value="">全部</option>
@@ -234,7 +260,7 @@ export default function OrderList() {
         <div class="filter-item">
           <label>预警等级</label>
           <select
-            value={filters().warning_level}
+            value={filters.warning_level}
             onChange={e => setFilters('warning_level', e.target.value)}
           >
             <option value="">全部</option>
@@ -246,7 +272,7 @@ export default function OrderList() {
         <div class="filter-item">
           <label>当前处理环节</label>
           <select
-            value={filters().handler_role}
+            value={filters.handler_role}
             onChange={e => setFilters('handler_role', e.target.value)}
           >
             <option value="">全部</option>
@@ -259,7 +285,7 @@ export default function OrderList() {
           <label class="checkbox">
             <input
               type="checkbox"
-              checked={filters().only_my}
+              checked={filters.only_my}
               onChange={e => setFilters('only_my', e.target.checked)}
             />
             只看我的待办
@@ -273,7 +299,7 @@ export default function OrderList() {
 
       <div class="toolbar">
         <div class="toolbar-left">
-          <Show when={role === 'meeting_registrar' && permissions()?.can_create}>
+          <Show when={role === 'meeting_registrar' && permissions.can_create}>
             <button class="primary" onClick={() => setCreateModal(true)}>+ 新建会议订单</button>
           </Show>
         </div>
@@ -286,14 +312,16 @@ export default function OrderList() {
       <Show when={selected().size > 0}>
         <div class="selected-bar">
           <span>已选 <strong>{selected().size}</strong> 项</span>
-          <Show when={role === 'meeting_auditor' && permissions()?.can_sign_off}>
+          <Show when={role === 'meeting_auditor' && permissions.can_sign_off}>
             <button class="primary" onClick={doBatchSignOff}>批量签收办理</button>
           </Show>
-          <Show when={role === 'group_reviewer' && permissions()?.can_archive}>
+          <Show when={role === 'group_reviewer' && permissions.can_archive}>
             <button class="success" onClick={doBatchArchive}>批量复核归档</button>
           </Show>
-          <button onClick={() => setDeadlineModal({ open: true })}>批量设置截止时间</button>
-          <button class="danger" onClick={() => setReturnModal({ open: true, forBatch: true })}>批量退回</button>
+          <button onClick={() => setDeadlineModal('open', true)}>批量设置截止时间</button>
+          <Show when={role === 'meeting_auditor' || role === 'group_reviewer'}>
+            <button class="danger" onClick={() => setReturnModal({ open: true, forBatch: true })}>批量退回</button>
+          </Show>
           <button onClick={() => { setSelected(new Set()); setSelAll(false); }}>取消选择</button>
         </div>
       </Show>
@@ -395,12 +423,12 @@ export default function OrderList() {
       </Modal>
 
       <Modal
-        open={deadlineModal().open}
+        open={deadlineModal.open}
         title="批量设置截止时间"
-        onClose={() => setDeadlineModal({ open: false })}
+        onClose={() => setDeadlineModal('open', false)}
         footer={
           <>
-            <button onClick={() => setDeadlineModal({ open: false })}>取消</button>
+            <button onClick={() => setDeadlineModal('open', false)}>取消</button>
             <button class="primary" onClick={doBatchSetDeadline}>确认设置</button>
           </>
         }
@@ -409,8 +437,52 @@ export default function OrderList() {
           <label>统一截止时间（已选 {selected().size} 条）</label>
           <input
             type="datetime-local"
-            value={deadlineForm().deadline}
+            value={deadlineForm.deadline}
             onInput={e => setDeadlineForm('deadline', e.target.value)}
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={returnModal.open}
+        title={`批量退回（已选 ${selected().size} 条）`}
+        onClose={() => setReturnModal('open', false)}
+        footer={
+          <>
+            <button onClick={() => setReturnModal('open', false)}>取消</button>
+            <button class="danger" onClick={doBatchReturn}>确认退回</button>
+          </>
+        }
+      >
+        <Show when={role === 'group_reviewer'}>
+          <div class="form-item" style={{ marginBottom: 16 }}>
+            <label>退回到</label>
+            <select
+              value={returnForm.back_to_role}
+              onChange={e => setReturnForm('back_to_role', e.target.value)}
+            >
+              <option value="meeting_auditor">客房主管（重新办理）</option>
+              <option value="meeting_registrar">前厅接待（重新补正）</option>
+            </select>
+          </div>
+        </Show>
+        <div class="form-item" style={{ marginBottom: 16 }}>
+          <label>异常类型</label>
+          <select
+            value={returnForm.exception_type}
+            onChange={e => setReturnForm('exception_type', e.target.value)}
+          >
+            {role === 'meeting_auditor' && <option value="missing_material">缺材料</option>}
+            <option value="returned">退回（不通过）</option>
+          </select>
+        </div>
+        <div class="form-item">
+          <label>退回原因 *</label>
+          <textarea
+            placeholder="请填写批量退回原因..."
+            rows={5}
+            value={returnForm.reason}
+            onInput={e => setReturnForm('reason', e.target.value)}
           />
         </div>
       </Modal>

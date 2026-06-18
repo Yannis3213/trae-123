@@ -9,6 +9,39 @@ auth_bp = Blueprint('auth', __name__)
 tokens = {}
 TOKEN_TTL_HOURS = 12
 
+ROLE_PERMISSIONS = {
+    'meeting_registrar': {
+        'can_create': True,
+        'can_correct': True,
+        'can_sign_off': False,
+        'can_review': False,
+        'can_archive': False,
+        'can_return': False,
+        'handles_statuses': ['exception_return'],
+        'handles_roles': ['meeting_registrar']
+    },
+    'meeting_auditor': {
+        'can_create': False,
+        'can_correct': False,
+        'can_sign_off': True,
+        'can_review': False,
+        'can_archive': False,
+        'can_return': True,
+        'handles_statuses': ['pending_sign', 'exception_return'],
+        'handles_roles': ['meeting_auditor']
+    },
+    'group_reviewer': {
+        'can_create': False,
+        'can_correct': False,
+        'can_sign_off': False,
+        'can_review': True,
+        'can_archive': True,
+        'can_return': True,
+        'handles_statuses': ['pending_sign', 'signed_completed'],
+        'handles_roles': ['group_reviewer']
+    }
+}
+
 
 def token_required(allowed_roles=None):
     def decorator(f):
@@ -62,9 +95,12 @@ def login():
             'expires_at': datetime.utcnow() + timedelta(hours=TOKEN_TTL_HOURS)
         }
 
+    user_data = user.to_dict()
+    user_data['permissions'] = ROLE_PERMISSIONS.get(user.role, {})
+
     return jsonify({
         'token': token,
-        'user': user.to_dict(),
+        'user': user_data,
         'expires_at': tokens[token]['expires_at'].isoformat()
     })
 
@@ -83,39 +119,7 @@ def logout():
 def me():
     user = g.current_user
     data = user.to_dict()
-    role_permissions = {
-        'meeting_registrar': {
-            'can_create': True,
-            'can_correct': True,
-            'can_sign_off': False,
-            'can_review': False,
-            'can_archive': False,
-            'can_return': False,
-            'handles_statuses': ['exception_return'],
-            'handles_roles': ['meeting_registrar']
-        },
-        'meeting_auditor': {
-            'can_create': False,
-            'can_correct': False,
-            'can_sign_off': True,
-            'can_review': False,
-            'can_archive': False,
-            'can_return': True,
-            'handles_statuses': ['pending_sign', 'exception_return'],
-            'handles_roles': ['meeting_auditor']
-        },
-        'group_reviewer': {
-            'can_create': False,
-            'can_correct': False,
-            'can_sign_off': False,
-            'can_review': True,
-            'can_archive': True,
-            'can_return': True,
-            'handles_statuses': ['pending_sign', 'signed_completed'],
-            'handles_roles': ['group_reviewer']
-        }
-    }
-    data['permissions'] = role_permissions.get(user.role, {})
+    data['permissions'] = ROLE_PERMISSIONS.get(user.role, {})
     return jsonify(data)
 
 

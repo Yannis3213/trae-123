@@ -462,6 +462,14 @@ def batch_action():
     if not ids or not action:
         return jsonify({'error': 'Bad Request', 'message': '缺少参数 ids 或 action'}), 400
 
+    allowed_actions_by_role = {
+        'meeting_registrar': ['set_deadline', 'correct'],
+        'meeting_auditor': ['sign_off', 'return_for_correction', 'set_deadline'],
+        'group_reviewer': ['archive', 'review', 'return_for_correction', 'set_deadline'],
+    }
+    if action not in allowed_actions_by_role.get(user.role, []):
+        return jsonify({'error': 'Forbidden', 'message': '您无权执行此批量操作'}), 403
+
     results = []
     success_count = 0
     failed_count = 0
@@ -477,6 +485,7 @@ def batch_action():
             if action == 'sign_off' and user.role == 'meeting_auditor':
                 if order.current_handler_role != 'meeting_auditor':
                     raise Exception('非客房主管办理环节')
+                from_status = order.status
                 order.status = 'pending_sign'
                 order.current_handler_role = 'group_reviewer'
                 order.exception_reason = None
@@ -484,12 +493,13 @@ def batch_action():
                 order.version = (order.version or 1) + 1
                 order.updated_at = datetime.utcnow()
                 _add_log(order, 'sign_off', '客房主管批量签收办理',
-                          order.status, 'pending_sign', remark or '批量办理')
+                         from_status, 'pending_sign', remark or '批量办理')
                 success_count += 1
 
             elif action == 'archive' and user.role == 'group_reviewer':
                 if order.current_handler_role != 'group_reviewer' or order.status != 'pending_sign':
                     raise Exception('非集团复核归档环节')
+                from_status = order.status
                 order.status = 'signed_completed'
                 order.current_handler_role = 'group_reviewer'
                 order.exception_reason = None
@@ -497,7 +507,37 @@ def batch_action():
                 order.version = (order.version or 1) + 1
                 order.updated_at = datetime.utcnow()
                 _add_log(order, 'archive', '集团批量归档完成',
-                          'pending_sign', 'signed_completed', remark or '批量归档')
+                         from_status, 'signed_completed', remark or '批量归档')
+                success_count += 1
+
+            elif action == 'return_for_correction':
+                reason = data.get('reason') or '批量退回'
+                reason_type = data.get('exception_type') or 'returned'
+                from_status = order.status
+                from_role = order.current_handler_role
+
+                if user.role == 'meeting_auditor':
+                    if order.current_handler_role != 'meeting_auditor':
+                        raise Exception('非客房主管办理环节')
+                    order.current_handler_role = 'meeting_registrar'
+                    order.exception_type = reason_type if reason_type in ('missing_material', 'returned') else 'missing_material'
+                    handler_label = '客房主管批量退回前厅补正'
+                elif user.role == 'group_reviewer':
+                    if order.current_handler_role != 'group_reviewer':
+                        raise Exception('非集团复核环节')
+                    back_to = data.get('back_to_role') or 'meeting_auditor'
+                    order.current_handler_role = back_to
+                    order.exception_type = reason_type
+                    handler_label = '值班经理批量退回至' + ('客房主管' if back_to == 'meeting_auditor' else '前厅接待')
+                else:
+                    raise Exception('您无权退回')
+
+                order.status = 'exception_return'
+                order.exception_reason = reason
+                order.version = (order.version or 1) + 1
+                order.updated_at = datetime.utcnow()
+                _add_log(order, 'return_for_correction', handler_label,
+                         from_status, 'exception_return', f'{handler_label}，原因：{reason}')
                 success_count += 1
 
             elif action == 'set_deadline':
@@ -505,11 +545,13 @@ def batch_action():
                 if dl:
                     order.deadline = datetime.fromisoformat(dl.replace('Z', '+00:00'))
                     order.updated_at = datetime.utcnow()
+                    _add_log(order, 'set_deadline', '设置截止时间',
+                             order.status, order.status, remark or f'设置截止时间：{dl}')
                     success_count += 1
                 else:
                     raise Exception('缺少 deadline')
             else:
-                raise Exception('不支持的批量动作或角色无权')
+                raise Exception('不支持的批量动作')
 
             results.append({'id': oid, 'success': True})
         except Exception as e:
