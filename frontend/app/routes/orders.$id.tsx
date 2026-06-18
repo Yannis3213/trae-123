@@ -18,12 +18,9 @@ interface LoaderData {
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
   const { token, user } = await requireUserSession(request);
-  const id = params.id;
-  const data = await apiRequest<{ order: InspectionOrder; user: LoginResponse["user"] }>(
-    `/inspection/${id}`,
-    token
-  );
-  return json({ order: data.order, user });
+  const id = params.id as string;
+  const order = await apiRequest<InspectionOrder>(`/inspection/${id}`, token);
+  return json({ order, user });
 }
 
 interface ActionData {
@@ -265,34 +262,40 @@ function StatusModal({
   onClose,
   title,
   status,
-  sourceModule,
+  defaultSourceModule,
   orderId,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   status: string;
-  sourceModule?: string;
+  defaultSourceModule?: string;
   orderId: string;
 }) {
   const submit = useSubmit();
   const [remark, setRemark] = useState("");
   const [evidenceUrl, setEvidenceUrl] = useState("");
+  const [sourceModule, setSourceModule] = useState(defaultSourceModule || "");
   const navigation = useNavigation();
 
   if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!sourceModule) {
+      alert("请选择来源模块");
+      return;
+    }
     const formData = new FormData();
     formData.append("action", "updateStatus");
     formData.append("status", status);
+    formData.append("sourceModule", sourceModule);
     if (remark) formData.append("remark", remark);
     if (evidenceUrl) formData.append("evidenceUrl", evidenceUrl);
-    if (sourceModule) formData.append("sourceModule", sourceModule);
     submit(formData, { method: "post" });
     setRemark("");
     setEvidenceUrl("");
+    setSourceModule(defaultSourceModule || "");
     onClose();
   };
 
@@ -308,13 +311,28 @@ function StatusModal({
         <Form method="post" onSubmit={handleSubmit}>
           <div className="modal-body">
             <div className="form-row">
-              <label className="label">备注</label>
+              <label className="label">来源模块 <span style={{ color: "#dc2626" }}>*</span></label>
+              <select
+                className="select"
+                value={sourceModule}
+                onChange={(e) => setSourceModule(e.target.value)}
+                required
+              >
+                <option value="">请选择来源模块</option>
+                <option value="温度巡检">温度巡检</option>
+                <option value="偏差处置">偏差处置</option>
+                <option value="温控巡检单登记">温控巡检单登记</option>
+              </select>
+            </div>
+            <div className="form-row">
+              <label className="label">备注 {status === "审核通过" || status === "退回补正" ? <span style={{ color: "#dc2626" }}>*</span> : ""}</label>
               <textarea
                 className="textarea"
                 rows={3}
                 value={remark}
                 onChange={(e) => setRemark(e.target.value)}
                 placeholder="请输入备注信息"
+                required={status === "审核通过" || status === "退回补正"}
               />
             </div>
             <div className="form-row">
@@ -351,6 +369,7 @@ export default function OrderDetail() {
 
   const [approveModalOpen, setApproveModalOpen] = useState(false);
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [correctionNote, setCorrectionNote] = useState("");
   const [evidenceUrls, setEvidenceUrls] = useState("");
   const [abnormalReason, setAbnormalReason] = useState("");
@@ -374,10 +393,12 @@ export default function OrderDetail() {
   };
 
   const handleSync = () => {
-    const formData = new FormData();
-    formData.append("action", "updateStatus");
-    formData.append("status", "已同步");
-    submit(formData, { method: "post" });
+    if (order.hasStatusConflict) {
+      setAlertMsg("三方数据存在冲突，请先完成核对后再归档同步");
+      setTimeout(() => setAlertMsg(null), 3000);
+      return;
+    }
+    setSyncModalOpen(true);
   };
 
   const handleCorrectionSubmit = (e: React.FormEvent) => {
@@ -706,6 +727,13 @@ export default function OrderDetail() {
         onClose={() => setRejectModalOpen(false)}
         title="退回补正"
         status="退回补正"
+        orderId={order.id}
+      />
+      <StatusModal
+        open={syncModalOpen}
+        onClose={() => setSyncModalOpen(false)}
+        title="复核归档同步"
+        status="已同步"
         orderId={order.id}
       />
     </div>

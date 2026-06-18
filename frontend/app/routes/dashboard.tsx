@@ -207,7 +207,7 @@ export default function Dashboard() {
   const navigation = useNavigation();
   const [activeTab, setActiveTab] = useState<string>("queue");
 
-  const isRegistrar = user.role === "registrar";
+  const isWarehouseKeeper = user.role === "warehouse_keeper";
 
   const totalCount = orders.length;
   const pendingCount = queue.pending.length;
@@ -274,7 +274,7 @@ export default function Dashboard() {
           {[
             { key: "queue", label: "我的队列" },
             { key: "all", label: "全部巡检单" },
-            ...(isRegistrar ? [{ key: "create", label: "新建巡检单" }] : []),
+            ...(isWarehouseKeeper ? [{ key: "create", label: "新建巡检单" }] : []),
           ].map((tab) => (
             <button
               key={tab.key}
@@ -387,7 +387,7 @@ export default function Dashboard() {
           </div>
         )}
 
-        {activeTab === "create" && isRegistrar && (
+        {activeTab === "create" && isWarehouseKeeper && (
           <div className="card" style={{ padding: 24, maxWidth: 720 }}>
             <div className="section-title" style={{ marginBottom: 24 }}>新建巡检单</div>
             <Form method="post">

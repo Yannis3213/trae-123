@@ -52,7 +52,19 @@ export class InspectionService {
       });
     }
 
-    return query.getMany();
+    const orders = await query.getMany();
+    for (const o of orders) {
+      if (o.processingRecords) {
+        o.processingRecords.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }
+      if (o.auditNotes) {
+        o.auditNotes.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }
+      if (o.attachments) {
+        o.attachments.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }
+    }
+    return orders;
   }
 
   async getMyQueue(role: UserRole, userId: string): Promise<{ pending: InspectionOrder[]; inProgress: InspectionOrder[]; done: InspectionOrder[] }> {
@@ -94,6 +106,16 @@ export class InspectionService {
 
     if (role === UserRole.WAREHOUSE_KEEPER && order.createdById !== userId) {
       throw new ForbiddenException('无权查看该巡检单');
+    }
+
+    if (order.processingRecords) {
+      order.processingRecords.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
+    if (order.auditNotes) {
+      order.auditNotes.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
+    if (order.attachments) {
+      order.attachments.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }
 
     return order;
@@ -218,16 +240,25 @@ export class InspectionService {
     });
     await this.processingRecordRepository.save(record);
 
-    if (dto.remark && (dto.status === InspectionStatus.REVIEW_PASSED || dto.status === InspectionStatus.NEEDS_CORRECTION)) {
-      const note = this.auditNoteRepository.create({
-        content: dto.remark,
-        operatorId: user.id,
-        operatorName: user.name,
-        noteType: dto.status === InspectionStatus.REVIEW_PASSED ? 'approval' : 'correction',
-        inspectionOrderId: order.id,
-      });
-      await this.auditNoteRepository.save(note);
+    let noteType = 'system';
+    if (dto.status === InspectionStatus.REVIEW_PASSED) noteType = 'approval';
+    else if (dto.status === InspectionStatus.NEEDS_CORRECTION) noteType = 'correction';
+    else if (dto.status === InspectionStatus.SYNCED) noteType = 'sync';
+
+    let noteContent = dto.remark;
+    if (!noteContent) {
+      if (dto.status === InspectionStatus.REVIEW_PASSED) noteContent = `[${dto.sourceModule}] 温控主管审核通过`;
+      else if (dto.status === InspectionStatus.NEEDS_CORRECTION) noteContent = `[${dto.sourceModule}] 退回登记员补正`;
+      else if (dto.status === InspectionStatus.SYNCED) noteContent = `[${dto.sourceModule}] 仓储经理复核归档同步完成`;
     }
+    const note = this.auditNoteRepository.create({
+      content: noteContent,
+      operatorId: user.id,
+      operatorName: user.name,
+      noteType,
+      inspectionOrderId: order.id,
+    });
+    await this.auditNoteRepository.save(note);
 
     if (dto.evidenceUrl) {
       order.hasEvidence = true;
