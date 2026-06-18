@@ -265,6 +265,8 @@ export class OrderService {
   reviewOrder(orderId: string, operatorId: string, operatorName: string, operatorRole: string, data: {
     archived: boolean;
     remark?: string;
+    evidence?: string[];
+    exceptionReason?: string;
     version: number;
   }): { success: boolean; order?: RectificationOrderDTO; reason?: string } {
     const db = getDb();
@@ -279,16 +281,25 @@ export class OrderService {
       return { success: false, reason: `旧版本冲突：当前版本为${order.version}，提交版本为${data.version}，请刷新后重试` };
     }
 
+    if (!data.archived && !data.exceptionReason) {
+      return { success: false, reason: '退回必须填写异常原因' };
+    }
+
     const now = new Date().toISOString();
     const newVersion = order.version + 1;
     const newStatus: OrderStatus = data.archived ? 'archived' : 'inspecting';
     const action = data.archived ? '归档' : '退回';
     const remark = data.remark || '';
-    const exceptionReason = data.archived ? '' : '复核退回';
+    const evidence = data.evidence || order.evidence;
+    const exceptionReason = data.archived ? '' : (data.exceptionReason || '复核退回');
+
+    const evidenceSummary = evidence.length > 0
+      ? `证据${evidence.length}件(${evidence.slice(0, 2).join(', ')}${evidence.length > 2 ? '...' : ''})`
+      : '无证据';
 
     db.prepare(
-      `UPDATE rectification_orders SET status = ?, version = ?, exception_reason = ?, updated_at = ? WHERE id = ?`
-    ).run(newStatus, newVersion, exceptionReason, now, orderId);
+      `UPDATE rectification_orders SET status = ?, version = ?, evidence = ?, exception_reason = ?, updated_at = ? WHERE id = ?`
+    ).run(newStatus, newVersion, JSON.stringify(evidence), exceptionReason, now, orderId);
 
     this.addOperationLog(db, {
       orderId,
@@ -298,7 +309,9 @@ export class OrderService {
       action,
       fromStatus: order.status,
       toStatus: newStatus,
-      detail: data.archived ? `复核归档：${remark}` : `复核退回：${remark}`,
+      detail: data.archived
+        ? `复核归档：${remark}；${evidenceSummary}`
+        : `复核退回：${remark}；${evidenceSummary}`,
       exceptionReason,
     });
 
@@ -309,7 +322,9 @@ export class OrderService {
       actorName: operatorName,
       fromStatus: order.status,
       toStatus: newStatus,
-      remark: data.archived ? `复核负责人归档：${remark}` : `复核负责人退回：${remark}`,
+      remark: data.archived
+        ? `复核负责人归档：${remark}；${evidenceSummary}`
+        : `复核负责人退回：${remark}；${evidenceSummary}`,
       exceptionReason,
     });
 
@@ -319,6 +334,8 @@ export class OrderService {
   confirmOrder(orderId: string, operatorId: string, operatorName: string, operatorRole: string, data: {
     confirmed: boolean;
     remark?: string;
+    evidence?: string[];
+    exceptionReason?: string;
     version: number;
   }): { success: boolean; order?: RectificationOrderDTO; reason?: string } {
     const db = getDb();
@@ -333,16 +350,25 @@ export class OrderService {
       return { success: false, reason: `旧版本冲突：当前版本为${order.version}，提交版本为${data.version}，请刷新后重试` };
     }
 
+    if (!data.confirmed && !data.exceptionReason) {
+      return { success: false, reason: '驳回必须填写异常原因' };
+    }
+
     const now = new Date().toISOString();
     const newVersion = order.version + 1;
     const newStatus: OrderStatus = data.confirmed ? 'archived' : 'inspecting';
     const action = data.confirmed ? '业主确认归档' : '业主退回';
     const remark = data.remark || '';
-    const exceptionReason = data.confirmed ? '' : '业主退回';
+    const evidence = data.evidence || order.evidence;
+    const exceptionReason = data.confirmed ? '' : (data.exceptionReason || '业主退回');
+
+    const evidenceSummary = evidence.length > 0
+      ? `证据${evidence.length}件(${evidence.slice(0, 2).join(', ')}${evidence.length > 2 ? '...' : ''})`
+      : '无证据';
 
     db.prepare(
-      `UPDATE rectification_orders SET status = ?, version = ?, exception_reason = ?, updated_at = ? WHERE id = ?`
-    ).run(newStatus, newVersion, exceptionReason, now, orderId);
+      `UPDATE rectification_orders SET status = ?, version = ?, evidence = ?, exception_reason = ?, updated_at = ? WHERE id = ?`
+    ).run(newStatus, newVersion, JSON.stringify(evidence), exceptionReason, now, orderId);
 
     this.addOperationLog(db, {
       orderId,
@@ -352,7 +378,9 @@ export class OrderService {
       action,
       fromStatus: order.status,
       toStatus: newStatus,
-      detail: data.confirmed ? `业主确认归档：${remark}` : `业主退回：${remark}`,
+      detail: data.confirmed
+        ? `业主确认归档：${remark}；${evidenceSummary}`
+        : `业主退回：${remark}；${evidenceSummary}`,
       exceptionReason,
     });
 
@@ -363,7 +391,9 @@ export class OrderService {
       actorName: operatorName,
       fromStatus: order.status,
       toStatus: newStatus,
-      remark: data.confirmed ? `业主确认归档：${remark}` : `业主退回：${remark}`,
+      remark: data.confirmed
+        ? `业主确认归档：${remark}；${evidenceSummary}`
+        : `业主退回：${remark}；${evidenceSummary}`,
       exceptionReason,
     });
 
@@ -413,6 +443,8 @@ export class OrderService {
             result = this.reviewOrder(orderId, operatorId, operatorName, operatorRole, {
               archived: payload.archived as boolean,
               remark: payload.remark as string | undefined,
+              evidence: payload.evidence as string[] | undefined,
+              exceptionReason: payload.exceptionReason as string | undefined,
               version,
             });
             break;
@@ -420,6 +452,8 @@ export class OrderService {
             result = this.confirmOrder(orderId, operatorId, operatorName, operatorRole, {
               confirmed: payload.confirmed as boolean,
               remark: payload.remark as string | undefined,
+              evidence: payload.evidence as string[] | undefined,
+              exceptionReason: payload.exceptionReason as string | undefined,
               version,
             });
             break;
@@ -430,6 +464,7 @@ export class OrderService {
         results.push({
           orderId,
           success: result.success,
+          newStatus: result.order?.status,
           reason: result.reason,
         });
       } catch (error) {

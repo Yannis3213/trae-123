@@ -39,6 +39,7 @@ interface PageData {
 interface BatchResultItem {
   orderId: string;
   success: boolean;
+  newStatus?: OrderStatus;
   reason?: string;
 }
 
@@ -197,9 +198,17 @@ export default component$(() => {
     } else if (action === 'inspect') {
       payload = { passed: approved, exceptionReason: approved ? '' : batchExceptionReason.value };
     } else if (action === 'review') {
-      payload = { archived: approved, remark: approved ? '' : batchExceptionReason.value };
+      payload = {
+        archived: approved,
+        remark: approved ? '' : batchExceptionReason.value,
+        exceptionReason: approved ? '' : batchExceptionReason.value,
+      };
     } else if (action === 'confirm') {
-      payload = { confirmed: approved, remark: approved ? '' : batchExceptionReason.value };
+      payload = {
+        confirmed: approved,
+        remark: approved ? '' : batchExceptionReason.value,
+        exceptionReason: approved ? '' : batchExceptionReason.value,
+      };
     }
 
     try {
@@ -598,14 +607,30 @@ export default component$(() => {
                 return (
                   <div
                     key={i}
-                    class={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${
+                    class={`rounded-lg border px-3 py-2 text-sm ${
                       r.success
                         ? 'border-green-200 bg-green-50 text-green-700'
                         : 'border-red-200 bg-red-50 text-red-700'
                     }`}
                   >
-                    <span class="font-medium">{displayNo}</span>
-                    <span>{r.success ? '成功' : (r.reason || '操作失败')}</span>
+                    <div class="flex items-center justify-between">
+                      <span class="font-medium">{displayNo}</span>
+                      <span>{r.success ? '成功' : (r.reason || '操作失败')}</span>
+                    </div>
+                    {r.success && r.newStatus && (
+                      <div class="mt-1 flex items-center gap-2 text-xs">
+                        <span class="text-slate-500">新状态：</span>
+                        <span class={`px-2 py-0.5 rounded ${STATUS_COLORS[r.newStatus]}`}>
+                          {STATUS_LABELS[r.newStatus]}
+                        </span>
+                      </div>
+                    )}
+                    {!r.success && r.reason && (
+                      <div class="mt-1 text-xs">
+                        <span class="text-slate-500">失败原因：</span>
+                        <span>{r.reason}</span>
+                      </div>
+                    )}
                   </div>
                 );
               })}

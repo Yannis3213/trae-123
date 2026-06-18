@@ -365,6 +365,8 @@ orders.put('/:id/review', authMiddleware(['manager']), async (c) => {
   const result = orderService.reviewOrder(id, auth.userId, auth.displayName, auth.role, {
     archived: body.archived,
     remark: body.remark,
+    evidence: body.evidence,
+    exceptionReason: body.exceptionReason,
     version: body.version,
   });
 
@@ -418,6 +420,8 @@ orders.put('/:id/confirm', authMiddleware(['manager']), async (c) => {
   const result = orderService.confirmOrder(id, auth.userId, auth.displayName, auth.role, {
     confirmed: body.confirmed,
     remark: body.remark,
+    evidence: body.evidence,
+    exceptionReason: body.exceptionReason,
     version: body.version,
   });
 

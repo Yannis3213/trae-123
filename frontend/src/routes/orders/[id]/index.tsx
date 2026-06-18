@@ -60,9 +60,10 @@ const ROLE_BADGE_LABELS: Record<string, string> = {
 };
 
 const TAB_CONFIG = [
-  { key: 'rectification', label: '隐患整改', roles: ['clerk'] },
-  { key: 'inspection', label: '复查销项', roles: ['supervisor'] },
-  { key: 'confirmation', label: '业主确认', roles: ['manager'] },
+  { key: 'rectification', label: '隐患整改', roles: ['clerk'], fromStatus: ['pending', 'failed'] },
+  { key: 'inspection', label: '复查销项', roles: ['supervisor'], fromStatus: ['inspecting'] },
+  { key: 'review', label: '复核归档', roles: ['manager'], fromStatus: ['completed'] },
+  { key: 'confirmation', label: '业主签认', roles: ['manager'], fromStatus: ['completed'] },
 ] as const;
 
 type TabKey = (typeof TAB_CONFIG)[number]['key'];
@@ -90,7 +91,14 @@ export default component$(() => {
   const inspectPassed = useSignal<boolean | null>(null);
   const inspectExceptionReason = useSignal('');
 
+  const reviewArchived = useSignal<boolean | null>(null);
+  const reviewEvidence = useSignal('');
+  const reviewExceptionReason = useSignal('');
+  const reviewRemark = useSignal('');
+
   const confirmApproved = useSignal<boolean | null>(null);
+  const confirmEvidence = useSignal('');
+  const confirmExceptionReason = useSignal('');
   const confirmRemark = useSignal('');
 
   const loadOrder = $(async () => {
@@ -100,6 +108,8 @@ export default component$(() => {
       evidenceInput.value = res.data.evidence?.join(', ') || '';
       correctionNoteInput.value = res.data.correctionNote || '';
       exceptionReasonInput.value = res.data.exceptionReason || '';
+      reviewEvidence.value = res.data.evidence?.join(', ') || '';
+      confirmEvidence.value = res.data.evidence?.join(', ') || '';
     } catch (e: any) {
       error.value = e.message || '加载工单失败';
     }
@@ -126,9 +136,16 @@ export default component$(() => {
 
   useVisibleTask$(() => {
     const role = auth.role;
-    if (role === 'clerk') activeTab.value = 'rectification';
-    else if (role === 'supervisor') activeTab.value = 'inspection';
-    else if (role === 'manager') activeTab.value = 'confirmation';
+    const status = order.value?.status;
+    if (role === 'clerk') {
+      activeTab.value = 'rectification';
+    } else if (role === 'supervisor') {
+      activeTab.value = 'inspection';
+    } else if (role === 'manager' && status === 'completed') {
+      activeTab.value = 'review';
+    } else if (role === 'manager') {
+      activeTab.value = 'confirmation';
+    }
   });
 
   const handleSubmitRectification = $(async () => {
@@ -176,18 +193,50 @@ export default component$(() => {
     }
   });
 
+  const handleSubmitReview = $(async () => {
+    if (!order.value || reviewArchived.value === null) return;
+    submitting.value = true;
+    submitError.value = '';
+    submitSuccess.value = '';
+    try {
+      const evidence = reviewEvidence.value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await apiPut(`/orders/${order.value.id}/review`, auth.token, {
+        archived: reviewArchived.value,
+        remark: reviewRemark.value,
+        evidence,
+        exceptionReason: reviewExceptionReason.value,
+        version: order.value.version,
+      });
+      submitSuccess.value = reviewArchived.value ? '复核归档成功' : '已退回核验中';
+      await loadData();
+    } catch (e: any) {
+      submitError.value = e.message || '提交失败';
+    } finally {
+      submitting.value = false;
+    }
+  });
+
   const handleSubmitConfirmation = $(async () => {
     if (!order.value || confirmApproved.value === null) return;
     submitting.value = true;
     submitError.value = '';
     submitSuccess.value = '';
     try {
+      const evidence = confirmEvidence.value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
       await apiPut(`/orders/${order.value.id}/confirm`, auth.token, {
         confirmed: confirmApproved.value,
         remark: confirmRemark.value,
+        evidence,
+        exceptionReason: confirmExceptionReason.value,
         version: order.value.version,
       });
-      submitSuccess.value = '确认提交成功';
+      submitSuccess.value = confirmApproved.value ? '业主签认成功' : '业主已退回';
       await loadData();
     } catch (e: any) {
       submitError.value = e.message || '提交失败';
@@ -292,6 +341,12 @@ export default component$(() => {
               <p class="text-xs text-slate-500 mb-1">更新时间</p>
               <p class="text-sm font-medium text-slate-800">{formatTime(order.value.updatedAt)}</p>
             </div>
+            {order.value.evidence && order.value.evidence.length > 0 && (
+              <div>
+                <p class="text-xs text-slate-500 mb-1">现有证据</p>
+                <p class="text-sm font-medium text-slate-800">{order.value.evidence.join(', ')}</p>
+              </div>
+            )}
             {order.value.exceptionReason && (
               <div>
                 <p class="text-xs text-slate-500 mb-1">异常原因</p>
@@ -442,10 +497,91 @@ export default component$(() => {
               </div>
             )}
 
+            {activeTab.value === 'review' && (
+              <div class="space-y-5">
+                <div>
+                  <label class="block text-sm font-medium text-slate-800 mb-2">复核结果</label>
+                  <div class="flex gap-3">
+                    <button
+                      onClick$={() => (reviewArchived.value = true)}
+                      class={`flex items-center gap-2 px-5 py-2.5 rounded-lg border text-sm font-medium transition-all ${
+                        reviewArchived.value === true
+                          ? 'bg-green-50 border-green-400 text-green-700 ring-2 ring-green-200'
+                          : 'border-slate-300 text-slate-500 hover:border-green-300'
+                      }`}
+                    >
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                      </svg>
+                      归档
+                    </button>
+                    <button
+                      onClick$={() => (reviewArchived.value = false)}
+                      class={`flex items-center gap-2 px-5 py-2.5 rounded-lg border text-sm font-medium transition-all ${
+                        reviewArchived.value === false
+                          ? 'bg-red-50 border-red-400 text-red-700 ring-2 ring-red-200'
+                          : 'border-slate-300 text-slate-500 hover:border-red-300'
+                      }`}
+                    >
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                      退回
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-slate-800 mb-1.5">
+                    证据 <span class="text-slate-400 font-normal text-xs">(逗号分隔，可追加)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={reviewEvidence.value}
+                    onInput$={(e) => (reviewEvidence.value = (e.target as HTMLInputElement).value)}
+                    placeholder="证据1, 证据2, 证据3"
+                    class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                  />
+                </div>
+                {reviewArchived.value === false && (
+                  <div>
+                    <label class="block text-sm font-medium text-slate-800 mb-1.5">
+                      异常原因 <span class="text-red-500">*</span>
+                    </label>
+                    <textarea
+                      value={reviewExceptionReason.value}
+                      onInput$={(e) => (reviewExceptionReason.value = (e.target as HTMLTextAreaElement).value)}
+                      placeholder="请输入退回原因..."
+                      rows={3}
+                      class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent resize-y"
+                    />
+                  </div>
+                )}
+                <div>
+                  <label class="block text-sm font-medium text-slate-800 mb-1.5">备注</label>
+                  <textarea
+                    value={reviewRemark.value}
+                    onInput$={(e) => (reviewRemark.value = (e.target as HTMLTextAreaElement).value)}
+                    placeholder="请输入备注说明..."
+                    rows={2}
+                    class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent resize-y"
+                  />
+                </div>
+                <div class="pt-2">
+                  <button
+                    onClick$={handleSubmitReview}
+                    disabled={submitting.value || reviewArchived.value === null || (reviewArchived.value === false && !reviewExceptionReason.value.trim())}
+                    class="px-6 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {submitting.value ? '提交中...' : '提交复核'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {activeTab.value === 'confirmation' && (
               <div class="space-y-5">
                 <div>
-                  <label class="block text-sm font-medium text-slate-800 mb-2">确认结果</label>
+                  <label class="block text-sm font-medium text-slate-800 mb-2">签认结果</label>
                   <div class="flex gap-3">
                     <button
                       onClick$={() => (confirmApproved.value = true)}
@@ -458,7 +594,7 @@ export default component$(() => {
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
                       </svg>
-                      确认通过
+                      签认通过
                     </button>
                     <button
                       onClick$={() => (confirmApproved.value = false)}
@@ -476,6 +612,32 @@ export default component$(() => {
                   </div>
                 </div>
                 <div>
+                  <label class="block text-sm font-medium text-slate-800 mb-1.5">
+                    证据 <span class="text-slate-400 font-normal text-xs">(逗号分隔，可追加)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={confirmEvidence.value}
+                    onInput$={(e) => (confirmEvidence.value = (e.target as HTMLInputElement).value)}
+                    placeholder="证据1, 证据2, 证据3"
+                    class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                  />
+                </div>
+                {confirmApproved.value === false && (
+                  <div>
+                    <label class="block text-sm font-medium text-slate-800 mb-1.5">
+                      异常原因 <span class="text-red-500">*</span>
+                    </label>
+                    <textarea
+                      value={confirmExceptionReason.value}
+                      onInput$={(e) => (confirmExceptionReason.value = (e.target as HTMLTextAreaElement).value)}
+                      placeholder="请输入驳回原因..."
+                      rows={3}
+                      class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent resize-y"
+                    />
+                  </div>
+                )}
+                <div>
                   <label class="block text-sm font-medium text-slate-800 mb-1.5">备注</label>
                   <textarea
                     value={confirmRemark.value}
@@ -488,10 +650,10 @@ export default component$(() => {
                 <div class="pt-2">
                   <button
                     onClick$={handleSubmitConfirmation}
-                    disabled={submitting.value || confirmApproved.value === null}
+                    disabled={submitting.value || confirmApproved.value === null || (confirmApproved.value === false && !confirmExceptionReason.value.trim())}
                     class="px-6 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {submitting.value ? '提交中...' : '提交确认'}
+                    {submitting.value ? '提交中...' : '提交签认'}
                   </button>
                 </div>
               </div>

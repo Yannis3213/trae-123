@@ -110,6 +110,7 @@ export interface ApiResponse<T> {
 export interface BatchResult {
   orderId: string;
   success: boolean;
+  newStatus?: OrderStatus;
   reason?: string;
 }
 
