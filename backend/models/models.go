@@ -134,18 +134,20 @@ type OrderCorrection struct {
 }
 
 type Statistics struct {
-	Total        int `json:"total"`
-	Registered   int `json:"registered"`
-	Checking     int `json:"checking"`
-	Checked      int `json:"checked"`
-	Archived     int `json:"archived"`
-	Returned     int `json:"returned"`
-	Shortage     int `json:"shortage"`
-	Overdue      int `json:"overdue"`
-	Conflict     int `json:"conflict"`
-	NormalGroup  int `json:"normal_group"`
-	ExpiringGroup int `json:"expiring_group"`
-	OverdueGroup  int `json:"overdue_group"`
+	Total          int `json:"total"`
+	Registered     int `json:"registered"`
+	PendingCheck   int `json:"pending_check"`
+	Checking       int `json:"checking"`
+	Checked        int `json:"checked"`
+	PendingReview  int `json:"pending_review"`
+	Archived       int `json:"archived"`
+	Returned       int `json:"returned"`
+	Shortage       int `json:"shortage"`
+	Overdue        int `json:"overdue"`
+	Conflict       int `json:"conflict"`
+	NormalGroup    int `json:"normal_group"`
+	ExpiringGroup  int `json:"expiring_group"`
+	OverdueGroup   int `json:"overdue_group"`
 }
 
 type ApiResponse struct {

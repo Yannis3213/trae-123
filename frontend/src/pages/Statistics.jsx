@@ -5,6 +5,7 @@ import { statistics } from '../api'
 const statusColors = {
   total: { bg: 'bg-gray-500', text: 'text-gray-500', label: '总数', border: '#6B7280' },
   registered: { bg: 'bg-gray-400', text: 'text-gray-600', label: '已登记', border: '#9CA3AF' },
+  pending_check: { bg: 'bg-blue-500', text: 'text-blue-600', label: '待核验', border: '#3B82F6' },
   checking: { bg: 'bg-orange-500', text: 'text-orange-600', label: '核验中', border: '#F97316' },
   checked: { bg: 'bg-cyan-500', text: 'text-cyan-600', label: '核验通过', border: '#06B6D4' },
   pending_review: { bg: 'bg-purple-500', text: 'text-purple-600', label: '待复核', border: '#8B5CF6' },
@@ -29,7 +30,7 @@ const groupColors = {
   overdue: { bg: 'bg-red-700', text: 'text-red-700', label: '逾期', border: '#B91C1C' }
 }
 
-const statusList = ['total', 'registered', 'checking', 'checked', 'pending_review', 'archived', 'returned', 'shortage', 'overdue', 'conflict']
+const statusList = ['total', 'registered', 'pending_check', 'checking', 'checked', 'pending_review', 'archived', 'returned', 'shortage', 'overdue', 'conflict']
 const dataTypeList = ['smooth', 'shortage', 'overdue', 'returned', 'conflict']
 const groupList = ['normal', 'expiring', 'overdue']
 

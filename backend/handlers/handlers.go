@@ -1631,8 +1631,10 @@ func (h *Handler) GetStatistics(w http.ResponseWriter, r *http.Request) {
 	statusQuery := `SELECT 
 		COUNT(*) as total,
 		SUM(CASE WHEN status = 'registered' THEN 1 ELSE 0 END) as registered,
+		SUM(CASE WHEN status = 'pending_check' THEN 1 ELSE 0 END) as pending_check,
 		SUM(CASE WHEN status = 'checking' THEN 1 ELSE 0 END) as checking,
 		SUM(CASE WHEN status = 'checked' THEN 1 ELSE 0 END) as checked,
+		SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END) as pending_review,
 		SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) as archived,
 		SUM(CASE WHEN status = 'returned' THEN 1 ELSE 0 END) as returned,
 		SUM(CASE WHEN status = 'shortage' THEN 1 ELSE 0 END) as shortage,
@@ -1641,8 +1643,8 @@ func (h *Handler) GetStatistics(w http.ResponseWriter, r *http.Request) {
 		FROM outsourcing_orders`
 
 	err = h.Models.DB.QueryRow(statusQuery).Scan(
-		&stats.Total, &stats.Registered, &stats.Checking, &stats.Checked,
-		&stats.Archived, &stats.Returned, &stats.Shortage, &stats.Overdue, &stats.Conflict,
+		&stats.Total, &stats.Registered, &stats.PendingCheck, &stats.Checking, &stats.Checked,
+		&stats.PendingReview, &stats.Archived, &stats.Returned, &stats.Shortage, &stats.Overdue, &stats.Conflict,
 	)
 	if err != nil {
 		h.jsonResponse(w, http.StatusInternalServerError, "查询状态统计失败", nil)

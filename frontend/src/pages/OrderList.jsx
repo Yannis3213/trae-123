@@ -2,7 +2,7 @@ import { createSignal, createEffect, onMount, For } from 'solid-js'
 import { useNavigate } from '@solidjs/router'
 import dayjs from 'dayjs'
 import toast from 'solid-toast'
-import request from '../api'
+import { orders, statistics as statisticsApi } from '../api'
 import { user } from '../store'
 
 const statusColors = {
@@ -88,36 +88,40 @@ export default function OrderList() {
 
   const fetchStatistics = async () => {
     try {
-      const res = await request.get('/statistics')
-      if (res.data.code === 200) {
-        setStatistics(res.data.data)
+      const res = await statisticsApi.get()
+      if (res.code === 200) {
+        setStatistics(res.data)
+      } else {
+        toast.error(res.message || '获取统计数据失败')
       }
     } catch (err) {
-      toast.error('获取统计数据失败')
+      toast.error(err.response?.data?.message || '获取统计数据失败')
     }
   }
 
   const fetchOrders = async () => {
     setLoading(true)
     try {
-      const params = new URLSearchParams()
-      if (filter().status) params.append('status', filter().status)
-      if (filter().dataType) params.append('data_type', filter().dataType)
-      if (filter().currentGroup) params.append('current_group', filter().currentGroup)
-      params.append('page', filter().page)
-      params.append('page_size', filter().pageSize)
+      const params = {}
+      if (filter().status) params.status = filter().status
+      if (filter().dataType) params.data_type = filter().dataType
+      if (filter().currentGroup) params.current_group = filter().currentGroup
+      params.page = filter().page
+      params.page_size = filter().pageSize
 
-      const res = await request.get(`/orders?${params.toString()}`)
-      if (res.data.code === 200) {
-        setOrders(res.data.data.list)
+      const res = await orders.list(params)
+      if (res.code === 200) {
+        setOrders(res.data.list || [])
         setPagination({
-          total: res.data.data.total,
-          page: res.data.data.page,
-          size: res.data.data.size
+          total: res.data.total || 0,
+          page: res.data.page || filter().page,
+          size: res.data.size || filter().pageSize
         })
+      } else {
+        toast.error(res.message || '获取工单列表失败')
       }
     } catch (err) {
-      toast.error('获取工单列表失败')
+      toast.error(err.response?.data?.message || '获取工单列表失败')
     } finally {
       setLoading(false)
     }
@@ -167,28 +171,34 @@ export default function OrderList() {
   }
 
   const handleAction = async (orderId, action, remark = '') => {
-    const endpoints = {
-      submit: `/orders/${orderId}/submit`,
-      start_check: `/orders/${orderId}/start-check`,
-      pass_check: `/orders/${orderId}/pass-check`,
-      return: `/orders/${orderId}/return`,
-      mark_shortage: `/orders/${orderId}/mark-shortage`,
-      submit_review: `/orders/${orderId}/submit-review`,
-      pass_review: `/orders/${orderId}/pass-review`,
-      mark_conflict: `/orders/${orderId}/mark-conflict`,
-      mark_overdue: `/orders/${orderId}/mark-overdue`
-    }
-
-    const url = endpoints[action]
-    if (!url) return
-
     try {
-      const res = await request.post(url, { remark })
-      if (res.data.code === 200) {
+      let res
+      const body = remark ? { remark } : {}
+      switch (action) {
+        case 'submit':
+          res = await orders.submitCheck(orderId, body)
+          break
+        case 'start_check':
+          res = await orders.startCheck(orderId, body)
+          break
+        case 'pass_check':
+          res = await orders.passCheck(orderId, body)
+          break
+        case 'submit_review':
+          res = await orders.submitReview(orderId, body)
+          break
+        case 'pass_review':
+          res = await orders.passReview(orderId, body)
+          break
+        default:
+          toast.error('未知操作类型')
+          return
+      }
+      if (res.code === 200) {
         toast.success('操作成功')
         refreshData()
       } else {
-        toast.error(res.data.message || '操作失败')
+        toast.error(res.message || '操作失败')
       }
     } catch (err) {
       toast.error(err.response?.data?.message || '操作失败')
@@ -198,12 +208,12 @@ export default function OrderList() {
   const handleDelete = async (orderId) => {
     if (!confirm('确定要删除这个工单吗？')) return
     try {
-      const res = await request.delete(`/orders/${orderId}`)
-      if (res.data.code === 200) {
+      const res = await orders.delete(orderId)
+      if (res.code === 200) {
         toast.success('删除成功')
         refreshData()
       } else {
-        toast.error(res.data.message || '删除失败')
+        toast.error(res.message || '删除失败')
       }
     } catch (err) {
       toast.error(err.response?.data?.message || '删除失败')
@@ -226,13 +236,13 @@ export default function OrderList() {
     if (!confirm(`确定要${actionLabels[action]}吗？`)) return
 
     try {
-      const res = await request.post('/orders/batch', {
+      const res = await orders.batchHandle({
         ids: selectedIds(),
         action,
         remark: actionLabels[action]
       })
-      if (res.data.code === 200) {
-        const { success_ids, failed_ids, fail_reasons } = res.data.data
+      if (res.code === 200) {
+        const { success_ids, failed_ids, fail_reasons } = res.data || {}
         const successCount = (success_ids || []).length
         const failCount = (failed_ids || []).length
 
@@ -249,10 +259,10 @@ export default function OrderList() {
         setSelectedIds([])
         refreshData()
       } else {
-        toast.error(res.data.message || '操作失败')
+        toast.error(res.message || '批量操作失败')
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || '操作失败')
+      toast.error(err.response?.data?.message || '批量操作失败')
     }
   }
 
@@ -575,12 +585,13 @@ export default function OrderList() {
       <div class="max-w-7xl mx-auto">
         <h1 class="text-2xl font-bold text-gray-900 mb-6">工单列表</h1>
 
-        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
+        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-4 mb-6">
           <StatCard label="总数" value={statistics()?.status?.total} color="#6B7280" />
           <StatCard label="正常" value={statistics()?.groups?.normal} color="#10B981" />
           <StatCard label="临期" value={statistics()?.groups?.expiring} color="#F59E0B" />
           <StatCard label="逾期" value={statistics()?.groups?.overdue} color="#EF4444" />
-          <StatCard label="待核验" value={statistics()?.status?.checking || 0} color="#3B82F6" />
+          <StatCard label="待核验" value={statistics()?.status?.pending_check || 0} color="#3B82F6" />
+          <StatCard label="核验中" value={statistics()?.status?.checking || 0} color="#F97316" />
           <StatCard label="待复核" value={statistics()?.status?.pending_review || 0} color="#8B5CF6" />
         </div>
 

@@ -132,8 +132,10 @@ export interface OrderCorrection {
 export interface Statistics {
   total: number
   registered: number
+  pending_check: number
   checking: number
   checked: number
+  pending_review: number
   archived: number
   returned: number
   shortage: number
