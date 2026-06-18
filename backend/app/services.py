@@ -536,13 +536,32 @@ def query_orders(
         q = q.filter(models.RepairOrder.created_at >= query.date_from)
     if query.date_to:
         q = q.filter(models.RepairOrder.created_at <= query.date_to)
-
-    total = q.count()
+    if query.deadline_from:
+        q = q.filter(models.RepairOrder.deadline >= query.deadline_from)
+    if query.deadline_to:
+        q = q.filter(models.RepairOrder.deadline <= query.deadline_to)
 
     q = q.order_by(
         models.RepairOrder.priority.desc(),
         models.RepairOrder.created_at.desc()
     )
+
+    if query.warning_level:
+        all_items = q.all()
+        filtered = []
+        for item in all_items:
+            wl, _ = calc_warning_level(item.deadline)
+            if wl.value in [w.value for w in query.warning_level]:
+                filtered.append(item)
+        total = len(filtered)
+        offset = (query.page - 1) * query.page_size
+        page_items = filtered[offset:offset + query.page_size]
+        return schemas.RepairOrderListWithCount(
+            total=total,
+            items=[order_to_list_item(it) for it in page_items]
+        )
+
+    total = q.count()
     offset = (query.page - 1) * query.page_size
     items = q.offset(offset).limit(query.page_size).all()
 

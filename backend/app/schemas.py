@@ -203,6 +203,8 @@ class RepairOrderQuery(BaseModel):
     keyword: Optional[str] = None
     date_from: Optional[datetime] = None
     date_to: Optional[datetime] = None
+    deadline_from: Optional[datetime] = None
+    deadline_to: Optional[datetime] = None
     role_queue: Optional[str] = None
     page: int = 1
     page_size: int = 20

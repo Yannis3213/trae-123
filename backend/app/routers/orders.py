@@ -31,6 +31,8 @@ async def list_orders(
     role_queue: Optional[str] = None,
     date_from: Optional[datetime] = None,
     date_to: Optional[datetime] = None,
+    deadline_from: Optional[datetime] = None,
+    deadline_to: Optional[datetime] = None,
     db: Session = Depends(get_db),
     current_user=Depends(auth.get_current_user),
 ):
@@ -62,6 +64,8 @@ async def list_orders(
         role_queue=role_queue,
         date_from=date_from,
         date_to=date_to,
+        deadline_from=deadline_from,
+        deadline_to=deadline_to,
     )
     return services.query_orders(db, query, current_user)
 

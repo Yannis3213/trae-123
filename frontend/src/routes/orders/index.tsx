@@ -10,12 +10,14 @@ import type {
   RepairOrderListItem,
   OrderStatus,
   Priority,
+  WarningLevel,
   User,
   Role,
 } from "../../types"
 import {
   STATUS_LABEL,
   PRIORITY_LABEL,
+  WARNING_LABEL,
   ROLE_LABEL,
 } from "../../types"
 import { StatusBadge, PriorityBadge, WarningBadge } from "../../components/Badges"
@@ -28,6 +30,7 @@ type OrdersSearch = {
   keyword?: string
   status?: OrderStatus[]
   priority?: Priority[]
+  warning_level?: WarningLevel[]
   role_queue?: "window" | "meter" | "manager" | "my"
   assigned_to_id?: number
   created_by_id?: number
@@ -43,9 +46,12 @@ export const Route = createFileRoute("/orders/")({
     keyword: s.keyword || "",
     status: Array.isArray(s.status) ? s.status : undefined,
     priority: Array.isArray(s.priority) ? s.priority : undefined,
+    warning_level: Array.isArray(s.warning_level) ? s.warning_level : undefined,
     role_queue: s.role_queue,
     assigned_to_id: s.assigned_to_id ? Number(s.assigned_to_id) : undefined,
     created_by_id: s.created_by_id ? Number(s.created_by_id) : undefined,
+    deadline_from: s.deadline_from,
+    deadline_to: s.deadline_to,
   }),
 })
 
@@ -100,9 +106,14 @@ function OrdersPage() {
       keyword: search.keyword || undefined,
       status: search.status,
       priority: search.priority,
+      warning_level: search.warning_level,
       role_queue: search.role_queue,
       assigned_to_id: search.assigned_to_id,
       created_by_id: search.created_by_id,
+      date_from: search.deadline_from,
+      date_to: search.deadline_to,
+      deadline_from: search.deadline_from,
+      deadline_to: search.deadline_to,
     }
     listOrders(params)
       .then((r) => {
@@ -140,6 +151,14 @@ function OrdersPage() {
     const has = current.includes(p)
     updateSearch({
       priority: has ? current.filter((x) => x !== p) : [...current, p],
+    })
+  }
+
+  const toggleWarningLevel = (w: WarningLevel) => {
+    const current = search.warning_level || []
+    const has = current.includes(w)
+    updateSearch({
+      warning_level: has ? current.filter((x) => x !== w) : [...current, w],
     })
   }
 
@@ -299,6 +318,45 @@ function OrdersPage() {
               清除优先级
             </button>
           </FilterGroup>
+
+          <FilterGroup label="⏰ 到期预警筛选">
+            {(["normal", "approaching", "overdue"] as WarningLevel[]).map((w) => (
+              <Chip
+                key={w}
+                active={search.warning_level?.includes(w)}
+                onClick={() => toggleWarningLevel(w)}
+                label={WARNING_LABEL[w]}
+                isKey={w === "overdue"}
+              />
+            ))}
+            <button
+              className="text-xs text-water-600 hover:underline ml-auto"
+              onClick={() => updateSearch({ warning_level: undefined })}
+            >
+              清除预警
+            </button>
+          </FilterGroup>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="label">截止时间起</label>
+              <input
+                type="datetime-local"
+                className="input"
+                value={search.deadline_from || ""}
+                onChange={(e) => updateSearch({ deadline_from: e.target.value || undefined })}
+              />
+            </div>
+            <div>
+              <label className="label">截止时间止</label>
+              <input
+                type="datetime-local"
+                className="input"
+                value={search.deadline_to || ""}
+                onChange={(e) => updateSearch({ deadline_to: e.target.value || undefined })}
+              />
+            </div>
+          </div>
         </div>
       </div>
 

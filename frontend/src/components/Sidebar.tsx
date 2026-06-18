@@ -1,7 +1,7 @@
 import { Link, useLocation } from "@tanstack/react-router"
-import { useAuth } from "../../src/store/auth"
-import { ROLE_LABEL } from "../../src/types"
-import { cls } from "../../src/utils/cls"
+import { useAuth } from "../store/auth"
+import { ROLE_LABEL } from "../types"
+import { cls } from "../utils/cls"
 
 const MENU = [
   { to: "/", label: "工作台", icon: "📊" },

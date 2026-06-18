@@ -153,7 +153,7 @@ def seed_database():
         orders.append(make_order(
             1, OrderStatusEnum.DRAFT, window1, None,
             PriorityEnum.HIGH, 48,
-            "刘大爷", "13912345678", "朝阳区光华路甲8号院3号楼2单元501",
+            "刘大爷", "", "",
             "水表漏水", "楼道入户水表处",
             "用户反映水表玻璃破裂向外渗水，已临时关闭表前阀",
         ))

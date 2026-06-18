@@ -53,6 +53,8 @@ function buildQuery(params: QueryParams): string {
   if (params.role_queue) usp.set("role_queue", params.role_queue)
   if (params.date_from) usp.set("date_from", params.date_from)
   if (params.date_to) usp.set("date_to", params.date_to)
+  if (params.deadline_from) usp.set("deadline_from", params.deadline_from)
+  if (params.deadline_to) usp.set("deadline_to", params.deadline_to)
   return usp.toString()
 }
 

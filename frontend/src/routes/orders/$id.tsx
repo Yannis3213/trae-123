@@ -422,6 +422,20 @@ function ReportSection({
           </div>
         </div>
       )}
+      {editable && (
+        <div className="mt-4 pt-3 border-t border-slate-100">
+          <EvidenceInlineForm stage="report" onAdd={(ev) => onSave({ evidences: [ev] }, "证据已添加")} />
+          <div className="mt-3">
+            <Field label="异常原因" editable={editable}>
+              <InputOrText
+                editable={editable}
+                value={detail.abnormal_reason || ""}
+                onChange={(v) => onSave({ abnormal_reason: v || undefined }, "异常原因已更新")}
+              />
+            </Field>
+          </div>
+        </div>
+      )}
     </SectionCard>
   )
 }
@@ -611,6 +625,20 @@ function DispatchSection({
           </div>
         </div>
       )}
+      {editable && (
+        <div className="mt-4 pt-3 border-t border-slate-100">
+          <EvidenceInlineForm stage="dispatch" onAdd={(ev) => onSave({ evidences: [ev] }, "证据已添加")} />
+          <div className="mt-3">
+            <Field label="异常原因" editable={editable}>
+              <InputOrText
+                editable={editable}
+                value={detail.abnormal_reason || ""}
+                onChange={(v) => onSave({ abnormal_reason: v || undefined }, "异常原因已更新")}
+              />
+            </Field>
+          </div>
+        </div>
+      )}
     </SectionCard>
   )
 }
@@ -738,6 +766,20 @@ function VisitSection({
                 📋 提交复核
               </button>
             )}
+          </div>
+        </div>
+      )}
+      {editable && (
+        <div className="mt-4 pt-3 border-t border-slate-100">
+          <EvidenceInlineForm stage="visit" onAdd={(ev) => onSave({ evidences: [ev] }, "证据已添加")} />
+          <div className="mt-3">
+            <Field label="异常原因" editable={editable}>
+              <InputOrText
+                editable={editable}
+                value={detail.abnormal_reason || ""}
+                onChange={(v) => onSave({ abnormal_reason: v || undefined }, "异常原因已更新")}
+              />
+            </Field>
           </div>
         </div>
       )}
@@ -1167,6 +1209,78 @@ function MetaRow({ label, children }: { label: string; children: React.ReactNode
     <div className="flex items-start gap-3 py-1">
       <span className="text-slate-400 w-20 shrink-0 text-xs pt-0.5">{label}</span>
       <span className="text-slate-700 flex-1">{children}</span>
+    </div>
+  )
+}
+
+function EvidenceInlineForm({
+  stage, onAdd,
+}: {
+  stage: "report" | "dispatch" | "visit"
+  onAdd: (ev: { evidence_type: string; file_name: string; description: string; stage: string }) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [evidenceType, setEvidenceType] = useState("photo")
+  const [fileName, setFileName] = useState("")
+  const [desc, setDesc] = useState("")
+
+  if (!open) {
+    return (
+      <button
+        className="text-xs text-water-600 hover:underline flex items-center gap-1"
+        onClick={() => setOpen(true)}
+      >
+        📎 添加证据
+      </button>
+    )
+  }
+
+  return (
+    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+      <div className="text-xs font-medium text-slate-700">📎 添加{stage === "report" ? "报漏" : stage === "dispatch" ? "抢修" : "回访"}证据</div>
+      <div className="grid grid-cols-3 gap-2">
+        <select
+          className="select text-xs"
+          value={evidenceType}
+          onChange={(e) => setEvidenceType(e.target.value)}
+        >
+          <option value="photo">照片</option>
+          <option value="document">文档</option>
+          <option value="video">视频</option>
+        </select>
+        <input
+          className="input text-xs"
+          placeholder="文件名"
+          value={fileName}
+          onChange={(e) => setFileName(e.target.value)}
+        />
+        <input
+          className="input text-xs"
+          placeholder="描述"
+          value={desc}
+          onChange={(e) => setDesc(e.target.value)}
+        />
+      </div>
+      <div className="flex gap-2">
+        <button
+          className="btn-primary text-xs py-1 px-3"
+          disabled={!fileName}
+          onClick={() => {
+            onAdd({ evidence_type: evidenceType, file_name: fileName, description: desc, stage })
+            setFileName("")
+            setDesc("")
+            setOpen(false)
+          }}
+        >
+          确认添加
+        </button>
+        <button
+          className="btn-ghost text-xs py-1 px-3"
+          onClick={() => setOpen(false)}
+        >
+          取消
+        </button>
+      </div>
     </div>
   )
 }

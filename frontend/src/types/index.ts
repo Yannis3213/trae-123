@@ -204,6 +204,8 @@ export interface QueryParams {
   role_queue?: "window" | "meter" | "manager" | "my"
   date_from?: string
   date_to?: string
+  deadline_from?: string
+  deadline_to?: string
 }
 
 export interface DashboardStats {
