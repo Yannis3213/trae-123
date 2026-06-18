@@ -1,0 +1,19 @@
+{
+  "name": "volunteer-voucher-backend",
+  "version": "1.0.0",
+  "description": "街道办事处-批量导入后校验志愿服务单系统后端",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node src/seed.js",
+    "dev": "node --watch src/server.js"
+  },
+  "dependencies": {
+    "fastify": "^5.3.3",
+    "@fastify/cors": "^11.0.1",
+    "@fastify/multipart": "^9.0.3",
+    "better-sqlite3": "^12.0.0",
+    "bcryptjs": "^2.4.3",
+    "uuid": "^11.1.0"
+  }
+}
