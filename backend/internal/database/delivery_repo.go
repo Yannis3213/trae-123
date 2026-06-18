@@ -243,7 +243,7 @@ func GetImportRecordByID(id string) (*models.ImportRecord, error) {
 
 func GetImportDetails(recordID string) ([]models.ImportDetail, error) {
 	rows, err := DB.Query(`SELECT id, import_record_id, delivery_id, order_no, result_type, 
-		success, error_message, row_index, processed_at, is_retry, original_detail_id 
+		success, error_message, row_index, processed_at, is_retry, original_detail_id, raw_row_data
 		FROM import_details WHERE import_record_id = ? ORDER BY row_index`, recordID)
 	if err != nil {
 		return nil, err
@@ -253,11 +253,11 @@ func GetImportDetails(recordID string) ([]models.ImportDetail, error) {
 	details := []models.ImportDetail{}
 	for rows.Next() {
 		var d models.ImportDetail
-		var deliveryID, origDetailID sql.NullString
+		var deliveryID, origDetailID, rawRowData sql.NullString
 		var success int
 		var isRetry int
 		err := rows.Scan(&d.ID, &d.ImportRecordID, &deliveryID, &d.OrderNo, &d.ResultType,
-			&success, &d.ErrorMessage, &d.RowIndex, &d.ProcessedAt, &isRetry, &origDetailID)
+			&success, &d.ErrorMessage, &d.RowIndex, &d.ProcessedAt, &isRetry, &origDetailID, &rawRowData)
 		if err != nil {
 			return nil, err
 		}
@@ -266,6 +266,9 @@ func GetImportDetails(recordID string) ([]models.ImportDetail, error) {
 		}
 		if origDetailID.Valid {
 			d.OriginalDetailID = origDetailID.String
+		}
+		if rawRowData.Valid {
+			d.RawRowData = rawRowData.String
 		}
 		d.Success = success == 1
 		d.IsRetry = isRetry == 1
@@ -325,13 +328,17 @@ func CreateImportRecordAndDetails(record *models.ImportRecord, details []models.
 		if d.OriginalDetailID != "" {
 			origDetailID = &d.OriginalDetailID
 		}
+		var rawRowData *string
+		if d.RawRowData != "" {
+			rawRowData = &d.RawRowData
+		}
 		_, err := tx.Exec(`INSERT INTO import_details 
 			(id, import_record_id, delivery_id, order_no, result_type, success, error_message, 
-			row_index, processed_at, is_retry, original_detail_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			row_index, processed_at, is_retry, original_detail_id, raw_row_data)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			d.ID, d.ImportRecordID, deliveryID, d.OrderNo, string(d.ResultType),
 			map[bool]int{true: 1, false: 0}[d.Success], d.ErrorMessage,
-			d.RowIndex, d.ProcessedAt, map[bool]int{true: 1, false: 0}[d.IsRetry], origDetailID,
+			d.RowIndex, d.ProcessedAt, map[bool]int{true: 1, false: 0}[d.IsRetry], origDetailID, rawRowData,
 		)
 		if err != nil {
 			return err

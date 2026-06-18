@@ -434,9 +434,11 @@ func BatchImport(w http.ResponseWriter, r *http.Request) {
 	failureCount := 0
 
 	for idx, row := range req.Rows {
+		rawRowJSON, _ := json.Marshal(row)
 		detail := models.ImportDetail{
-			OrderNo:  row.OrderNo,
-			RowIndex: idx + 1,
+			OrderNo:    row.OrderNo,
+			RowIndex:   idx + 1,
+			RawRowData: string(rawRowJSON),
 		}
 
 		if strings.TrimSpace(row.OrderNo) == "" || strings.TrimSpace(row.StoreName) == "" {
@@ -613,6 +615,42 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var req struct {
+		Corrections []struct {
+			DetailID          string  `json:"detailId"`
+			StoreName         string  `json:"storeName"`
+			TotalAmount       float64 `json:"totalAmount"`
+			ResponsiblePerson string  `json:"responsiblePerson"`
+			Priority          string  `json:"priority"`
+			Deadline          string  `json:"deadline"`
+			CurrentHandler    string  `json:"currentHandler"`
+			LoadingDetail     string  `json:"loadingDetail"`
+			SignDetail        string  `json:"signDetail"`
+			DifferenceNote    string  `json:"differenceNote"`
+			AuditRemark       string  `json:"auditRemark"`
+		} `json:"corrections"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	type correctionItem = struct {
+		DetailID          string  `json:"detailId"`
+		StoreName         string  `json:"storeName"`
+		TotalAmount       float64 `json:"totalAmount"`
+		ResponsiblePerson string  `json:"responsiblePerson"`
+		Priority          string  `json:"priority"`
+		Deadline          string  `json:"deadline"`
+		CurrentHandler    string  `json:"currentHandler"`
+		LoadingDetail     string  `json:"loadingDetail"`
+		SignDetail        string  `json:"signDetail"`
+		DifferenceNote    string  `json:"differenceNote"`
+		AuditRemark       string  `json:"auditRemark"`
+	}
+	correctionMap := make(map[string]*correctionItem)
+	for i := range req.Corrections {
+		c := &req.Corrections[i]
+		correctionMap[c.DetailID] = c
+	}
+
 	newDetails := []models.ImportDetail{}
 	successCount := 0
 	failureCount := 0
@@ -622,11 +660,50 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		var row ImportRow
+		if od.RawRowData != "" {
+			_ = json.Unmarshal([]byte(od.RawRowData), &row)
+		} else {
+			row = ImportRow{OrderNo: od.OrderNo}
+		}
+
+		if corr, ok := correctionMap[od.ID]; ok {
+			if corr.StoreName != "" {
+				row.StoreName = corr.StoreName
+			}
+			if corr.TotalAmount > 0 {
+				row.TotalAmount = corr.TotalAmount
+			}
+			if corr.ResponsiblePerson != "" {
+				row.ResponsiblePerson = corr.ResponsiblePerson
+			}
+			if corr.Priority != "" {
+				row.Priority = corr.Priority
+			}
+			if corr.Deadline != "" {
+				row.Deadline = corr.Deadline
+			}
+			if corr.CurrentHandler != "" {
+				row.CurrentHandler = corr.CurrentHandler
+			}
+			if corr.LoadingDetail != "" {
+				row.LoadingDetail = corr.LoadingDetail
+			}
+			if corr.SignDetail != "" {
+				row.SignDetail = corr.SignDetail
+			}
+			if corr.DifferenceNote != "" {
+				row.DifferenceNote = corr.DifferenceNote
+			}
+		}
+
+		rawRowJSON, _ := json.Marshal(row)
 		detail := models.ImportDetail{
 			OrderNo:          od.OrderNo,
 			RowIndex:         od.RowIndex,
 			IsRetry:          true,
 			OriginalDetailID: od.ID,
+			RawRowData:       string(rawRowJSON),
 		}
 
 		existing, _ := database.GetDeliveryOrderByOrderNo(od.OrderNo)
@@ -642,16 +719,31 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 
 		if existing == nil {
 			newOrder := &models.DeliveryOrder{
-				OrderNo:           od.OrderNo,
-				StoreName:         "重试导入门店",
+				OrderNo:           row.OrderNo,
+				StoreName:         row.StoreName,
 				DeliveryDate:      time.Now(),
-				TotalAmount:       0,
+				TotalAmount:       row.TotalAmount,
 				Status:            models.StatusPending,
-				ResponsiblePerson: user.RealName,
+				ResponsiblePerson: row.ResponsiblePerson,
 				Priority:          models.PriorityMedium,
 				Deadline:          time.Now().AddDate(0, 0, 3),
 				CurrentHandler:    user.RealName,
+				LoadingDetail:     row.LoadingDetail,
+				SignDetail:        row.SignDetail,
+				DifferenceNote:    row.DifferenceNote,
 				ExceptionTags:     []string{},
+			}
+			if row.Priority != "" {
+				newOrder.Priority = models.Priority(row.Priority)
+			}
+			if t, err := time.Parse("2006-01-02", row.Deadline); err == nil {
+				newOrder.Deadline = t
+			}
+			if newOrder.ResponsiblePerson == "" {
+				newOrder.ResponsiblePerson = user.RealName
+			}
+			if corr, ok := correctionMap[od.ID]; ok && corr.AuditRemark != "" {
+				newOrder.AuditRemark = corr.AuditRemark
 			}
 			if err := database.CreateDeliveryOrder(newOrder); err != nil {
 				detail.Success = false
@@ -663,6 +755,10 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 				detail.ResultType = models.ImportNew
 				detail.DeliveryID = newOrder.ID
 				successCount++
+				remark := fmt.Sprintf("重试导入新增：原详情ID %s，创建新单据", od.ID)
+				if _, ok := correctionMap[od.ID]; ok {
+					remark += "（含补正数据）"
+				}
 				database.CreateAuditTrail(&models.AuditTrail{
 					DeliveryID:   newOrder.ID,
 					Action:       "重试导入新增",
@@ -671,12 +767,44 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 					OperatorID:   user.ID,
 					OperatorName: user.RealName,
 					OperatorRole: user.Role,
-					Remark:       fmt.Sprintf("重试导入：原详情ID %s，创建新单据", od.ID),
+					Remark:       remark,
 				})
 			}
 		} else {
+			if row.StoreName != "" {
+				existing.StoreName = row.StoreName
+			}
+			if row.TotalAmount > 0 {
+				existing.TotalAmount = row.TotalAmount
+			}
+			if row.ResponsiblePerson != "" {
+				existing.ResponsiblePerson = row.ResponsiblePerson
+			}
+			if row.Priority != "" {
+				existing.Priority = models.Priority(row.Priority)
+			}
+			if row.CurrentHandler != "" {
+				existing.CurrentHandler = row.CurrentHandler
+			} else {
+				existing.CurrentHandler = user.RealName
+			}
+			if row.LoadingDetail != "" {
+				existing.LoadingDetail = row.LoadingDetail
+			}
+			if row.SignDetail != "" {
+				existing.SignDetail = row.SignDetail
+			}
+			if row.DifferenceNote != "" {
+				existing.DifferenceNote = row.DifferenceNote
+			}
+			if t, err := time.Parse("2006-01-02", row.Deadline); err == nil {
+				existing.Deadline = t
+			}
+			if corr, ok := correctionMap[od.ID]; ok && corr.AuditRemark != "" {
+				existing.AuditRemark = corr.AuditRemark
+			}
 			existing.Version++
-			existing.CurrentHandler = user.RealName
+
 			if err := database.UpdateDeliveryOrder(existing); err != nil {
 				detail.Success = false
 				detail.ResultType = models.ImportOverwrite
@@ -688,6 +816,10 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 				detail.ResultType = models.ImportOverwrite
 				detail.DeliveryID = existing.ID
 				successCount++
+				remark := fmt.Sprintf("重试导入覆盖：原详情ID %s，覆盖更新为v%d", od.ID, existing.Version)
+				if _, ok := correctionMap[od.ID]; ok {
+					remark += "（含补正数据）"
+				}
 				database.CreateAuditTrail(&models.AuditTrail{
 					DeliveryID:   existing.ID,
 					Action:       "重试导入覆盖",
@@ -696,7 +828,7 @@ func RetryImport(w http.ResponseWriter, r *http.Request) {
 					OperatorID:   user.ID,
 					OperatorName: user.RealName,
 					OperatorRole: user.Role,
-					Remark:       fmt.Sprintf("重试导入：原详情ID %s，覆盖更新为v%d", od.ID, existing.Version),
+					Remark:       remark,
 				})
 			}
 		}

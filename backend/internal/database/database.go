@@ -118,6 +118,7 @@ func createTables() error {
 		processed_at DATETIME NOT NULL,
 		is_retry INTEGER NOT NULL DEFAULT 0,
 		original_detail_id TEXT,
+		raw_row_data TEXT,
 		FOREIGN KEY (import_record_id) REFERENCES import_records(id) ON DELETE CASCADE
 	);
 	`

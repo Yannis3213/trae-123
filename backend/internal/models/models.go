@@ -112,17 +112,18 @@ type ImportRecord struct {
 }
 
 type ImportDetail struct {
-	ID             string           `json:"id"`
-	ImportRecordID string           `json:"importRecordId"`
-	DeliveryID     string           `json:"deliveryId"`
-	OrderNo        string           `json:"orderNo"`
-	ResultType     ImportResultType `json:"resultType"`
-	Success        bool             `json:"success"`
-	ErrorMessage   string           `json:"errorMessage"`
-	RowIndex       int              `json:"rowIndex"`
-	ProcessedAt    time.Time        `json:"processedAt"`
-	IsRetry        bool             `json:"isRetry"`
-	OriginalDetailID string         `json:"originalDetailId"`
+	ID               string           `json:"id"`
+	ImportRecordID   string           `json:"importRecordId"`
+	DeliveryID       string           `json:"deliveryId"`
+	OrderNo          string           `json:"orderNo"`
+	ResultType       ImportResultType `json:"resultType"`
+	Success          bool             `json:"success"`
+	ErrorMessage     string           `json:"errorMessage"`
+	RowIndex         int              `json:"rowIndex"`
+	ProcessedAt      time.Time        `json:"processedAt"`
+	IsRetry          bool             `json:"isRetry"`
+	OriginalDetailID string           `json:"originalDetailId"`
+	RawRowData       string           `json:"rawRowData"`
 }
 
 type BatchProcessItem struct {
