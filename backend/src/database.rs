@@ -15,10 +15,11 @@ impl Database {
         let db = Database {
             conn: Mutex::new(conn),
         };
+        db.init_schema()?;
         if !exists {
-            db.init_schema()?;
             db.seed_data()?;
         }
+        db.ensure_system_config()?;
         Ok(db)
     }
 
@@ -26,7 +27,7 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(
             r#"
-            CREATE TABLE users (
+            CREATE TABLE IF NOT EXISTS users (
                 id TEXT PRIMARY KEY,
                 username TEXT UNIQUE NOT NULL,
                 password TEXT NOT NULL,
@@ -35,7 +36,7 @@ impl Database {
                 created_at TEXT NOT NULL
             );
 
-            CREATE TABLE foster_applications (
+            CREATE TABLE IF NOT EXISTS foster_applications (
                 id TEXT PRIMARY KEY,
                 clue_no TEXT UNIQUE NOT NULL,
                 owner_name TEXT NOT NULL,
@@ -62,7 +63,7 @@ impl Database {
                 updated_at TEXT NOT NULL
             );
 
-            CREATE TABLE audit_logs (
+            CREATE TABLE IF NOT EXISTS audit_logs (
                 id TEXT PRIMARY KEY,
                 application_id TEXT,
                 clue_no TEXT,
@@ -82,7 +83,7 @@ impl Database {
                 created_at TEXT NOT NULL
             );
 
-            CREATE TABLE correction_requests (
+            CREATE TABLE IF NOT EXISTS correction_requests (
                 id TEXT PRIMARY KEY,
                 application_id TEXT NOT NULL,
                 clue_no TEXT NOT NULL,
@@ -98,7 +99,7 @@ impl Database {
                 resolved_at TEXT
             );
 
-            CREATE TABLE batch_imports (
+            CREATE TABLE IF NOT EXISTS batch_imports (
                 id TEXT PRIMARY KEY,
                 filename TEXT NOT NULL,
                 operator_id TEXT NOT NULL,
@@ -109,7 +110,7 @@ impl Database {
                 created_at TEXT NOT NULL
             );
 
-            CREATE TABLE batch_import_items (
+            CREATE TABLE IF NOT EXISTS batch_import_items (
                 id TEXT PRIMARY KEY,
                 batch_id TEXT NOT NULL,
                 clue_no TEXT,
@@ -119,20 +120,20 @@ impl Database {
                 created_at TEXT NOT NULL
             );
 
-            CREATE TABLE system_config (
+            CREATE TABLE IF NOT EXISTS system_config (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
                 description TEXT,
                 updated_at TEXT NOT NULL
             );
 
-            CREATE INDEX idx_foster_status ON foster_applications(status);
-            CREATE INDEX idx_foster_clue ON foster_applications(clue_no);
-            CREATE INDEX idx_foster_handler ON foster_applications(current_handler);
-            CREATE INDEX idx_audit_app ON audit_logs(application_id);
-            CREATE INDEX idx_audit_conflict ON audit_logs(status_conflict);
-            CREATE INDEX idx_correction_app ON correction_requests(application_id);
-            CREATE INDEX idx_correction_status ON correction_requests(status);
+            CREATE INDEX IF NOT EXISTS idx_foster_status ON foster_applications(status);
+            CREATE INDEX IF NOT EXISTS idx_foster_clue ON foster_applications(clue_no);
+            CREATE INDEX IF NOT EXISTS idx_foster_handler ON foster_applications(current_handler);
+            CREATE INDEX IF NOT EXISTS idx_audit_app ON audit_logs(application_id);
+            CREATE INDEX IF NOT EXISTS idx_audit_conflict ON audit_logs(status_conflict);
+            CREATE INDEX IF NOT EXISTS idx_correction_app ON correction_requests(application_id);
+            CREATE INDEX IF NOT EXISTS idx_correction_status ON correction_requests(status);
             "#,
         ).context("Failed to create tables")?;
         Ok(())
@@ -684,6 +685,74 @@ impl Database {
             prev_handler: None, prev_result: None,
             conflict: 0, preserved: None, offset_hours: 0,
         });
+
+        Ok(())
+    }
+
+    fn ensure_system_config(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = Utc::now();
+        let now_str = now.to_rfc3339();
+
+        let has_config: i32 = conn.query_row(
+            "SELECT COUNT(*) FROM system_config WHERE key = 'frontend_port'",
+            [],
+            |row| row.get(0),
+        ).unwrap_or(0);
+
+        if has_config == 0 {
+            let configs = vec![
+                ("frontend_port", "3005", "前端 SolidStart 服务端口"),
+                ("backend_port", "8005", "后端 Rust Axum 服务端口"),
+                ("api_base_url", "http://127.0.0.1:8005", "前端 API 基址"),
+                ("allowed_origins", r#"["http://localhost:3005","http://127.0.0.1:3005"]"#, "CORS 允许来源白名单"),
+                ("data_version", "2026.06.20-v1", "演示数据版本号"),
+                ("db_path", "data/pet_foster.db", "SQLite 数据库文件路径"),
+                ("initialized_at", &now_str, "数据库初始化时间"),
+            ];
+            for (key, value, desc) in &configs {
+                conn.execute(
+                    "INSERT INTO system_config (key, value, description, updated_at) VALUES (?1,?2,?3,?4)",
+                    params![key, value, desc, now_str],
+                ).context("Failed to seed system_config")?;
+            }
+        }
+
+        let has_audit: i32 = conn.query_row(
+            "SELECT COUNT(*) FROM audit_logs WHERE action_type = 'config_init'",
+            [],
+            |row| row.get(0),
+        ).unwrap_or(0);
+
+        if has_audit == 0 {
+            use uuid::Uuid;
+            let audit_id = Uuid::new_v4().to_string();
+            let evidence = serde_json::json!({
+                "frontend_port": 3005,
+                "backend_port": 8005,
+                "api_base_url": "http://127.0.0.1:8005",
+                "allowed_origins": ["http://localhost:3005", "http://127.0.0.1:3005"],
+                "data_version": "2026.06.20-v1",
+                "db_path": "data/pet_foster.db"
+            }).to_string();
+            let reason = "系统配置初始化（幂等补种）：前端端口=3005, 后端端口=8005, CORS白名单=[http://localhost:3005, http://127.0.0.1:3005], 数据版本=2026.06.20-v1";
+            conn.execute(
+                r#"INSERT INTO audit_logs
+                (id, application_id, clue_no, operator_id, operator_name, action, action_type,
+                 from_status, to_status, reason, evidence, correction_target,
+                 previous_handler_id, previous_result, status_conflict, preserved_status, created_at)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)"#,
+                params![
+                    audit_id, "SYSTEM", "",
+                    "system", "系统自动",
+                    "系统配置初始化", "config_init",
+                    None::<String>, None::<String>,
+                    Some(reason), Some(evidence),
+                    None::<String>, None::<String>, None::<String>,
+                    0, None::<String>, now_str
+                ],
+            ).context("Failed to seed config_init audit")?;
+        }
 
         Ok(())
     }

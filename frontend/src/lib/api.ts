@@ -165,6 +165,18 @@ export interface SystemConfig {
   initialized_at: string;
 }
 
+export interface CorsMatchInfo {
+  request_origin?: string;
+  is_allowed: boolean;
+  matched_origin?: string;
+}
+
+export interface SystemConfigDetail {
+  config: SystemConfig;
+  init_audit?: AuditLog;
+  cors_match: CorsMatchInfo;
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {}
@@ -255,7 +267,7 @@ export const api = {
     request<any>(`/api/batch/records/${id}`),
 
   getSystemConfig: () =>
-    request<SystemConfig>("/api/config"),
+    request<SystemConfigDetail>("/api/config"),
 };
 
 export const statusDisplay = (s: string) => {

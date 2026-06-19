@@ -41,7 +41,7 @@ npm run dev        # 启动开发服务器，端口 3005
 | **批量审计记录** | 顶部导航「批量审计记录」 | 每次批量导入审计留痕，点开可看每条明细和错误原因 |
 | **补正入口** | 顶部导航「补正入口」 | 异常申请、补正请求、状态冲突日志三合一；补正后状态返回待签收 |
 | **申请详情页** | `/application/:id` | 状态流转操作区 + 补正请求列表 + **证据链 / 异常原因审计时间轴** |
-| **系统设置** | 顶部导航「系统设置」 | 端口/CORS/数据版本统一可见链路：展示 API 基址、前端来源、后端允许来源、匹配验证 |
+| **系统设置** | 顶部导航「系统设置」 | 端口/CORS/数据版本统一可见链路：展示 API 基址、前端来源、后端允许来源、匹配验证；**配置初始化审计（config_init）** 完整展示初始化时间、操作人、原因、配置快照 JSON |
 
 ---
 
@@ -190,6 +190,51 @@ npm run dev        # 启动开发服务器，端口 3005
 | **前端 API 基址** | `http://127.0.0.1:8005`（`src/lib/api.ts` → `API_BASE_URL`） |
 | **CORS 白名单**（后端） | `http://localhost:3005` + `http://127.0.0.1:3005`（见 `backend/src/main.rs` → `CorsLayer::new().allow_origin(...)`，前端「系统设置」页面可实时验证匹配状态） |
 | **SQLite 路径** | `backend/data/pet_foster.db`（`rusqlite + bundled`，无需系统安装 sqlite） |
+
+### 系统设置读取字段（`/api/config` → data.config）
+
+`GET /api/config` 返回完整的配置审计链路，结构为 `{ config, init_audit, cors_match }`：
+
+| 字段 | 来源（system_config.key） | 说明 |
+|---|---|---|
+| `frontend_port` | `frontend_port` | 前端端口，默认 `3005` |
+| `backend_port` | `backend_port` | 后端端口，默认 `8005` |
+| `api_base_url` | `api_base_url` | API 基址，默认 `http://127.0.0.1:8005` |
+| `allowed_origins` | `allowed_origins` | CORS 白名单（JSON 数组），默认 `["http://localhost:3005","http://127.0.0.1:3005"]` |
+| `data_version` | `data_version` | 数据版本号，用于标识 seed 版本 |
+| `db_path` | `db_path` | SQLite 数据库文件路径 |
+| `initialized_at` | `initialized_at` | 数据库初始化时间戳 |
+
+### 配置审计快照（`/api/config` → data.init_audit）
+
+来自 `audit_logs` 表中 `action_type='config_init'` 的第一条记录，包含：
+- 操作人（`operator_id / operator_name`）
+- 初始化时间（`created_at`）
+- 初始化原因（`reason`）
+- **配置快照 JSON**（`evidence`）：完整记录初始化时的全部配置项，用于审计追溯
+
+### CORS 匹配验证（`/api/config` → data.cors_match）
+
+后端根据请求头 `Origin` 实时计算，返回：
+
+| 字段 | 说明 |
+|---|---|
+| `request_origin` | 本次请求的来源（浏览器 Origin 头） |
+| `is_allowed` | 是否在白名单中（`true` = 跨域正常 / `false` = 浏览器会阻止） |
+| `matched_origin` | 匹配到的白名单条目（未匹配则为 null） |
+
+前端「系统设置」页面同时展示：前端本地配置、后端确认配置、CORS 白名单逐条匹配、一致性验证，形成**完整可追溯的配置可见链路**。
+
+### 幂等建表 / 补种逻辑
+
+所有数据库操作均为**幂等**，已有库也能补齐配置与审计数据：
+
+- **建表**：所有 7 张表 + 7 个索引均使用 `CREATE ... IF NOT EXISTS`，重复执行安全
+- **Seed 数据**：仅在 `foster_applications` 表为空时才插入演示数据，已有数据不受影响
+- **system_config 补种**：每次启动检测 `system_config` 表是否有 `frontend_port` 记录，没有则插入 7 条默认配置
+- **config_init 审计补种**：每次启动检测 `audit_logs` 是否有 `action_type='config_init'` 记录，没有则插入一条配置初始化审计快照
+
+**结论**：任何时候启动后端，数据库都会自动补到「可用 + 可审计」的完整状态。
 
 ---
 

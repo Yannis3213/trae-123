@@ -920,7 +920,8 @@ async fn get_batch_detail(
 
 async fn get_system_config(
     State(state): State<AppState>,
-) -> Json<ApiResponse<SystemConfig>> {
+    headers: axum::http::HeaderMap,
+) -> Json<ApiResponse<SystemConfigDetail>> {
     let conn = state.conn.lock().unwrap();
     let get_value = |key: &str| -> String {
         conn.query_row(
@@ -937,10 +938,58 @@ async fn get_system_config(
         frontend_port: get_value("frontend_port"),
         backend_port: get_value("backend_port"),
         api_base_url: get_value("api_base_url"),
-        allowed_origins: origins,
+        allowed_origins: origins.clone(),
         data_version: get_value("data_version"),
         db_path: get_value("db_path"),
         initialized_at: get_value("initialized_at"),
     };
-    Json(ApiResponse::ok(config))
+
+    let init_audit = conn.query_row(
+        r#"SELECT id, application_id, clue_no, operator_id, operator_name, action, action_type,
+           from_status, to_status, reason, evidence, correction_target,
+           previous_handler_id, previous_result, status_conflict, preserved_status, created_at
+           FROM audit_logs WHERE action_type = 'config_init' ORDER BY created_at ASC LIMIT 1"#,
+        [],
+        |row| {
+            Ok(AuditLog {
+                id: row.get(0)?,
+                application_id: row.get(1)?,
+                clue_no: row.get(2)?,
+                operator_id: row.get(3)?,
+                operator_name: row.get(4)?,
+                action: row.get(5)?,
+                action_type: row.get(6)?,
+                from_status: row.get(7)?,
+                to_status: row.get(8)?,
+                reason: row.get(9)?,
+                evidence: row.get(10)?,
+                correction_target: row.get(11)?,
+                previous_handler_id: row.get(12)?,
+                previous_result: row.get(13)?,
+                status_conflict: row.get(14)?,
+                preserved_status: row.get(15)?,
+                created_at: row.get(16)?,
+            })
+        },
+    ).ok();
+
+    let request_origin = headers
+        .get("origin")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    let matched_origin = request_origin.as_ref().and_then(|o| {
+        origins.iter().find(|allowed| *allowed == o).cloned()
+    });
+    let is_allowed = matched_origin.is_some();
+    let cors_match = CorsMatchInfo {
+        request_origin: request_origin.clone(),
+        is_allowed,
+        matched_origin,
+    };
+
+    Json(ApiResponse::ok(SystemConfigDetail {
+        config,
+        init_audit,
+        cors_match,
+    }))
 }

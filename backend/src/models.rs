@@ -245,6 +245,20 @@ pub struct SystemConfig {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CorsMatchInfo {
+    pub request_origin: Option<String>,
+    pub is_allowed: bool,
+    pub matched_origin: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SystemConfigDetail {
+    pub config: SystemConfig,
+    pub init_audit: Option<AuditLog>,
+    pub cors_match: CorsMatchInfo,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ApiResponse<T: Serialize> {
     pub code: i32,
     pub message: String,
