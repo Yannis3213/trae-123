@@ -1,0 +1,41 @@
+{
+  "name": "community-gym-renewal-task-system",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:api": "node server/index.js",
+    "dev:web": "remix vite:dev --port 3003",
+    "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\"",
+    "build": "remix vite:build",
+    "start:api": "node server/index.js",
+    "start:web": "remix-serve ./build/server/index.js --port 3003",
+    "start": "concurrently \"npm run start:api\" \"npm run start:web\"",
+    "db:init": "node server/db/init.js"
+  },
+  "dependencies": {
+    "@remix-run/node": "^2.15.2",
+    "@remix-run/react": "^2.15.2",
+    "@remix-run/serve": "^2.15.2",
+    "sql.js": "^1.11.0",
+    "concurrently": "^9.1.2",
+    "fastify": "^5.2.0",
+    "@fastify/cors": "^10.0.1",
+    "@fastify/multipart": "^9.0.3",
+    "isbot": "^5.1.17",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "uuid": "^11.0.5"
+  },
+  "devDependencies": {
+    "@remix-run/dev": "^2.15.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/uuid": "^10.0.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0",
+    "@vitejs/plugin-react": "^4.3.4"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
