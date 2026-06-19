@@ -1,6 +1,7 @@
 import uuid
 import csv
 import io
+import os
 from datetime import datetime
 from starlette.responses import JSONResponse
 from database import get_db
@@ -10,6 +11,16 @@ def _row_to_dict(row):
     if row is None:
         return None
     return dict(row)
+
+
+VALID_EXCEPTION_TYPES = {"material", "permission", "timeout", "status_conflict"}
+EXCEPTION_TYPE_FALLBACK = "status_conflict"
+
+
+def _normalize_exception_type(error_type):
+    if error_type and error_type in VALID_EXCEPTION_TYPES:
+        return error_type
+    return EXCEPTION_TYPE_FALLBACK
 
 
 async def list_orders(request):
@@ -81,7 +92,10 @@ async def get_order(request):
         order_dict["process_records"] = [_row_to_dict(r) for r in records]
 
         attachments = db.execute(
-            "SELECT * FROM attachments WHERE order_id = ? ORDER BY created_at",
+            """SELECT a.*, u.username as uploaded_by_name
+               FROM attachments a
+               LEFT JOIN users u ON a.uploaded_by = u.id
+               WHERE a.order_id = ? ORDER BY a.created_at""",
             (order_id,),
         ).fetchall()
         order_dict["attachments"] = [_row_to_dict(a) for a in attachments]
@@ -138,7 +152,7 @@ async def create_order(request):
         return JSONResponse(order, status_code=201)
     except Exception as e:
         db.rollback()
-        return JSONResponse({"error": str(e), "error_type": "status"}, status_code=400)
+        return JSONResponse({"error": str(e), "error_type": "status_conflict"}, status_code=400)
     finally:
         db.close()
 
@@ -155,21 +169,22 @@ async def dispatch_order(request):
 
         order = db.execute("SELECT * FROM repair_orders WHERE id = ?", (order_id,)).fetchone()
         if not order:
-            return JSONResponse({"error": "工单不存在", "error_type": "status"}, status_code=404)
-        if order["status"] not in ("pending", "dispatching"):
+            return JSONResponse({"error": "工单不存在", "error_type": "status_conflict"}, status_code=404)
+        if order["status"] not in ("pending", "dispatching", "returned"):
             return JSONResponse({"error": "工单状态不允许调度，当前状态：" + order["status"], "error_type": "status_conflict"}, status_code=409)
 
         assignee = body.get("assignee", "")
         responsibility = body.get("responsibility", "")
         now = datetime.utcnow().isoformat()
         new_status = "reviewing" if responsibility else "dispatching"
+        is_redispatch = order["status"] == "returned"
 
         db.execute(
             "UPDATE repair_orders SET assignee = ?, responsibility = ?, status = ?, updated_at = ? WHERE id = ?",
             (assignee, responsibility, new_status, now, order_id),
         )
 
-        remark = f"指派{assignee}处理"
+        remark = f"{'二次派工，指派' if is_redispatch else '指派'}{assignee}处理"
         if responsibility:
             remark += f"，判定责任：{responsibility}"
         db.execute(
@@ -182,7 +197,7 @@ async def dispatch_order(request):
         return JSONResponse(order)
     except Exception as e:
         db.rollback()
-        return JSONResponse({"error": str(e), "error_type": "status"}, status_code=400)
+        return JSONResponse({"error": str(e), "error_type": "status_conflict"}, status_code=400)
     finally:
         db.close()
 
@@ -200,7 +215,7 @@ async def review_order(request):
 
         order = db.execute("SELECT * FROM repair_orders WHERE id = ?", (order_id,)).fetchone()
         if not order:
-            return JSONResponse({"error": "工单不存在", "error_type": "status"}, status_code=404)
+            return JSONResponse({"error": "工单不存在", "error_type": "status_conflict"}, status_code=404)
         if order["status"] not in ("reviewing", "exception"):
             return JSONResponse({"error": "工单状态不允许复核，当前状态：" + order["status"], "error_type": "status_conflict"}, status_code=409)
 
@@ -251,7 +266,7 @@ async def review_order(request):
         return JSONResponse(order)
     except Exception as e:
         db.rollback()
-        return JSONResponse({"error": str(e), "error_type": "status"}, status_code=400)
+        return JSONResponse({"error": str(e), "error_type": "status_conflict"}, status_code=400)
     finally:
         db.close()
 
@@ -268,7 +283,7 @@ async def return_order(request):
 
         order = db.execute("SELECT * FROM repair_orders WHERE id = ?", (order_id,)).fetchone()
         if not order:
-            return JSONResponse({"error": "工单不存在", "error_type": "status"}, status_code=404)
+            return JSONResponse({"error": "工单不存在", "error_type": "status_conflict"}, status_code=404)
         if order["status"] not in ("reviewing", "exception"):
             return JSONResponse({"error": "工单状态不允许退回，当前状态：" + order["status"], "error_type": "status_conflict"}, status_code=409)
 
@@ -289,7 +304,7 @@ async def return_order(request):
         return JSONResponse(order)
     except Exception as e:
         db.rollback()
-        return JSONResponse({"error": str(e), "error_type": "status"}, status_code=400)
+        return JSONResponse({"error": str(e), "error_type": "status_conflict"}, status_code=400)
     finally:
         db.close()
 
@@ -359,12 +374,15 @@ def _persist_import_detail(db, batch_id, row_num, row, import_status, fail_reaso
 def _create_exception_order(db, row, errors, batch_id, operator_id, username):
     customer_name = row.get("customer_name", "").strip() or "未知客户"
     fault_desc = row.get("fault_desc", "").strip()
-    order_no = row.get("order_no", "").strip() or f"EX-{datetime.utcnow().strftime('%Y%m%d')}-{str(uuid.uuid4())[:4]}"
+    original_order_no = row.get("order_no", "").strip()
+    order_no = f"EX-{datetime.utcnow().strftime('%Y%m%d')}-{str(uuid.uuid4())[:4]}"
     order_id = str(uuid.uuid4())[:8]
     now = datetime.utcnow().isoformat()
     primary_error = errors[0]
-    exception_type = primary_error.get("error_type", "status_conflict")
+    exception_type = _normalize_exception_type(primary_error.get("error_type"))
     exception_desc = "; ".join([e.get("reason", "") for e in errors])
+    if original_order_no:
+        exception_desc = f"原工单号[{original_order_no}] " + exception_desc
 
     db.execute(
         """INSERT INTO repair_orders
@@ -380,6 +398,7 @@ def _create_exception_order(db, row, errors, batch_id, operator_id, username):
             operator_id, now, now,
             row.get("deadline", "").strip() or None,
             batch_id,
+            None,
         ),
     )
 
@@ -438,59 +457,81 @@ async def batch_import(request):
         results["total"] = len(rows)
 
         for i, row in enumerate(rows, start=2):
-            errors, customer_name, fault_desc, deadline, order_no, deadline_dt = _validate_import_row(row, i, now, db)
-
-            if errors:
-                results["failed"] += 1
-                for e in errors:
-                    results["errors"].append({"row": i, "reason": e["reason"], "error_type": e["error_type"]})
-
-                exc_order_id, exc_type, exc_desc = _create_exception_order(db, row, errors, batch_id, operator_id, user["username"])
-                results["exception_orders"] += 1
-                _persist_import_detail(db, batch_id, i, row, "failed", exc_desc, exc_type, exc_order_id)
-                continue
-
-            order_id = str(uuid.uuid4())[:8]
-            final_order_no = order_no or f"WX-{datetime.utcnow().strftime('%Y%m%d')}-{order_id}"
-            now_str = now.isoformat()
-            assignee = None
-            responsibility = None
-
-            if deadline_dt and (deadline_dt - now).days < 1:
-                assignee = "紧急处理组"
-                responsibility = "临期工单-需优先处理"
+            row_success = False
+            row_order_id = None
+            row_fail_reason = None
+            row_fail_type = None
+            row_errors = []
 
             try:
-                db.execute(
-                    """INSERT INTO repair_orders
-                    (id, order_no, customer_name, product_model, fault_desc, repair_reason, status, creator_id,
-                     created_at, updated_at, deadline, batch_id, assignee, responsibility)
-                    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        order_id, final_order_no, customer_name,
-                        row.get("product_model", "").strip(),
-                        fault_desc, row.get("repair_reason", "").strip(),
-                        operator_id, now_str, now_str, deadline or None,
-                        batch_id, assignee, responsibility,
-                    ),
-                )
-                db.execute(
-                    "INSERT INTO process_records (id, order_id, action, operator_id, operator_name, role, remark, created_at) VALUES (?, ?, 'create', ?, ?, 'service_staff', ?, ?)",
-                    (str(uuid.uuid4())[:8], order_id, operator_id, user["username"],
-                     f"批量导入创建返修工单{responsibility and '，' + responsibility or ''}", now_str),
-                )
-                results["success"] += 1
-                _persist_import_detail(db, batch_id, i, row, "success", order_id=order_id)
-            except Exception as e:
-                results["failed"] += 1
-                err_msg = str(e)
-                error_type = "status_conflict" if "UNIQUE" in err_msg else "status"
-                results["errors"].append({"row": i, "reason": err_msg, "error_type": error_type})
+                errors, customer_name, fault_desc, deadline, order_no, deadline_dt = _validate_import_row(row, i, now, db)
 
-                errors = [{"reason": f"数据库写入失败：{err_msg}", "error_type": error_type}]
-                exc_order_id, exc_type, exc_desc = _create_exception_order(db, row, errors, batch_id, operator_id, user["username"])
-                results["exception_orders"] += 1
-                _persist_import_detail(db, batch_id, i, row, "failed", exc_desc, exc_type, exc_order_id)
+                if errors:
+                    normalized_errors = []
+                    for e in errors:
+                        norm_type = _normalize_exception_type(e.get("error_type"))
+                        normalized_errors.append({"row": i, "reason": e["reason"], "error_type": norm_type})
+                    row_errors = normalized_errors
+                    row_fail_type = normalized_errors[0]["error_type"]
+                    row_fail_reason = "; ".join([e["reason"] for e in normalized_errors])
+
+                    exc_order_id, exc_type, exc_desc = _create_exception_order(db, row, normalized_errors, batch_id, operator_id, user["username"])
+                    row_order_id = exc_order_id
+                else:
+                    order_id = str(uuid.uuid4())[:8]
+                    final_order_no = order_no or f"WX-{datetime.utcnow().strftime('%Y%m%d')}-{order_id}"
+                    now_str = now.isoformat()
+                    assignee = None
+                    responsibility = None
+
+                    if deadline_dt and (deadline_dt - now).days < 1:
+                        assignee = "紧急处理组"
+                        responsibility = "临期工单-需优先处理"
+
+                    db.execute(
+                        """INSERT INTO repair_orders
+                        (id, order_no, customer_name, product_model, fault_desc, repair_reason, status, creator_id,
+                         created_at, updated_at, deadline, batch_id, assignee, responsibility)
+                        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            order_id, final_order_no, customer_name,
+                            row.get("product_model", "").strip(),
+                            fault_desc, row.get("repair_reason", "").strip(),
+                            operator_id, now_str, now_str, deadline or None,
+                            batch_id, assignee, responsibility,
+                        ),
+                    )
+                    db.execute(
+                        "INSERT INTO process_records (id, order_id, action, operator_id, operator_name, role, remark, created_at) VALUES (?, ?, 'create', ?, ?, 'service_staff', ?, ?)",
+                        (str(uuid.uuid4())[:8], order_id, operator_id, user["username"],
+                         f"批量导入创建返修工单{responsibility and '，' + responsibility or ''}", now_str),
+                    )
+                    row_order_id = order_id
+                    row_success = True
+
+            except Exception as e:
+                err_msg = str(e)
+                error_type = _normalize_exception_type("status_conflict" if "UNIQUE" in err_msg else None)
+                row_fail_type = error_type
+                row_fail_reason = f"导入处理异常：{err_msg}"
+                row_errors = [{"row": i, "reason": row_fail_reason, "error_type": error_type}]
+
+                try:
+                    exc_order_id, exc_type, exc_desc = _create_exception_order(db, row, row_errors, batch_id, operator_id, user["username"])
+                    row_order_id = exc_order_id
+                except Exception:
+                    pass
+
+            if row_success:
+                results["success"] += 1
+                _persist_import_detail(db, batch_id, i, row, "success", order_id=row_order_id)
+            else:
+                results["failed"] += 1
+                for e in row_errors:
+                    results["errors"].append(e)
+                if row_order_id:
+                    results["exception_orders"] += 1
+                _persist_import_detail(db, batch_id, i, row, "failed", row_fail_reason, row_fail_type, row_order_id)
 
         db.execute(
             "UPDATE import_batches SET total_count = ?, success_count = ?, failed_count = ? WHERE batch_id = ?",
@@ -507,7 +548,7 @@ async def batch_import(request):
         return JSONResponse(results, status_code=201)
     except Exception as e:
         db.rollback()
-        return JSONResponse({"error": str(e), "error_type": "status"}, status_code=400)
+        return JSONResponse({"error": str(e), "error_type": "status_conflict"}, status_code=400)
     finally:
         db.close()
 
@@ -653,13 +694,11 @@ async def create_attachment(request):
 
         order = db.execute("SELECT * FROM repair_orders WHERE id = ?", (order_id,)).fetchone()
         if not order:
-            return JSONResponse({"error": "工单不存在", "error_type": "status"}, status_code=404)
+            return JSONResponse({"error": "工单不存在", "error_type": "status_conflict"}, status_code=404)
 
         content = await file.read()
         filename = file.filename or "unknown"
         project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        if isinstance(project_root, tuple):
-            project_root = project_root[0]
         upload_dir = os.path.join(project_root, "uploads")
         os.makedirs(upload_dir, exist_ok=True)
         file_id = str(uuid.uuid4())[:8]
@@ -679,10 +718,15 @@ async def create_attachment(request):
         )
         db.commit()
 
-        attachment = db.execute("SELECT * FROM attachments WHERE id = ?", (att_id,)).fetchone()
+        attachment = db.execute("""
+            SELECT a.*, u.username as uploaded_by_name
+            FROM attachments a
+            LEFT JOIN users u ON a.uploaded_by = u.id
+            WHERE a.id = ?
+        """, (att_id,)).fetchone()
         return JSONResponse(_row_to_dict(attachment), status_code=201)
     except Exception as e:
         db.rollback()
-        return JSONResponse({"error": str(e), "error_type": "status"}, status_code=400)
+        return JSONResponse({"error": str(e), "error_type": "status_conflict"}, status_code=400)
     finally:
         db.close()

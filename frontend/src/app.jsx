@@ -37,7 +37,7 @@ function AppRouter({ onNavigate }) {
     <Router onChange={handleRouteChange}>
       <OrderList path="/" onNavigate={onNavigate} />
       <OrderDetail path="/order/:id" orderId={currentOrderId.value} onNavigate={onNavigate} />
-      <BatchImport path="/import" />
+      <BatchImport path="/import" onNavigate={onNavigate} />
       <BatchDetail path="/import/:id" batchId={currentBatchId.value} onNavigate={onNavigate} />
       <AuditQuery path="/audit" onNavigate={onNavigate} />
     </Router>
