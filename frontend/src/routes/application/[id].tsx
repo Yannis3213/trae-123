@@ -95,6 +95,7 @@ const ApplicationDetail: Component = () => {
   }
 
   const a = app()!;
+  const hasConflict = !!a.last_conflict_reason && !!a.last_correction_target;
 
   return (
     <Layout>
@@ -107,7 +108,29 @@ const ApplicationDetail: Component = () => {
         <Show when={a.is_overdue === 1}>
           <span class="tag tag-overdue" style={{ marginLeft: 8 }}>⚠️ 已逾期</span>
         </Show>
+        <Show when={hasConflict}>
+          <span class="tag tag-conflict" style={{ marginLeft: 8 }}>⚡ 状态冲突</span>
+        </Show>
       </div>
+
+      <Show when={hasConflict}>
+        <div class="alert-box alert-warning" style={{ borderLeft: "4px solid #d97706" }}>
+          <div>
+            <strong>⚡ 状态冲突告警 · 原值已保留</strong>
+            <div style={{ marginTop: 6 }}>
+              📌 保留状态：<code style={{ background: "#fef3c7", padding: "2px 6px", borderRadius: 4 }}>
+                {a.last_preserved_status ? statusDisplay(a.last_preserved_status) : statusDisplay(a.status)}
+              </code>
+            </div>
+            <div style={{ marginTop: 4 }}>
+              🎯 需要补正：<span style={{ fontWeight: 600, color: "#b91c1c" }}>{a.last_correction_target}</span>
+            </div>
+            <div style={{ marginTop: 4 }}>
+              📝 冲突原因：{a.last_conflict_reason}
+            </div>
+          </div>
+        </div>
+      </Show>
 
       <Show when={resultMsg()}>
         <div class={`alert-box ${resultMsg()!.type === "ok" ? "alert-success" : resultMsg()!.type === "warn" ? "alert-warning" : "alert-danger"}`}>
@@ -156,7 +179,14 @@ const ApplicationDetail: Component = () => {
           <div class="info-item"><span class="info-label">年龄/性别</span><span class="info-value">{a.pet_age}岁 · {a.pet_gender}</span></div>
           <div class="info-item"><span class="info-label">预约到院</span><span class="info-value">{formatDate(a.appointment_date)}</span></div>
           <div class="info-item"><span class="info-label">寄养区间</span><span class="info-value">{formatDate(a.start_date)} ~ {formatDate(a.end_date)}</span></div>
-          <div class="info-item"><span class="info-label">当前处理人</span><span class="info-value">{a.current_handler || "-"}</span></div>
+          <div class="info-item"><span class="info-label">当前处理人</span><span class="info-value">{a.current_handler_name || a.current_handler || "-"}</span></div>
+          <Show when={hasConflict}>
+            <div class="info-item"><span class="info-label">冲突保留状态</span><span class="info-value" style={{ color: "#d97706", fontWeight: 600 }}>
+              {a.last_preserved_status ? statusDisplay(a.last_preserved_status) : statusDisplay(a.status)}
+            </span></div>
+            <div class="info-item"><span class="info-label">需补正人员</span><span class="info-value" style={{ color: "#b91c1c", fontWeight: 600 }}>{a.last_correction_target}</span></div>
+            <div class="info-item" style={{ gridColumn: "span 2" }}><span class="info-label">冲突原因</span><span class="info-value" style={{ color: "#991b1b" }}>{a.last_conflict_reason}</span></div>
+          </Show>
         </div>
       </div>
 
@@ -348,6 +378,11 @@ const ApplicationDetail: Component = () => {
                         <Show when={l.from_status}><code>{statusDisplay(l.from_status!)}</code></Show>
                         <Show when={l.from_status && l.to_status}> → </Show>
                         <Show when={l.to_status}><code style={{ color: l.to_status === "signed" ? "#059669" : l.to_status === "abnormal_return" ? "#dc2626" : "#d97706" }}>{statusDisplay(l.to_status!)}</code></Show>
+                      </div>
+                    </Show>
+                    <Show when={l.preserved_status && l.status_conflict === 1}>
+                      <div style={{ marginTop: 4, color: "#b45309" }}>
+                        🔒 原值保留：<code>{statusDisplay(l.preserved_status!)}</code>
                       </div>
                     </Show>
                     <Show when={l.reason}>

@@ -59,35 +59,55 @@ npm run dev        # 启动开发服务器，端口 3005
 
 ## 🧪 四类演示数据（SQLite Seed）
 
-数据库首次启动即自动 seed，对应四条寄养申请，覆盖全部关键流程：
+数据库首次启动即自动 seed，对应四条寄养申请，**每条都包含从创建到当前状态的全过程审计记录**，覆盖全部关键流程：
 
 ### ① 顺利流程（线索-2026-0001 · FA001）
 - **状态**：`签收完成（signed）`
+- **全过程审计（6 条）**：创建登记 → 分配张医师 → 健康检查通过 → 李医师带前手结果复核 → 接回确认 → 签收归档
 - **核验点**：健康检查已通过 / 接回确认已确认 / 证据链完整（疫苗证、体检报告、血常规报告、电子签名）
-- **审计日志**：含完整证据链 JSON
-- **用途**：演示正常签收归档流程
+- **证据链 JSON**：已完整存入 `audit_logs.evidence`
+- **用途**：演示正常签收归档全流程 + 多人接力办理模式
 
 ### ② 缺证据 + 已逾期（线索-2026-0002 · FA002）
-- **状态**：`待签收（pending_sign）` + `is_overdue=1`（已逾期）
-- **核验点**：健康检查 = **缺证据（missing）**，时限已过 1 天
-- **异常原因**（已落地 SQLite，不仅存前端）：`缺少宠物疫苗接种证明原件照片`
-- **审计日志**：含「逾期标记」记录，催办次数=2
-- **用途**：演示缺证据 + 时限逾期双重异常
+- **状态**：`待签收（pending_sign）` + `is_overdue=1`（已逾期） + **状态冲突**
+- **全过程审计（6 条）**：创建登记 → 分配李医师 → 材料初审（缺疫苗证） → 第一次催办 → 第二次催办 → 逾期标记冲突
+- **核验点**：健康检查 = **缺证据（missing）**，时限已过 3 天
+- **冲突信息（主表三字段）**：
+  - `last_conflict_reason`：签收前校验失败，缺少：健康检查报告未通过、接回确认未完成、缺少证据链上传
+  - `last_correction_target`：李医师(u002)
+  - `last_preserved_status`：pending_sign
+- **补正请求（1 条）**：`conflict_type=missing_evidence`，待处理
+- **用途**：演示缺证据 + 时限逾期 + 状态冲突三重异常
 
 ### ③ 退回补正（线索-2026-0003 · FA003）
 - **状态**：`异常回传（abnormal_return）`
-- **核验点**：健康检查 = **未通过（rejected）**，存在 `correction_requests` 补正请求
-- **退回意见**（SQLite 落地）：`退回补正：宠物健康检查报告中血常规指标异常，需要重新提交`
-- **补正字段**：`health_check_report` / `blood_test_report`
-- **目标补正人**：李医师（u002）
+- **全过程审计（5 条）**：创建登记 → 分配李医师 → 健康检查未通过 → 尝试签收失败（冲突） → 王复核员退回
+- **核验点**：健康检查 = **未通过（rejected）**
+- **退回意见**（SQLite 落地）：退回补正：宠物健康检查报告中血常规指标异常，需要重新提交
+- **补正请求（1 条）**：`conflict_type=return`，目标补正人=李医师(u002)，待处理
+- **补正字段**：health_check_report / pickup_confirmation / evidence_chain
 - **用途**：演示退回补正 → 补正入口处理 → 恢复待签收的全流程
 
 ### ④ 状态冲突（线索-2026-0004 · FA004）
-- **状态**：`待签收（pending_sign）` + `status_conflict=1`
-- **冲突场景**：张医师（u001）和李医师（u002）**同时操作**同一申请
-- **冲突处理**：后端保留张医师原值，返回 `need_correction_from = 李医师(u002)`，提示李医师需等待并补正上一处理人结果
-- **异常原因**（落地 SQLite）：`状态冲突：张医师和李医师同时操作，保留张医师的签收未完成状态，李医师需等待补正`
-- **用途**：演示并发操作下的状态冲突检测与保留原值
+- **状态**：`待签收（pending_sign）` + **状态冲突**
+- **全过程审计（4 条）**：创建登记 → 分配张医师 → 材料初审中 → 李医师并发操作冲突
+- **冲突场景**：张医师（u001）正在办理，李医师（u002）并发尝试签收，**未提供上一处理人结果**
+- **冲突处理**：后端保留原值（pending_sign），返回 `need_correction_from = 张医师(u001)`
+- **冲突信息（主表三字段）**：
+  - `last_conflict_reason`：状态冲突：当前处理人张医师与操作人李医师不一致，进入签收前必须检查上一处理人张医师的处理结果
+  - `last_correction_target`：张医师(u001)
+  - `last_preserved_status`：pending_sign
+- **补正请求（1 条）**：`conflict_type=handler_conflict`，待处理
+- **用途**：演示并发操作下的处理人冲突检测与保留原值机制
+
+### 冲突类型一览（`correction_requests.conflict_type`）
+| 类型 | 触发场景 | 补正目标 |
+|---|---|---|
+| `return` | 正常退回补正 | 当前处理人 |
+| `handler_conflict` | 签收时处理人不一致且未提供前手结果 | 当前处理人 |
+| `missing_evidence` | 签收时材料/健康/接回校验未通过 | 当前处理人 |
+| `return_no_opinion` | 退回时未填退回意见 | 操作人自己 |
+| `correction_no_reason` | 补正恢复待签收时未填补正原因 | 操作人自己 |
 
 ### 额外演示 · 批量导入历史记录
 - **批次**：`寄养申请批量导入_20260615.xlsx`，共 8 条
@@ -102,13 +122,18 @@ npm run dev        # 启动开发服务器，端口 3005
 
 两种方式进入补正：
 
-1. **顶部导航 → 补正入口**：集中展示异常申请 / 补正请求 / 状态冲突日志，可筛选「与我相关 / 待处理 / 已解决」
+1. **顶部导航 → 补正入口**：集中展示 **异常申请 / 补正请求 / 状态冲突日志** 三合一，可筛选「与我相关 / 待处理 / 已解决」
+   - 异常申请列表：展示所有异常（逾期/退回/冲突），直接跳转办理
+   - 补正请求明细表：来自 `correction_requests` 表，含 **冲突类型**（`conflict_type`）、目标补正人、需补正字段
+   - 状态冲突日志：来自 `audit_logs.status_conflict=1`，展示保留原值、冲突原因、补正通知对象
+
 2. **申请详情页 → 状态流转操作区 → 📝 记录补正**：单条申请内直接补正，需填写 **补正原因**（未填会触发状态冲突保留原值）
 
 补正完成后：
 - `correction_requests.status = resolved`，记录 `resolved_at`
 - 寄养申请状态自动从 `异常回传` 恢复为 `待签收`
-- 审计日志追加「补正完成」记录
+- 主表 `last_conflict_reason / last_correction_target / last_preserved_status` 三字段清空
+- 审计日志追加「补正完成」记录（`action_type=correction_resolved`）
 
 ---
 
@@ -119,26 +144,39 @@ npm run dev        # 启动开发服务器，端口 3005
 - `abnormal_return` → 异常回传
 - `signed` → 签收完成
 
-**进入下一步前的后端校验**：
-| 目标状态 | 强制校验项 | 校验不通过时的行为 |
-|---|---|---|
-| **异常回传**（退回） | 必须填写 `return_opinion` 退回意见 | 状态冲突：保留原值，提示「退回意见必填」 |
-| **待签收**（补正后恢复） | 必须填写 `correction_reason` 补正原因 | 状态冲突：保留原值，提示「补正原因必填」 |
-| **签收完成** | ① 健康检查=已通过 ② 接回确认=已确认 ③ `evidence` 证据链已上传 ④ 多人操作时需 `previous_handler_result` 上一处理人结果确认 | 状态冲突：保留原值，提示「需要谁补正」（need_correction_from） |
+**四类冲突检测（按优先级）**：
 
-**状态冲突核心行为**：`/api/applications/:id/status` 返回
+| 优先级 | 冲突类型 | 触发条件 | 补正目标 | 冲突标签 |
+|---|---|---|---|---|
+| 1 | 处理人冲突 | 签收时，操作人 ≠ 当前处理人 且 未提供 `previous_handler_result` | 当前处理人 | `handler_conflict` |
+| 2 | 材料缺失 | 签收时，健康检查未通过 / 接回确认未完成 / 证据链未上传 | 当前处理人 | `missing_evidence` |
+| 3 | 退回无意见 | 改为异常回传时，未填写 `return_opinion` | 操作人自己 | `return_no_opinion` |
+| 4 | 补正无原因 | 改为待签收时，未填写 `correction_reason` | 操作人自己 | `correction_no_reason` |
+
+**状态冲突核心行为**：
+1. 状态**保留原值**，`preserved_status` = 原值
+2. 主表三字段更新：`last_conflict_reason` / `last_correction_target` / `last_preserved_status`
+3. `audit_logs` 写入冲突记录：`status_conflict=1` + `action_type=conflict_*` + `preserved_status` + `previous_handler_id`
+4. `correction_requests` 新增一条待处理补正请求：`conflict_type` + `target_handler_id`
+5. 接口返回 `conflict=true` + `need_correction_from` + `preserved_status` + `conflict_reason`
+
+**正常流转时**：主表三字段自动清空（`last_conflict_* = NULL`）
+
+**`/api/applications/:id/status` 冲突响应示例**：
 ```json
 {
-  "success": false,
-  "conflict": true,
-  "message": "操作失败：状态冲突/校验未通过，原值已保留",
-  "need_correction_from": "李医师(u002)",
-  "preserved_status": "pending_sign"
+  "code": 0,
+  "message": "success",
+  "data": {
+    "success": false,
+    "conflict": true,
+    "message": "操作失败：状态冲突：当前处理人张医师与操作人李医师不一致...",
+    "need_correction_from": "张医师(u001)",
+    "preserved_status": "pending_sign",
+    "conflict_reason": "状态冲突：当前处理人张医师与操作人李医师不一致..."
+  }
 }
 ```
-同时：
-- `audit_logs.status_conflict = 1`（异常原因落地 SQLite）
-- `preserved_status` 始终等于原值，**绝对不会被覆盖**
 
 ---
 
@@ -154,18 +192,20 @@ npm run dev        # 启动开发服务器，端口 3005
 
 ---
 
-## 🗄️ SQLite Schema（6 张表）
+## 🗄️ SQLite Schema（6 张表 + 扩展字段）
 
 | 表名 | 作用 | 关键字段 |
 |---|---|---|
 | `users` | 演示账号 | `id, username, password, role, real_name` |
-| `foster_applications` | 寄养申请主表（**台账**） | `clue_no`（线索编号，唯一索引）、`status`、`health_check_status`、`pickup_confirm_status`、`current_handler`、`deadline`、`is_overdue` |
-| `audit_logs` | **审计日志**（所有操作全留痕） | `action`、`from_status → to_status`、`reason`（异常原因）、`evidence`（证据链 JSON）、`correction_target`（补正通知对象）、`previous_result`（上一处理人结果）、`status_conflict` |
-| `correction_requests` | **补正请求**（退回时创建） | `target_handler`（目标补正人）、`reason`（退回/异常原因）、`field_list`（需补正字段 JSON）、`status`、`resolved_at` |
+| `foster_applications` | 寄养申请主表（**台账**） | `clue_no`（线索编号，唯一索引）、`status`、`health_check_status`、`pickup_confirm_status`、`current_handler`、`current_handler_name`（姓名冗余）、`deadline`、`is_overdue`、**`last_conflict_reason`**、**`last_correction_target`**、**`last_preserved_status`**（冲突三字段，列表页直接展示） |
+| `audit_logs` | **审计日志**（所有操作全留痕） | `action`、`action_type`（动作分类）、`from_status → to_status`、`reason`（异常原因）、`evidence`（证据链 JSON）、`correction_target`（补正通知对象）、`previous_handler_id`（上一处理人ID）、`previous_result`（上一处理人结果）、`status_conflict`、**`preserved_status`**（冲突时保留的原值） |
+| `correction_requests` | **补正请求**（退回/冲突时创建） | `target_handler`（目标补正人）、**`target_handler_id`**（目标补正人ID）、`reason`（退回/异常原因）、`field_list`（需补正字段 JSON）、**`conflict_type`**（冲突类型：return/handler_conflict/missing_evidence/...）、`status`、`resolved_at` |
 | `batch_imports` | 批量导入批次头 | `total_count / success_count / failed_count` |
 | `batch_import_items` | 批量导入明细（含失败原因） | `row_index`、`clue_no`、`success`、`error_message` |
 
-所有「异常原因」**均写入后端 SQLite**（audit_logs.reason / correction_requests.reason / batch_import_items.error_message），绝不会只存在前端状态。
+**索引**：`idx_foster_handler`（foster_applications.current_handler）、`idx_audit_conflict`（audit_logs.status_conflict）、`idx_correction_status`（correction_requests.status）
+
+所有「异常原因」**均写入后端 SQLite**（audit_logs.reason / correction_requests.reason / batch_import_items.error_message / foster_applications.last_conflict_reason），绝不会只存在前端状态。
 
 ---
 

@@ -83,8 +83,12 @@ pub struct FosterApplication {
     pub health_check_status: String,
     pub pickup_confirm_status: String,
     pub current_handler: Option<String>,
+    pub current_handler_name: Option<String>,
     pub deadline: Option<String>,
     pub is_overdue: i32,
+    pub last_conflict_reason: Option<String>,
+    pub last_correction_target: Option<String>,
+    pub last_preserved_status: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -124,6 +128,7 @@ pub struct UpdateStatusResponse {
     pub message: String,
     pub need_correction_from: Option<String>,
     pub preserved_status: Option<String>,
+    pub conflict_reason: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -134,13 +139,16 @@ pub struct AuditLog {
     pub operator_id: String,
     pub operator_name: String,
     pub action: String,
+    pub action_type: String,
     pub from_status: Option<String>,
     pub to_status: Option<String>,
     pub reason: Option<String>,
     pub evidence: Option<String>,
     pub correction_target: Option<String>,
+    pub previous_handler_id: Option<String>,
     pub previous_result: Option<String>,
     pub status_conflict: i32,
+    pub preserved_status: Option<String>,
     pub created_at: String,
 }
 
@@ -152,8 +160,10 @@ pub struct CorrectionRequest {
     pub requester_id: String,
     pub requester_name: String,
     pub target_handler: String,
+    pub target_handler_id: Option<String>,
     pub reason: String,
     pub field_list: String,
+    pub conflict_type: String,
     pub status: String,
     pub created_at: String,
     pub resolved_at: Option<String>,

@@ -67,41 +67,56 @@ const ReviewTable: Component<{ list: FosterApplication[]; nav: any; rowClass?: s
           <th>寄养信息</th>
           <th>健康检查</th>
           <th>接回确认</th>
-          <th>状态</th>
+          <th>状态 / 冲突</th>
           <th>登记时间</th>
           <th>操作</th>
         </tr>
       </thead>
       <tbody>
         <For each={p.list}>
-          {(a) => (
-            <tr class={p.rowClass}>
-              <td style={{ fontWeight: 600 }}>{a.clue_no}</td>
-              <td>
-                <div>{a.owner_name} · {a.owner_phone}</div>
-                <div style={{ color: "#6b7280", fontSize: 12 }}>{a.pet_name} ({a.pet_breed} · {a.pet_age}岁)</div>
-              </td>
-              <td>
-                <span class={`badge ${a.health_check_status === "passed" ? "badge-green" : a.health_check_status === "rejected" || a.health_check_status === "missing" ? "badge-red" : "badge-gray"}`}>
-                  {healthStatusDisplay(a.health_check_status)}
-                </span>
-              </td>
-              <td>
-                <span class={`badge ${a.pickup_confirm_status === "confirmed" ? "badge-green" : "badge-gray"}`}>
-                  {pickupStatusDisplay(a.pickup_confirm_status)}
-                </span>
-              </td>
-              <td>
-                <span class="badge" style={{ background: statusColor(a.status) + "22", color: statusColor(a.status) }}>
-                  {statusDisplay(a.status)}
-                </span>
-              </td>
-              <td>{formatDate(a.created_at)}</td>
-              <td>
-                <button class="btn btn-outline btn-sm" onClick={() => p.nav(`/application/${a.id}`)}>查看详情 / 复核</button>
-              </td>
-            </tr>
-          )}
+          {(a) => {
+            const hasConflict = !!a.last_conflict_reason && !!a.last_correction_target;
+            const rowCls = hasConflict ? "row-warn" : p.rowClass;
+            return (
+              <tr class={rowCls}>
+                <td style={{ fontWeight: 600 }}>
+                  {a.clue_no}
+                  <Show when={hasConflict}>
+                    <span class="tag tag-conflict" style={{ marginLeft: 6 }}>⚡ 冲突</span>
+                  </Show>
+                </td>
+                <td>
+                  <div>{a.owner_name} · {a.owner_phone}</div>
+                  <div style={{ color: "#6b7280", fontSize: 12 }}>{a.pet_name} ({a.pet_breed} · {a.pet_age}岁)</div>
+                </td>
+                <td>
+                  <span class={`badge ${a.health_check_status === "passed" ? "badge-green" : a.health_check_status === "rejected" || a.health_check_status === "missing" ? "badge-red" : "badge-gray"}`}>
+                    {healthStatusDisplay(a.health_check_status)}
+                  </span>
+                </td>
+                <td>
+                  <span class={`badge ${a.pickup_confirm_status === "confirmed" ? "badge-green" : "badge-gray"}`}>
+                    {pickupStatusDisplay(a.pickup_confirm_status)}
+                  </span>
+                </td>
+                <td>
+                  <span class="badge" style={{ background: statusColor(a.status) + "22", color: statusColor(a.status) }}>
+                    {statusDisplay(a.status)}
+                  </span>
+                  <Show when={hasConflict}>
+                    <div style={{ marginTop: 4, fontSize: 11, color: "#b45309", lineHeight: 1.4 }}>
+                      <div>🔒 原值：{a.last_preserved_status ? statusDisplay(a.last_preserved_status) : statusDisplay(a.status)}</div>
+                      <div>🎯 补正：{a.last_correction_target}</div>
+                    </div>
+                  </Show>
+                </td>
+                <td>{formatDate(a.created_at)}</td>
+                <td>
+                  <button class="btn btn-outline btn-sm" onClick={() => p.nav(`/application/${a.id}`)}>查看详情 / 复核</button>
+                </td>
+              </tr>
+            );
+          }}
         </For>
       </tbody>
     </table>

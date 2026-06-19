@@ -123,33 +123,46 @@ const CorrectionsPage: Component = () => {
             <tbody>
               <For each={abnormalApps()}>
                 {(a) => {
+                  const hasConflict = !!a.last_conflict_reason && !!a.last_correction_target;
                   const reasonLog = allLogs()
                     .filter((l) => l.application_id === a.id && (l.status_conflict === 1 || l.reason))
                     .sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
                   const tag = a.is_overdue === 1 ? "已逾期" : (a.status === "abnormal_return" ? "退回补正中" : "状态冲突");
                   return (
-                    <tr class={a.is_overdue === 1 ? "row-alert" : "row-warn"}>
-                      <td style={{ fontWeight: 600 }}>{a.clue_no}</td>
+                    <tr class={hasConflict ? "row-warn" : a.is_overdue === 1 ? "row-alert" : "row-warn"}>
+                      <td style={{ fontWeight: 600 }}>
+                        {a.clue_no}
+                        <Show when={a.is_overdue === 1}>
+                          <span class="tag tag-overdue" style={{ marginLeft: 6 }}>已逾期</span>
+                        </Show>
+                        <Show when={hasConflict}>
+                          <span class="tag tag-conflict" style={{ marginLeft: 6 }}>⚡ 状态冲突</span>
+                        </Show>
+                      </td>
                       <td>{a.owner_name} / {a.pet_name}({a.pet_breed})</td>
                       <td>
                         <span class="badge" style={{ background: statusColor(a.status) + "22", color: statusColor(a.status) }}>
                           {statusDisplay(a.status)}
                         </span>
+                        <Show when={hasConflict && a.last_preserved_status}>
+                          <div style={{ fontSize: 11, color: "#b45309", marginTop: 2 }}>
+                            🔒 原值保留：{statusDisplay(a.last_preserved_status)}
+                          </div>
+                        </Show>
                       </td>
                       <td>
                         <span class={`badge ${a.is_overdue === 1 ? "badge-red" : "badge-yellow"}`}>{tag}</span>
                       </td>
                       <td style={{ color: "#991b1b", fontSize: 12, maxWidth: 360 }}>
-                        {reasonLog?.reason || (a.is_overdue === 1 ? `超过处理时限：${formatDate(a.deadline)}` : "-")}
-                        <Show when={reasonLog?.correction_target}>
+                        {a.last_conflict_reason || reasonLog?.reason || (a.is_overdue === 1 ? `超过处理时限：${formatDate(a.deadline)}` : "-")}
+                        <Show when={a.last_correction_target || reasonLog?.correction_target}>
                           <div style={{ marginTop: 2, fontWeight: 600 }}>
-                            🎯 通知补正人：{reasonLog.correction_target}
+                            🎯 通知补正人：{a.last_correction_target || reasonLog?.correction_target}
                           </div>
                         </Show>
-                        <Show when={reasonLog?.status_conflict === 1}>
+                        <Show when={hasConflict}>
                           <div style={{ marginTop: 2 }}>
                             <span class="tag tag-conflict">状态冲突已保留原值</span>
-                            <Show when={reasonLog?.to_status}>原值 → {statusDisplay(reasonLog.to_status!)}</Show>
                           </div>
                         </Show>
                       </td>
@@ -186,6 +199,7 @@ const CorrectionsPage: Component = () => {
                 <th>对应线索</th>
                 <th>发起人</th>
                 <th>目标补正人</th>
+                <th>冲突类型</th>
                 <th>异常/补正原因</th>
                 <th>需补正字段</th>
                 <th>状态</th>
@@ -195,16 +209,29 @@ const CorrectionsPage: Component = () => {
             </thead>
             <tbody>
               <For each={filtered()}>
-                {(c) => (
-                  <tr class={c.status === "pending" ? "row-warn" : ""}>
-                    <td style={{ fontWeight: 600 }}>
-                      <a href="javascript:void(0)" onClick={() => nav(`/application/${c.application_id}`)}>
-                        {c.clue_no} ↗
-                      </a>
-                    </td>
-                    <td>{c.requester_name}</td>
-                    <td style={{ color: "#b91c1c", fontWeight: 600 }}>{c.target_handler}</td>
-                    <td style={{ maxWidth: 320 }}>{c.reason}</td>
+                {(c) => {
+                  const typeMap: Record<string, string> = {
+                    return: "退回补正",
+                    handler_conflict: "处理人冲突",
+                    missing_evidence: "材料缺失",
+                    return_no_opinion: "退回无意见",
+                    correction_no_reason: "补正无原因",
+                  };
+                  const typeLabel = (c.conflict_type && typeMap[c.conflict_type]) || c.conflict_type || "补正";
+                  const typeBadge = c.conflict_type && c.conflict_type !== "return" ? "tag-conflict" : "tag-overdue";
+                  return (
+                    <tr class={c.status === "pending" ? "row-warn" : ""}>
+                      <td style={{ fontWeight: 600 }}>
+                        <a href="javascript:void(0)" onClick={() => nav(`/application/${c.application_id}`)}>
+                          {c.clue_no} ↗
+                        </a>
+                      </td>
+                      <td>{c.requester_name}</td>
+                      <td style={{ color: "#b91c1c", fontWeight: 600 }}>{c.target_handler}</td>
+                      <td>
+                        <span class={`tag ${typeBadge}`}>{typeLabel}</span>
+                      </td>
+                      <td style={{ maxWidth: 320 }}>{c.reason}</td>
                     <td>
                       <For each={(() => { try { return JSON.parse(c.field_list); } catch { return []; } })()}>
                         {(f: string) => <span class="badge badge-red" style={{ marginRight: 4 }}>{f}</span>}
@@ -257,7 +284,9 @@ const CorrectionsPage: Component = () => {
                   <span class="time">{formatDate(l.created_at)}</span>
                 </div>
                 <div class="timeline-body">
-                  <div style={{ color: "#b91c1c", fontWeight: 600 }}>⚠️ 保留原值：{l.to_status ? statusDisplay(l.to_status) : ""}（{l.clue_no || l.application_id}）</div>
+                  <div style={{ color: "#b91c1c", fontWeight: 600 }}>
+                    ⚠️ 保留原值：{l.preserved_status ? statusDisplay(l.preserved_status) : l.to_status ? statusDisplay(l.to_status) : ""}（{l.clue_no || l.application_id}）
+                  </div>
                   {l.reason && <div style={{ marginTop: 4 }}>冲突原因：{l.reason}</div>}
                   {l.correction_target && <div style={{ marginTop: 4, color: "#92400e", fontWeight: 600 }}>🎯 需要由 {l.correction_target} 补正后再继续</div>}
                 </div>

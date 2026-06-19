@@ -41,8 +41,12 @@ export interface FosterApplication {
   health_check_status: string;
   pickup_confirm_status: string;
   current_handler?: string;
+  current_handler_name?: string;
   deadline?: string;
   is_overdue: number;
+  last_conflict_reason?: string;
+  last_correction_target?: string;
+  last_preserved_status?: string;
   created_at: string;
   updated_at: string;
 }
@@ -64,6 +68,7 @@ export interface UpdateStatusResponse {
   message: string;
   need_correction_from?: string;
   preserved_status?: string;
+  conflict_reason?: string;
 }
 
 export interface AuditLog {
@@ -73,13 +78,16 @@ export interface AuditLog {
   operator_id: string;
   operator_name: string;
   action: string;
+  action_type?: string;
   from_status?: string;
   to_status?: string;
   reason?: string;
   evidence?: string;
   correction_target?: string;
+  previous_handler_id?: string;
   previous_result?: string;
   status_conflict: number;
+  preserved_status?: string;
   created_at: string;
 }
 
@@ -90,8 +98,10 @@ export interface CorrectionRequest {
   requester_id: string;
   requester_name: string;
   target_handler: string;
+  target_handler_id?: string;
   reason: string;
   field_list: string;
+  conflict_type?: string;
   status: string;
   created_at: string;
   resolved_at?: string;

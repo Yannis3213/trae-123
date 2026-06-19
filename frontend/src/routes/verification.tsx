@@ -73,7 +73,7 @@ const ListTable: Component<{ data: FosterApplication[]; rowClass?: string; nav: 
             <th>线索编号</th>
             <th>主人/宠物</th>
             <th>时限截止</th>
-            <th>状态</th>
+            <th>状态 / 冲突</th>
             <th>健康检查</th>
             <th>接回确认</th>
             <th>操作</th>
@@ -81,26 +81,38 @@ const ListTable: Component<{ data: FosterApplication[]; rowClass?: string; nav: 
         </thead>
         <tbody>
           <For each={p.data}>
-            {(a) => (
-              <tr class={p.rowClass}>
-                <td style={{ fontWeight: 600 }}>
-                  {a.clue_no}
-                  <Show when={a.is_overdue === 1}>
-                    <span class="tag tag-overdue" style={{ marginLeft: 6 }}>逾期</span>
-                  </Show>
-                </td>
-                <td>
-                  <div>{a.owner_name} ({a.owner_phone})</div>
-                  <div style={{ color: "#6b7280", fontSize: 12, marginTop: 2 }}>
-                    {a.pet_name} · {a.pet_breed} · {a.pet_age}岁
-                  </div>
-                </td>
-                <td>{formatDate(a.deadline)}</td>
-                <td>
-                  <span class="badge" style={{ background: statusColor(a.status) + "22", color: statusColor(a.status) }}>
-                    {statusDisplay(a.status)}
-                  </span>
-                </td>
+            {(a) => {
+              const hasConflict = !!a.last_conflict_reason && !!a.last_correction_target;
+              const rowCls = hasConflict ? "row-warn" : p.rowClass;
+              return (
+                <tr class={rowCls}>
+                  <td style={{ fontWeight: 600 }}>
+                    {a.clue_no}
+                    <Show when={a.is_overdue === 1}>
+                      <span class="tag tag-overdue" style={{ marginLeft: 6 }}>逾期</span>
+                    </Show>
+                    <Show when={hasConflict}>
+                      <span class="tag tag-conflict" style={{ marginLeft: 6 }}>⚡ 冲突</span>
+                    </Show>
+                  </td>
+                  <td>
+                    <div>{a.owner_name} ({a.owner_phone})</div>
+                    <div style={{ color: "#6b7280", fontSize: 12, marginTop: 2 }}>
+                      {a.pet_name} · {a.pet_breed} · {a.pet_age}岁
+                    </div>
+                  </td>
+                  <td>{formatDate(a.deadline)}</td>
+                  <td>
+                    <span class="badge" style={{ background: statusColor(a.status) + "22", color: statusColor(a.status) }}>
+                      {statusDisplay(a.status)}
+                    </span>
+                    <Show when={hasConflict}>
+                      <div style={{ marginTop: 4, fontSize: 11, color: "#b45309", lineHeight: 1.4 }}>
+                        <div>🔒 原值：{a.last_preserved_status ? statusDisplay(a.last_preserved_status) : statusDisplay(a.status)}</div>
+                        <div>🎯 补正：{a.last_correction_target}</div>
+                      </div>
+                    </Show>
+                  </td>
                 <td>
                   <span class={`badge ${a.health_check_status === "passed" ? "badge-green" : a.health_check_status === "missing" ? "badge-red" : a.health_check_status === "rejected" ? "badge-red" : "badge-gray"}`}>
                     {healthStatusDisplay(a.health_check_status)}

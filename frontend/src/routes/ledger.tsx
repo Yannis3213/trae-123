@@ -117,16 +117,21 @@ const LedgerPage: Component = () => {
             <tbody>
               <For each={apps()}>
                 {(a: FosterApplication) => {
+                  const hasConflict = !!a.last_conflict_reason && !!a.last_correction_target;
                   const rowCls =
-                    a.is_overdue === 1 ? "row-alert"
-                      : a.status === "abnormal_return" ? "row-warn"
-                        : "";
+                    hasConflict ? "row-warn"
+                      : a.is_overdue === 1 ? "row-alert"
+                        : a.status === "abnormal_return" ? "row-warn"
+                          : "";
                   return (
                     <tr class={rowCls}>
                       <td style={{ fontWeight: 600 }}>
                         {a.clue_no}
                         <Show when={a.is_overdue === 1}>
                           <span class="tag tag-overdue" style={{ marginLeft: 6 }}>已逾期</span>
+                        </Show>
+                        <Show when={hasConflict}>
+                          <span class="tag tag-conflict" style={{ marginLeft: 6 }}>⚡ 状态冲突</span>
                         </Show>
                       </td>
                       <td>
@@ -144,6 +149,12 @@ const LedgerPage: Component = () => {
                         <span class="badge" style={{ background: statusColor(a.status) + "22", color: statusColor(a.status) }}>
                           {statusDisplay(a.status)}
                         </span>
+                        <Show when={hasConflict}>
+                          <div style={{ marginTop: 4, fontSize: 11, color: "#b45309", lineHeight: 1.4 }}>
+                            <div>🔒 原值：{a.last_preserved_status ? statusDisplay(a.last_preserved_status) : statusDisplay(a.status)}</div>
+                            <div>🎯 补正：{a.last_correction_target}</div>
+                          </div>
+                        </Show>
                       </td>
                       <td>
                         <span class={`badge ${a.health_check_status === "passed" ? "badge-green" : a.health_check_status === "missing" || a.health_check_status === "rejected" ? "badge-red" : "badge-gray"}`}>
