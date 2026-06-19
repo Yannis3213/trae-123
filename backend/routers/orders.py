@@ -294,6 +294,109 @@ async def return_order(request):
         db.close()
 
 
+def _validate_import_row(row, row_num, now, db):
+    errors = []
+
+    customer_name = row.get("customer_name", "").strip()
+    if not customer_name:
+        errors.append({"reason": "客户名称不能为空", "error_type": "material"})
+
+    fault_desc = row.get("fault_desc", "").strip()
+    if not fault_desc:
+        errors.append({"reason": "故障描述不能为空", "error_type": "material"})
+
+    deadline = row.get("deadline", "").strip()
+    deadline_dt = None
+    if deadline:
+        try:
+            deadline_dt = datetime.fromisoformat(deadline)
+        except ValueError:
+            errors.append({"reason": "截止时间格式错误，应为 ISO 格式如 2025-07-01T09:00:00", "error_type": "material"})
+    else:
+        errors.append({"reason": "截止时间不能为空", "error_type": "material"})
+
+    if not errors and deadline_dt:
+        if deadline_dt < now:
+            errors.append({"reason": f"截止时间 {deadline} 已逾期，当前时间 {now.isoformat()}", "error_type": "timeout"})
+
+    material_flag = row.get("material_flag", "").strip().lower()
+    if material_flag in ("缺料", "无", "no", "none", "false", "0"):
+        errors.append({"reason": "检测到缺料标记：维修所需配件不足", "error_type": "material"})
+
+    order_no = row.get("order_no", "").strip()
+    if order_no:
+        existing = db.execute("SELECT id, status FROM repair_orders WHERE order_no = ?", (order_no,)).fetchone()
+        if existing:
+            errors.append({
+                "reason": f"工单号 {order_no} 已存在（当前状态：{existing['status']}）",
+                "error_type": "status_conflict"
+            })
+
+    return errors, customer_name, fault_desc, deadline, order_no, deadline_dt
+
+
+def _persist_import_detail(db, batch_id, row_num, row, import_status, fail_reason=None, fail_type=None, order_id=None):
+    detail_id = str(uuid.uuid4())[:8]
+    db.execute(
+        """INSERT INTO import_details
+        (id, batch_id, row_number, order_no, customer_name, product_model, fault_desc, repair_reason, deadline,
+         import_status, fail_reason, fail_type, order_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            detail_id, batch_id, row_num,
+            row.get("order_no", "").strip(),
+            row.get("customer_name", "").strip(),
+            row.get("product_model", "").strip(),
+            row.get("fault_desc", "").strip(),
+            row.get("repair_reason", "").strip(),
+            row.get("deadline", "").strip(),
+            import_status, fail_reason, fail_type, order_id,
+        ),
+    )
+    return detail_id
+
+
+def _create_exception_order(db, row, errors, batch_id, operator_id, username):
+    customer_name = row.get("customer_name", "").strip() or "未知客户"
+    fault_desc = row.get("fault_desc", "").strip()
+    order_no = row.get("order_no", "").strip() or f"EX-{datetime.utcnow().strftime('%Y%m%d')}-{str(uuid.uuid4())[:4]}"
+    order_id = str(uuid.uuid4())[:8]
+    now = datetime.utcnow().isoformat()
+    primary_error = errors[0]
+    exception_type = primary_error.get("error_type", "status_conflict")
+    exception_desc = "; ".join([e.get("reason", "") for e in errors])
+
+    db.execute(
+        """INSERT INTO repair_orders
+        (id, order_no, customer_name, product_model, fault_desc, repair_reason, status, exception_type,
+         creator_id, created_at, updated_at, deadline, batch_id, assignee, responsibility)
+        VALUES (?, ?, ?, ?, ?, ?, 'exception', ?, ?, ?, ?, ?, ?, ?, '异常单-导入校验失败')""",
+        (
+            order_id, order_no, customer_name,
+            row.get("product_model", "").strip(),
+            fault_desc or "批量导入校验失败",
+            row.get("repair_reason", "").strip(),
+            exception_type,
+            operator_id, now, now,
+            row.get("deadline", "").strip() or None,
+            batch_id,
+        ),
+    )
+
+    ex_id = str(uuid.uuid4())[:8]
+    db.execute(
+        "INSERT INTO exception_reasons (id, order_id, exception_type, description, created_at) VALUES (?, ?, ?, ?, ?)",
+        (ex_id, order_id, exception_type, f"批量导入校验异常：{exception_desc}", now),
+    )
+
+    db.execute(
+        "INSERT INTO process_records (id, order_id, action, operator_id, operator_name, role, remark, created_at) VALUES (?, ?, 'create', ?, ?, 'service_staff', ?, ?)",
+        (str(uuid.uuid4())[:8], order_id, operator_id, username, f"批量导入校验失败，自动生成异常单：{exception_desc}", now),
+    )
+
+    return order_id, exception_type, exception_desc
+
+
 async def batch_import(request):
     form = await request.form()
     file = form.get("file")
@@ -302,6 +405,7 @@ async def batch_import(request):
     if not file:
         return JSONResponse({"error": "请上传文件", "error_type": "material"}, status_code=400)
 
+    filename = file.filename or "unknown.csv"
     content = await file.read()
     try:
         text = content.decode("utf-8-sig")
@@ -313,7 +417,8 @@ async def batch_import(request):
 
     reader = csv.DictReader(io.StringIO(text))
     batch_id = f"batch_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
-    results = {"batch_id": batch_id, "total": 0, "success": 0, "failed": 0, "errors": []}
+    now = datetime.utcnow()
+    results = {"batch_id": batch_id, "total": 0, "success": 0, "failed": 0, "exception_orders": 0, "errors": [], "details": []}
 
     db = get_db()
     try:
@@ -321,65 +426,81 @@ async def batch_import(request):
         if not user or user["role"] != "service_staff":
             return JSONResponse({"error": "仅客服专员可批量导入", "error_type": "permission"}, status_code=403)
 
-        for i, row in enumerate(reader, start=2):
-            results["total"] += 1
-            errors = []
+        batch_uuid = str(uuid.uuid4())[:8]
+        db.execute(
+            """INSERT INTO import_batches
+            (id, batch_id, filename, operator_id, total_count, success_count, failed_count, created_at)
+            VALUES (?, ?, ?, ?, 0, 0, 0, ?)""",
+            (batch_uuid, batch_id, filename, operator_id, now.isoformat()),
+        )
 
-            customer_name = row.get("customer_name", "").strip()
-            if not customer_name:
-                errors.append({"row": i, "reason": "客户名称不能为空", "error_type": "material"})
+        rows = list(reader)
+        results["total"] = len(rows)
 
-            fault_desc = row.get("fault_desc", "").strip()
-            if not fault_desc:
-                errors.append({"row": i, "reason": "故障描述不能为空", "error_type": "material"})
-
-            deadline = row.get("deadline", "").strip()
-            if deadline:
-                try:
-                    datetime.fromisoformat(deadline)
-                except ValueError:
-                    errors.append({"row": i, "reason": "截止时间格式错误", "error_type": "material"})
+        for i, row in enumerate(rows, start=2):
+            errors, customer_name, fault_desc, deadline, order_no, deadline_dt = _validate_import_row(row, i, now, db)
 
             if errors:
                 results["failed"] += 1
-                results["errors"].extend(errors)
+                for e in errors:
+                    results["errors"].append({"row": i, "reason": e["reason"], "error_type": e["error_type"]})
+
+                exc_order_id, exc_type, exc_desc = _create_exception_order(db, row, errors, batch_id, operator_id, user["username"])
+                results["exception_orders"] += 1
+                _persist_import_detail(db, batch_id, i, row, "failed", exc_desc, exc_type, exc_order_id)
                 continue
 
             order_id = str(uuid.uuid4())[:8]
-            order_no = row.get("order_no", "").strip() or f"WX-{datetime.utcnow().strftime('%Y%m%d')}-{order_id}"
-            now = datetime.utcnow().isoformat()
+            final_order_no = order_no or f"WX-{datetime.utcnow().strftime('%Y%m%d')}-{order_id}"
+            now_str = now.isoformat()
+            assignee = None
+            responsibility = None
+
+            if deadline_dt and (deadline_dt - now).days < 1:
+                assignee = "紧急处理组"
+                responsibility = "临期工单-需优先处理"
 
             try:
                 db.execute(
                     """INSERT INTO repair_orders
-                    (id, order_no, customer_name, product_model, fault_desc, repair_reason, status, creator_id, created_at, updated_at, deadline, batch_id)
-                    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)""",
+                    (id, order_no, customer_name, product_model, fault_desc, repair_reason, status, creator_id,
+                     created_at, updated_at, deadline, batch_id, assignee, responsibility)
+                    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
-                        order_id,
-                        order_no,
-                        customer_name,
-                        row.get("product_model", ""),
-                        fault_desc,
-                        row.get("repair_reason", ""),
-                        operator_id,
-                        now,
-                        now,
-                        deadline or None,
-                        batch_id,
+                        order_id, final_order_no, customer_name,
+                        row.get("product_model", "").strip(),
+                        fault_desc, row.get("repair_reason", "").strip(),
+                        operator_id, now_str, now_str, deadline or None,
+                        batch_id, assignee, responsibility,
                     ),
                 )
                 db.execute(
-                    "INSERT INTO process_records (id, order_id, action, operator_id, operator_name, role, remark, created_at) VALUES (?, ?, 'create', ?, ?, 'service_staff', '批量导入创建返修工单', ?)",
-                    (str(uuid.uuid4())[:8], order_id, operator_id, user["username"], now),
+                    "INSERT INTO process_records (id, order_id, action, operator_id, operator_name, role, remark, created_at) VALUES (?, ?, 'create', ?, ?, 'service_staff', ?, ?)",
+                    (str(uuid.uuid4())[:8], order_id, operator_id, user["username"],
+                     f"批量导入创建返修工单{responsibility and '，' + responsibility or ''}", now_str),
                 )
                 results["success"] += 1
+                _persist_import_detail(db, batch_id, i, row, "success", order_id=order_id)
             except Exception as e:
                 results["failed"] += 1
-                results["errors"].append({"row": i, "reason": str(e), "error_type": "status"})
+                err_msg = str(e)
+                error_type = "status_conflict" if "UNIQUE" in err_msg else "status"
+                results["errors"].append({"row": i, "reason": err_msg, "error_type": error_type})
+
+                errors = [{"reason": f"数据库写入失败：{err_msg}", "error_type": error_type}]
+                exc_order_id, exc_type, exc_desc = _create_exception_order(db, row, errors, batch_id, operator_id, user["username"])
+                results["exception_orders"] += 1
+                _persist_import_detail(db, batch_id, i, row, "failed", exc_desc, exc_type, exc_order_id)
 
         db.execute(
+            "UPDATE import_batches SET total_count = ?, success_count = ?, failed_count = ? WHERE batch_id = ?",
+            (results["total"], results["success"], results["failed"], batch_id),
+        )
+
+        audit_content = f"批量导入{results['total']}条返修工单，成功{results['success']}条，失败{results['failed']}条，生成异常单{results['exception_orders']}张"
+        db.execute(
             "INSERT INTO audit_notes (id, batch_id, content, operator_id, created_at) VALUES (?, ?, ?, ?, ?)",
-            (str(uuid.uuid4())[:8], batch_id, f"批量导入{results['total']}条返修工单，成功{results['success']}条，失败{results['failed']}条", operator_id, datetime.utcnow().isoformat()),
+            (str(uuid.uuid4())[:8], batch_id, audit_content, operator_id, now.isoformat()),
         )
 
         db.commit()
@@ -391,16 +512,60 @@ async def batch_import(request):
         db.close()
 
 
+async def list_import_batches(request):
+    db = get_db()
+    try:
+        rows = db.execute(
+            """SELECT b.*, u.username, u.role
+               FROM import_batches b
+               LEFT JOIN users u ON b.operator_id = u.id
+               ORDER BY b.created_at DESC
+               LIMIT 100"""
+        ).fetchall()
+        return JSONResponse({"batches": [_row_to_dict(r) for r in rows]})
+    finally:
+        db.close()
+
+
 async def get_import_result(request):
     batch_id = request.path_params["batch_id"]
     db = get_db()
     try:
+        batch = db.execute(
+            """SELECT b.*, u.username, u.role
+               FROM import_batches b
+               LEFT JOIN users u ON b.operator_id = u.id
+               WHERE b.batch_id = ?""",
+            (batch_id,),
+        ).fetchone()
+        if not batch:
+            return JSONResponse({"error": "批次不存在", "error_type": "material"}, status_code=404)
+
+        details = db.execute(
+            """SELECT d.*, ro.order_no as linked_order_no, ro.status as linked_order_status
+               FROM import_details d
+               LEFT JOIN repair_orders ro ON d.order_id = ro.id
+               WHERE d.batch_id = ?
+               ORDER BY d.row_number""",
+            (batch_id,),
+        ).fetchall()
+
         orders = db.execute("SELECT * FROM repair_orders WHERE batch_id = ?", (batch_id,)).fetchall()
         audit = db.execute("SELECT * FROM audit_notes WHERE batch_id = ?", (batch_id,)).fetchall()
+        exceptions = db.execute(
+            """SELECT er.*, ro.order_no
+               FROM exception_reasons er
+               LEFT JOIN repair_orders ro ON er.order_id = ro.id
+               WHERE ro.batch_id = ?""",
+            (batch_id,),
+        ).fetchall()
+
         return JSONResponse({
-            "batch_id": batch_id,
+            "batch": _row_to_dict(batch),
+            "details": [_row_to_dict(d) for d in details],
             "orders": [_row_to_dict(o) for o in orders],
             "audit": [_row_to_dict(a) for a in audit],
+            "exceptions": [_row_to_dict(e) for e in exceptions],
         })
     finally:
         db.close()
@@ -467,5 +632,57 @@ async def export_audit(request):
             media_type="text/csv",
             headers={"Content-Disposition": "attachment; filename=audit_export.csv"},
         )
+    finally:
+        db.close()
+
+
+async def create_attachment(request):
+    order_id = request.path_params["id"]
+    form = await request.form()
+    file = form.get("file")
+    operator_id = form.get("operator_id", "u1")
+
+    if not file:
+        return JSONResponse({"error": "请上传文件", "error_type": "material"}, status_code=400)
+
+    db = get_db()
+    try:
+        user = db.execute("SELECT * FROM users WHERE id = ?", (operator_id,)).fetchone()
+        if not user:
+            return JSONResponse({"error": "用户不存在", "error_type": "permission"}, status_code=403)
+
+        order = db.execute("SELECT * FROM repair_orders WHERE id = ?", (order_id,)).fetchone()
+        if not order:
+            return JSONResponse({"error": "工单不存在", "error_type": "status"}, status_code=404)
+
+        content = await file.read()
+        filename = file.filename or "unknown"
+        project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        if isinstance(project_root, tuple):
+            project_root = project_root[0]
+        upload_dir = os.path.join(project_root, "uploads")
+        os.makedirs(upload_dir, exist_ok=True)
+        file_id = str(uuid.uuid4())[:8]
+        file_path = os.path.join(upload_dir, f"{file_id}_{filename}")
+        with open(file_path, "wb") as f:
+            f.write(content)
+
+        att_id = str(uuid.uuid4())[:8]
+        now = datetime.utcnow().isoformat()
+        db.execute(
+            "INSERT INTO attachments (id, order_id, filename, file_path, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (att_id, order_id, filename, file_path, operator_id, now),
+        )
+        db.execute(
+            "INSERT INTO process_records (id, order_id, action, operator_id, operator_name, role, remark, created_at) VALUES (?, ?, 'upload_attachment', ?, ?, ?, ?, ?)",
+            (str(uuid.uuid4())[:8], order_id, operator_id, user["username"], user["role"], f"上传附件：{filename}", now),
+        )
+        db.commit()
+
+        attachment = db.execute("SELECT * FROM attachments WHERE id = ?", (att_id,)).fetchone()
+        return JSONResponse(_row_to_dict(attachment), status_code=201)
+    except Exception as e:
+        db.rollback()
+        return JSONResponse({"error": str(e), "error_type": "status"}, status_code=400)
     finally:
         db.close()

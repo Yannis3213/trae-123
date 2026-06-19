@@ -72,6 +72,10 @@ export async function batchImport(formData) {
   return data
 }
 
+export async function listImportBatches() {
+  return apiFetch('/import/batches')
+}
+
 export async function getImportResult(batchId) {
   return apiFetch(`/import/${batchId}`)
 }
@@ -87,4 +91,16 @@ export async function getAuditStats() {
 
 export async function exportAudit() {
   window.open(`${API_BASE}/audit/export`, '_blank')
+}
+
+export async function uploadAttachment(orderId, formData) {
+  const res = await fetch(`${API_BASE}/orders/${orderId}/attachments`, {
+    method: 'POST',
+    body: formData,
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw { status: res.status, ...data }
+  }
+  return data
 }

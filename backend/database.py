@@ -80,6 +80,34 @@ CREATE TABLE IF NOT EXISTS exception_reasons (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS import_batches (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT UNIQUE NOT NULL,
+    filename TEXT NOT NULL,
+    operator_id TEXT NOT NULL REFERENCES users(id),
+    total_count INTEGER NOT NULL DEFAULT 0,
+    success_count INTEGER NOT NULL DEFAULT 0,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS import_details (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL REFERENCES import_batches(batch_id) ON DELETE CASCADE,
+    row_number INTEGER NOT NULL,
+    order_no TEXT,
+    customer_name TEXT,
+    product_model TEXT,
+    fault_desc TEXT,
+    repair_reason TEXT,
+    deadline TEXT,
+    import_status TEXT NOT NULL CHECK(import_status IN ('success', 'failed')),
+    fail_reason TEXT,
+    fail_type TEXT CHECK(fail_type IN ('material', 'permission', 'timeout', 'status_conflict')),
+    order_id TEXT REFERENCES repair_orders(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_orders_status ON repair_orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_creator ON repair_orders(creator_id);
 CREATE INDEX IF NOT EXISTS idx_orders_batch ON repair_orders(batch_id);
@@ -87,6 +115,9 @@ CREATE INDEX IF NOT EXISTS idx_records_order ON process_records(order_id);
 CREATE INDEX IF NOT EXISTS idx_audit_batch ON audit_notes(batch_id);
 CREATE INDEX IF NOT EXISTS idx_exceptions_order ON exception_reasons(order_id);
 CREATE INDEX IF NOT EXISTS idx_exceptions_type ON exception_reasons(exception_type);
+CREATE INDEX IF NOT EXISTS idx_import_batches_time ON import_batches(created_at);
+CREATE INDEX IF NOT EXISTS idx_import_details_batch ON import_details(batch_id);
+CREATE INDEX IF NOT EXISTS idx_import_details_fail ON import_details(fail_type);
 """)
 
     cursor.executemany(

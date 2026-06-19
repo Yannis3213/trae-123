@@ -18,9 +18,11 @@ from routers.orders import (
     return_order,
     batch_import,
     get_import_result,
+    list_import_batches,
     list_audit,
     audit_stats,
     export_audit,
+    create_attachment,
 )
 
 middleware = [
@@ -43,10 +45,12 @@ routes = [
     Route("/api/orders/{id}/review", review_order, methods=["PUT"]),
     Route("/api/orders/{id}/return", return_order, methods=["PUT"]),
     Route("/api/import", batch_import, methods=["POST"]),
+    Route("/api/import/batches", list_import_batches, methods=["GET"]),
     Route("/api/import/{batch_id}", get_import_result, methods=["GET"]),
     Route("/api/audit", list_audit, methods=["GET"]),
     Route("/api/audit/stats", audit_stats, methods=["GET"]),
     Route("/api/audit/export", export_audit, methods=["GET"]),
+    Route("/api/orders/{id}/attachments", create_attachment, methods=["POST"]),
 ]
 
 init_db()

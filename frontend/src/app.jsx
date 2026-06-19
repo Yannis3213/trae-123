@@ -6,19 +6,29 @@ import { LoginPage } from './pages/LoginPage.jsx'
 import { OrderList } from './pages/OrderList.jsx'
 import { OrderDetail } from './pages/OrderDetail.jsx'
 import { BatchImport } from './pages/BatchImport.jsx'
+import { BatchDetail } from './pages/BatchDetail.jsx'
 import { AuditQuery } from './pages/AuditQuery.jsx'
 
 const currentPath = signal('/')
 const currentOrderId = signal(null)
+const currentBatchId = signal(null)
 
 function handleRouteChange(e) {
   const url = e.url || e
   currentPath.value = url
-  const match = url.match(/^\/order\/(.+)$/)
-  if (match) {
-    currentOrderId.value = match[1]
+
+  const orderMatch = url.match(/^\/order\/(.+)$/)
+  if (orderMatch) {
+    currentOrderId.value = orderMatch[1]
   } else {
     currentOrderId.value = null
+  }
+
+  const batchMatch = url.match(/^\/import\/(.+)$/)
+  if (batchMatch) {
+    currentBatchId.value = batchMatch[1]
+  } else {
+    currentBatchId.value = null
   }
 }
 
@@ -28,7 +38,8 @@ function AppRouter({ onNavigate }) {
       <OrderList path="/" onNavigate={onNavigate} />
       <OrderDetail path="/order/:id" orderId={currentOrderId.value} onNavigate={onNavigate} />
       <BatchImport path="/import" />
-      <AuditQuery path="/audit" />
+      <BatchDetail path="/import/:id" batchId={currentBatchId.value} onNavigate={onNavigate} />
+      <AuditQuery path="/audit" onNavigate={onNavigate} />
     </Router>
   )
 }
