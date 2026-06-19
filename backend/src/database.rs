@@ -314,7 +314,7 @@ impl Database {
             let id = "FA002";
             let clue = "线索-2026-0002";
             let deadline = now.checked_sub_signed(Duration::days(1)).unwrap().to_rfc3339();
-            let conflict_reason = "缺证据+逾期：宠物疫苗接种证明原件照片缺失，处理时限已过期1天，请立即补正";
+            let conflict_reason = "签收前校验失败，缺少：健康检查报告未通过、接回确认未完成、缺少证据链上传";
             let correction_target = "李医师(u002)";
             let preserved = "pending_sign";
             conn.execute(
@@ -415,8 +415,8 @@ impl Database {
                 "system", "系统自动",
                 "李医师(u002)", "u002",
                 conflict_reason,
-                &serde_json::json!(["vaccine_certificate", "health_check_report"]).to_string(),
-                "overdue_missing", -2);
+                &serde_json::json!(["health_check_report", "pickup_confirmation", "evidence_chain"]).to_string(),
+                "missing_evidence", -2);
         }
 
         // ====== 案例③：退回补正 · 线索-2026-0003 · FA003 ======
@@ -426,7 +426,7 @@ impl Database {
             let clue = "线索-2026-0003";
             let deadline = now.checked_add_signed(Duration::days(2)).unwrap().to_rfc3339();
             let conflict_reason = "退回补正：宠物健康检查报告中血常规指标异常（白细胞偏高），需要重新提交最新检查报告";
-            let correction_target = "李医师(u002)";
+            let correction_target = "张医师(u001)";
             let preserved = "pending_sign";
             conn.execute(
                 r#"INSERT INTO foster_applications
@@ -498,7 +498,7 @@ impl Database {
                 from: Some("pending_sign"), to: Some("abnormal_return"),
                 reason: Some(conflict_reason),
                 evidence: None,
-                correction_target: Some("李医师(u002)"),
+                correction_target: Some("张医师(u001)"),
                 prev_handler: Some("u001"),
                 prev_result: Some("张医师完成初检，结论：血常规异常未通过"),
                 conflict: 0, preserved: None, offset_hours: -4,
@@ -507,20 +507,20 @@ impl Database {
             // 补正请求（退回补正）
             insert_correction(&conn, id, clue,
                 "u003", "王复核员",
-                "李医师(u002)", "u002",
+                "张医师(u001)", "u001",
                 conflict_reason,
                 &serde_json::json!(["health_check_report", "blood_test_report", "recheck_certificate"]).to_string(),
                 "return", -4);
         }
 
         // ====== 案例④：状态冲突 · 线索-2026-0004 · FA004 ======
-        // 全过程：创建 → 张医师处理 → 李医师同时操作 → 状态冲突（保留张医师原值） → 提示李医师补正
+        // 全过程：创建 → 张医师处理 → 李医师同时操作 → 状态冲突（保留张医师原值） → 提示张医师补正
         {
             let id = "FA004";
             let clue = "线索-2026-0004";
             let deadline = now.checked_add_signed(Duration::days(2)).unwrap().to_rfc3339();
-            let conflict_reason = "状态冲突：张医师（u001）和李医师（u002）同时操作签收。系统保留张医师的「待签收」原值，李医师需先确认上一处理人结果后再继续";
-            let correction_target = "李医师(u002)";
+            let conflict_reason = "状态冲突：当前处理人张医师(u001)与操作人李医师(u002)不一致，进入签收前必须检查上一处理人张医师的处理结果，上一结果未提供";
+            let correction_target = "张医师(u001)";
             let preserved = "pending_sign";
             conn.execute(
                 r#"INSERT INTO foster_applications
@@ -573,30 +573,30 @@ impl Database {
             });
             insert_audit(&conn, AuditSeed {
                 app_id: id, clue_no: clue, op_id: "u002", op_name: "李医师",
-                action: "并发操作冲突 · 保留原值", action_type: "conflict",
+                action: "并发操作冲突 · 保留原值", action_type: "conflict_handler",
                 from: Some("pending_sign"), to: Some("pending_sign"),
                 reason: Some(conflict_reason),
                 evidence: Some(serde_json::json!({
-                    "conflict_type": "concurrent_operation",
+                    "conflict_type": "handler_conflict",
                     "current_handler": "张医师(u001)",
                     "operator": "李医师(u002)",
                     "target_status_attempted": "signed",
                     "preserved_status": "pending_sign",
-                    "resolution": "保留原值，李医师需先确认上一处理人结果"
+                    "resolution": "保留原值，张医师需先完成处理并提供结果"
                 }).to_string()),
-                correction_target: Some("李医师(u002)"),
+                correction_target: Some("张医师(u001)"),
                 prev_handler: Some("u001"),
                 prev_result: None,
                 conflict: 1, preserved: Some("pending_sign"), offset_hours: -1,
             });
 
-            // 补正请求（状态冲突）
+            // 补正请求（状态冲突 · handler_conflict）
             insert_correction(&conn, id, clue,
-                "system", "系统自动",
-                "李医师(u002)", "u002",
+                "u002", "李医师",
+                "张医师(u001)", "u001",
                 conflict_reason,
-                &serde_json::json!(["previous_handler_result", "health_check_report", "evidence_chain"]).to_string(),
-                "conflict", -1);
+                &serde_json::json!(["previous_handler_result"]).to_string(),
+                "handler_conflict", -1);
         }
 
         // ====== 批量导入历史记录 ======

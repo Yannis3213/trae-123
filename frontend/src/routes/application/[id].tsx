@@ -1,10 +1,10 @@
 import { useNavigate, useParams } from "@solidjs/router";
 import { Component, createEffect, createResource, createSignal, For, Show } from "solid-js";
-import { Layout } from "../components/Layout";
+import { Layout } from "../../components/Layout";
 import {
   api, AuditLog, CorrectionRequest, formatDate, FosterApplication, getUser,
   healthStatusDisplay, pickupStatusDisplay, statusColor, statusDisplay
-} from "../lib/api";
+} from "../../lib/api";
 
 const ApplicationDetail: Component = () => {
   const params = useParams();

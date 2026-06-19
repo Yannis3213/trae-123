@@ -74,30 +74,30 @@ npm run dev        # 启动开发服务器，端口 3005
 - **核验点**：健康检查 = **缺证据（missing）**，时限已过 3 天
 - **冲突信息（主表三字段）**：
   - `last_conflict_reason`：签收前校验失败，缺少：健康检查报告未通过、接回确认未完成、缺少证据链上传
-  - `last_correction_target`：李医师(u002)
+  - `last_correction_target`：李医师(u002)（当前处理人）
   - `last_preserved_status`：pending_sign
 - **补正请求（1 条）**：`conflict_type=missing_evidence`，待处理
 - **用途**：演示缺证据 + 时限逾期 + 状态冲突三重异常
 
 ### ③ 退回补正（线索-2026-0003 · FA003）
 - **状态**：`异常回传（abnormal_return）`
-- **全过程审计（5 条）**：创建登记 → 分配李医师 → 健康检查未通过 → 尝试签收失败（冲突） → 王复核员退回
+- **全过程审计（5 条）**：创建登记 → 分配张医师 → 健康检查未通过 → 尝试签收失败（冲突） → 王复核员退回
 - **核验点**：健康检查 = **未通过（rejected）**
 - **退回意见**（SQLite 落地）：退回补正：宠物健康检查报告中血常规指标异常，需要重新提交
-- **补正请求（1 条）**：`conflict_type=return`，目标补正人=李医师(u002)，待处理
-- **补正字段**：health_check_report / pickup_confirmation / evidence_chain
+- **补正请求（1 条）**：`conflict_type=return`，目标补正人=张医师(u001)（当前处理人），待处理
+- **补正字段**：health_check_report / blood_test_report / recheck_certificate
 - **用途**：演示退回补正 → 补正入口处理 → 恢复待签收的全流程
 
 ### ④ 状态冲突（线索-2026-0004 · FA004）
 - **状态**：`待签收（pending_sign）` + **状态冲突**
 - **全过程审计（4 条）**：创建登记 → 分配张医师 → 材料初审中 → 李医师并发操作冲突
 - **冲突场景**：张医师（u001）正在办理，李医师（u002）并发尝试签收，**未提供上一处理人结果**
-- **冲突处理**：后端保留原值（pending_sign），返回 `need_correction_from = 张医师(u001)`
+- **冲突处理**：后端保留原值（pending_sign），返回 `need_correction_from = 张医师(u001)`（指向当前处理人）
 - **冲突信息（主表三字段）**：
-  - `last_conflict_reason`：状态冲突：当前处理人张医师与操作人李医师不一致，进入签收前必须检查上一处理人张医师的处理结果
+  - `last_conflict_reason`：状态冲突：当前处理人张医师(u001)与操作人李医师(u002)不一致，进入签收前必须检查上一处理人张医师的处理结果，上一结果未提供
   - `last_correction_target`：张医师(u001)
   - `last_preserved_status`：pending_sign
-- **补正请求（1 条）**：`conflict_type=handler_conflict`，待处理
+- **补正请求（1 条）**：`conflict_type=handler_conflict`，目标补正人=张医师(u001)（当前处理人），待处理
 - **用途**：演示并发操作下的处理人冲突检测与保留原值机制
 
 ### 冲突类型一览（`correction_requests.conflict_type`）
@@ -170,10 +170,10 @@ npm run dev        # 启动开发服务器，端口 3005
   "data": {
     "success": false,
     "conflict": true,
-    "message": "操作失败：状态冲突：当前处理人张医师与操作人李医师不一致...",
+    "message": "操作失败：状态冲突：当前处理人张医师(u001)与操作人李医师(u002)不一致...",
     "need_correction_from": "张医师(u001)",
     "preserved_status": "pending_sign",
-    "conflict_reason": "状态冲突：当前处理人张医师与操作人李医师不一致..."
+    "conflict_reason": "状态冲突：当前处理人张医师(u001)与操作人李医师(u002)不一致..."
   }
 }
 ```
