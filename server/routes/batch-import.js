@@ -1,6 +1,62 @@
 const { getDb, get, all, run } = require("../db");
 const { v4: uuidv4 } = require("uuid");
 
+const DIFF_FIELDS = [
+  { key: "member_id", label: "会员编号", strict: true },
+  { key: "member_name", label: "会员姓名", strict: false },
+  { key: "member_phone", label: "手机号", strict: false },
+  { key: "membership_type", label: "会籍类型", strict: false },
+  { key: "expiry_date", label: "到期日", strict: false },
+];
+
+function computeFieldDiffs(record, profile) {
+  const diffs = [];
+  for (const field of DIFF_FIELDS) {
+    const importVal = record[field.key];
+    const stdVal = profile ? profile[field.key] : null;
+    const hasImport = importVal !== undefined && importVal !== null && importVal !== "";
+    const hasStd = stdVal !== undefined && stdVal !== null && stdVal !== "";
+
+    if (!hasStd && hasImport) {
+      diffs.push({
+        field: field.key,
+        label: field.label,
+        standard: null,
+        imported: importVal,
+        type: "新增",
+      });
+    } else if (hasStd && !hasImport) {
+      diffs.push({
+        field: field.key,
+        label: field.label,
+        standard: stdVal,
+        imported: null,
+        type: "缺失",
+      });
+    } else if (hasStd && hasImport && String(stdVal).trim() !== String(importVal).trim()) {
+      diffs.push({
+        field: field.key,
+        label: field.label,
+        standard: stdVal,
+        imported: importVal,
+        type: "不一致",
+      });
+    }
+  }
+  return diffs;
+}
+
+function formatDiffDescription(diffs) {
+  if (!diffs || diffs.length === 0) return "无差异";
+  return diffs
+    .map((d) => {
+      if (d.type === "新增") return `${d.label}导入值「${d.imported}」（系统无档案）`;
+      if (d.type === "缺失") return `${d.label}缺失（系统应为「${d.standard}」）`;
+      return `${d.label}不一致：导入「${d.imported}」 vs 系统「${d.standard}」`;
+    })
+    .join("；");
+}
+
 async function batchImportRoutes(fastify) {
   fastify.post("/api/batch-import", async (request, reply) => {
     const { records, source = "批量导入" } = request.body || {};
@@ -18,27 +74,74 @@ async function batchImportRoutes(fastify) {
 
     for (const record of records) {
       const originalText = record.original_text || JSON.stringify(record);
-      const parsedData = JSON.stringify(record);
 
       if (!record.member_name || !record.member_id) {
         failCount++;
-        results.push({ record, status: "失败", reason: "缺少必填字段（会员姓名或会员编号）" });
+        const failDiffs = [{ field: "required", label: "必填字段", type: "缺失" }];
+        const parsedWithDiff = {
+          ...record,
+          diff_details: failDiffs,
+        };
+        results.push({
+          record,
+          status: "失败",
+          reason: "缺少必填字段（会员姓名或会员编号）",
+          diff_details: failDiffs,
+        });
         run(
           `INSERT INTO offline_ledger (batch_id, original_text, parsed_data, source, diff_description, is_duplicate, is_intercepted, interception_reason, task_id)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [batchId, originalText, parsedData, source, "缺少必填字段", 0, 1, "缺少必填字段", null]
+          [
+            batchId,
+            originalText,
+            JSON.stringify(parsedWithDiff),
+            source,
+            "缺少必填字段",
+            0,
+            1,
+            "缺少必填字段（会员姓名或会员编号）",
+            null,
+          ]
         );
         continue;
       }
 
-      const existing = get("SELECT id FROM renewal_tasks WHERE member_id = ? AND status != '已关闭'", [record.member_id]);
+      const profile = record.member_id
+        ? get("SELECT member_id, member_name, member_phone, membership_type, expiry_date FROM member_profiles WHERE member_id = ?", [record.member_id])
+        : null;
+
+      const diffs = computeFieldDiffs(record, profile);
+      const diffDesc = formatDiffDescription(diffs);
+      const parsedWithDiff = { ...record, diff_details: diffs };
+
+      const existing = get(
+        "SELECT id, member_name, member_id, status FROM renewal_tasks WHERE member_id = ? AND status != '已关闭'",
+        [record.member_id]
+      );
       if (existing) {
         duplicateCount++;
-        results.push({ record, status: "重复", reason: `会员${record.member_id}已有未关闭的续费任务`, existingTaskId: existing.id });
+        results.push({
+          record,
+          status: "重复",
+          reason: `会员${record.member_id}已有未关闭的续费任务 #${existing.id}`,
+          existingTaskId: existing.id,
+          diff_details: diffs,
+        });
         run(
-          `INSERT INTO offline_ledger (batch_id, original_text, parsed_data, source, diff_description, is_duplicate, is_intercepted, interception_reason, task_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [batchId, originalText, parsedData, source, "与已有续费任务重复", 1, 1, "重复回填拦截：与已有续费任务重复", existing.id]
+          `INSERT INTO offline_ledger (batch_id, original_text, parsed_data, source, diff_description, is_duplicate, duplicate_of, is_intercepted, interception_reason, task_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            batchId,
+            originalText,
+            JSON.stringify(parsedWithDiff),
+            source,
+            diffDesc,
+            1,
+            existing.id,
+            1,
+            `重复回填拦截：会员${record.member_id}已有续费任务 #${existing.id}（状态：${existing.status}）`,
+            existing.id,
+          ]
         );
         continue;
       }
@@ -52,6 +155,7 @@ async function batchImportRoutes(fastify) {
         else if (diffDays <= 7) tags.push("即将过期");
       }
       if (record.renewal_type === "优惠") tags.push("优惠待批");
+      if (diffs && diffs.length > 0) tags.push("字段差异");
 
       const taskResult = run(
         `INSERT INTO renewal_tasks (member_name, member_phone, member_id, membership_type, expiry_date, renewal_type, status, priority, responsible_person, deadline, exception_tags, source, batch_id, created_by)
@@ -68,31 +172,66 @@ async function batchImportRoutes(fastify) {
           record.deadline || null,
           JSON.stringify(tags),
           source,
-          batchId
+          batchId,
         ]
       );
+
+      const auditComment =
+        `批量导入创建（${batchId}）` +
+        (diffs && diffs.length > 0 ? `；差异校验：${diffDesc}` : "；差异校验：无差异");
 
       run(
         `INSERT INTO audit_trail (task_id, action, from_status, to_status, operator_id, operator_name, operator_role, comment)
          VALUES (?, '创建续费任务', null, '待派发', 1, '张顾问', 'membership_consultant', ?)`,
-        [taskResult.lastInsertRowid, `批量导入创建：${batchId}`]
+        [taskResult.lastInsertRowid, auditComment]
       );
 
       run(
         `INSERT INTO offline_ledger (batch_id, original_text, parsed_data, source, diff_description, is_duplicate, is_intercepted, interception_reason, task_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [batchId, originalText, parsedData, source, "无差异", 0, 0, null, taskResult.lastInsertRowid]
+        [
+          batchId,
+          originalText,
+          JSON.stringify(parsedWithDiff),
+          source,
+          diffDesc,
+          0,
+          0,
+          null,
+          taskResult.lastInsertRowid,
+        ]
       );
 
       successCount++;
-      results.push({ record, status: "成功", taskId: taskResult.lastInsertRowid });
+      results.push({
+        record,
+        status: "成功",
+        taskId: taskResult.lastInsertRowid,
+        diff_details: diffs,
+      });
     }
 
-    const batchStatus = failCount > 0 && successCount > 0 ? "部分失败" : failCount > 0 ? "部分失败" : "已完成";
+    const batchStatus =
+      failCount > 0 && successCount > 0
+        ? "部分失败"
+        : failCount > 0
+        ? "部分失败"
+        : duplicateCount > 0
+        ? "部分失败"
+        : "已完成";
     run(
       `INSERT INTO batch_imports (batch_id, file_name, total_count, success_count, fail_count, duplicate_count, status, source)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [batchId, request.body.file_name || "批量导入", records.length, successCount, failCount, duplicateCount, batchStatus, source]
+      [
+        batchId,
+        request.body.file_name || "批量导入",
+        records.length,
+        successCount,
+        failCount,
+        duplicateCount,
+        batchStatus,
+        source,
+      ]
     );
 
     return {
@@ -119,14 +258,42 @@ async function batchImportRoutes(fastify) {
     const tasks = all("SELECT * FROM renewal_tasks WHERE batch_id = ?", [request.params.batchId]);
     const ledger = all("SELECT * FROM offline_ledger WHERE batch_id = ?", [request.params.batchId]);
 
-    return { batch, tasks, ledger };
+    const parsedLedger = ledger.map((l) => {
+      const parsed = { ...l };
+      try {
+        const p = JSON.parse(l.parsed_data || "{}");
+        parsed.diff_details = p.diff_details || [];
+        parsed.record = p;
+      } catch {
+        parsed.diff_details = [];
+      }
+      return parsed;
+    });
+
+    return { batch, tasks, ledger: parsedLedger };
   });
 
   fastify.get("/api/batch-import/:batchId/results", async (request) => {
     await getDb();
     const ledger = all("SELECT * FROM offline_ledger WHERE batch_id = ?", [request.params.batchId]);
-    const tasks = all("SELECT id, member_name, member_id, status, exception_tags FROM renewal_tasks WHERE batch_id = ?", [request.params.batchId]);
-    return { ledger, tasks };
+    const tasks = all(
+      "SELECT id, member_name, member_id, status, exception_tags FROM renewal_tasks WHERE batch_id = ?",
+      [request.params.batchId]
+    );
+
+    const parsedLedger = ledger.map((l) => {
+      const parsed = { ...l };
+      try {
+        const p = JSON.parse(l.parsed_data || "{}");
+        parsed.diff_details = p.diff_details || [];
+        parsed.record = p;
+      } catch {
+        parsed.diff_details = [];
+      }
+      return parsed;
+    });
+
+    return { ledger: parsedLedger, tasks };
   });
 }
 
