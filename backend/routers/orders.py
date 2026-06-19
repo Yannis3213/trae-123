@@ -417,7 +417,14 @@ def _create_exception_order(db, row, errors, batch_id, operator_id, username):
 
 
 async def batch_import(request):
-    form = await request.form()
+    try:
+        form = await request.form()
+    except Exception as e:
+        return JSONResponse({
+            "error": f"表单解析失败：{str(e)}",
+            "error_type": _normalize_exception_type("material")
+        }, status_code=400)
+
     file = form.get("file")
     operator_id = form.get("operator_id", "u1")
 

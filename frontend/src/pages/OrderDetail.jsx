@@ -108,7 +108,14 @@ export function OrderDetail({ orderId, onNavigate }) {
       await uploadAttachment(orderId, formData)
       await fetchOrder()
     } catch (e) {
-      uploadError.value = e.error || '上传失败'
+      const errorType = e.error_type || 'status_conflict'
+      const errorTypeLabels = {
+        material: '材料问题',
+        permission: '权限问题',
+        timeout: '时限问题',
+        status_conflict: '状态冲突',
+      }
+      uploadError.value = `[${errorTypeLabels[errorType] || errorType}] ${e.error || '上传失败'}`
     } finally {
       uploading.value = false
       e.target.value = ''
@@ -435,64 +442,85 @@ export function OrderDetail({ orderId, onNavigate }) {
 
           {activeTab.value === 'attachments' && (
             <div>
-              <div style={{ marginBottom: '16px' }}>
-                <input
-                  type="file"
-                  onChange={handleFileUpload}
-                  disabled={uploading.value}
-                  style={{ display: 'none' }}
-                  id="file-upload"
-                />
-                <label
-                  htmlFor="file-upload"
-                  style={{
-                    display: 'inline-block',
-                    padding: '8px 16px',
-                    borderRadius: '8px',
-                    border: '1px dashed #f59e0b',
-                    backgroundColor: 'transparent',
-                    color: '#f59e0b',
-                    fontSize: '12px',
-                    fontWeight: 500,
-                    cursor: uploading.value ? 'not-allowed' : 'pointer',
-                    opacity: uploading.value ? 0.5 : 1,
-                  }}
-                >
-                  📎 {uploading.value ? '上传中...' : '点击上传附件'}
-                </label>
-                {uploadError.value && (
-                  <div style={{ marginTop: '8px', fontSize: '12px', color: '#ef4444' }}>
-                    {uploadError.value}
-                  </div>
-                )}
+              <div style={{ marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <input
+                    type="file"
+                    onChange={handleFileUpload}
+                    disabled={uploading.value}
+                    style={{ display: 'none' }}
+                    id="file-upload"
+                  />
+                  <label
+                    htmlFor="file-upload"
+                    style={{
+                      display: 'inline-block',
+                      padding: '8px 16px',
+                      borderRadius: '8px',
+                      border: '1px dashed #f59e0b',
+                      backgroundColor: 'transparent',
+                      color: '#f59e0b',
+                      fontSize: '12px',
+                      fontWeight: 500,
+                      cursor: uploading.value ? 'not-allowed' : 'pointer',
+                      opacity: uploading.value ? 0.5 : 1,
+                    }}
+                  >
+                    📎 {uploading.value ? '上传中...' : '点击上传附件'}
+                  </label>
+                  <button
+                    onClick={fetchOrder}
+                    style={{
+                      marginLeft: '8px',
+                      padding: '6px 12px',
+                      borderRadius: '6px',
+                      border: '1px solid #334155',
+                      backgroundColor: 'transparent',
+                      color: '#94a3b8',
+                      fontSize: '11px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🔄 刷新
+                  </button>
+                </div>
               </div>
+              {uploadError.value && (
+                <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#ef4444', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontWeight: 700 }}>⚠️</span>
+                  <span>{uploadError.value}</span>
+                </div>
+              )}
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '12px' }}>
                 {attachments.map((att) => (
                   <div
                     key={att.id}
                     style={{
-                      padding: '12px',
+                      padding: '14px',
                       borderRadius: '8px',
                       backgroundColor: '#0f172a',
                       border: '1px solid #334155',
                       display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
+                      alignItems: 'flex-start',
+                      gap: '12px',
                     }}
                   >
-                    <span style={{ fontSize: '24px' }}>📄</span>
+                    <span style={{ fontSize: '28px', flexShrink: 0 }}>📄</span>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: '12px', color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{att.filename}</div>
+                      <div style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{att.filename}</div>
+                      <div style={{ fontSize: '11px', color: '#f59e0b', marginTop: '4px', fontWeight: 500 }}>
+                        👤 {att.uploaded_by_name || att.uploaded_by}
+                      </div>
                       <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                        {att.uploaded_by_name || att.uploaded_by} · {att.created_at?.slice(0, 16).replace('T', ' ')}
+                        {att.created_at?.slice(0, 19).replace('T', ' ')}
                       </div>
                     </div>
                   </div>
                 ))}
                 {attachments.length === 0 && (
-                  <div style={{ gridColumn: '1 / -1', padding: '40px', textAlign: 'center', color: '#64748b' }}>
-                    暂无附件
+                  <div style={{ gridColumn: '1 / -1', padding: '40px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+                    暂无附件，点击上方按钮上传
                   </div>
                 )}
               </div>

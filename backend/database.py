@@ -186,5 +186,43 @@ CREATE INDEX IF NOT EXISTS idx_import_details_fail ON import_details(fail_type);
         demo_audit,
     )
 
+    demo_attachments = [
+        ("at1", "ro1", "故障现场照片.jpg", "/uploads/at1_故障现场照片.jpg", "u1", "2025-06-18T09:05:00"),
+        ("at2", "ro2", "维修检测报告.pdf", "/uploads/at2_维修检测报告.pdf", "u1", "2025-06-15T11:00:00"),
+        ("at3", "ro3", "配件采购单.xlsx", "/uploads/at3_配件采购单.xlsx", "u2", "2025-06-11T14:30:00"),
+        ("at4", "ro5", "缺料说明文档.docx", "/uploads/at4_缺料说明文档.docx", "u2", "2025-06-14T09:10:00"),
+    ]
+    cursor.executemany(
+        "INSERT OR IGNORE INTO attachments (id, order_id, filename, file_path, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        demo_attachments,
+    )
+
+    demo_batches = [
+        ("ib1", "batch_001", "20250618批量返修工单.csv", "u1", 3, 2, 1, "2025-06-18T09:00:00"),
+        ("ib2", "batch_002", "20250617售后工单导入.csv", "u1", 5, 4, 1, "2025-06-17T14:30:00"),
+    ]
+    cursor.executemany(
+        "INSERT OR IGNORE INTO import_batches (id, batch_id, filename, operator_id, total_count, success_count, failed_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        demo_batches,
+    )
+
+    demo_details = [
+        ("id1", "batch_001", 2, "WX-2024-0007", "测试客户A", "型号A", "故障A", "返修原因A", "2025-06-25T09:00:00", "success", None, None, "ro1"),
+        ("id2", "batch_001", 3, "WX-2024-0008", "测试客户B", "型号B", "故障B", "返修原因B", "2025-06-30T09:00:00", "success", None, None, "ro2"),
+        ("id3", "batch_001", 4, "WX-2024-0009", "测试客户C", "型号C", "故障C", "返修原因C", "2025-06-10T09:00:00", "failed", "截止时间已逾期", "timeout", "ro5"),
+        ("id4", "batch_002", 2, "WX-2024-0010", "客户D", "型号D", "故障D", "返修原因D", "2025-06-28T09:00:00", "success", None, None, "ro3"),
+        ("id5", "batch_002", 3, "WX-2024-0011", "客户E", "型号E", "故障E", "返修原因E", "2025-07-05T09:00:00", "success", None, None, "ro4"),
+        ("id6", "batch_002", 4, "WX-2024-0012", "客户F", "型号F", "故障F", "返修原因F", "2025-07-10T09:00:00", "success", None, None, "ro6"),
+        ("id7", "batch_002", 5, "WX-2024-0013", "客户G", "型号G", "故障G", "返修原因G", "2025-07-15T09:00:00", "success", None, None, "ro1"),
+        ("id8", "batch_002", 6, "WX-2024-0014", "客户H", "型号H", "故障H", "返修原因H", "2025-07-20T09:00:00", "failed", "检测到缺料标记", "material", "ro5"),
+    ]
+    cursor.executemany(
+        """INSERT OR IGNORE INTO import_details
+        (id, batch_id, row_number, order_no, customer_name, product_model, fault_desc, repair_reason, deadline,
+         import_status, fail_reason, fail_type, order_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        demo_details,
+    )
+
     conn.commit()
     conn.close()
