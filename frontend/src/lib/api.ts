@@ -155,6 +155,16 @@ export interface BatchImportRecord {
   created_at: string;
 }
 
+export interface SystemConfig {
+  frontend_port: string;
+  backend_port: string;
+  api_base_url: string;
+  allowed_origins: string[];
+  data_version: string;
+  db_path: string;
+  initialized_at: string;
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {}
@@ -243,6 +253,9 @@ export const api = {
 
   getBatchDetail: (id: string) =>
     request<any>(`/api/batch/records/${id}`),
+
+  getSystemConfig: () =>
+    request<SystemConfig>("/api/config"),
 };
 
 export const statusDisplay = (s: string) => {

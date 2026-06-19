@@ -48,6 +48,7 @@ export const Layout: Component<{ children: JSX.Element }> = (props) => {
         <A href="/batch" class={isActive("/batch") ? "active" : ""}>批量导入</A>
         <A href="/batch-audit" class={isActive("/batch-audit") ? "active" : ""}>批量审计记录</A>
         <A href="/corrections" class={isActive("/corrections") ? "active" : ""}>补正入口</A>
+        <A href="/settings" class={isActive("/settings") ? "active" : ""}>系统设置</A>
       </nav>
       <main class="main-content">{props.children}</main>
     </div>

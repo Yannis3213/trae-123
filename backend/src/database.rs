@@ -119,6 +119,13 @@ impl Database {
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE system_config (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                description TEXT,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE INDEX idx_foster_status ON foster_applications(status);
             CREATE INDEX idx_foster_clue ON foster_applications(clue_no);
             CREATE INDEX idx_foster_handler ON foster_applications(current_handler);
@@ -638,6 +645,45 @@ impl Database {
                 ).context("Failed to insert batch import item")?;
             }
         }
+
+        // === system_config 初始化 ===
+        let now_str = now.to_rfc3339();
+        let configs = vec![
+            ("frontend_port", "3005", "前端 SolidStart 服务端口"),
+            ("backend_port", "8005", "后端 Rust Axum 服务端口"),
+            ("api_base_url", "http://127.0.0.1:8005", "前端 API 基址"),
+            ("allowed_origins", r#"["http://localhost:3005","http://127.0.0.1:3005"]"#, "CORS 允许来源白名单"),
+            ("data_version", "2026.06.20-v1", "演示数据版本号"),
+            ("db_path", "data/pet_foster.db", "SQLite 数据库文件路径"),
+            ("initialized_at", &now_str, "数据库初始化时间"),
+        ];
+        for (key, value, desc) in &configs {
+            conn.execute(
+                "INSERT INTO system_config (key, value, description, updated_at) VALUES (?1,?2,?3,?4)",
+                params![key, value, desc, now_str],
+            ).context("Failed to insert system_config")?;
+        }
+
+        // 配置初始化审计日志
+        let config_reason = "前端端口=3005, 后端端口=8005, CORS白名单=[http://localhost:3005, http://127.0.0.1:3005], 数据版本=2026.06.20-v1";
+        insert_audit(&conn, AuditSeed {
+            app_id: "SYSTEM", clue_no: "",
+            op_id: "system", op_name: "系统自动",
+            action: "系统配置初始化", action_type: "config_init",
+            from: None, to: None,
+            reason: Some(config_reason),
+            evidence: Some(serde_json::json!({
+                "frontend_port": 3005,
+                "backend_port": 8005,
+                "api_base_url": "http://127.0.0.1:8005",
+                "allowed_origins": ["http://localhost:3005", "http://127.0.0.1:3005"],
+                "data_version": "2026.06.20-v1",
+                "db_path": "data/pet_foster.db"
+            }).to_string()),
+            correction_target: None,
+            prev_handler: None, prev_result: None,
+            conflict: 0, preserved: None, offset_hours: 0,
+        });
 
         Ok(())
     }

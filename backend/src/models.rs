@@ -234,6 +234,17 @@ pub struct ApplicationQueryParams {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SystemConfig {
+    pub frontend_port: String,
+    pub backend_port: String,
+    pub api_base_url: String,
+    pub allowed_origins: Vec<String>,
+    pub data_version: String,
+    pub db_path: String,
+    pub initialized_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ApiResponse<T: Serialize> {
     pub code: i32,
     pub message: String,

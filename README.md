@@ -41,6 +41,7 @@ npm run dev        # 启动开发服务器，端口 3005
 | **批量审计记录** | 顶部导航「批量审计记录」 | 每次批量导入审计留痕，点开可看每条明细和错误原因 |
 | **补正入口** | 顶部导航「补正入口」 | 异常申请、补正请求、状态冲突日志三合一；补正后状态返回待签收 |
 | **申请详情页** | `/application/:id` | 状态流转操作区 + 补正请求列表 + **证据链 / 异常原因审计时间轴** |
+| **系统设置** | 顶部导航「系统设置」 | 端口/CORS/数据版本统一可见链路：展示 API 基址、前端来源、后端允许来源、匹配验证 |
 
 ---
 
@@ -187,12 +188,12 @@ npm run dev        # 启动开发服务器，端口 3005
 | **前端 SolidStart 端口** | `3005`（vite + app.config.ts 双配置 `strictPort: true`） |
 | **后端 Axum 端口** | `8005`（`main.rs` 中 `127.0.0.1:8005`） |
 | **前端 API 基址** | `http://127.0.0.1:8005`（`src/lib/api.ts` → `API_BASE_URL`） |
-| **CORS 白名单**（后端） | `http://localhost:3005` + `http://127.0.0.1:8005`（见 `backend/src/main.rs` → `CorsLayer::new().allow_origin(...)`） |
+| **CORS 白名单**（后端） | `http://localhost:3005` + `http://127.0.0.1:3005`（见 `backend/src/main.rs` → `CorsLayer::new().allow_origin(...)`，前端「系统设置」页面可实时验证匹配状态） |
 | **SQLite 路径** | `backend/data/pet_foster.db`（`rusqlite + bundled`，无需系统安装 sqlite） |
 
 ---
 
-## 🗄️ SQLite Schema（6 张表 + 扩展字段）
+## 🗄️ SQLite Schema（7 张表 + 扩展字段）
 
 | 表名 | 作用 | 关键字段 |
 |---|---|---|
@@ -202,6 +203,7 @@ npm run dev        # 启动开发服务器，端口 3005
 | `correction_requests` | **补正请求**（退回/冲突时创建） | `target_handler`（目标补正人）、**`target_handler_id`**（目标补正人ID）、`reason`（退回/异常原因）、`field_list`（需补正字段 JSON）、**`conflict_type`**（冲突类型：return/handler_conflict/missing_evidence/...）、`status`、`resolved_at` |
 | `batch_imports` | 批量导入批次头 | `total_count / success_count / failed_count` |
 | `batch_import_items` | 批量导入明细（含失败原因） | `row_index`、`clue_no`、`success`、`error_message` |
+| **`system_config`** | **系统配置**（端口/CORS/版本） | `key`（配置键，主键）、`value`（配置值）、`description`（说明）、`updated_at`；`/api/config` 接口读取此表 |
 
 **索引**：`idx_foster_handler`（foster_applications.current_handler）、`idx_audit_conflict`（audit_logs.status_conflict）、`idx_correction_status`（correction_requests.status）
 
@@ -225,6 +227,7 @@ npm run dev        # 启动开发服务器，端口 3005
 | POST | `/api/batch/import` | 批量导入（返回部分成功/失败） |
 | GET | `/api/batch/records` | 批量审计列表 |
 | GET | `/api/batch/records/:id` | 批量审计明细（错误原因） |
+| GET | `/api/config` | **系统配置**（前端/后端端口、CORS 白名单、数据版本、数据库路径、初始化时间） |
 
 所有 API 统一响应格式：
 ```json

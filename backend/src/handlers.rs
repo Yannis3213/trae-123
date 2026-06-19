@@ -28,6 +28,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/batch/import", post(batch_import))
         .route("/api/batch/records", get(list_batch_records))
         .route("/api/batch/records/:id", get(get_batch_detail))
+        .route("/api/config", get(get_system_config))
         .route("/api/health", get(health_check))
         .with_state(state)
 }
@@ -915,4 +916,31 @@ async fn get_batch_detail(
     let mut list: Vec<BatchImportResultItem> = Vec::new();
     for row in rows { if let Ok(r) = row { list.push(r); } }
     Json(ApiResponse::ok(list))
+}
+
+async fn get_system_config(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<SystemConfig>> {
+    let conn = state.conn.lock().unwrap();
+    let get_value = |key: &str| -> String {
+        conn.query_row(
+            "SELECT value FROM system_config WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        ).unwrap_or_default()
+    };
+    let origins_raw = get_value("allowed_origins");
+    let origins: Vec<String> = serde_json::from_str(&origins_raw).unwrap_or_else(|_| {
+        origins_raw.split(',').map(|s| s.trim().to_string()).collect()
+    });
+    let config = SystemConfig {
+        frontend_port: get_value("frontend_port"),
+        backend_port: get_value("backend_port"),
+        api_base_url: get_value("api_base_url"),
+        allowed_origins: origins,
+        data_version: get_value("data_version"),
+        db_path: get_value("db_path"),
+        initialized_at: get_value("initialized_at"),
+    };
+    Json(ApiResponse::ok(config))
 }
