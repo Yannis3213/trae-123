@@ -502,15 +502,7 @@ export default function BatchImportPage() {
                   <button className="btn btn-sm btn-primary" onClick={async () => {
                     try {
                       const data = await fetchOfflineLedger();
-                      const parsed = (data.ledger || []).map((l) => {
-                        const p = { ...l };
-                        try {
-                          const j = JSON.parse(l.parsed_data || "{}");
-                          p.diff_details = j.diff_details || [];
-                        } catch { p.diff_details = []; }
-                        return p;
-                      });
-                      setLedger(parsed);
+                      setLedger(data.ledger || []);
                     } catch (err) { console.error(err); }
                   }}>查看全部台账</button>
                 </div>

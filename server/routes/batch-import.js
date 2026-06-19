@@ -1,5 +1,6 @@
 const { getDb, get, all, run } = require("../db");
 const { v4: uuidv4 } = require("uuid");
+const { requireRole } = require("../middleware/authenticate");
 
 const DIFF_FIELDS = [
   { key: "member_id", label: "会员编号", strict: true },
@@ -58,12 +59,15 @@ function formatDiffDescription(diffs) {
 }
 
 async function batchImportRoutes(fastify) {
-  fastify.post("/api/batch-import", async (request, reply) => {
+  fastify.post("/api/batch-import", {
+    preHandler: requireRole(["membership_consultant"]),
+  }, async (request, reply) => {
     const { records, source = "批量导入" } = request.body || {};
     if (!records || !Array.isArray(records) || records.length === 0) {
       return reply.code(400).send({ error: "导入记录不能为空" });
     }
 
+    const user = request.user;
     await getDb();
     const batchId = `BATCH-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${uuidv4().slice(0, 6)}`;
 
@@ -159,7 +163,7 @@ async function batchImportRoutes(fastify) {
 
       const taskResult = run(
         `INSERT INTO renewal_tasks (member_name, member_phone, member_id, membership_type, expiry_date, renewal_type, status, priority, responsible_person, deadline, exception_tags, source, batch_id, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, '待派发', ?, ?, ?, ?, ?, ?, 1)`,
+         VALUES (?, ?, ?, ?, ?, ?, '待派发', ?, ?, ?, ?, ?, ?, ?)`,
         [
           record.member_name,
           record.member_phone || null,
@@ -168,11 +172,12 @@ async function batchImportRoutes(fastify) {
           record.expiry_date || null,
           record.renewal_type || "提醒",
           record.priority || "中",
-          record.responsible_person || "张顾问",
+          record.responsible_person || user.name,
           record.deadline || null,
           JSON.stringify(tags),
           source,
           batchId,
+          user.id,
         ]
       );
 
@@ -182,8 +187,8 @@ async function batchImportRoutes(fastify) {
 
       run(
         `INSERT INTO audit_trail (task_id, action, from_status, to_status, operator_id, operator_name, operator_role, comment)
-         VALUES (?, '创建续费任务', null, '待派发', 1, '张顾问', 'membership_consultant', ?)`,
-        [taskResult.lastInsertRowid, auditComment]
+         VALUES (?, '创建续费任务', null, '待派发', ?, ?, ?, ?)`,
+        [taskResult.lastInsertRowid, user.id, user.name, user.role, auditComment]
       );
 
       run(

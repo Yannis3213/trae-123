@@ -198,9 +198,9 @@ async function initDatabase() {
       membership_type: "年卡", expiry_date: "2026-06-27",
       diff_details: []
     });
-    const dupM004 = JSON.stringify({
-      member_name: "李娜", member_phone: "13800001004", member_id: "M004",
-      membership_type: "年卡", expiry_date: "2026-07-05",
+    const dupM005 = JSON.stringify({
+      member_name: "周杰", member_phone: "13800001005", member_id: "M005",
+      membership_type: "季卡", expiry_date: "2026-06-25",
       diff_details: []
     });
     const newM009 = JSON.stringify({
@@ -213,7 +213,7 @@ async function initDatabase() {
     db.run("INSERT INTO audit_trail (task_id, action, from_status, to_status, operator_id, operator_name, operator_role, comment) VALUES (?, '创建续费任务', NULL, '待派发', 1, '张顾问', 'membership_consultant', '批量导入创建（BATCH-DEMO-DUP-03）；差异校验：无差异')", [task7Id]);
 
     db.run("INSERT INTO offline_ledger (batch_id, original_text, parsed_data, source, diff_description, is_duplicate, duplicate_of, is_intercepted, interception_reason, task_id, created_at) VALUES ('BATCH-DEMO-DUP-03', '赵强,13800001001,M001,年卡,2026-06-27', ?, '线下台账', '无差异', 1, 1, 1, '重复回填拦截：会员M001已有续费任务 #1（状态：待派发）', 1, datetime('now','localtime'))", [dupM001]);
-    db.run("INSERT INTO offline_ledger (batch_id, original_text, parsed_data, source, diff_description, is_duplicate, duplicate_of, is_intercepted, interception_reason, task_id, created_at) VALUES ('BATCH-DEMO-DUP-03', '李娜,13800001004,M004,年卡,2026-07-05', ?, '线下台账', '无差异', 1, 4, 1, '重复回填拦截：会员M004已有续费任务 #4（状态：已关闭）', 4, datetime('now','localtime'))", [dupM004]);
+    db.run("INSERT INTO offline_ledger (batch_id, original_text, parsed_data, source, diff_description, is_duplicate, duplicate_of, is_intercepted, interception_reason, task_id, created_at) VALUES ('BATCH-DEMO-DUP-03', '周杰,13800001005,M005,季卡,2026-06-25', ?, '线下台账', '无差异', 1, 5, 1, '重复回填拦截：会员M005已有续费任务 #5（状态：待派发）', 5, datetime('now','localtime'))", [dupM005]);
     db.run("INSERT INTO offline_ledger (batch_id, original_text, parsed_data, source, diff_description, is_duplicate, duplicate_of, is_intercepted, interception_reason, task_id, created_at) VALUES ('BATCH-DEMO-DUP-03', '陈晨,13900001009,M009,年卡,2026-08-01', ?, '线下台账', '无差异', 0, NULL, 0, NULL, ?, datetime('now','localtime'))", [newM009, task7Id]);
   }
 

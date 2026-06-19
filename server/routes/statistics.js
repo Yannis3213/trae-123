@@ -43,7 +43,18 @@ async function statisticsRoutes(fastify) {
     } else {
       rows = all("SELECT * FROM offline_ledger ORDER BY created_at DESC");
     }
-    return { ledger: rows };
+    const parsedLedger = rows.map((l) => {
+      const parsed = { ...l };
+      try {
+        const p = JSON.parse(l.parsed_data || "{}");
+        parsed.diff_details = p.diff_details || [];
+        parsed.record = p;
+      } catch {
+        parsed.diff_details = [];
+      }
+      return parsed;
+    });
+    return { ledger: parsedLedger };
   });
 
   fastify.get("/api/users", async () => {

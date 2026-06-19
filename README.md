@@ -54,17 +54,26 @@ npm run db:init
 |------------------------|--------------|------|------|------|---------|------|
 | `BATCH-DEMO-SUCCESS-01`| 全部成功（无差异） | 2    | 2    | 0    | 0       | 导入值与 member_profiles 标准档案完全一致 |
 | `BATCH-DEMO-DIFF-02`   | 差异场景      | 3    | 2    | 1    | 0       | 手机号/到期日/会籍类型与系统档案不一致，自动标记「字段差异」异常标签；1条缺必填字段失败 |
-| `BATCH-DEMO-DUP-03`    | 重复回填拦截   | 3    | 1    | 0    | 2       | 2条与已有续费任务重复，自动拦截不创建新任务，但关联到原任务ID |
+| `BATCH-DEMO-DUP-03`    | 重复回填拦截   | 3    | 1    | 0    | 2       | M001 赵强（关联任务 #1 状态待派发）/ M005 周杰（关联任务 #5 状态待派发）2条重复拦截；M009 陈晨成功创建任务 #7 |
 
 ## 批量导入差异规则
 
-导入接口 `POST /api/batch-import` 会对每条记录执行以下校验链，结果同时写入线下台账和审计轨迹备注：
+导入接口 `POST /api/batch-import` 需 **Bearer token 鉴权**，仅允许 `membership_consultant`（会籍顾问）角色调用。每条记录执行以下校验链，结果同时写入线下台账和审计轨迹备注：
+
+### 0. 权限校验
+请求头需携带 `Authorization: Bearer <base64-token>`，解析出用户角色必须为「会籍顾问」，否则返回 401 / 403。`renewal_tasks.created_by` 和 `audit_trail.operator_id/operator_name/operator_role` 均使用当前登录用户信息。
 
 ### 1. 必填校验
 缺少 `member_name` 或 `member_id` → 导入失败，线下台账标记「已拦截」
 
 ### 2. 重复回填拦截
-按 `member_id` 查询 `renewal_tasks`，若存在**状态 ≠ 已关闭**的任务 → 标记重复，不创建新任务，但关联到原任务 ID。拦截原因写入 `offline_ledger.interception_reason`。
+按 `member_id` 查询 `renewal_tasks`，SQL 判定条件：
+```sql
+SELECT id, member_name, member_id, status
+FROM renewal_tasks
+WHERE member_id = ? AND status != '已关闭'
+```
+若命中记录 → 标记重复，不创建新任务，但关联到原任务 ID。拦截原因写入 `offline_ledger.interception_reason`。
 
 ### 3. 逐字段差异对比（5 字段）
 以 `member_profiles` 标准会员档案为基准，逐字段对比 `member_id / member_name / member_phone / membership_type / expiry_date`，生成结构化 `diff_details`：
@@ -129,14 +138,14 @@ API 服务 CORS 允许来源（配置见 `server/index.js`）：
 | POST  | `/api/renewal-tasks`               | 创建续费任务（仅会籍顾问）                              |
 | PUT   | `/api/renewal-tasks/:id`           | 更新续费任务（会籍顾问补正 / 私教主管处理结果）         |
 | PUT   | `/api/renewal-tasks/:id/status`    | 变更状态（接单处理/完成处理/复核通过/退回/补正）       |
-| POST  | `/api/batch-import`                | 批量导入 + 逐字段差异校验 + 重复回填拦截                |
+| POST  | `/api/batch-import`                | 批量导入 + 逐字段差异校验 + 重复回填拦截（**仅会籍顾问**） |
 | GET   | `/api/batch-import`                | 批次列表（含四类计数）                                 |
-| GET   | `/api/batch-import/:batchId`       | 批次详情 + 续费任务列表 + 线下台账（含 diff_details）  |
+| GET   | `/api/batch-import/:batchId`       | 批次详情 + 续费任务列表 + 线下台账（含结构化 diff_details）  |
 | GET   | `/api/batch-import/:batchId/results`| 批次校验结果（线下台账 + 任务摘要）                   |
 | GET   | `/api/audit-trail`                 | 审计轨迹列表（筛选：task_id / 操作人 / action）        |
 | GET   | `/api/audit-trail/task/:taskId`    | 指定续费任务的审计轨迹链                               |
 | GET   | `/api/statistics`                  | 工作台统计（状态计数 / 类型 / 即将过期 / 批次汇总）    |
-| GET   | `/api/offline-ledger`              | 线下台账（可选 batch_id 筛选）                         |
+| GET   | `/api/offline-ledger`              | 线下台账（可选 batch_id 筛选，含结构化 diff_details）                         |
 | GET   | `/api/users`                       | 用户列表                                               |
 | GET   | `/api/health`                      | 健康检查                                               |
 
