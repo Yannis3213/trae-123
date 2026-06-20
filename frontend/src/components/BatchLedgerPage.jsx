@@ -48,7 +48,7 @@ export default function BatchLedgerPage({ role, onSelectWarning }) {
   const [activeTab, setActiveTab] = useState('overview')
   const [loading, setLoading] = useState(true)
   const [dispositionModal, setDispositionModal] = useState(null)
-  const [dispositionForm, setDispositionForm] = useState({ disposition: '', comment: '' })
+  const [dispositionForm, setDispositionForm] = useState({ action: '', comment: '' })
 
   const api = getRoleApi(role)
   const canDispose = role === 'registrar' || role === 'auditor'
@@ -88,17 +88,17 @@ export default function BatchLedgerPage({ role, onSelectWarning }) {
   async function handleResolveVariance(variance) {
     if (!canDispose) return
     setDispositionModal({ type: 'variance', data: variance })
-    setDispositionForm({ disposition: '', comment: '' })
+    setDispositionForm({ action: '', comment: '' })
   }
 
   async function handleDisposeDuplicate(duplicate) {
     if (!canDispose) return
     setDispositionModal({ type: 'duplicate', data: duplicate })
-    setDispositionForm({ disposition: '', comment: '' })
+    setDispositionForm({ action: '', comment: '' })
   }
 
   async function submitDisposition() {
-    if (!dispositionModal || !dispositionForm.disposition) return
+    if (!dispositionModal || !dispositionForm.action) return
     try {
       if (dispositionModal.type === 'variance') {
         await api.resolveVariance(dispositionModal.data.id, dispositionForm)
@@ -310,7 +310,7 @@ export default function BatchLedgerPage({ role, onSelectWarning }) {
                                   <span className={`px-2 py-0.5 text-xs font-medium rounded ${DISPOSITION_COLOR[v.resolution]}`}>
                                     {DISPOSITION_MAP[v.resolution] || v.resolution}
                                   </span>
-                                  <span className="text-gray-500 ml-2">处置人：{v.resolved_by_name}</span>
+                                  <span className="text-gray-500 ml-2">处置人：{v.disposed_by_name || v.resolved_by_name}</span>
                                 </div>
                               )}
                               {v.risk_warning && (
@@ -402,9 +402,9 @@ export default function BatchLedgerPage({ role, onSelectWarning }) {
                               </div>
                               {d.disposition && (
                                 <div className="mt-3 text-sm">
-                                  <span className="text-gray-500">处置人：{d.processed_by_name}</span>
+                                  <span className="text-gray-500">处置人：{d.disposed_by_name || d.processed_by_name}</span>
                                   <span className="text-gray-400 mx-2">|</span>
-                                  <span className="text-gray-500">处理时间：{d.processed_at}</span>
+                                  <span className="text-gray-500">处理时间：{d.disposed_at || d.processed_at}</span>
                                 </div>
                               )}
                             </div>
@@ -446,8 +446,8 @@ export default function BatchLedgerPage({ role, onSelectWarning }) {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">处置方式</label>
                 <select
-                  value={dispositionForm.disposition}
-                  onChange={(e) => setDispositionForm({ ...dispositionForm, disposition: e.target.value })}
+                  value={dispositionForm.action}
+                  onChange={(e) => setDispositionForm({ ...dispositionForm, action: e.target.value })}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="">请选择处置方式</option>
@@ -476,7 +476,7 @@ export default function BatchLedgerPage({ role, onSelectWarning }) {
               </button>
               <button
                 onClick={submitDisposition}
-                disabled={!dispositionForm.disposition}
+                disabled={!dispositionForm.action}
                 className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 确认处置

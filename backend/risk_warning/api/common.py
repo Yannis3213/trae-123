@@ -95,15 +95,23 @@ def serialize_batch_import(obj: BatchImportRecord) -> dict:
 def serialize_batch_detail(obj: BatchDetail) -> dict:
     has_variance = obj.variances.exists()
     has_duplicate = obj.duplicates.exists()
+    risk_warning_obj = obj.risk_warning
     return {
         'id': obj.id,
         'batch_import_id': obj.batch_import_id,
+        'batch_import': {
+            'id': obj.batch_import_id,
+            'batch_no': obj.batch_import.batch_no,
+            'source': obj.batch_import.source,
+            'source_display': SOURCE_DISPLAY.get(obj.batch_import.source, obj.batch_import.source),
+        },
         'line_no': obj.line_no,
         'row_data': obj.row_data,
         'status': obj.status,
         'status_display': IMPORT_STATUS_DISPLAY.get(obj.status, obj.status),
         'risk_warning_id': obj.risk_warning_id,
-        'risk_warning_no': obj.risk_warning.warning_no if obj.risk_warning else None,
+        'risk_warning_no': risk_warning_obj.warning_no if risk_warning_obj else None,
+        'risk_warning': serialize_risk_warning(risk_warning_obj) if risk_warning_obj else None,
         'error_message': obj.error_message,
         'processed_by_role': obj.processed_by_role,
         'processed_by_name': obj.processed_by_name,
@@ -157,9 +165,16 @@ def serialize_batch_detail_with_related(obj: BatchDetail) -> dict:
 
 
 def serialize_variance(obj: VarianceRecord) -> dict:
+    risk_warning_obj = obj.risk_warning
     return {
         'id': obj.id,
         'batch_import_id': obj.batch_import_id,
+        'batch_import': {
+            'id': obj.batch_import_id,
+            'batch_no': obj.batch_import.batch_no,
+            'source': obj.batch_import.source,
+            'source_display': SOURCE_DISPLAY.get(obj.batch_import.source, obj.batch_import.source),
+        },
         'batch_detail_id': obj.batch_detail_id,
         'variance_type': obj.variance_type,
         'variance_type_display': VARIANCE_TYPE_DISPLAY.get(obj.variance_type, obj.variance_type),
@@ -168,13 +183,17 @@ def serialize_variance(obj: VarianceRecord) -> dict:
         'new_value': obj.new_value,
         'description': obj.description,
         'risk_warning_id': obj.risk_warning_id,
-        'risk_warning_no': obj.risk_warning.warning_no,
+        'risk_warning_no': risk_warning_obj.warning_no if risk_warning_obj else None,
+        'risk_warning': serialize_risk_warning(risk_warning_obj) if risk_warning_obj else None,
         'resolved': obj.resolved,
         'resolution': obj.resolution,
         'resolution_display': DISPOSITION_DISPLAY.get(obj.resolution, obj.resolution),
         'resolved_by_role': obj.resolved_by_role,
         'resolved_by_name': obj.resolved_by_name,
         'resolved_at': obj.resolved_at,
+        'disposed_by_role': obj.resolved_by_role,
+        'disposed_by_name': obj.resolved_by_name,
+        'disposed_at': obj.resolved_at,
         'created_at': obj.created_at,
     }
 
@@ -222,16 +241,25 @@ def serialize_variance_with_related(obj: VarianceRecord) -> dict:
 
 
 def serialize_duplicate(obj: DuplicateRecord) -> dict:
+    existing_obj = obj.existing_risk_warning
+    new_obj = obj.new_risk_warning
     return {
         'id': obj.id,
         'batch_import_id': obj.batch_import_id,
+        'batch_import': {
+            'id': obj.batch_import_id,
+            'batch_no': obj.batch_import.batch_no,
+            'source': obj.batch_import.source,
+            'source_display': SOURCE_DISPLAY.get(obj.batch_import.source, obj.batch_import.source),
+        },
         'batch_detail_id': obj.batch_detail_id,
         'duplicate_rule': obj.duplicate_rule,
         'duplicate_rule_display': DUPLICATE_RULE_DISPLAY.get(obj.duplicate_rule, obj.duplicate_rule),
         'duplicate_field': obj.duplicate_field,
         'existing_risk_warning_id': obj.existing_risk_warning_id,
-        'existing_risk_warning_no': obj.existing_risk_warning.warning_no,
-        'existing_customer_name': obj.existing_risk_warning.customer_name,
+        'existing_risk_warning_no': existing_obj.warning_no if existing_obj else None,
+        'existing_customer_name': existing_obj.customer_name if existing_obj else None,
+        'existing_risk_warning': serialize_risk_warning(existing_obj) if existing_obj else None,
         'incoming_customer_name': obj.incoming_customer_name,
         'incoming_warning_type': obj.incoming_warning_type,
         'incoming_evidence': obj.incoming_evidence,
@@ -241,7 +269,8 @@ def serialize_duplicate(obj: DuplicateRecord) -> dict:
         'disposed_by_name': obj.disposed_by_name,
         'disposed_at': obj.disposed_at,
         'new_risk_warning_id': obj.new_risk_warning_id,
-        'new_risk_warning_no': obj.new_risk_warning.warning_no if obj.new_risk_warning else None,
+        'new_risk_warning_no': new_obj.warning_no if new_obj else None,
+        'new_risk_warning': serialize_risk_warning(new_obj) if new_obj else None,
         'created_at': obj.created_at,
     }
 

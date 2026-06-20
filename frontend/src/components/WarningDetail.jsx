@@ -553,7 +553,7 @@ function WarningDetail({ warningId, role, onClose, onUpdated, onSelectBatch }) {
                                 处置方式：<span className={`px-1.5 py-0.5 rounded ${DISPOSITION_COLOR[v.resolution]}`}>
                                   {DISPOSITION_MAP[v.resolution]}
                                 </span>
-                                <span className="ml-2">处置人：{v.resolved_by_name}</span>
+                                <span className="ml-2">处置人：{v.disposed_by_name || v.resolved_by_name}</span>
                               </div>
                             )}
                           </div>
@@ -604,9 +604,9 @@ function WarningDetail({ warningId, role, onClose, onUpdated, onSelectBatch }) {
                             </div>
                             {d.disposition && (
                               <div className="mt-2 text-xs text-gray-500">
-                                处置人：{d.processed_by_name}
+                                处置人：{d.disposed_by_name || d.processed_by_name}
                                 <span className="mx-2">|</span>
-                                处理时间：{d.processed_at}
+                                处理时间：{d.disposed_at || d.processed_at}
                               </div>
                             )}
                           </div>

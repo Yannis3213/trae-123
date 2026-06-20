@@ -38,7 +38,7 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
   const [loading, setLoading] = useState(true)
   const [filterStatus, setFilterStatus] = useState('all')
   const [dispositionModal, setDispositionModal] = useState(null)
-  const [dispositionForm, setDispositionForm] = useState({ disposition: '', comment: '' })
+  const [dispositionForm, setDispositionForm] = useState({ action: '', comment: '' })
 
   const api = getRoleApi(role)
   const canDispose = role === 'registrar' || role === 'auditor'
@@ -83,11 +83,11 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
   async function handleDispose(item, type) {
     if (!canDispose) return
     setDispositionModal({ type, data: item })
-    setDispositionForm({ disposition: '', comment: '' })
+    setDispositionForm({ action: '', comment: '' })
   }
 
   async function submitDisposition() {
-    if (!dispositionModal || !dispositionForm.disposition) return
+    if (!dispositionModal || !dispositionForm.action) return
     try {
       if (dispositionModal.type === 'duplicate') {
         await api.disposeDuplicate(dispositionModal.data.id, dispositionForm)
@@ -365,11 +365,11 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
                           </div>
                           <div>
                             <span className="text-gray-500">处置人：</span>
-                            <span className="text-gray-900">{selectedItem.processed_by_name}</span>
+                            <span className="text-gray-900">{selectedItem.disposed_by_name || selectedItem.processed_by_name}</span>
                           </div>
                           <div>
                             <span className="text-gray-500">处置时间：</span>
-                            <span className="text-gray-900">{selectedItem.processed_at}</span>
+                            <span className="text-gray-900">{selectedItem.disposed_at || selectedItem.processed_at}</span>
                           </div>
                         </div>
                       </div>
@@ -520,11 +520,11 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
                           </div>
                           <div>
                             <span className="text-gray-500">处置人：</span>
-                            <span className="text-gray-900">{selectedItem.resolved_by_name}</span>
+                            <span className="text-gray-900">{selectedItem.disposed_by_name || selectedItem.resolved_by_name}</span>
                           </div>
                           <div>
                             <span className="text-gray-500">处置时间：</span>
-                            <span className="text-gray-900">{selectedItem.resolved_at}</span>
+                            <span className="text-gray-900">{selectedItem.disposed_at || selectedItem.resolved_at}</span>
                           </div>
                         </div>
                       </div>
@@ -569,8 +569,8 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">处置方式</label>
                 <select
-                  value={dispositionForm.disposition}
-                  onChange={(e) => setDispositionForm({ ...dispositionForm, disposition: e.target.value })}
+                  value={dispositionForm.action}
+                  onChange={(e) => setDispositionForm({ ...dispositionForm, action: e.target.value })}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="">请选择处置方式</option>
@@ -599,7 +599,7 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
               </button>
               <button
                 onClick={submitDisposition}
-                disabled={!dispositionForm.disposition}
+                disabled={!dispositionForm.action}
                 className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 确认处置

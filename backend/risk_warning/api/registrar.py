@@ -1,4 +1,5 @@
 from django.utils import timezone
+from django.db.models import Q
 from ninja import Router, Query
 from typing import List, Optional
 from ..models import (
@@ -260,6 +261,7 @@ def list_batch_details(
     request,
     batch_id: Optional[int] = None,
     status: Optional[str] = None,
+    risk_warning_id: Optional[int] = None,
     has_variance: Optional[bool] = None,
     has_duplicate: Optional[bool] = None,
 ):
@@ -268,6 +270,8 @@ def list_batch_details(
         qs = qs.filter(batch_import_id=batch_id)
     if status:
         qs = qs.filter(status=status)
+    if risk_warning_id:
+        qs = qs.filter(risk_warning_id=risk_warning_id)
     if has_variance:
         qs = qs.filter(variances__isnull=False).distinct()
     if has_duplicate:
@@ -331,12 +335,18 @@ def resolve_variance(request, variance_id: int, data: dict):
 def list_duplicates(
     request,
     batch_id: Optional[int] = None,
+    risk_warning_id: Optional[int] = None,
     existing_risk_warning_id: Optional[int] = None,
     pending_only: Optional[bool] = None,
 ):
     qs = DuplicateRecord.objects.all()
     if batch_id:
         qs = qs.filter(batch_import_id=batch_id)
+    if risk_warning_id:
+        qs = qs.filter(
+            Q(existing_risk_warning_id=risk_warning_id)
+            | Q(new_risk_warning_id=risk_warning_id)
+        )
     if existing_risk_warning_id:
         qs = qs.filter(existing_risk_warning_id=existing_risk_warning_id)
     if pending_only:
