@@ -305,12 +305,41 @@ export default function BatchLedgerPage({ role, onSelectWarning }) {
                                 </div>
                               </div>
                               {v.resolved && (
-                                <div className="mt-3 text-sm">
-                                  <span className="text-gray-500">处置方式：</span>
-                                  <span className={`px-2 py-0.5 text-xs font-medium rounded ${DISPOSITION_COLOR[v.resolution]}`}>
-                                    {DISPOSITION_MAP[v.resolution] || v.resolution}
-                                  </span>
-                                  <span className="text-gray-500 ml-2">处置人：{v.disposed_by_name || v.resolved_by_name}</span>
+                                <div className="mt-3 text-sm bg-gray-50 rounded p-3 space-y-2">
+                                  <div className="flex flex-wrap gap-4">
+                                    <div>
+                                      <span className="text-gray-500">处置方式：</span>
+                                      <span className={`px-2 py-0.5 text-xs font-medium rounded ${DISPOSITION_COLOR[v.resolution]}`}>
+                                        {DISPOSITION_MAP[v.resolution] || v.resolution}
+                                      </span>
+                                    </div>
+                                    <div>
+                                      <span className="text-gray-500">处置人：</span>
+                                      <span className="text-gray-900 font-medium">{v.disposed_by_name || v.resolved_by_name}</span>
+                                    </div>
+                                    <div>
+                                      <span className="text-gray-500">处置时间：</span>
+                                      <span className="text-gray-900">{v.disposed_at || v.resolved_at}</span>
+                                    </div>
+                                    <div>
+                                      <span className="text-gray-500">批次行号：</span>
+                                      <span className="text-gray-900 font-mono">#{v.batch_detail_summary?.line_no ?? '-'}</span>
+                                    </div>
+                                  </div>
+                                  {v.related_warnings_summary && (
+                                    <div className="flex flex-wrap gap-4 pt-2 border-t border-gray-200">
+                                      <div className="flex items-center gap-1">
+                                        <span className="text-gray-500">处置前预警单：</span>
+                                        <span className="text-gray-900">{v.related_warnings_summary.original_warning_no || '-'}</span>
+                                      </div>
+                                      <div className="flex items-center gap-1">
+                                        <span className="text-gray-500">处置后预警单：</span>
+                                        <span className="text-gray-900 font-medium">
+                                          {v.related_warnings_summary.new_warning_no || v.related_warnings_summary.original_warning_no || '-'}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               )}
                               {v.risk_warning && (
@@ -401,10 +430,41 @@ export default function BatchLedgerPage({ role, onSelectWarning }) {
                                 </div>
                               </div>
                               {d.disposition && (
-                                <div className="mt-3 text-sm">
-                                  <span className="text-gray-500">处置人：{d.disposed_by_name || d.processed_by_name}</span>
-                                  <span className="text-gray-400 mx-2">|</span>
-                                  <span className="text-gray-500">处理时间：{d.disposed_at || d.processed_at}</span>
+                                <div className="mt-3 text-sm bg-gray-50 rounded p-3 space-y-2">
+                                  <div className="flex flex-wrap gap-4">
+                                    <div>
+                                      <span className="text-gray-500">处置方式：</span>
+                                      <span className={`px-2 py-0.5 text-xs font-medium rounded ${DISPOSITION_COLOR[d.disposition]}`}>
+                                        {DISPOSITION_MAP[d.disposition] || d.disposition}
+                                      </span>
+                                    </div>
+                                    <div>
+                                      <span className="text-gray-500">处置人：</span>
+                                      <span className="text-gray-900 font-medium">{d.disposed_by_name || d.processed_by_name}</span>
+                                    </div>
+                                    <div>
+                                      <span className="text-gray-500">处置时间：</span>
+                                      <span className="text-gray-900">{d.disposed_at || d.processed_at}</span>
+                                    </div>
+                                    <div>
+                                      <span className="text-gray-500">批次行号：</span>
+                                      <span className="text-gray-900 font-mono">#{d.batch_detail_summary?.line_no ?? '-'}</span>
+                                    </div>
+                                  </div>
+                                  {d.related_warnings_summary && (
+                                    <div className="flex flex-wrap gap-4 pt-2 border-t border-gray-200">
+                                      <div className="flex items-center gap-1">
+                                        <span className="text-gray-500">处置前预警单：</span>
+                                        <span className="text-gray-900">{d.related_warnings_summary.original_warning_no || '-'}</span>
+                                      </div>
+                                      <div className="flex items-center gap-1">
+                                        <span className="text-gray-500">处置后预警单：</span>
+                                        <span className="text-gray-900 font-medium">
+                                          {d.related_warnings_summary.new_warning_no || d.related_warnings_summary.original_warning_no || '-'}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>

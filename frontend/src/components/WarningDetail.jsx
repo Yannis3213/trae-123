@@ -549,11 +549,23 @@ function WarningDetail({ warningId, role, onClose, onUpdated, onSelectBatch }) {
                               </div>
                             </div>
                             {v.resolved && (
-                              <div className="mt-2 text-xs text-gray-500">
-                                处置方式：<span className={`px-1.5 py-0.5 rounded ${DISPOSITION_COLOR[v.resolution]}`}>
-                                  {DISPOSITION_MAP[v.resolution]}
-                                </span>
-                                <span className="ml-2">处置人：{v.disposed_by_name || v.resolved_by_name}</span>
+                              <div className="mt-2 text-xs bg-gray-50 rounded p-2 space-y-1">
+                                <div className="flex flex-wrap gap-3">
+                                  <span>
+                                    处置方式：<span className={`px-1.5 py-0.5 rounded ${DISPOSITION_COLOR[v.resolution]}`}>
+                                      {DISPOSITION_MAP[v.resolution]}
+                                    </span>
+                                  </span>
+                                  <span>处置人：<span className="text-gray-900 font-medium">{v.disposed_by_name || v.resolved_by_name}</span></span>
+                                  <span>处置时间：<span className="text-gray-900">{v.disposed_at || v.resolved_at}</span></span>
+                                  <span>批次行号：<span className="text-gray-900 font-mono">#{v.batch_detail_summary?.line_no ?? '-'}</span></span>
+                                </div>
+                                {v.related_warnings_summary && (
+                                  <div className="flex flex-wrap gap-3 pt-1 border-t border-gray-200">
+                                    <span>处置前预警单：<span className="text-gray-900">{v.related_warnings_summary.original_warning_no || '-'}</span></span>
+                                    <span>处置后预警单：<span className="text-gray-900 font-medium">{v.related_warnings_summary.new_warning_no || v.related_warnings_summary.original_warning_no || '-'}</span></span>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -603,10 +615,23 @@ function WarningDetail({ warningId, role, onClose, onUpdated, onSelectBatch }) {
                               </div>
                             </div>
                             {d.disposition && (
-                              <div className="mt-2 text-xs text-gray-500">
-                                处置人：{d.disposed_by_name || d.processed_by_name}
-                                <span className="mx-2">|</span>
-                                处理时间：{d.disposed_at || d.processed_at}
+                              <div className="mt-2 text-xs bg-gray-50 rounded p-2 space-y-1">
+                                <div className="flex flex-wrap gap-3">
+                                  <span>
+                                    处置方式：<span className={`px-1.5 py-0.5 rounded ${DISPOSITION_COLOR[d.disposition]}`}>
+                                      {DISPOSITION_MAP[d.disposition]}
+                                    </span>
+                                  </span>
+                                  <span>处置人：<span className="text-gray-900 font-medium">{d.disposed_by_name || d.processed_by_name}</span></span>
+                                  <span>处置时间：<span className="text-gray-900">{d.disposed_at || d.processed_at}</span></span>
+                                  <span>批次行号：<span className="text-gray-900 font-mono">#{d.batch_detail_summary?.line_no ?? '-'}</span></span>
+                                </div>
+                                {d.related_warnings_summary && (
+                                  <div className="flex flex-wrap gap-3 pt-1 border-t border-gray-200">
+                                    <span>处置前预警单：<span className="text-gray-900">{d.related_warnings_summary.original_warning_no || '-'}</span></span>
+                                    <span>处置后预警单：<span className="text-gray-900 font-medium">{d.related_warnings_summary.new_warning_no || d.related_warnings_summary.original_warning_no || '-'}</span></span>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>

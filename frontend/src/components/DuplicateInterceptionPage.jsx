@@ -97,11 +97,12 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
       }
       setDispositionModal(null)
       await loadData()
-      if (result && selectedItem) {
-        const refreshed = dispositionModal.type === 'duplicate'
-          ? await api.getDuplicate(selectedItem.id)
-          : await api.getVariance(selectedItem.id)
-        setSelectedItem(refreshed)
+      if (result) {
+        const recordType = dispositionModal.type
+        const refreshed = recordType === 'duplicate'
+          ? await api.getDuplicate(result.id || dispositionModal.data.id)
+          : await api.getVariance(result.id || dispositionModal.data.id)
+        setSelectedItem({ ...refreshed, _type: recordType })
       }
     } catch (err) {
       console.error('Failed to submit disposition:', err)
@@ -192,7 +193,7 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
                   filteredDuplicates.map((d) => (
                     <div
                       key={d.id}
-                      onClick={() => setSelectedItem({ ...d, _type: 'duplicate' })}
+                      onClick={() => setSelectedItem({ ...d, _type: d.record_type || 'duplicate' })}
                       className={`p-4 cursor-pointer hover:bg-gray-50 transition-colors ${selectedItem?.id === d.id ? 'bg-blue-50 border-l-4 border-blue-500' : ''}`}
                     >
                       <div className="flex items-center justify-between mb-2">
@@ -232,7 +233,7 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
                   filteredVariances.map((v) => (
                     <div
                       key={v.id}
-                      onClick={() => setSelectedItem({ ...v, _type: 'variance' })}
+                      onClick={() => setSelectedItem({ ...v, _type: v.record_type || 'variance' })}
                       className={`p-4 cursor-pointer hover:bg-gray-50 transition-colors ${selectedItem?.id === v.id ? 'bg-blue-50 border-l-4 border-blue-500' : ''}`}
                     >
                       <div className="flex items-center justify-between mb-2">
@@ -362,8 +363,8 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
 
                     {selectedItem.disposition && (
                       <div className="bg-gray-50 rounded-lg p-4">
-                        <h4 className="text-sm font-semibold text-gray-900 mb-2">处置信息</h4>
-                        <div className="grid grid-cols-3 gap-4 text-sm">
+                        <h4 className="text-sm font-semibold text-gray-900 mb-3">处置结果</h4>
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                           <div>
                             <span className="text-gray-500">处置方式：</span>
                             <span className={`ml-2 px-2 py-0.5 text-xs font-medium rounded ${DISPOSITION_COLOR[selectedItem.disposition]}`}>
@@ -372,13 +373,58 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
                           </div>
                           <div>
                             <span className="text-gray-500">处置人：</span>
-                            <span className="text-gray-900">{selectedItem.disposed_by_name || selectedItem.processed_by_name}</span>
+                            <span className="text-gray-900 font-medium">{selectedItem.disposed_by_name || selectedItem.processed_by_name}</span>
                           </div>
                           <div>
                             <span className="text-gray-500">处置时间：</span>
                             <span className="text-gray-900">{selectedItem.disposed_at || selectedItem.processed_at}</span>
                           </div>
+                          <div>
+                            <span className="text-gray-500">批次行号：</span>
+                            <span className="text-gray-900 font-mono">#{selectedItem.batch_detail_summary?.line_no ?? '-'}</span>
+                          </div>
                         </div>
+                        {selectedItem.related_warnings_summary && (
+                          <div className="mt-3 pt-3 border-t border-gray-200">
+                            <div className="grid grid-cols-2 gap-4 text-sm">
+                              <div className="flex items-center gap-2">
+                                <span className="text-gray-500">处置前预警单：</span>
+                                {selectedItem.related_warnings_summary.original_warning_no ? (
+                                  <button
+                                    onClick={() => {
+                                      const rw = selectedItem.existing_risk_warning || selectedItem.risk_warning
+                                      if (rw && onSelectWarning) onSelectWarning(rw.id)
+                                    }}
+                                    className="text-blue-600 hover:underline font-medium"
+                                  >
+                                    {selectedItem.related_warnings_summary.original_warning_no}
+                                  </button>
+                                ) : (
+                                  <span className="text-gray-400">-</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-gray-500">处置后预警单：</span>
+                                {selectedItem.related_warnings_summary.new_warning_no ? (
+                                  <button
+                                    onClick={() => {
+                                      if (selectedItem.new_risk_warning && onSelectWarning) {
+                                        onSelectWarning(selectedItem.new_risk_warning.id)
+                                      }
+                                    }}
+                                    className="text-green-600 hover:underline font-medium"
+                                  >
+                                    {selectedItem.related_warnings_summary.new_warning_no}
+                                  </button>
+                                ) : (
+                                  <span className="text-gray-900 font-medium">
+                                    {selectedItem.related_warnings_summary.original_warning_no || '-'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -517,8 +563,8 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
 
                     {selectedItem.resolved && (
                       <div className="bg-gray-50 rounded-lg p-4">
-                        <h4 className="text-sm font-semibold text-gray-900 mb-2">处置信息</h4>
-                        <div className="grid grid-cols-3 gap-4 text-sm">
+                        <h4 className="text-sm font-semibold text-gray-900 mb-3">处置结果</h4>
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                           <div>
                             <span className="text-gray-500">处置方式：</span>
                             <span className={`ml-2 px-2 py-0.5 text-xs font-medium rounded ${DISPOSITION_COLOR[selectedItem.resolution]}`}>
@@ -527,13 +573,46 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
                           </div>
                           <div>
                             <span className="text-gray-500">处置人：</span>
-                            <span className="text-gray-900">{selectedItem.disposed_by_name || selectedItem.resolved_by_name}</span>
+                            <span className="text-gray-900 font-medium">{selectedItem.disposed_by_name || selectedItem.resolved_by_name}</span>
                           </div>
                           <div>
                             <span className="text-gray-500">处置时间：</span>
                             <span className="text-gray-900">{selectedItem.disposed_at || selectedItem.resolved_at}</span>
                           </div>
+                          <div>
+                            <span className="text-gray-500">批次行号：</span>
+                            <span className="text-gray-900 font-mono">#{selectedItem.batch_detail_summary?.line_no ?? '-'}</span>
+                          </div>
                         </div>
+                        {selectedItem.related_warnings_summary && (
+                          <div className="mt-3 pt-3 border-t border-gray-200">
+                            <div className="grid grid-cols-2 gap-4 text-sm">
+                              <div className="flex items-center gap-2">
+                                <span className="text-gray-500">处置前预警单：</span>
+                                {selectedItem.related_warnings_summary.original_warning_no ? (
+                                  <button
+                                    onClick={() => {
+                                      if (selectedItem.risk_warning && onSelectWarning) {
+                                        onSelectWarning(selectedItem.risk_warning.id)
+                                      }
+                                    }}
+                                    className="text-blue-600 hover:underline font-medium"
+                                  >
+                                    {selectedItem.related_warnings_summary.original_warning_no}
+                                  </button>
+                                ) : (
+                                  <span className="text-gray-400">-</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-gray-500">处置后预警单：</span>
+                                <span className="text-gray-900 font-medium">
+                                  {selectedItem.related_warnings_summary.original_warning_no || '-'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
 

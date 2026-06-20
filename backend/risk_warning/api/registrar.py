@@ -328,6 +328,9 @@ def resolve_variance(request, variance_id: int, data: DispositionSchema):
     v.save()
 
     rw = v.risk_warning
+    original_warning_no = rw.warning_no if rw else ''
+    line_no = v.batch_detail.line_no if v.batch_detail else ''
+    batch_no = v.batch_import.batch_no
     comment = data.comment
 
     if action == DISPOSITION_OVERWRITE:
@@ -340,19 +343,20 @@ def resolve_variance(request, variance_id: int, data: DispositionSchema):
         if rw:
             rw.save()
 
+        after_warning_no = rw.warning_no if rw else original_warning_no
         pr = add_processing_record(
             risk_warning=rw,
             action='差异处置-覆盖现有',
             operator_role=ROLE,
             operator_name=USER_NAME,
-            comment=f'差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，已覆盖写入预警单。{comment}',
+            comment=f'【批次】{batch_no} 【行号】{line_no} 【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no} 差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，已覆盖写入预警单。{comment}',
         )
         v.processing_records.add(pr)
 
         if rw:
             an = AuditNote.objects.create(
                 risk_warning=rw,
-                note=f'差异处置-覆盖：字段「{v.field_name}」由「{v.old_value}」变更为「{v.new_value}」，处置人：{USER_NAME}',
+                note=f'【批次】{batch_no} 【行号】{line_no} 【差异处置-覆盖】字段「{v.field_name}」由「{v.old_value}」变更为「{v.new_value}」，【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no}，处置人：{USER_NAME}',
                 author_role=ROLE,
                 author_name=USER_NAME,
             )
@@ -360,19 +364,20 @@ def resolve_variance(request, variance_id: int, data: DispositionSchema):
             rw.audit_notes.add(an)
 
     elif action == DISPOSITION_KEEP_EXISTING:
+        after_warning_no = original_warning_no
         pr = add_processing_record(
             risk_warning=rw,
             action='差异处置-保留现有',
             operator_role=ROLE,
             operator_name=USER_NAME,
-            comment=f'差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，保留原值不变。{comment}',
+            comment=f'【批次】{batch_no} 【行号】{line_no} 【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no} 差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，保留原值不变。{comment}',
         )
         v.processing_records.add(pr)
 
         if rw:
             an = AuditNote.objects.create(
                 risk_warning=rw,
-                note=f'差异处置-保留：字段「{v.field_name}」保留原值「{v.old_value}」，忽略新值「{v.new_value}」，处置人：{USER_NAME}',
+                note=f'【批次】{batch_no} 【行号】{line_no} 【差异处置-保留】字段「{v.field_name}」保留原值「{v.old_value}」，忽略新值「{v.new_value}」，【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no}，处置人：{USER_NAME}',
                 author_role=ROLE,
                 author_name=USER_NAME,
             )
@@ -384,19 +389,20 @@ def resolve_variance(request, variance_id: int, data: DispositionSchema):
             rw.evidence = rw.evidence + '\n\n--- 合并追加 ---\n\n' + v.new_value
             rw.save()
 
+        after_warning_no = original_warning_no
         pr = add_processing_record(
             risk_warning=rw,
             action='差异处置-合并记录',
             operator_role=ROLE,
             operator_name=USER_NAME,
-            comment=f'差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，已合并。{comment}',
+            comment=f'【批次】{batch_no} 【行号】{line_no} 【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no} 差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，已合并。{comment}',
         )
         v.processing_records.add(pr)
 
         if rw:
             an = AuditNote.objects.create(
                 risk_warning=rw,
-                note=f'差异处置-合并：字段「{v.field_name}」将新值「{v.new_value}」合并至原记录，处置人：{USER_NAME}',
+                note=f'【批次】{batch_no} 【行号】{line_no} 【差异处置-合并】字段「{v.field_name}」将新值「{v.new_value}」合并至原记录，【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no}，处置人：{USER_NAME}',
                 author_role=ROLE,
                 author_name=USER_NAME,
             )
@@ -422,13 +428,14 @@ def resolve_variance(request, variance_id: int, data: DispositionSchema):
             created_by_name=USER_NAME,
             deadline=timezone.now() + timezone.timedelta(days=3),
         )
+        after_warning_no = warning_no
 
         pr = add_processing_record(
             risk_warning=new_w,
             action='差异处置-新建预警单',
             operator_role=ROLE,
             operator_name=USER_NAME,
-            comment=f'差异字段：{v.field_name}，基于新值「{v.new_value}」新建预警单。原预警单：{rw.warning_no if rw else ""}。{comment}',
+            comment=f'【批次】{batch_no} 【行号】{line_no} 【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no} 差异字段：{v.field_name}，基于新值「{v.new_value}」新建预警单。{comment}',
             to_status=STATUS_PENDING_DISPATCH,
             to_queue=QUEUE_CUSTOMER_OPS,
         )
@@ -437,12 +444,21 @@ def resolve_variance(request, variance_id: int, data: DispositionSchema):
 
         an = AuditNote.objects.create(
             risk_warning=new_w,
-            note=f'差异处置-新建：基于差异字段「{v.field_name}」新值「{v.new_value}」创建，原预警单：{rw.warning_no if rw else ""}，处置人：{USER_NAME}',
+            note=f'【批次】{batch_no} 【行号】{line_no} 【差异处置-新建】基于差异字段「{v.field_name}」新值「{v.new_value}」创建，【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no}，处置人：{USER_NAME}',
             author_role=ROLE,
             author_name=USER_NAME,
         )
         v.audit_notes.add(an)
         new_w.audit_notes.add(an)
+
+        if rw:
+            an2 = AuditNote.objects.create(
+                risk_warning=rw,
+                note=f'【批次】{batch_no} 【行号】{line_no} 差异字段「{v.field_name}」已通过新建预警单 {after_warning_no} 处理，【处置前预警单】{original_warning_no}，处置人：{USER_NAME}',
+                author_role=ROLE,
+                author_name=USER_NAME,
+            )
+            rw.audit_notes.add(an2)
 
     v.batch_detail.status = IMPORT_STATUS_SUCCESS
     v.batch_detail.processed_by_role = ROLE
@@ -492,6 +508,9 @@ def dispose_duplicate(request, duplicate_id: int, data: DispositionSchema):
     d.disposed_at = timezone.now()
 
     existing = d.existing_risk_warning
+    original_warning_no = existing.warning_no if existing else ''
+    line_no = d.batch_detail.line_no if d.batch_detail else ''
+    batch_no = d.batch_import.batch_no
     comment = data.comment
 
     if action == DISPOSITION_KEEP_EXISTING:
@@ -502,18 +521,19 @@ def dispose_duplicate(request, duplicate_id: int, data: DispositionSchema):
         d.batch_detail.processed_at = timezone.now()
         d.batch_detail.save()
 
+        after_warning_no = original_warning_no
         pr = add_processing_record(
             risk_warning=existing,
             action='重复拦截-保留现有',
             operator_role=ROLE,
             operator_name=USER_NAME,
-            comment=f'保留现有预警单 {existing.warning_no}，忽略导入数据。客户：{d.incoming_customer_name}，规则：{d.get_duplicate_rule_display()}。{comment}',
+            comment=f'【批次】{batch_no} 【行号】{line_no} 【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no} 保留现有预警单，忽略导入数据。客户：{d.incoming_customer_name}，规则：{d.get_duplicate_rule_display()}。{comment}',
         )
         d.processing_records.add(pr)
 
         an = AuditNote.objects.create(
             risk_warning=existing,
-            note=f'重复拦截-保留：按{d.get_duplicate_rule_display()}规则匹配，保留现有记录，忽略导入数据「{d.incoming_customer_name}」，处置人：{USER_NAME}',
+            note=f'【批次】{batch_no} 【行号】{line_no} 【重复拦截-保留】按{d.get_duplicate_rule_display()}规则匹配，保留现有记录，忽略导入数据「{d.incoming_customer_name}」，【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no}，处置人：{USER_NAME}',
             author_role=ROLE,
             author_name=USER_NAME,
         )
@@ -533,18 +553,19 @@ def dispose_duplicate(request, duplicate_id: int, data: DispositionSchema):
         d.batch_detail.processed_at = timezone.now()
         d.batch_detail.save()
 
+        after_warning_no = original_warning_no
         pr = add_processing_record(
             risk_warning=existing,
             action='重复拦截-覆盖现有',
             operator_role=ROLE,
             operator_name=USER_NAME,
-            comment=f'覆盖预警单 {existing.warning_no}，客户名称/预警类型/证据已更新。{comment}',
+            comment=f'【批次】{batch_no} 【行号】{line_no} 【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no} 覆盖预警单，客户名称/预警类型/证据已更新。{comment}',
         )
         d.processing_records.add(pr)
 
         an = AuditNote.objects.create(
             risk_warning=existing,
-            note=f'重复拦截-覆盖：预警单 {existing.warning_no} 的客户名称/预警类型/证据已按导入数据覆盖，处置人：{USER_NAME}',
+            note=f'【批次】{batch_no} 【行号】{line_no} 【重复拦截-覆盖】预警单 {original_warning_no} 的客户名称/预警类型/证据已按导入数据覆盖，【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no}，处置人：{USER_NAME}',
             author_role=ROLE,
             author_name=USER_NAME,
         )
@@ -564,18 +585,19 @@ def dispose_duplicate(request, duplicate_id: int, data: DispositionSchema):
         d.batch_detail.processed_at = timezone.now()
         d.batch_detail.save()
 
+        after_warning_no = original_warning_no
         pr = add_processing_record(
             risk_warning=existing,
             action='重复拦截-合并记录',
             operator_role=ROLE,
             operator_name=USER_NAME,
-            comment=f'合并至预警单 {existing.warning_no}，证据内容已追加，预警类型已合并。{comment}',
+            comment=f'【批次】{batch_no} 【行号】{line_no} 【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no} 合并至预警单，证据内容已追加，预警类型已合并。{comment}',
         )
         d.processing_records.add(pr)
 
         an = AuditNote.objects.create(
             risk_warning=existing,
-            note=f'重复拦截-合并：导入数据已合并至预警单 {existing.warning_no}，证据追加、类型合并，处置人：{USER_NAME}',
+            note=f'【批次】{batch_no} 【行号】{line_no} 【重复拦截-合并】导入数据已合并至预警单 {original_warning_no}，证据追加、类型合并，【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no}，处置人：{USER_NAME}',
             author_role=ROLE,
             author_name=USER_NAME,
         )
@@ -602,6 +624,7 @@ def dispose_duplicate(request, duplicate_id: int, data: DispositionSchema):
             deadline=timezone.now() + timezone.timedelta(days=3),
         )
         d.new_risk_warning = new_w
+        after_warning_no = warning_no
 
         d.batch_detail.risk_warning = new_w
         d.batch_detail.status = IMPORT_STATUS_SUCCESS
@@ -615,7 +638,7 @@ def dispose_duplicate(request, duplicate_id: int, data: DispositionSchema):
             action='重复拦截-新建预警单',
             operator_role=ROLE,
             operator_name=USER_NAME,
-            comment=f'基于导入数据新建预警单 {new_w.warning_no}，原预警单：{existing.warning_no}。{comment}',
+            comment=f'【批次】{batch_no} 【行号】{line_no} 【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no} 基于导入数据新建预警单。{comment}',
             to_status=STATUS_PENDING_DISPATCH,
             to_queue=QUEUE_CUSTOMER_OPS,
         )
@@ -624,7 +647,7 @@ def dispose_duplicate(request, duplicate_id: int, data: DispositionSchema):
 
         an = AuditNote.objects.create(
             risk_warning=new_w,
-            note=f'重复拦截-新建：基于导入数据创建预警单 {new_w.warning_no}，原预警单：{existing.warning_no}，处置人：{USER_NAME}',
+            note=f'【批次】{batch_no} 【行号】{line_no} 【重复拦截-新建】基于导入数据创建预警单，【处置前预警单】{original_warning_no} 【处置后预警单】{after_warning_no}，处置人：{USER_NAME}',
             author_role=ROLE,
             author_name=USER_NAME,
         )
@@ -633,7 +656,7 @@ def dispose_duplicate(request, duplicate_id: int, data: DispositionSchema):
 
         an2 = AuditNote.objects.create(
             risk_warning=existing,
-            note=f'重复拦截：导入数据已通过新建预警单 {new_w.warning_no} 处置，保留本预警单不变，处置人：{USER_NAME}',
+            note=f'【批次】{batch_no} 【行号】{line_no} 重复拦截：导入数据已通过新建预警单 {after_warning_no} 处置，保留本预警单 {original_warning_no} 不变，处置人：{USER_NAME}',
             author_role=ROLE,
             author_name=USER_NAME,
         )
