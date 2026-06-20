@@ -1,4 +1,5 @@
 from django.utils import timezone
+from django.db.models import Q
 from ninja import Router
 from typing import List, Optional
 from ..models import (
@@ -179,3 +180,118 @@ def add_audit_note(request, warning_id: int, payload: AuditNoteCreateSchema):
         'author_name': note.author_name,
         'created_at': note.created_at,
     }
+
+
+from ..models import BatchImportRecord, BatchDetail, VarianceRecord, DuplicateRecord
+from .common import (
+    serialize_batch_import, serialize_batch_import_detail,
+    serialize_batch_detail, serialize_batch_detail_with_related,
+    serialize_variance, serialize_variance_with_related,
+    serialize_duplicate, serialize_duplicate_with_related,
+)
+
+
+@router.get('/batch-ledger/statistics')
+def get_batch_ledger_stats(request):
+    batches = BatchImportRecord.objects.all()
+    details = BatchDetail.objects.all()
+    variances = VarianceRecord.objects.all()
+    duplicates = DuplicateRecord.objects.all()
+    return {
+        'total_batches': batches.count(),
+        'total_records': details.count(),
+        'success_count': details.filter(status='success').count(),
+        'failed_count': details.filter(status='failed').count(),
+        'duplicate_count': duplicates.count(),
+        'variance_count': variances.count(),
+        'pending_disposition_count': (
+            duplicates.filter(disposition='').count()
+            + variances.filter(resolved=False).count()
+        ),
+    }
+
+
+@router.get('/batch-ledger/batches')
+def list_batches(request, keyword: Optional[str] = None):
+    qs = BatchImportRecord.objects.all()
+    if keyword:
+        qs = qs.filter(batch_no__icontains=keyword) | qs.filter(original_file_name__icontains=keyword)
+    return [serialize_batch_import(b) for b in qs]
+
+
+@router.get('/batch-ledger/batches/{batch_id}')
+def get_batch_detail(request, batch_id: int):
+    batch = BatchImportRecord.objects.get(id=batch_id)
+    return serialize_batch_import_detail(batch)
+
+
+@router.get('/batch-ledger/details')
+def list_batch_details(
+    request,
+    batch_id: Optional[int] = None,
+    risk_warning_id: Optional[int] = None,
+    status: Optional[str] = None,
+):
+    qs = BatchDetail.objects.all()
+    if batch_id:
+        qs = qs.filter(batch_import_id=batch_id)
+    if risk_warning_id:
+        qs = qs.filter(risk_warning_id=risk_warning_id)
+    if status:
+        qs = qs.filter(status=status)
+    return [serialize_batch_detail(d) for d in qs]
+
+
+@router.get('/batch-ledger/details/{detail_id}')
+def get_batch_detail_item(request, detail_id: int):
+    d = BatchDetail.objects.get(id=detail_id)
+    return serialize_batch_detail_with_related(d)
+
+
+@router.get('/batch-ledger/variances')
+def list_variances(
+    request,
+    batch_id: Optional[int] = None,
+    risk_warning_id: Optional[int] = None,
+    resolved: Optional[bool] = None,
+):
+    qs = VarianceRecord.objects.all()
+    if batch_id:
+        qs = qs.filter(batch_import_id=batch_id)
+    if risk_warning_id:
+        qs = qs.filter(risk_warning_id=risk_warning_id)
+    if resolved is not None:
+        qs = qs.filter(resolved=resolved)
+    return [serialize_variance(v) for v in qs]
+
+
+@router.get('/batch-ledger/variances/{variance_id}')
+def get_variance(request, variance_id: int):
+    v = VarianceRecord.objects.get(id=variance_id)
+    return serialize_variance_with_related(v)
+
+
+@router.get('/batch-ledger/duplicates')
+def list_duplicates(
+    request,
+    batch_id: Optional[int] = None,
+    existing_risk_warning_id: Optional[int] = None,
+    risk_warning_id: Optional[int] = None,
+):
+    qs = DuplicateRecord.objects.all()
+    if batch_id:
+        qs = qs.filter(batch_import_id=batch_id)
+    if existing_risk_warning_id:
+        qs = qs.filter(existing_risk_warning_id=existing_risk_warning_id)
+    if risk_warning_id:
+        qs = qs.filter(
+            Q(existing_risk_warning_id=risk_warning_id)
+            | Q(new_risk_warning_id=risk_warning_id)
+        )
+    return [serialize_duplicate(d) for d in qs]
+
+
+@router.get('/batch-ledger/duplicates/{duplicate_id}')
+def get_duplicate(request, duplicate_id: int):
+    d = DuplicateRecord.objects.get(id=duplicate_id)
+    return serialize_duplicate_with_related(d)

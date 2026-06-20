@@ -177,6 +177,9 @@ class BatchImportRecord(models.Model):
     imported_by_role = models.CharField(max_length=20, choices=ROLE_CHOICES, verbose_name='导入人角色')
     imported_by_name = models.CharField(max_length=50, verbose_name='导入人')
     imported_at = models.DateTimeField(auto_now_add=True, verbose_name='导入时间')
+    original_file_name = models.CharField(max_length=200, blank=True, verbose_name='原始文件名')
+    checksum = models.CharField(max_length=64, blank=True, verbose_name='文件校验码')
+    status = models.CharField(max_length=20, default='completed', verbose_name='处理状态')
 
     class Meta:
         ordering = ['-imported_at']
@@ -185,3 +188,133 @@ class BatchImportRecord(models.Model):
 
     def __str__(self):
         return self.batch_no
+
+
+IMPORT_STATUS_PENDING = 'pending'
+IMPORT_STATUS_SUCCESS = 'success'
+IMPORT_STATUS_FAILED = 'failed'
+IMPORT_STATUS_DUPLICATE = 'duplicate'
+IMPORT_STATUS_VARIANCE = 'variance'
+
+IMPORT_STATUS_CHOICES = [
+    (IMPORT_STATUS_PENDING, '待处理'),
+    (IMPORT_STATUS_SUCCESS, '导入成功'),
+    (IMPORT_STATUS_FAILED, '导入失败'),
+    (IMPORT_STATUS_DUPLICATE, '重复拦截'),
+    (IMPORT_STATUS_VARIANCE, '存在差异'),
+]
+
+VARIANCE_TYPE_FIELD_VALUE = 'field_value'
+VARIANCE_TYPE_EVIDENCE = 'evidence'
+VARIANCE_TYPE_MISSING_FIELD = 'missing_field'
+VARIANCE_TYPE_STRUCTURE = 'structure'
+
+VARIANCE_TYPE_CHOICES = [
+    (VARIANCE_TYPE_FIELD_VALUE, '字段值差异'),
+    (VARIANCE_TYPE_EVIDENCE, '证据内容差异'),
+    (VARIANCE_TYPE_MISSING_FIELD, '缺失字段差异'),
+    (VARIANCE_TYPE_STRUCTURE, '数据结构差异'),
+]
+
+DUPLICATE_RULE_CUSTOMER_NAME = 'customer_name'
+DUPLICATE_RULE_CUSTOMER_NAME_AND_TYPE = 'customer_name_and_type'
+DUPLICATE_RULE_CUSTOMER_CREDIT_CODE = 'customer_credit_code'
+
+DUPLICATE_RULE_CHOICES = [
+    (DUPLICATE_RULE_CUSTOMER_NAME, '按客户名称'),
+    (DUPLICATE_RULE_CUSTOMER_NAME_AND_TYPE, '按客户名称+预警类型'),
+    (DUPLICATE_RULE_CUSTOMER_CREDIT_CODE, '按统一社会信用代码'),
+]
+
+DISPOSITION_KEEP_EXISTING = 'keep_existing'
+DISPOSITION_OVERWRITE = 'overwrite'
+DISPOSITION_CREATE_NEW = 'create_new'
+DISPOSITION_MERGE = 'merge'
+
+DISPOSITION_CHOICES = [
+    (DISPOSITION_KEEP_EXISTING, '保留现有'),
+    (DISPOSITION_OVERWRITE, '覆盖现有'),
+    (DISPOSITION_CREATE_NEW, '新建预警单'),
+    (DISPOSITION_MERGE, '合并记录'),
+]
+
+
+class BatchDetail(models.Model):
+    batch_import = models.ForeignKey(BatchImportRecord, on_delete=models.CASCADE, related_name='details', verbose_name='批次导入记录')
+    line_no = models.IntegerField(verbose_name='行号')
+    row_data = models.JSONField(default=dict, verbose_name='原始行数据')
+    status = models.CharField(max_length=20, choices=IMPORT_STATUS_CHOICES, default=IMPORT_STATUS_PENDING, verbose_name='处理状态')
+    risk_warning = models.ForeignKey(RiskWarning, on_delete=models.SET_NULL, null=True, blank=True, related_name='batch_details', verbose_name='关联预警单')
+    error_message = models.TextField(blank=True, verbose_name='错误信息')
+    processed_by_role = models.CharField(max_length=20, choices=ROLE_CHOICES, blank=True, verbose_name='处理人角色')
+    processed_by_name = models.CharField(max_length=50, blank=True, verbose_name='处理人')
+    processed_at = models.DateTimeField(null=True, blank=True, verbose_name='处理时间')
+    attachments = models.ManyToManyField(Attachment, blank=True, related_name='batch_details', verbose_name='附件')
+    processing_records = models.ManyToManyField(ProcessingRecord, blank=True, related_name='batch_details', verbose_name='处理记录')
+    audit_notes = models.ManyToManyField(AuditNote, blank=True, related_name='batch_details', verbose_name='审计备注')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        ordering = ['line_no']
+        verbose_name = '批次明细'
+        verbose_name_plural = '批次明细'
+        unique_together = ['batch_import', 'line_no']
+
+    def __str__(self):
+        return f'{self.batch_import.batch_no} - 第{self.line_no}行'
+
+
+class VarianceRecord(models.Model):
+    batch_import = models.ForeignKey(BatchImportRecord, on_delete=models.CASCADE, related_name='variances', verbose_name='批次导入记录')
+    batch_detail = models.ForeignKey(BatchDetail, on_delete=models.CASCADE, related_name='variances', verbose_name='批次明细')
+    variance_type = models.CharField(max_length=20, choices=VARIANCE_TYPE_CHOICES, verbose_name='差异类型')
+    field_name = models.CharField(max_length=100, verbose_name='差异字段')
+    old_value = models.TextField(blank=True, verbose_name='原值')
+    new_value = models.TextField(blank=True, verbose_name='新值')
+    description = models.TextField(verbose_name='差异描述')
+    risk_warning = models.ForeignKey(RiskWarning, on_delete=models.CASCADE, related_name='variances', verbose_name='关联预警单')
+    resolved = models.BooleanField(default=False, verbose_name='是否已解决')
+    resolution = models.CharField(max_length=20, choices=DISPOSITION_CHOICES, blank=True, verbose_name='处置方式')
+    resolved_by_role = models.CharField(max_length=20, choices=ROLE_CHOICES, blank=True, verbose_name='解决人角色')
+    resolved_by_name = models.CharField(max_length=50, blank=True, verbose_name='解决人')
+    resolved_at = models.DateTimeField(null=True, blank=True, verbose_name='解决时间')
+    attachments = models.ManyToManyField(Attachment, blank=True, related_name='variances', verbose_name='附件')
+    processing_records = models.ManyToManyField(ProcessingRecord, blank=True, related_name='variances', verbose_name='处理记录')
+    audit_notes = models.ManyToManyField(AuditNote, blank=True, related_name='variances', verbose_name='审计备注')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = '差异记录'
+        verbose_name_plural = '差异记录'
+
+    def __str__(self):
+        return f'{self.batch_import.batch_no} - {self.field_name}'
+
+
+class DuplicateRecord(models.Model):
+    batch_import = models.ForeignKey(BatchImportRecord, on_delete=models.CASCADE, related_name='duplicates', verbose_name='批次导入记录')
+    batch_detail = models.ForeignKey(BatchDetail, on_delete=models.CASCADE, related_name='duplicates', verbose_name='批次明细')
+    duplicate_rule = models.CharField(max_length=30, choices=DUPLICATE_RULE_CHOICES, verbose_name='重复规则')
+    duplicate_field = models.CharField(max_length=200, verbose_name='重复字段值')
+    existing_risk_warning = models.ForeignKey(RiskWarning, on_delete=models.CASCADE, related_name='duplicates_as_existing', verbose_name='现有预警单')
+    incoming_customer_name = models.CharField(max_length=100, verbose_name='导入客户名称')
+    incoming_warning_type = models.CharField(max_length=50, verbose_name='导入预警类型')
+    incoming_evidence = models.TextField(verbose_name='导入证据')
+    disposition = models.CharField(max_length=20, choices=DISPOSITION_CHOICES, blank=True, verbose_name='处置方式')
+    disposed_by_role = models.CharField(max_length=20, choices=ROLE_CHOICES, blank=True, verbose_name='处置人角色')
+    disposed_by_name = models.CharField(max_length=50, blank=True, verbose_name='处置人')
+    disposed_at = models.DateTimeField(null=True, blank=True, verbose_name='处置时间')
+    new_risk_warning = models.ForeignKey(RiskWarning, on_delete=models.SET_NULL, null=True, blank=True, related_name='duplicates_as_new', verbose_name='新建预警单')
+    attachments = models.ManyToManyField(Attachment, blank=True, related_name='duplicates', verbose_name='附件')
+    processing_records = models.ManyToManyField(ProcessingRecord, blank=True, related_name='duplicates', verbose_name='处理记录')
+    audit_notes = models.ManyToManyField(AuditNote, blank=True, related_name='duplicates', verbose_name='审计备注')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = '重复拦截记录'
+        verbose_name_plural = '重复拦截记录'
+
+    def __str__(self):
+        return f'{self.batch_import.batch_no} - {self.duplicate_field}'

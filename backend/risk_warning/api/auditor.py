@@ -256,3 +256,230 @@ def add_exception_reason(request, warning_id: int, payload: ExceptionReasonCreat
         'created_by_name': er.created_by_name,
         'created_at': er.created_at,
     }
+
+
+from ..models import BatchImportRecord, BatchDetail, VarianceRecord, DuplicateRecord, SOURCE_BATCH_IMPORT
+from .common import (
+    serialize_batch_import, serialize_batch_import_detail,
+    serialize_batch_detail, serialize_batch_detail_with_related,
+    serialize_variance, serialize_variance_with_related,
+    serialize_duplicate, serialize_duplicate_with_related,
+    IMPORT_STATUS_SUCCESS, IMPORT_STATUS_DUPLICATE,
+    DISPOSITION_OVERWRITE, DISPOSITION_KEEP_EXISTING, DISPOSITION_CREATE_NEW,
+)
+
+
+@router.get('/batch-ledger/statistics')
+def get_batch_ledger_stats(request):
+    batches = BatchImportRecord.objects.all()
+    details = BatchDetail.objects.all()
+    variances = VarianceRecord.objects.all()
+    duplicates = DuplicateRecord.objects.all()
+    return {
+        'total_batches': batches.count(),
+        'total_records': details.count(),
+        'success_count': details.filter(status='success').count(),
+        'failed_count': details.filter(status='failed').count(),
+        'duplicate_count': duplicates.count(),
+        'variance_count': variances.count(),
+        'pending_disposition_count': (
+            duplicates.filter(disposition='').count()
+            + variances.filter(resolved=False).count()
+        ),
+    }
+
+
+@router.get('/batch-ledger/batches')
+def list_batches(request, keyword: Optional[str] = None):
+    qs = BatchImportRecord.objects.all()
+    if keyword:
+        qs = qs.filter(batch_no__icontains=keyword) | qs.filter(original_file_name__icontains=keyword)
+    return [serialize_batch_import(b) for b in qs]
+
+
+@router.get('/batch-ledger/batches/{batch_id}')
+def get_batch_detail(request, batch_id: int):
+    batch = BatchImportRecord.objects.get(id=batch_id)
+    return serialize_batch_import_detail(batch)
+
+
+@router.get('/batch-ledger/details')
+def list_batch_details(
+    request,
+    batch_id: Optional[int] = None,
+    status: Optional[str] = None,
+    has_variance: Optional[bool] = None,
+    has_duplicate: Optional[bool] = None,
+):
+    qs = BatchDetail.objects.all()
+    if batch_id:
+        qs = qs.filter(batch_import_id=batch_id)
+    if status:
+        qs = qs.filter(status=status)
+    if has_variance:
+        qs = qs.filter(variances__isnull=False).distinct()
+    if has_duplicate:
+        qs = qs.filter(duplicates__isnull=False).distinct()
+    return [serialize_batch_detail(d) for d in qs]
+
+
+@router.get('/batch-ledger/details/{detail_id}')
+def get_batch_detail_item(request, detail_id: int):
+    d = BatchDetail.objects.get(id=detail_id)
+    return serialize_batch_detail_with_related(d)
+
+
+@router.get('/batch-ledger/variances')
+def list_variances(
+    request,
+    batch_id: Optional[int] = None,
+    risk_warning_id: Optional[int] = None,
+    resolved: Optional[bool] = None,
+    variance_type: Optional[str] = None,
+):
+    qs = VarianceRecord.objects.all()
+    if batch_id:
+        qs = qs.filter(batch_import_id=batch_id)
+    if risk_warning_id:
+        qs = qs.filter(risk_warning_id=risk_warning_id)
+    if resolved is not None:
+        qs = qs.filter(resolved=resolved)
+    if variance_type:
+        qs = qs.filter(variance_type=variance_type)
+    return [serialize_variance(v) for v in qs]
+
+
+@router.get('/batch-ledger/variances/{variance_id}')
+def get_variance(request, variance_id: int):
+    v = VarianceRecord.objects.get(id=variance_id)
+    return serialize_variance_with_related(v)
+
+
+@router.post('/batch-ledger/variances/{variance_id}/resolve')
+def resolve_variance(request, variance_id: int, data: dict):
+    v = VarianceRecord.objects.get(id=variance_id)
+    v.resolved = True
+    v.resolution = data.get('action', DISPOSITION_OVERWRITE)
+    v.resolved_by_role = ROLE
+    v.resolved_by_name = USER_NAME
+    v.resolved_at = timezone.now()
+    v.save()
+
+    pr = add_processing_record(
+        risk_warning=v.risk_warning,
+        action='差异处置',
+        operator_role=ROLE,
+        operator_name=USER_NAME,
+        comment=data.get('comment', '') + f'｜差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，处置方式：{v.get_resolution_display() if hasattr(v, "get_resolution_display") else v.resolution}',
+    )
+    v.processing_records.add(pr)
+
+    if v.resolution == DISPOSITION_OVERWRITE:
+        if v.field_name == 'warning_type' and v.risk_warning:
+            v.risk_warning.warning_type = v.new_value
+        elif v.field_name == 'evidence' and v.risk_warning:
+            v.risk_warning.evidence = v.new_value
+        elif v.field_name == 'customer_name' and v.risk_warning:
+            v.risk_warning.customer_name = v.new_value
+        v.risk_warning.save()
+
+    return serialize_variance_with_related(v)
+
+
+@router.get('/batch-ledger/duplicates')
+def list_duplicates(
+    request,
+    batch_id: Optional[int] = None,
+    existing_risk_warning_id: Optional[int] = None,
+    pending_only: Optional[bool] = None,
+    duplicate_rule: Optional[str] = None,
+):
+    qs = DuplicateRecord.objects.all()
+    if batch_id:
+        qs = qs.filter(batch_import_id=batch_id)
+    if existing_risk_warning_id:
+        qs = qs.filter(existing_risk_warning_id=existing_risk_warning_id)
+    if pending_only:
+        qs = qs.filter(disposition='')
+    if duplicate_rule:
+        qs = qs.filter(duplicate_rule=duplicate_rule)
+    return [serialize_duplicate(d) for d in qs]
+
+
+@router.get('/batch-ledger/duplicates/{duplicate_id}')
+def get_duplicate(request, duplicate_id: int):
+    d = DuplicateRecord.objects.get(id=duplicate_id)
+    return serialize_duplicate_with_related(d)
+
+
+@router.post('/batch-ledger/duplicates/{duplicate_id}/dispose')
+def dispose_duplicate(request, duplicate_id: int, data: dict):
+    from ..models import STATUS_PENDING_DISPATCH
+    d = DuplicateRecord.objects.get(id=duplicate_id)
+    action = data.get('action', DISPOSITION_KEEP_EXISTING)
+    d.disposition = action
+    d.disposed_by_role = ROLE
+    d.disposed_by_name = USER_NAME
+    d.disposed_at = timezone.now()
+
+    if action == DISPOSITION_CREATE_NEW:
+        import datetime
+        today = datetime.date.today()
+        count = RiskWarning.objects.filter(created_at__date=today).count() + 1
+        warning_no = f'RW{today.strftime("%Y%m%d")}{count:04d}'
+        new_w = RiskWarning.objects.create(
+            warning_no=warning_no,
+            batch_no=d.batch_import.batch_no,
+            source=SOURCE_BATCH_IMPORT,
+            customer_name=d.incoming_customer_name,
+            warning_type=d.incoming_warning_type,
+            warning_level='medium',
+            status=STATUS_PENDING_DISPATCH,
+            current_queue=QUEUE_RISK_CONTROL,
+            evidence=d.incoming_evidence,
+            created_by_role=ROLE_REGISTRAR,
+            created_by_name=USER_NAMES[ROLE_REGISTRAR],
+            deadline=timezone.now() + timezone.timedelta(days=3),
+        )
+        d.new_risk_warning = new_w
+
+        pr = add_processing_record(
+            risk_warning=new_w,
+            action='重复拦截-新建预警单',
+            operator_role=ROLE,
+            operator_name=USER_NAME,
+            comment=f'审核主管处置：批量导入重复拦截，已新建预警单。原预警单：{d.existing_risk_warning.warning_no}。{data.get("comment", "")}',
+            to_status=STATUS_PENDING_DISPATCH,
+            to_queue=QUEUE_RISK_CONTROL,
+        )
+        d.processing_records.add(pr)
+
+        d.batch_detail.risk_warning = new_w
+        d.batch_detail.status = IMPORT_STATUS_SUCCESS
+        d.batch_detail.processed_by_role = ROLE
+        d.batch_detail.processed_by_name = USER_NAME
+        d.batch_detail.processed_at = timezone.now()
+        d.batch_detail.save()
+    else:
+        d.batch_detail.risk_warning = d.existing_risk_warning
+        d.batch_detail.status = IMPORT_STATUS_SUCCESS
+        d.batch_detail.processed_by_role = ROLE
+        d.batch_detail.processed_by_name = USER_NAME
+        d.batch_detail.processed_at = timezone.now()
+        d.batch_detail.save()
+
+        pr = add_processing_record(
+            risk_warning=d.existing_risk_warning,
+            action='重复拦截处置',
+            operator_role=ROLE,
+            operator_name=USER_NAME,
+            comment=f'处置方式：{d.get_disposition_display() if hasattr(d, "get_disposition_display") else d.disposition}。{data.get("comment", "")}',
+        )
+        d.processing_records.add(pr)
+
+        if action == DISPOSITION_OVERWRITE:
+            d.existing_risk_warning.evidence = d.incoming_evidence + '\n\n' + d.existing_risk_warning.evidence
+            d.existing_risk_warning.save()
+
+    d.save()
+    return serialize_duplicate_with_related(d)

@@ -6,6 +6,9 @@ from .models import (
     AuditNote,
     ExceptionReason,
     BatchImportRecord,
+    BatchDetail,
+    VarianceRecord,
+    DuplicateRecord,
 )
 
 
@@ -47,5 +50,30 @@ class ExceptionReasonAdmin(admin.ModelAdmin):
 
 @admin.register(BatchImportRecord)
 class BatchImportRecordAdmin(admin.ModelAdmin):
-    list_display = ['batch_no', 'total_count', 'success_count', 'failed_count', 'imported_at']
-    search_fields = ['batch_no']
+    list_display = ['batch_no', 'total_count', 'success_count', 'failed_count', 'duplicate_count', 'variance_count', 'imported_at']
+    search_fields = ['batch_no', 'original_file_name']
+    list_filter = ['source', 'status']
+
+
+@admin.register(BatchDetail)
+class BatchDetailAdmin(admin.ModelAdmin):
+    list_display = ['batch_import', 'line_no', 'status', 'risk_warning', 'created_at']
+    list_filter = ['status']
+    search_fields = ['batch_import__batch_no', 'risk_warning__warning_no']
+    readonly_fields = ['created_at']
+
+
+@admin.register(VarianceRecord)
+class VarianceRecordAdmin(admin.ModelAdmin):
+    list_display = ['batch_import', 'field_name', 'variance_type', 'resolved', 'risk_warning', 'created_at']
+    list_filter = ['variance_type', 'resolved', 'resolution']
+    search_fields = ['field_name', 'batch_import__batch_no', 'risk_warning__warning_no']
+    readonly_fields = ['created_at']
+
+
+@admin.register(DuplicateRecord)
+class DuplicateRecordAdmin(admin.ModelAdmin):
+    list_display = ['batch_import', 'duplicate_rule', 'disposition', 'existing_risk_warning', 'created_at']
+    list_filter = ['duplicate_rule', 'disposition']
+    search_fields = ['duplicate_field', 'existing_risk_warning__warning_no', 'incoming_customer_name']
+    readonly_fields = ['created_at']

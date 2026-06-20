@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { getRoleApi } from '../api/client'
 import WarningDetail from '../components/WarningDetail'
+import BatchLedgerPage from '../components/BatchLedgerPage'
+import DuplicateInterceptionPage from '../components/DuplicateInterceptionPage'
 
 const ROLE = 'auditor'
 
@@ -11,6 +13,7 @@ function AuditorPage() {
   const [stats, setStats] = useState({})
   const [queueFilter, setQueueFilter] = useState('all')
   const [keyword, setKeyword] = useState('')
+  const [activeModule, setActiveModule] = useState('warnings')
 
   const loadData = () => {
     const params = {}
@@ -54,7 +57,27 @@ function AuditorPage() {
         </div>
       </div>
 
-      <div className="stats-row">
+      <div className="module-tabs" style={{ background: 'white', borderBottom: '1px solid #e5e7eb', marginBottom: '20px' }}>
+        <div style={{ maxWidth: '1200px', margin: '0 auto', display: 'flex', gap: '4px' }}>
+          {[
+            { key: 'warnings', label: '📋 预警单管理' },
+            { key: 'batch-ledger', label: '📊 批次台账' },
+            { key: 'duplicate-interception', label: '🚫 重复回填拦截' },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              onClick={() => setActiveModule(tab.key)}
+              className={`px-6 py-3 text-sm font-medium border-b-2 transition-colors ${activeModule === tab.key ? 'border-blue-500 text-blue-600 bg-blue-50' : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {activeModule === 'warnings' && (
+        <>
+          <div className="stats-row">
         <div className="stat-card">
           <div className="stat-value">{stats.customer_ops || 0}</div>
           <div className="stat-label">客户运营补齐材料</div>
@@ -208,6 +231,28 @@ function AuditorPage() {
           </div>
         </div>
       </div>
+        </>
+      )}
+
+      {activeModule === 'batch-ledger' && (
+        <BatchLedgerPage
+          role={ROLE}
+          onSelectWarning={(id) => {
+            setSelectedId(id)
+            setActiveModule('warnings')
+          }}
+        />
+      )}
+
+      {activeModule === 'duplicate-interception' && (
+        <DuplicateInterceptionPage
+          role={ROLE}
+          onSelectWarning={(id) => {
+            setSelectedId(id)
+            setActiveModule('warnings')
+          }}
+        />
+      )}
 
       {selectedId && (
         <WarningDetail

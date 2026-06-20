@@ -1,17 +1,46 @@
 from django.utils import timezone
 from ..models import (
     RiskWarning, ProcessingRecord, ExceptionReason,
+    BatchImportRecord, BatchDetail, VarianceRecord, DuplicateRecord,
     STATUS_PENDING_DISPATCH, STATUS_PROCESSING, STATUS_CLOSED,
     QUEUE_CUSTOMER_OPS, QUEUE_RISK_CONTROL, QUEUE_FUNDS_MANAGER,
     ROLE_REGISTRAR, ROLE_AUDITOR, ROLE_REVIEWER,
     EXCEPTION_MATERIAL_MISSING, EXCEPTION_OVERDUE, EXCEPTION_RETURNED, EXCEPTION_STATUS_CONFLICT,
-)
-from ..schemas import (
-    RiskWarningSchema, RiskWarningDetailSchema,
-    AttachmentSchema, ProcessingRecordSchema,
-    AuditNoteSchema, ExceptionReasonSchema,
+    IMPORT_STATUS_PENDING, IMPORT_STATUS_SUCCESS, IMPORT_STATUS_FAILED,
+    IMPORT_STATUS_DUPLICATE, IMPORT_STATUS_VARIANCE,
+    VARIANCE_TYPE_FIELD_VALUE, VARIANCE_TYPE_EVIDENCE, VARIANCE_TYPE_MISSING_FIELD, VARIANCE_TYPE_STRUCTURE,
+    DUPLICATE_RULE_CUSTOMER_NAME, DUPLICATE_RULE_CUSTOMER_NAME_AND_TYPE, DUPLICATE_RULE_CUSTOMER_CREDIT_CODE,
+    DISPOSITION_KEEP_EXISTING, DISPOSITION_OVERWRITE, DISPOSITION_CREATE_NEW, DISPOSITION_MERGE,
 )
 
+IMPORT_STATUS_DISPLAY = {
+    IMPORT_STATUS_PENDING: '待处理',
+    IMPORT_STATUS_SUCCESS: '导入成功',
+    IMPORT_STATUS_FAILED: '导入失败',
+    IMPORT_STATUS_DUPLICATE: '重复拦截',
+    IMPORT_STATUS_VARIANCE: '存在差异',
+}
+
+VARIANCE_TYPE_DISPLAY = {
+    VARIANCE_TYPE_FIELD_VALUE: '字段值差异',
+    VARIANCE_TYPE_EVIDENCE: '证据内容差异',
+    VARIANCE_TYPE_MISSING_FIELD: '缺失字段差异',
+    VARIANCE_TYPE_STRUCTURE: '数据结构差异',
+}
+
+DUPLICATE_RULE_DISPLAY = {
+    DUPLICATE_RULE_CUSTOMER_NAME: '按客户名称',
+    DUPLICATE_RULE_CUSTOMER_NAME_AND_TYPE: '按客户+预警类型',
+    DUPLICATE_RULE_CUSTOMER_CREDIT_CODE: '按统一社会信用代码',
+}
+
+DISPOSITION_DISPLAY = {
+    DISPOSITION_KEEP_EXISTING: '保留现有',
+    DISPOSITION_OVERWRITE: '覆盖现有',
+    DISPOSITION_CREATE_NEW: '新建预警单',
+    DISPOSITION_MERGE: '合并记录',
+    '': '待处置',
+}
 
 ROLE_NAMES = {
     ROLE_REGISTRAR: '风险预警登记员',
@@ -42,6 +71,229 @@ SOURCE_DISPLAY = {
     'manual': '手工补录',
     'customer_ops': '客户运营补录',
 }
+
+
+def serialize_batch_import(obj: BatchImportRecord) -> dict:
+    return {
+        'id': obj.id,
+        'batch_no': obj.batch_no,
+        'source': obj.source,
+        'source_display': SOURCE_DISPLAY.get(obj.source, obj.source),
+        'total_count': obj.total_count,
+        'success_count': obj.success_count,
+        'failed_count': obj.failed_count,
+        'duplicate_count': obj.duplicate_count,
+        'variance_count': obj.variance_count,
+        'imported_by_role': obj.imported_by_role,
+        'imported_by_name': obj.imported_by_name,
+        'imported_at': obj.imported_at,
+        'original_file_name': obj.original_file_name,
+        'status': obj.status,
+    }
+
+
+def serialize_batch_detail(obj: BatchDetail) -> dict:
+    has_variance = obj.variances.exists()
+    has_duplicate = obj.duplicates.exists()
+    return {
+        'id': obj.id,
+        'batch_import_id': obj.batch_import_id,
+        'line_no': obj.line_no,
+        'row_data': obj.row_data,
+        'status': obj.status,
+        'status_display': IMPORT_STATUS_DISPLAY.get(obj.status, obj.status),
+        'risk_warning_id': obj.risk_warning_id,
+        'risk_warning_no': obj.risk_warning.warning_no if obj.risk_warning else None,
+        'error_message': obj.error_message,
+        'processed_by_role': obj.processed_by_role,
+        'processed_by_name': obj.processed_by_name,
+        'processed_at': obj.processed_at,
+        'has_variance': has_variance,
+        'has_duplicate': has_duplicate,
+        'created_at': obj.created_at,
+    }
+
+
+def serialize_batch_detail_with_related(obj: BatchDetail) -> dict:
+    data = serialize_batch_detail(obj)
+    data['attachments'] = [
+        {
+            'id': a.id,
+            'file_name': a.file_name,
+            'file_type': a.file_type,
+            'file_size': a.file_size,
+            'uploaded_by_role': a.uploaded_by_role,
+            'uploaded_by_name': a.uploaded_by_name,
+            'uploaded_at': a.uploaded_at,
+        }
+        for a in obj.attachments.all()
+    ]
+    data['processing_records'] = [
+        {
+            'id': r.id,
+            'action': r.action,
+            'operator_role': r.operator_role,
+            'operator_name': r.operator_name,
+            'comment': r.comment,
+            'from_status': r.from_status,
+            'to_status': r.to_status,
+            'from_queue': r.from_queue,
+            'to_queue': r.to_queue,
+            'created_at': r.created_at,
+        }
+        for r in obj.processing_records.all()
+    ]
+    data['audit_notes'] = [
+        {
+            'id': n.id,
+            'note': n.note,
+            'author_role': n.author_role,
+            'author_name': n.author_name,
+            'created_at': n.created_at,
+        }
+        for n in obj.audit_notes.all()
+    ]
+    return data
+
+
+def serialize_variance(obj: VarianceRecord) -> dict:
+    return {
+        'id': obj.id,
+        'batch_import_id': obj.batch_import_id,
+        'batch_detail_id': obj.batch_detail_id,
+        'variance_type': obj.variance_type,
+        'variance_type_display': VARIANCE_TYPE_DISPLAY.get(obj.variance_type, obj.variance_type),
+        'field_name': obj.field_name,
+        'old_value': obj.old_value,
+        'new_value': obj.new_value,
+        'description': obj.description,
+        'risk_warning_id': obj.risk_warning_id,
+        'risk_warning_no': obj.risk_warning.warning_no,
+        'resolved': obj.resolved,
+        'resolution': obj.resolution,
+        'resolution_display': DISPOSITION_DISPLAY.get(obj.resolution, obj.resolution),
+        'resolved_by_role': obj.resolved_by_role,
+        'resolved_by_name': obj.resolved_by_name,
+        'resolved_at': obj.resolved_at,
+        'created_at': obj.created_at,
+    }
+
+
+def serialize_variance_with_related(obj: VarianceRecord) -> dict:
+    data = serialize_variance(obj)
+    data['attachments'] = [
+        {
+            'id': a.id,
+            'file_name': a.file_name,
+            'file_type': a.file_type,
+            'file_size': a.file_size,
+            'uploaded_by_role': a.uploaded_by_role,
+            'uploaded_by_name': a.uploaded_by_name,
+            'uploaded_at': a.uploaded_at,
+        }
+        for a in obj.attachments.all()
+    ]
+    data['processing_records'] = [
+        {
+            'id': r.id,
+            'action': r.action,
+            'operator_role': r.operator_role,
+            'operator_name': r.operator_name,
+            'comment': r.comment,
+            'from_status': r.from_status,
+            'to_status': r.to_status,
+            'from_queue': r.from_queue,
+            'to_queue': r.to_queue,
+            'created_at': r.created_at,
+        }
+        for r in obj.processing_records.all()
+    ]
+    data['audit_notes'] = [
+        {
+            'id': n.id,
+            'note': n.note,
+            'author_role': n.author_role,
+            'author_name': n.author_name,
+            'created_at': n.created_at,
+        }
+        for n in obj.audit_notes.all()
+    ]
+    return data
+
+
+def serialize_duplicate(obj: DuplicateRecord) -> dict:
+    return {
+        'id': obj.id,
+        'batch_import_id': obj.batch_import_id,
+        'batch_detail_id': obj.batch_detail_id,
+        'duplicate_rule': obj.duplicate_rule,
+        'duplicate_rule_display': DUPLICATE_RULE_DISPLAY.get(obj.duplicate_rule, obj.duplicate_rule),
+        'duplicate_field': obj.duplicate_field,
+        'existing_risk_warning_id': obj.existing_risk_warning_id,
+        'existing_risk_warning_no': obj.existing_risk_warning.warning_no,
+        'existing_customer_name': obj.existing_risk_warning.customer_name,
+        'incoming_customer_name': obj.incoming_customer_name,
+        'incoming_warning_type': obj.incoming_warning_type,
+        'incoming_evidence': obj.incoming_evidence,
+        'disposition': obj.disposition,
+        'disposition_display': DISPOSITION_DISPLAY.get(obj.disposition, ''),
+        'disposed_by_role': obj.disposed_by_role,
+        'disposed_by_name': obj.disposed_by_name,
+        'disposed_at': obj.disposed_at,
+        'new_risk_warning_id': obj.new_risk_warning_id,
+        'new_risk_warning_no': obj.new_risk_warning.warning_no if obj.new_risk_warning else None,
+        'created_at': obj.created_at,
+    }
+
+
+def serialize_duplicate_with_related(obj: DuplicateRecord) -> dict:
+    data = serialize_duplicate(obj)
+    data['attachments'] = [
+        {
+            'id': a.id,
+            'file_name': a.file_name,
+            'file_type': a.file_type,
+            'file_size': a.file_size,
+            'uploaded_by_role': a.uploaded_by_role,
+            'uploaded_by_name': a.uploaded_by_name,
+            'uploaded_at': a.uploaded_at,
+        }
+        for a in obj.attachments.all()
+    ]
+    data['processing_records'] = [
+        {
+            'id': r.id,
+            'action': r.action,
+            'operator_role': r.operator_role,
+            'operator_name': r.operator_name,
+            'comment': r.comment,
+            'from_status': r.from_status,
+            'to_status': r.to_status,
+            'from_queue': r.from_queue,
+            'to_queue': r.to_queue,
+            'created_at': r.created_at,
+        }
+        for r in obj.processing_records.all()
+    ]
+    data['audit_notes'] = [
+        {
+            'id': n.id,
+            'note': n.note,
+            'author_role': n.author_role,
+            'author_name': n.author_name,
+            'created_at': n.created_at,
+        }
+        for n in obj.audit_notes.all()
+    ]
+    return data
+
+
+def serialize_batch_import_detail(obj: BatchImportRecord) -> dict:
+    data = serialize_batch_import(obj)
+    data['details'] = [serialize_batch_detail(d) for d in obj.details.all()]
+    data['variances'] = [serialize_variance(v) for v in obj.variances.all()]
+    data['duplicates'] = [serialize_duplicate(d) for d in obj.duplicates.all()]
+    return data
 
 
 def serialize_risk_warning(obj: RiskWarning) -> dict:

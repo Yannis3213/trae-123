@@ -66,6 +66,35 @@ export function getRoleApi(role) {
     addAttachment: (id, data) => apiRequest(`/${role}/risk-warnings/${id}/attachments?file_name=${encodeURIComponent(data.file_name)}&file_type=${data.file_type}&file_size=${data.file_size || 0}`, {
       method: 'POST',
     }),
+    getBatchLedgerStats: () => apiRequest(`/${role}/batch-ledger/statistics`),
+    listBatches: (params = {}) => {
+      const query = new URLSearchParams(params).toString()
+      return apiRequest(`/${role}/batch-ledger/batches${query ? '?' + query : ''}`)
+    },
+    getBatch: (id) => apiRequest(`/${role}/batch-ledger/batches/${id}`),
+    listBatchDetails: (params = {}) => {
+      const query = new URLSearchParams(params).toString()
+      return apiRequest(`/${role}/batch-ledger/details${query ? '?' + query : ''}`)
+    },
+    getBatchDetail: (id) => apiRequest(`/${role}/batch-ledger/details/${id}`),
+    listVariances: (params = {}) => {
+      const query = new URLSearchParams(params).toString()
+      return apiRequest(`/${role}/batch-ledger/variances${query ? '?' + query : ''}`)
+    },
+    getVariance: (id) => apiRequest(`/${role}/batch-ledger/variances/${id}`),
+    resolveVariance: (id, data) => apiRequest(`/${role}/batch-ledger/variances/${id}/resolve`, {
+      method: 'POST',
+      body: data,
+    }),
+    listDuplicates: (params = {}) => {
+      const query = new URLSearchParams(params).toString()
+      return apiRequest(`/${role}/batch-ledger/duplicates${query ? '?' + query : ''}`)
+    },
+    getDuplicate: (id) => apiRequest(`/${role}/batch-ledger/duplicates/${id}`),
+    disposeDuplicate: (id, data) => apiRequest(`/${role}/batch-ledger/duplicates/${id}/dispose`, {
+      method: 'POST',
+      body: data,
+    }),
   }
 }
 

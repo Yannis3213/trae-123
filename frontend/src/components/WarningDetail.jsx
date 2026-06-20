@@ -1,7 +1,46 @@
 import { useState, useEffect } from 'react'
 import { getRoleApi } from '../api/client'
 
-function WarningDetail({ warningId, role, onClose, onUpdated }) {
+const VARIANCE_TYPE_MAP = {
+  field_value: '字段值差异',
+  evidence: '证据内容差异',
+  missing_field: '缺失字段',
+  data_format: '数据格式差异',
+}
+
+const DISPOSITION_MAP = {
+  keep_existing: '保留现有',
+  overwrite: '覆盖现有',
+  create_new: '新建预警单',
+  merge: '合并记录',
+}
+
+const DISPOSITION_COLOR = {
+  keep_existing: 'bg-blue-100 text-blue-700',
+  overwrite: 'bg-orange-100 text-orange-700',
+  create_new: 'bg-green-100 text-green-700',
+  merge: 'bg-purple-100 text-purple-700',
+}
+
+const STATUS_MAP = {
+  pending: '待处理',
+  processing: '处理中',
+  success: '成功',
+  failed: '失败',
+  duplicate: '重复拦截',
+  variance: '差异待处置',
+}
+
+const STATUS_COLOR = {
+  pending: 'bg-gray-100 text-gray-800',
+  processing: 'bg-blue-100 text-blue-800',
+  success: 'bg-green-100 text-green-800',
+  failed: 'bg-red-100 text-red-800',
+  duplicate: 'bg-yellow-100 text-yellow-800',
+  variance: 'bg-orange-100 text-orange-800',
+}
+
+function WarningDetail({ warningId, role, onClose, onUpdated, onSelectBatch }) {
   const api = getRoleApi(role)
   const [warning, setWarning] = useState(null)
   const [activeTab, setActiveTab] = useState('info')
@@ -18,15 +57,41 @@ function WarningDetail({ warningId, role, onClose, onUpdated }) {
   const [exceptionDesc, setExceptionDesc] = useState('')
   const [editing, setEditing] = useState(false)
   const [editForm, setEditForm] = useState({ evidence: '', exception_reason: '' })
+  const [ledgerData, setLedgerData] = useState({
+    batchDetails: [],
+    variances: [],
+    duplicates: [],
+    loading: true,
+  })
 
   useEffect(() => {
     if (warningId) {
       loadDetail()
+      loadLedgerData()
     }
   }, [warningId])
 
   const loadDetail = () => {
     api.getWarning(warningId).then(setWarning).catch(console.error)
+  }
+
+  const loadLedgerData = async () => {
+    try {
+      const [details, variances, duplicates] = await Promise.all([
+        api.listBatchDetails({ risk_warning_id: warningId }),
+        api.listVariances({ risk_warning_id: warningId }),
+        api.listDuplicates({ risk_warning_id: warningId }),
+      ])
+      setLedgerData({
+        batchDetails: details,
+        variances,
+        duplicates,
+        loading: false,
+      })
+    } catch (err) {
+      console.error('Failed to load ledger data:', err)
+      setLedgerData(prev => ({ ...prev, loading: false }))
+    }
   }
 
   const handleDispatch = async () => {
@@ -189,6 +254,14 @@ function WarningDetail({ warningId, role, onClose, onUpdated }) {
             </button>
             <button className={`tab-btn ${activeTab === 'audit' ? 'active' : ''}`} onClick={() => setActiveTab('audit')}>
               审计备注
+            </button>
+            <button className={`tab-btn ${activeTab === 'ledger' ? 'active' : ''}`} onClick={() => setActiveTab('ledger')}>
+              台账关联
+              {(ledgerData.variances.length > 0 || ledgerData.duplicates.length > 0) && (
+                <span className="ml-1 px-1.5 py-0.5 text-xs bg-red-500 text-white rounded-full">
+                  {ledgerData.variances.length + ledgerData.duplicates.length}
+                </span>
+              )}
             </button>
           </div>
 
@@ -388,6 +461,162 @@ function WarningDetail({ warningId, role, onClose, onUpdated }) {
                 </div>
               ) : (
                 <div className="empty-state">暂无审计备注</div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'ledger' && (
+            <div className="space-y-6 max-h-96 overflow-y-auto">
+              {ledgerData.loading ? (
+                <div className="text-center py-8 text-gray-500">加载中...</div>
+              ) : (
+                <>
+                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                    <div className="flex items-center justify-between mb-3">
+                      <h4 className="text-sm font-semibold text-blue-900">导入批次明细</h4>
+                      <span className="text-xs text-blue-700">共 {ledgerData.batchDetails.length} 条</span>
+                    </div>
+                    {ledgerData.batchDetails.length > 0 ? (
+                      <div className="space-y-2">
+                        {ledgerData.batchDetails.map((bd) => (
+                          <div key={bd.id} className="bg-white rounded p-3 text-sm border border-blue-100">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <span className="text-gray-500">批次：</span>
+                                <span className="font-medium">{bd.batch_import?.batch_no || '-'}</span>
+                                <span className="text-gray-400">|</span>
+                                <span className="text-gray-500">行号：</span>
+                                <span>{bd.line_no}</span>
+                              </div>
+                              <span className={`px-2 py-0.5 text-xs font-medium rounded ${STATUS_COLOR[bd.status]}`}>
+                                {bd.status_display || STATUS_MAP[bd.status]}
+                              </span>
+                            </div>
+                            {bd.row_data && Object.keys(bd.row_data).length > 0 && (
+                              <div className="mt-2 text-xs text-gray-600 bg-gray-50 p-2 rounded">
+                                原始数据：{JSON.stringify(bd.row_data)}
+                              </div>
+                            )}
+                            {bd.batch_import && onSelectBatch && (
+                              <button
+                                onClick={() => onSelectBatch(bd.batch_import.id)}
+                                className="mt-2 text-xs text-blue-600 hover:underline"
+                              >
+                                查看批次详情 →
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-sm text-blue-700 text-center py-2">暂无批次明细</div>
+                    )}
+                  </div>
+
+                  <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
+                    <div className="flex items-center justify-between mb-3">
+                      <h4 className="text-sm font-semibold text-orange-900">差异记录</h4>
+                      <span className="text-xs text-orange-700">共 {ledgerData.variances.length} 条</span>
+                    </div>
+                    {ledgerData.variances.length > 0 ? (
+                      <div className="space-y-3">
+                        {ledgerData.variances.map((v) => (
+                          <div key={v.id} className="bg-white rounded p-3 text-sm border border-orange-100">
+                            <div className="flex items-center gap-2 mb-2">
+                              <span className="px-2 py-0.5 text-xs font-medium bg-orange-100 text-orange-700 rounded">
+                                {VARIANCE_TYPE_MAP[v.variance_type] || v.variance_type}
+                              </span>
+                              <span className="text-gray-600">字段：{v.field_name}</span>
+                              {v.resolved ? (
+                                <span className="px-2 py-0.5 text-xs font-medium bg-green-100 text-green-700 rounded">
+                                  已解决
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 text-xs font-medium bg-red-100 text-red-700 rounded">
+                                  待处置
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-gray-700 mb-2">{v.description}</p>
+                            <div className="grid grid-cols-2 gap-2 text-xs">
+                              <div className="bg-red-50 p-2 rounded">
+                                <span className="text-red-600 font-medium">原值：</span>
+                                <span>{v.old_value || '-'}</span>
+                              </div>
+                              <div className="bg-green-50 p-2 rounded">
+                                <span className="text-green-600 font-medium">新值：</span>
+                                <span>{v.new_value || '-'}</span>
+                              </div>
+                            </div>
+                            {v.resolved && (
+                              <div className="mt-2 text-xs text-gray-500">
+                                处置方式：<span className={`px-1.5 py-0.5 rounded ${DISPOSITION_COLOR[v.resolution]}`}>
+                                  {DISPOSITION_MAP[v.resolution]}
+                                </span>
+                                <span className="ml-2">处置人：{v.resolved_by_name}</span>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-sm text-orange-700 text-center py-2">暂无差异记录</div>
+                    )}
+                  </div>
+
+                  <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+                    <div className="flex items-center justify-between mb-3">
+                      <h4 className="text-sm font-semibold text-yellow-900">重复拦截记录</h4>
+                      <span className="text-xs text-yellow-700">共 {ledgerData.duplicates.length} 条</span>
+                    </div>
+                    {ledgerData.duplicates.length > 0 ? (
+                      <div className="space-y-3">
+                        {ledgerData.duplicates.map((d) => (
+                          <div key={d.id} className="bg-white rounded p-3 text-sm border border-yellow-100">
+                            <div className="flex items-center gap-2 mb-2">
+                              <span className="px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-700 rounded">
+                                {d.duplicate_rule_display || d.duplicate_rule}
+                              </span>
+                              {d.disposition ? (
+                                <span className={`px-2 py-0.5 text-xs font-medium rounded ${DISPOSITION_COLOR[d.disposition]}`}>
+                                  {DISPOSITION_MAP[d.disposition]}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 text-xs font-medium bg-red-100 text-red-700 rounded">
+                                  待处置
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-gray-700 mb-2">
+                              <span className="font-medium">重复字段：</span>{d.duplicate_field}
+                            </p>
+                            <div className="grid grid-cols-2 gap-2 text-xs">
+                              <div className="bg-blue-50 p-2 rounded">
+                                <div className="text-blue-600 font-medium mb-1">现有预警单</div>
+                                <div className="text-gray-900">{d.existing_risk_warning?.warning_no || '-'}</div>
+                                <div className="text-gray-600">{d.existing_risk_warning?.customer_name || '-'}</div>
+                              </div>
+                              <div className="bg-orange-50 p-2 rounded">
+                                <div className="text-orange-600 font-medium mb-1">待导入数据</div>
+                                <div className="text-gray-900">{d.incoming_customer_name || '-'}</div>
+                                <div className="text-gray-600">{d.incoming_warning_type || '-'}</div>
+                              </div>
+                            </div>
+                            {d.disposition && (
+                              <div className="mt-2 text-xs text-gray-500">
+                                处置人：{d.processed_by_name}
+                                <span className="mx-2">|</span>
+                                处理时间：{d.processed_at}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-sm text-yellow-700 text-center py-2">暂无重复拦截记录</div>
+                    )}
+                  </div>
+                </>
               )}
             </div>
           )}
