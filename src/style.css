@@ -1,0 +1,69 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary: #1B2A4A;
+  --color-primary-light: #2D4A7A;
+  --color-primary-dark: #0F1A2E;
+  --color-accent: #E8913A;
+  --color-accent-light: #F0A85C;
+  --color-success: #2D6A4F;
+  --color-success-light: #40916C;
+  --color-danger: #E74C3C;
+  --color-warning: #F59E0B;
+  --font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #app {
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-family);
+  font-size: 14px;
+  line-height: 1.5;
+  color: #333;
+  background-color: #F5F7FA;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.el-button--accent {
+  --el-button-bg-color: var(--color-accent);
+  --el-button-border-color: var(--color-accent);
+  --el-button-hover-bg-color: var(--color-accent-light);
+  --el-button-hover-border-color: var(--color-accent-light);
+  --el-button-text-color: #fff;
+}
+
+.el-button--success-custom {
+  --el-button-bg-color: var(--color-success);
+  --el-button-border-color: var(--color-success);
+  --el-button-hover-bg-color: var(--color-success-light);
+  --el-button-hover-border-color: var(--color-success-light);
+  --el-button-text-color: #fff;
+}
+
+.el-button--primary-custom {
+  --el-button-bg-color: var(--color-primary);
+  --el-button-border-color: var(--color-primary);
+  --el-button-hover-bg-color: var(--color-primary-light);
+  --el-button-hover-border-color: var(--color-primary-light);
+  --el-button-text-color: #fff;
+}
+
+.sidebar-menu .el-menu-item.is-active {
+  background-color: var(--color-accent) !important;
+  color: #fff !important;
+}
+
+.sidebar-menu .el-menu-item:hover {
+  background-color: var(--color-primary-light) !important;
+}
