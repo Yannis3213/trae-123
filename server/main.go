@@ -41,6 +41,7 @@ func main() {
 	followUp.Get("/", handlers.GetFollowUpRecords)
 	followUp.Get("/pending", handlers.GetPendingList)
 	followUp.Get("/statistics", handlers.GetStatistics)
+	followUp.Get("/summary", handlers.GetDashboardSummary)
 	followUp.Get("/:id", handlers.GetFollowUpDetail)
 	followUp.Post("/", handlers.CreateFollowUpRecord)
 	followUp.Put("/:id/status", handlers.UpdateFollowUpStatus)

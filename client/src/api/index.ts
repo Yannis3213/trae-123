@@ -77,14 +77,15 @@ export const followUpApi = {
     id: string,
     data: {
       status: string;
-      handler: string;
-      handler_name: string;
+      handler?: string;
+      handler_name?: string;
       remark?: string;
       follow_up_result?: string;
       reject_reason?: string;
       evidence_reason?: string;
       operator: string;
       operator_name: string;
+      operator_role: string;
       version: number;
     }
   ): Promise<FollowUpRecord> =>
@@ -92,13 +93,20 @@ export const followUpApi = {
   batchUpdate: (data: {
     ids: string[];
     status: string;
-    handler: string;
-    handler_name: string;
+    handler?: string;
+    handler_name?: string;
     remark?: string;
     operator: string;
     operator_name: string;
-  }): Promise<{ message: string; count: number }> =>
+    operator_role: string;
+    versions?: Record<string, number>;
+  }): Promise<{ message: string; success: number; total: number; fail_results: Array<{ id: string; error: string }> }> =>
     api.post('/followup/batch', data).then((res) => res.data),
+  getDashboardSummary: (): Promise<{
+    appointments: Array<{ id: string; follow_up_id: string; patient_name: string; type: string; title: string; status: string; created_at: string; description: string }>;
+    triages: Array<{ id: string; follow_up_id: string; patient_name: string; type: string; title: string; status: string; created_at: string; description: string }>;
+    evidences: Array<{ id: string; follow_up_id: string; patient_name: string; type: string; title: string; status: string; created_at: string; description: string }>;
+  }> => api.get('/followup/summary').then((res) => res.data),
 };
 
 export const appealApi = {

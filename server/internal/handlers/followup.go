@@ -26,26 +26,107 @@ type CreateFollowUpRequest struct {
 }
 
 type UpdateStatusRequest struct {
-	Status         string    `json:"status"`
-	Handler        string    `json:"handler"`
-	HandlerName    string    `json:"handler_name"`
-	Remark         string    `json:"remark"`
-	FollowUpResult string    `json:"follow_up_result"`
-	RejectReason   string    `json:"reject_reason"`
-	EvidenceReason string    `json:"evidence_reason"`
-	Operator       string    `json:"operator"`
-	OperatorName   string    `json:"operator_name"`
-	Version        int       `json:"version"`
+	Status         string `json:"status" validate:"required"`
+	Handler        string `json:"handler"`
+	HandlerName    string `json:"handler_name"`
+	Remark         string `json:"remark"`
+	FollowUpResult string `json:"follow_up_result"`
+	RejectReason   string `json:"reject_reason"`
+	EvidenceReason string `json:"evidence_reason"`
+	Operator       string `json:"operator" validate:"required"`
+	OperatorName   string `json:"operator_name" validate:"required"`
+	OperatorRole   string `json:"operator_role" validate:"required"`
+	Version        int    `json:"version" validate:"required,min=1"`
 }
 
 type BatchUpdateRequest struct {
-	Ids          []string `json:"ids"`
-	Status       string   `json:"status"`
-	Handler      string   `json:"handler"`
-	HandlerName  string   `json:"handler_name"`
-	Remark       string   `json:"remark"`
-	Operator     string   `json:"operator"`
-	OperatorName string   `json:"operator_name"`
+	Ids          []string               `json:"ids" validate:"required,min=1"`
+	Status       string                 `json:"status" validate:"required"`
+	Handler      string                 `json:"handler"`
+	HandlerName  string                 `json:"handler_name"`
+	Remark       string                 `json:"remark"`
+	Operator     string                 `json:"operator" validate:"required"`
+	OperatorName string                 `json:"operator_name" validate:"required"`
+	OperatorRole string                 `json:"operator_role" validate:"required"`
+	Versions     map[string]int         `json:"versions"`
+}
+
+var validTransitions = map[string][]string{
+	database.StatusPending:         {database.StatusAccepted, database.StatusReturned, database.StatusEvidenceMissing, database.StatusOverdue},
+	database.StatusAccepted:        {database.StatusCompleted, database.StatusReturned, database.StatusEvidenceMissing, database.StatusOverdue},
+	database.StatusEvidenceMissing: {database.StatusAccepted, database.StatusPending},
+	database.StatusOverdue:         {database.StatusAccepted, database.StatusCompleted},
+	database.StatusReturned:        {database.StatusAccepted, database.StatusPending},
+}
+
+var roleActionPermissions = map[string][]string{
+	database.RoleGuide:    {"return_to_pending", "resubmit", "mark_pending"},
+	database.RoleDoctor:   {"accept", "mark_evidence_missing", "mark_overdue", "return", "submit_for_review"},
+	database.RoleDirector: {"complete", "review"},
+}
+
+func canTransition(fromStatus, toStatus string) bool {
+	valid, exists := validTransitions[fromStatus]
+	if !exists {
+		return false
+	}
+	for _, s := range valid {
+		if s == toStatus {
+			return true
+		}
+	}
+	return false
+}
+
+func getNextHandlerAndName(toStatus string, operatorRole string, operatorId string, operatorName string) (string, string) {
+	switch toStatus {
+	case database.StatusCompleted:
+		return "", ""
+	case database.StatusEvidenceMissing, database.StatusReturned:
+		return "user-guide-001", "李导诊"
+	case database.StatusPending, database.StatusAccepted, database.StatusOverdue:
+		if operatorRole == database.RoleGuide {
+			return "user-doctor-001", "王医生"
+		}
+		return operatorId, operatorName
+	default:
+		return operatorId, operatorName
+	}
+}
+
+func validateActionPermission(role string, fromStatus string, toStatus string) bool {
+	action := ""
+	switch {
+	case toStatus == database.StatusAccepted && (fromStatus == database.StatusPending || fromStatus == database.StatusEvidenceMissing || fromStatus == database.StatusReturned || fromStatus == database.StatusOverdue):
+		action = "accept"
+	case toStatus == database.StatusCompleted:
+		action = "complete"
+	case toStatus == database.StatusReturned:
+		action = "return"
+	case toStatus == database.StatusEvidenceMissing:
+		action = "mark_evidence_missing"
+	case toStatus == database.StatusOverdue:
+		action = "mark_overdue"
+	case fromStatus == database.StatusReturned && toStatus == database.StatusPending:
+		action = "return_to_pending"
+	case fromStatus == database.StatusEvidenceMissing && toStatus == database.StatusPending:
+		action = "resubmit"
+	}
+
+	if action == "" {
+		return true
+	}
+
+	permissions, exists := roleActionPermissions[role]
+	if !exists {
+		return false
+	}
+	for _, p := range permissions {
+		if p == action {
+			return true
+		}
+	}
+	return false
 }
 
 func GetFollowUpRecords(c *fiber.Ctx) error {
@@ -193,20 +274,54 @@ func UpdateFollowUpStatus(c *fiber.Ctx) error {
 		})
 	}
 
+	if req.Version < 1 {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"error": "版本号必须大于0",
+		})
+	}
+	if req.Operator == "" || req.OperatorName == "" || req.OperatorRole == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"error": "操作人信息不完整",
+		})
+	}
+
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var record database.FollowUpRecord
 		if err := tx.Where("id = ?", id).First(&record).Error; err != nil {
-			return err
+			return fiber.NewError(http.StatusNotFound, "记录不存在")
 		}
 
 		if record.Version != req.Version {
 			return fiber.NewError(http.StatusConflict, "并发冲突：记录已被其他用户修改，请刷新后重试")
 		}
 
+		if !canTransition(record.Status, req.Status) {
+			return fiber.NewError(http.StatusBadRequest, "状态流转不合法：不允许从 "+record.Status+" 变更为 "+req.Status)
+		}
+
+		if !validateActionPermission(req.OperatorRole, record.Status, req.Status) {
+			return fiber.NewError(http.StatusForbidden, "当前角色无权限执行此操作")
+		}
+
+		if req.Status == database.StatusReturned && req.RejectReason == "" {
+			return fiber.NewError(http.StatusBadRequest, "退回操作必须填写退回原因")
+		}
+		if req.Status == database.StatusEvidenceMissing && req.EvidenceReason == "" {
+			return fiber.NewError(http.StatusBadRequest, "标记缺证据必须填写原因")
+		}
+
 		oldStatus := record.Status
 		record.Status = req.Status
-		record.CurrentHandler = req.Handler
-		record.CurrentHandlerName = req.HandlerName
+
+		handler, handlerName := getNextHandlerAndName(req.Status, req.OperatorRole, req.Operator, req.OperatorName)
+		if req.Handler != "" {
+			record.CurrentHandler = req.Handler
+			record.CurrentHandlerName = req.HandlerName
+		} else {
+			record.CurrentHandler = handler
+			record.CurrentHandlerName = handlerName
+		}
+
 		record.Version = record.Version + 1
 		record.UpdatedAt = time.Now()
 
@@ -230,11 +345,24 @@ func UpdateFollowUpStatus(c *fiber.Ctx) error {
 		if req.Status == database.StatusOverdue {
 			record.IsOverdue = true
 		}
+		if req.Status == database.StatusPending {
+			if oldStatus == database.StatusReturned {
+				record.RejectReason = ""
+			}
+			if oldStatus == database.StatusEvidenceMissing {
+				record.EvidenceReason = ""
+				record.EvidenceMissing = false
+			}
+		}
 
 		if err := tx.Save(&record).Error; err != nil {
 			return err
 		}
 
+		auditRemark := req.Remark
+		if auditRemark == "" {
+			auditRemark = "状态变更：" + oldStatus + " → " + req.Status
+		}
 		auditLog := database.AuditLog{
 			ID:           uuid.New().String(),
 			FollowUpID:  record.ID,
@@ -243,7 +371,7 @@ func UpdateFollowUpStatus(c *fiber.Ctx) error {
 			NewStatus:    req.Status,
 			Operator:     req.Operator,
 			OperatorName: req.OperatorName,
-			Remark:       req.Remark,
+			Remark:       auditRemark,
 			CreatedAt:    time.Now(),
 		}
 		if err := tx.Create(&auditLog).Error; err != nil {
@@ -278,26 +406,104 @@ func BatchUpdateFollowUpStatus(c *fiber.Ctx) error {
 		})
 	}
 
+	if len(req.Ids) == 0 {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"error": "请选择要操作的记录",
+		})
+	}
+	if req.Operator == "" || req.OperatorName == "" || req.OperatorRole == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+			"error": "操作人信息不完整",
+		})
+	}
+
+	successCount := 0
+	failResults := make([]map[string]string, 0)
+
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		now := time.Now()
 
 		for _, id := range req.Ids {
 			var record database.FollowUpRecord
 			if err := tx.Where("id = ?", id).First(&record).Error; err != nil {
+				failResults = append(failResults, map[string]string{
+					"id":    id,
+					"error": "记录不存在",
+				})
+				continue
+			}
+
+			if req.Versions != nil {
+				if expectedVersion, exists := req.Versions[id]; exists {
+					if record.Version != expectedVersion {
+						failResults = append(failResults, map[string]string{
+							"id":    id,
+							"error": "并发冲突，请刷新后重试",
+						})
+						continue
+					}
+				}
+			}
+
+			if !canTransition(record.Status, req.Status) {
+				failResults = append(failResults, map[string]string{
+					"id":    id,
+					"error": "状态流转不合法",
+				})
+				continue
+			}
+
+			if !validateActionPermission(req.OperatorRole, record.Status, req.Status) {
+				failResults = append(failResults, map[string]string{
+					"id":    id,
+					"error": "无权限执行此操作",
+				})
 				continue
 			}
 
 			oldStatus := record.Status
 			record.Status = req.Status
-			record.CurrentHandler = req.Handler
-			record.CurrentHandlerName = req.HandlerName
+
+			handler, handlerName := getNextHandlerAndName(req.Status, req.OperatorRole, req.Operator, req.OperatorName)
+			if req.Handler != "" {
+				record.CurrentHandler = req.Handler
+				record.CurrentHandlerName = req.HandlerName
+			} else {
+				record.CurrentHandler = handler
+				record.CurrentHandlerName = handlerName
+			}
+
 			record.Version = record.Version + 1
 			record.UpdatedAt = now
 
-			if err := tx.Save(&record).Error; err != nil {
-				return err
+			if req.Status == database.StatusOverdue {
+				record.IsOverdue = true
+			}
+			if req.Status == database.StatusEvidenceMissing {
+				record.EvidenceMissing = true
+			}
+			if req.Status == database.StatusPending {
+				if oldStatus == database.StatusReturned {
+					record.RejectReason = ""
+				}
+				if oldStatus == database.StatusEvidenceMissing {
+					record.EvidenceReason = ""
+					record.EvidenceMissing = false
+				}
 			}
 
+			if err := tx.Save(&record).Error; err != nil {
+				failResults = append(failResults, map[string]string{
+					"id":    id,
+					"error": err.Error(),
+				})
+				continue
+			}
+
+			auditRemark := req.Remark
+			if auditRemark == "" {
+				auditRemark = "批量状态变更：" + oldStatus + " → " + req.Status
+			}
 			auditLog := database.AuditLog{
 				ID:           uuid.New().String(),
 				FollowUpID:  record.ID,
@@ -306,12 +512,14 @@ func BatchUpdateFollowUpStatus(c *fiber.Ctx) error {
 				NewStatus:    req.Status,
 				Operator:     req.Operator,
 				OperatorName: req.OperatorName,
-				Remark:       req.Remark,
+				Remark:       auditRemark,
 				CreatedAt:    now,
 			}
 			if err := tx.Create(&auditLog).Error; err != nil {
 				return err
 			}
+
+			successCount++
 		}
 
 		return nil
@@ -324,8 +532,10 @@ func BatchUpdateFollowUpStatus(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
-		"message": "批量更新成功",
-		"count":   len(req.Ids),
+		"message":     "批量操作完成",
+		"success":     successCount,
+		"total":       len(req.Ids),
+		"fail_results": failResults,
 	})
 }
 
@@ -380,4 +590,84 @@ func GetPendingList(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(records)
+}
+
+type SummaryItem struct {
+	ID            string `json:"id"`
+	FollowUpID    string `json:"follow_up_id"`
+	PatientName   string `json:"patient_name"`
+	Type          string `json:"type"`
+	Title         string `json:"title"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"created_at"`
+	Description   string `json:"description"`
+}
+
+func GetDashboardSummary(c *fiber.Ctx) error {
+	var appointments []database.Appointment
+	database.DB.Order("created_at DESC").Limit(5).Find(&appointments)
+
+	var triages []database.Triage
+	database.DB.Order("created_at DESC").Limit(5).Find(&triages)
+
+	var evidences []database.FollowUpEvidence
+	database.DB.Order("created_at DESC").Limit(5).Find(&evidences)
+
+	appointmentItems := make([]SummaryItem, 0, len(appointments))
+	for _, a := range appointments {
+		appointmentItems = append(appointmentItems, SummaryItem{
+			ID:          a.ID,
+			FollowUpID:  a.FollowUpID,
+			PatientName: a.PatientName,
+			Type:        "appointment",
+			Title:       a.Department + "预约",
+			Status:      a.Status,
+			CreatedAt:   a.CreatedAt.Format("2006-01-02 15:04"),
+			Description: a.Remark,
+		})
+	}
+
+	triageItems := make([]SummaryItem, 0, len(triages))
+	for _, t := range triages {
+		triageItems = append(triageItems, SummaryItem{
+			ID:          t.ID,
+			FollowUpID:  t.FollowUpID,
+			PatientName: t.PatientName,
+			Type:        "triage",
+			Title:       t.Department + "分诊",
+			Status:      "已完成",
+			CreatedAt:   t.CreatedAt.Format("2006-01-02 15:04"),
+			Description: t.Symptoms,
+		})
+	}
+
+	evidenceTypeMap := map[string]string{
+		"call_recording":    "通话录音",
+		"laboratory_report": "化验报告",
+		"image_report":      "影像报告",
+		"visit_record":      "就诊记录",
+	}
+	evidenceItems := make([]SummaryItem, 0, len(evidences))
+	for _, e := range evidences {
+		typeName, exists := evidenceTypeMap[e.EvidenceType]
+		if !exists {
+			typeName = e.EvidenceType
+		}
+		evidenceItems = append(evidenceItems, SummaryItem{
+			ID:          e.ID,
+			FollowUpID:  e.FollowUpID,
+			PatientName: "",
+			Type:        "evidence",
+			Title:       typeName,
+			Status:      "已上传",
+			CreatedAt:   e.CreatedAt.Format("2006-01-02 15:04"),
+			Description: e.Description,
+		})
+	}
+
+	return c.JSON(fiber.Map{
+		"appointments": appointmentItems,
+		"triages":      triageItems,
+		"evidences":    evidenceItems,
+	})
 }

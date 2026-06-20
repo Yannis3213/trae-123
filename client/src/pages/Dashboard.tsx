@@ -1,26 +1,46 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { followUpApi } from '../api';
 import type { Statistics, FollowUpRecord } from '../types';
 import { STATUS_MAP } from '../types';
 import { useAuth } from '../store/auth';
 import dayjs from 'dayjs';
 
+type SummaryItem = {
+  id: string;
+  follow_up_id: string;
+  patient_name: string;
+  type: string;
+  title: string;
+  status: string;
+  created_at: string;
+  description: string;
+};
+
 export default function Dashboard() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [statistics, setStatistics] = useState<Statistics | null>(null);
   const [pendingList, setPendingList] = useState<FollowUpRecord[]>([]);
+  const [summary, setSummary] = useState<{
+    appointments: SummaryItem[];
+    triages: SummaryItem[];
+    evidences: SummaryItem[];
+  } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activeSummaryTab, setActiveSummaryTab] = useState<'appointments' | 'triages' | 'evidences'>('appointments');
 
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [stats, pending] = await Promise.all([
+        const [stats, pending, summaryData] = await Promise.all([
           followUpApi.getStatistics(),
           followUpApi.getPendingList(user?.id),
+          followUpApi.getDashboardSummary(),
         ]);
         setStatistics(stats);
         setPendingList(pending);
+        setSummary(summaryData);
       } catch (err) {
         console.error('Failed to load data', err);
       } finally {
@@ -49,6 +69,41 @@ export default function Dashboard() {
         { label: '已退回', value: statistics.returned, color: 'bg-orange-500' },
       ]
     : [];
+
+  const getReasonDisplay = (record: FollowUpRecord) => {
+    if (record.status === 'evidence_missing' && record.evidence_reason) {
+      return { text: `缺证据：${record.evidence_reason}`, color: 'text-red-600', icon: '📎' };
+    }
+    if (record.status === 'overdue') {
+      return { text: '已逾期：患者未按时完成随访', color: 'text-red-600', icon: '⏰' };
+    }
+    if (record.status === 'returned' && record.reject_reason) {
+      return { text: `已退回：${record.reject_reason}`, color: 'text-orange-600', icon: '↩️' };
+    }
+    return null;
+  };
+
+  const summaryTabs = [
+    { id: 'appointments' as const, label: '预约登记', icon: '📅', count: summary?.appointments.length || 0 },
+    { id: 'triages' as const, label: '就诊分诊', icon: '🏥', count: summary?.triages.length || 0 },
+    { id: 'evidences' as const, label: '随访证据', icon: '📄', count: summary?.evidences.length || 0 },
+  ];
+
+  const currentSummaryList =
+    activeSummaryTab === 'appointments'
+      ? summary?.appointments || []
+      : activeSummaryTab === 'triages'
+      ? summary?.triages || []
+      : summary?.evidences || [];
+
+  const statusColorMap: Record<string, string> = {
+    confirmed: 'bg-green-100 text-green-800',
+    pending: 'bg-yellow-100 text-yellow-800',
+    completed: 'bg-blue-100 text-blue-800',
+    missed: 'bg-red-100 text-red-800',
+    已完成: 'bg-blue-100 text-blue-800',
+    已上传: 'bg-green-100 text-green-800',
+  };
 
   return (
     <div className="space-y-6">
@@ -89,55 +144,138 @@ export default function Dashboard() {
                 暂无待处理记录
               </div>
             ) : (
-              pendingList.slice(0, 5).map((record) => (
-                <Link
-                  key={record.id}
-                  to={`/followup/${record.id}`}
-                  className="px-6 py-4 hover:bg-gray-50 flex items-center justify-between"
-                >
-                  <div className="flex-1">
-                    <div className="flex items-center space-x-3">
-                      <span className="font-medium text-gray-900">
-                        {record.patient_name}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                          STATUS_MAP[record.status]?.color ||
-                          'bg-gray-100 text-gray-800'
-                        }`}
-                      >
-                        {STATUS_MAP[record.status]?.label || record.status}
-                      </span>
-                      {record.evidence_missing && (
-                        <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                          缺证据
-                        </span>
-                      )}
-                      {record.is_overdue && (
-                        <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                          已逾期
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 text-sm text-gray-500">
-                      {record.diagnosis} · 主治：{record.doctor_name}
-                    </div>
+              pendingList.slice(0, 5).map((record) => {
+                const reason = getReasonDisplay(record);
+                return (
+                  <div key={record.id}>
+                    <Link
+                      to={`/followup/${record.id}`}
+                      className="px-6 py-4 hover:bg-gray-50 flex items-center justify-between"
+                    >
+                      <div className="flex-1">
+                        <div className="flex items-center space-x-3">
+                          <span className="font-medium text-gray-900">
+                            {record.patient_name}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                              STATUS_MAP[record.status]?.color ||
+                              'bg-gray-100 text-gray-800'
+                            }`}
+                          >
+                            {STATUS_MAP[record.status]?.label || record.status}
+                          </span>
+                          {record.evidence_missing && (
+                            <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                              缺证据
+                            </span>
+                          )}
+                          {record.is_overdue && (
+                            <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                              已逾期
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 text-sm text-gray-500">
+                          {record.diagnosis} · 主治：{record.doctor_name}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-sm text-gray-900">
+                          {record.current_handler_name}
+                        </div>
+                        <div className="text-xs text-gray-500">
+                          {dayjs(record.created_at).format('YYYY-MM-DD HH:mm')}
+                        </div>
+                      </div>
+                    </Link>
+                    {reason && (
+                      <div className={`px-6 pb-3 text-xs ${reason.color} flex items-start`}>
+                        <span className="mr-1">{reason.icon}</span>
+                        <span className="flex-1">{reason.text}</span>
+                      </div>
+                    )}
                   </div>
-                  <div className="text-right">
-                    <div className="text-sm text-gray-900">
-                      {record.current_handler_name}
-                    </div>
-                    <div className="text-xs text-gray-500">
-                      {dayjs(record.created_at).format('YYYY-MM-DD HH:mm')}
-                    </div>
-                  </div>
-                </Link>
-              ))
+                );
+              })
             )}
           </div>
         </div>
 
         <div className="space-y-6">
+          <div className="bg-white rounded-lg shadow">
+            <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center">
+              <h3 className="text-lg font-semibold text-gray-900">业务摘要</h3>
+            </div>
+            <div className="border-b border-gray-100">
+              <nav className="flex">
+                {summaryTabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveSummaryTab(tab.id)}
+                    className={`flex-1 py-3 px-2 text-sm font-medium text-center border-b-2 transition-colors ${
+                      activeSummaryTab === tab.id
+                        ? 'border-blue-500 text-blue-600 bg-blue-50'
+                        : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-center space-x-1">
+                      <span>{tab.icon}</span>
+                      <span>{tab.label}</span>
+                      <span className="text-xs px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                        {tab.count}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </nav>
+            </div>
+            <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
+              {currentSummaryList.length === 0 ? (
+                <div className="px-6 py-8 text-center text-gray-500 text-sm">
+                  暂无数据
+                </div>
+              ) : (
+                currentSummaryList.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => navigate(`/followup/${item.follow_up_id}`)}
+                    className="px-4 py-3 hover:bg-gray-50 cursor-pointer transition"
+                  >
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center space-x-2">
+                          <span className="font-medium text-sm text-gray-900 truncate">
+                            {item.title}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-xs font-medium flex-shrink-0 ${
+                              statusColorMap[item.status] ||
+                              'bg-gray-100 text-gray-800'
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                        </div>
+                        {item.patient_name && (
+                          <div className="text-xs text-gray-500 mt-0.5">
+                            患者：{item.patient_name}
+                          </div>
+                        )}
+                        {item.description && (
+                          <div className="text-xs text-gray-600 mt-1 line-clamp-2">
+                            {item.description}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-xs text-gray-400 mt-1">{item.created_at}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
           <div className="bg-white rounded-lg shadow">
             <div className="px-6 py-4 border-b border-gray-100">
               <h3 className="text-lg font-semibold text-gray-900">快捷入口</h3>

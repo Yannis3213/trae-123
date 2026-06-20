@@ -51,8 +51,6 @@ export default function FollowUpDetail() {
 
     try {
       let status = '';
-      let handler = user.id;
-      let handlerName = user.name;
 
       if (actionType === 'accept') {
         status = 'accepted';
@@ -60,34 +58,25 @@ export default function FollowUpDetail() {
         status = 'completed';
       } else if (actionType === 'return') {
         status = 'returned';
-        handler = 'user-guide-001';
-        handlerName = '李导诊';
       } else if (actionType === 'mark_evidence_missing') {
         status = 'evidence_missing';
-        handler = 'user-guide-001';
-        handlerName = '李导诊';
       } else if (actionType === 'mark_overdue') {
         status = 'overdue';
-      } else if (actionType === 'submit_doctor') {
-        status = 'accepted';
-        handler = 'user-doctor-001';
-        handlerName = '王医生';
-      } else if (actionType === 'submit_director') {
-        status = 'accepted';
-        handler = 'user-director-001';
-        handlerName = '张主任';
+      } else if (actionType === 'submit_doctor' || actionType === 'submit_director') {
+        status = 'pending';
       }
 
       await followUpApi.updateStatus(id, {
         status,
-        handler,
-        handler_name: handlerName,
+        handler: '',
+        handler_name: '',
         remark,
         follow_up_result: followUpResult,
         reject_reason: rejectReason,
         evidence_reason: evidenceReason,
         operator: user.id,
         operator_name: user.name,
+        operator_role: user.role,
         version: detail.record.version,
       });
 

@@ -69,8 +69,6 @@ export default function FollowUpList() {
 
     try {
       let status = '';
-      let handler = user.id;
-      let handlerName = user.name;
 
       if (batchAction === 'accept') {
         status = 'accepted';
@@ -78,18 +76,25 @@ export default function FollowUpList() {
         status = 'completed';
       } else if (batchAction === 'return') {
         status = 'returned';
-        handler = 'user-guide-001';
-        handlerName = '李导诊';
       }
+
+      const versions: Record<string, number> = {};
+      records.forEach((r) => {
+        if (selectedIds.has(r.id)) {
+          versions[r.id] = r.version;
+        }
+      });
 
       await followUpApi.batchUpdate({
         ids: Array.from(selectedIds),
         status,
-        handler,
-        handlerName,
+        handler: '',
+        handler_name: '',
         remark: batchRemark,
         operator: user.id,
         operator_name: user.name,
+        operator_role: user.role,
+        versions,
       });
 
       setSelectedIds(new Set());
