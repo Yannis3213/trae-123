@@ -53,16 +53,17 @@ type BatchUpdateRequest struct {
 
 var validTransitions = map[string][]string{
 	database.StatusPending:         {database.StatusAccepted, database.StatusReturned, database.StatusEvidenceMissing, database.StatusOverdue},
-	database.StatusAccepted:        {database.StatusCompleted, database.StatusReturned, database.StatusEvidenceMissing, database.StatusOverdue},
+	database.StatusAccepted:        {database.StatusReviewing, database.StatusReturned, database.StatusEvidenceMissing, database.StatusOverdue},
+	database.StatusReviewing:       {database.StatusCompleted, database.StatusReturned, database.StatusAccepted},
 	database.StatusEvidenceMissing: {database.StatusAccepted, database.StatusPending},
-	database.StatusOverdue:         {database.StatusAccepted, database.StatusCompleted},
+	database.StatusOverdue:         {database.StatusAccepted, database.StatusReviewing, database.StatusCompleted},
 	database.StatusReturned:        {database.StatusAccepted, database.StatusPending},
 }
 
 var roleActionPermissions = map[string][]string{
 	database.RoleGuide:    {"return_to_pending", "resubmit", "mark_pending"},
-	database.RoleDoctor:   {"accept", "mark_evidence_missing", "mark_overdue", "return", "submit_for_review"},
-	database.RoleDirector: {"complete", "review"},
+	database.RoleDoctor:   {"accept", "mark_evidence_missing", "mark_overdue", "return_from_accepted", "submit_for_review"},
+	database.RoleDirector: {"complete", "review_accept", "return_from_reviewing"},
 }
 
 func canTransition(fromStatus, toStatus string) bool {
@@ -84,6 +85,8 @@ func getNextHandlerAndName(toStatus string, operatorRole string, operatorId stri
 		return "", ""
 	case database.StatusEvidenceMissing, database.StatusReturned:
 		return "user-guide-001", "李导诊"
+	case database.StatusReviewing:
+		return "user-director-001", "张主任"
 	case database.StatusPending, database.StatusAccepted, database.StatusOverdue:
 		if operatorRole == database.RoleGuide {
 			return "user-doctor-001", "王医生"
@@ -99,10 +102,20 @@ func validateActionPermission(role string, fromStatus string, toStatus string) b
 	switch {
 	case toStatus == database.StatusAccepted && (fromStatus == database.StatusPending || fromStatus == database.StatusEvidenceMissing || fromStatus == database.StatusReturned || fromStatus == database.StatusOverdue):
 		action = "accept"
-	case toStatus == database.StatusCompleted:
+	case toStatus == database.StatusReviewing && fromStatus == database.StatusAccepted:
+		action = "submit_for_review"
+	case toStatus == database.StatusReviewing && fromStatus == database.StatusOverdue:
+		action = "submit_for_review"
+	case toStatus == database.StatusCompleted && fromStatus == database.StatusReviewing:
 		action = "complete"
-	case toStatus == database.StatusReturned:
-		action = "return"
+	case toStatus == database.StatusCompleted && fromStatus == database.StatusOverdue:
+		action = "complete"
+	case toStatus == database.StatusAccepted && fromStatus == database.StatusReviewing:
+		action = "review_accept"
+	case toStatus == database.StatusReturned && fromStatus == database.StatusAccepted:
+		action = "return_from_accepted"
+	case toStatus == database.StatusReturned && fromStatus == database.StatusReviewing:
+		action = "return_from_reviewing"
 	case toStatus == database.StatusEvidenceMissing:
 		action = "mark_evidence_missing"
 	case toStatus == database.StatusOverdue:
@@ -346,13 +359,7 @@ func UpdateFollowUpStatus(c *fiber.Ctx) error {
 			record.IsOverdue = true
 		}
 		if req.Status == database.StatusPending {
-			if oldStatus == database.StatusReturned {
-				record.RejectReason = ""
-			}
-			if oldStatus == database.StatusEvidenceMissing {
-				record.EvidenceReason = ""
-				record.EvidenceMissing = false
-			}
+			record.IsOverdue = false
 		}
 
 		if err := tx.Save(&record).Error; err != nil {
@@ -483,13 +490,7 @@ func BatchUpdateFollowUpStatus(c *fiber.Ctx) error {
 				record.EvidenceMissing = true
 			}
 			if req.Status == database.StatusPending {
-				if oldStatus == database.StatusReturned {
-					record.RejectReason = ""
-				}
-				if oldStatus == database.StatusEvidenceMissing {
-					record.EvidenceReason = ""
-					record.EvidenceMissing = false
-				}
+				record.IsOverdue = false
 			}
 
 			if err := tx.Save(&record).Error; err != nil {
@@ -543,6 +544,7 @@ func GetStatistics(c *fiber.Ctx) error {
 	var total int64
 	var pending int64
 	var accepted int64
+	var reviewing int64
 	var completed int64
 	var overdue int64
 	var evidenceMissing int64
@@ -551,6 +553,7 @@ func GetStatistics(c *fiber.Ctx) error {
 	database.DB.Model(&database.FollowUpRecord{}).Count(&total)
 	database.DB.Model(&database.FollowUpRecord{}).Where("status = ?", database.StatusPending).Count(&pending)
 	database.DB.Model(&database.FollowUpRecord{}).Where("status = ?", database.StatusAccepted).Count(&accepted)
+	database.DB.Model(&database.FollowUpRecord{}).Where("status = ?", database.StatusReviewing).Count(&reviewing)
 	database.DB.Model(&database.FollowUpRecord{}).Where("status = ?", database.StatusCompleted).Count(&completed)
 	database.DB.Model(&database.FollowUpRecord{}).Where("status = ?", database.StatusOverdue).Count(&overdue)
 	database.DB.Model(&database.FollowUpRecord{}).Where("status = ?", database.StatusEvidenceMissing).Count(&evidenceMissing)
@@ -560,6 +563,7 @@ func GetStatistics(c *fiber.Ctx) error {
 		"total":            total,
 		"pending":          pending,
 		"accepted":         accepted,
+		"reviewing":        reviewing,
 		"completed":        completed,
 		"overdue":          overdue,
 		"evidence_missing": evidenceMissing,
@@ -573,6 +577,8 @@ func GetPendingList(c *fiber.Ctx) error {
 	var records []database.FollowUpRecord
 	query := database.DB.Where("status IN ?", []string{
 		database.StatusPending,
+		database.StatusAccepted,
+		database.StatusReviewing,
 		database.StatusEvidenceMissing,
 		database.StatusOverdue,
 		database.StatusReturned,

@@ -107,6 +107,7 @@ export interface Statistics {
   total: number;
   pending: number;
   accepted: number;
+  reviewing: number;
   completed: number;
   overdue: number;
   evidence_missing: number;
@@ -116,6 +117,7 @@ export interface Statistics {
 export const STATUS_MAP: Record<string, { label: string; color: string }> = {
   pending: { label: '待接单', color: 'bg-yellow-100 text-yellow-800' },
   accepted: { label: '已接单', color: 'bg-blue-100 text-blue-800' },
+  reviewing: { label: '待主任验收', color: 'bg-indigo-100 text-indigo-800' },
   processing: { label: '处理中', color: 'bg-purple-100 text-purple-800' },
   completed: { label: '验收通过', color: 'bg-green-100 text-green-800' },
   rejected: { label: '已拒绝', color: 'bg-red-100 text-red-800' },

@@ -1,10 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { followUpApi, appealApi, evidenceApi } from '../api';
-import type {
-  FollowUpDetailResponse,
-  FollowUpEvidence,
-} from '../api';
+import type { FollowUpDetailResponse } from '../api';
+import type { FollowUpEvidence } from '../types';
 import { STATUS_MAP, APPEAL_STATUS_MAP, ROLE_MAP } from '../types';
 import { useAuth } from '../store/auth';
 import dayjs from 'dayjs';
@@ -62,8 +60,10 @@ export default function FollowUpDetail() {
         status = 'evidence_missing';
       } else if (actionType === 'mark_overdue') {
         status = 'overdue';
-      } else if (actionType === 'submit_doctor' || actionType === 'submit_director') {
-        status = 'pending';
+      } else if (actionType === 'submit_doctor') {
+        status = 'accepted';
+      } else if (actionType === 'submit_director') {
+        status = 'reviewing';
       }
 
       await followUpApi.updateStatus(id, {
@@ -172,21 +172,26 @@ export default function FollowUpDetail() {
   const { record, appointment, triage, evidences, audit_logs, appeal } = detail;
 
   const canAccept =
-    user?.role === 'general_doctor' && record.status === 'pending';
+    user?.role === 'general_doctor' &&
+    ['pending', 'evidence_missing', 'returned', 'overdue'].includes(record.status);
   const canSubmitToDirector =
     user?.role === 'general_doctor' && record.status === 'accepted';
   const canComplete =
-    user?.role === 'medical_director' && record.status === 'accepted';
+    user?.role === 'medical_director' &&
+    ['reviewing', 'overdue'].includes(record.status);
   const canReturn =
+    (user?.role === 'general_doctor' &&
+      ['pending', 'accepted'].includes(record.status)) ||
+    (user?.role === 'medical_director' && record.status === 'reviewing');
+  const canMarkEvidenceMissing =
     user?.role === 'general_doctor' &&
     ['pending', 'accepted'].includes(record.status);
-  const canMarkEvidenceMissing =
-    user?.role === 'general_doctor' && record.status === 'pending';
   const canSubmitToDoctor =
     user?.role === 'guide_nurse' &&
     ['evidence_missing', 'returned'].includes(record.status);
   const canMarkOverdue =
-    user?.role === 'general_doctor' && record.status === 'pending';
+    user?.role === 'general_doctor' &&
+    ['pending', 'accepted'].includes(record.status);
   const canCreateAppeal =
     user?.role === 'guide_nurse' &&
     ['returned', 'evidence_missing'].includes(record.status) &&
@@ -750,6 +755,8 @@ export default function FollowUpDetail() {
                               ? '更新状态'
                               : log.action === 'batch_update'
                               ? '批量更新'
+                              : log.action === 'submit_for_review'
+                              ? '提交主任验收'
                               : log.action === 'appeal_submit'
                               ? '提交申诉'
                               : log.action === 'appeal_process'

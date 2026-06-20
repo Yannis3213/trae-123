@@ -63,6 +63,7 @@ export default function Dashboard() {
         { label: '总记录数', value: statistics.total, color: 'bg-blue-500' },
         { label: '待接单', value: statistics.pending, color: 'bg-yellow-500' },
         { label: '已接单', value: statistics.accepted, color: 'bg-blue-400' },
+        { label: '待主任验收', value: statistics.reviewing, color: 'bg-indigo-500' },
         { label: '验收通过', value: statistics.completed, color: 'bg-green-500' },
         { label: '已逾期', value: statistics.overdue, color: 'bg-red-500' },
         { label: '缺证据', value: statistics.evidence_missing, color: 'bg-amber-500' },
@@ -114,7 +115,7 @@ export default function Dashboard() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4">
         {statCards.map((card) => (
           <div
             key={card.label}

@@ -111,13 +111,14 @@ type AuditLog struct {
 }
 
 const (
-	StatusPending     = "pending"
-	StatusAccepted  = "accepted"
+	StatusPending         = "pending"
+	StatusAccepted      = "accepted"
+	StatusReviewing     = "reviewing"
 	StatusProcessing = "processing"
-	StatusCompleted  = "completed"
-	StatusRejected   = "rejected"
-	StatusReturned    = "returned"
-	StatusOverdue     = "overdue"
+	StatusCompleted    = "completed"
+	StatusRejected     = "rejected"
+	StatusReturned      = "returned"
+	StatusOverdue       = "overdue"
 	StatusEvidenceMissing = "evidence_missing"
 )
 

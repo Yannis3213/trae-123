@@ -76,6 +76,8 @@ export default function FollowUpList() {
         status = 'completed';
       } else if (batchAction === 'return') {
         status = 'returned';
+      } else if (batchAction === 'submit_review') {
+        status = 'reviewing';
       }
 
       const versions: Record<string, number> = {};
@@ -110,9 +112,18 @@ export default function FollowUpList() {
 
   const canBatchAccept =
     user?.role === 'general_doctor' &&
-    records.some((r) => r.status === 'pending' && selectedIds.has(r.id));
+    records.some(
+      (r) =>
+        ['pending', 'evidence_missing', 'returned', 'overdue'].includes(r.status) &&
+        selectedIds.has(r.id)
+    );
   const canBatchComplete =
     user?.role === 'medical_director' &&
+    records.some(
+      (r) => ['reviewing', 'overdue'].includes(r.status) && selectedIds.has(r.id)
+    );
+  const canBatchSubmitReview =
+    user?.role === 'general_doctor' &&
     records.some((r) => r.status === 'accepted' && selectedIds.has(r.id));
 
   return (
@@ -284,7 +295,17 @@ export default function FollowUpList() {
                       </div>
                       {record.evidence_reason && (
                         <div className="mt-1 text-xs text-red-600">
-                          原因：{record.evidence_reason}
+                          缺证据：{record.evidence_reason}
+                        </div>
+                      )}
+                      {record.reject_reason && (
+                        <div className="mt-1 text-xs text-orange-600">
+                          退回：{record.reject_reason}
+                        </div>
+                      )}
+                      {record.is_overdue && !record.evidence_reason && !record.reject_reason && (
+                        <div className="mt-1 text-xs text-red-600">
+                          已逾期，请优先处理
                         </div>
                       )}
                     </td>
@@ -364,11 +385,17 @@ export default function FollowUpList() {
                   {canBatchAccept && (
                     <option value="accept">接单处理</option>
                   )}
+                  {canBatchSubmitReview && (
+                    <option value="submit_review">批量提交主任验收</option>
+                  )}
                   {canBatchComplete && (
-                    <option value="complete">验收通过</option>
+                    <option value="complete">批量验收通过</option>
                   )}
                   {user?.role === 'general_doctor' && (
                     <option value="return">退回导诊</option>
+                  )}
+                  {user?.role === 'medical_director' && (
+                    <option value="return">退回医生处理</option>
                   )}
                 </select>
               </div>
