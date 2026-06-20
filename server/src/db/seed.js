@@ -194,6 +194,30 @@ async function seed() {
       stage: '归档',
       from_status: 'pending_review',
     },
+    {
+      record_no: 'SH20250601009',
+      settlement_date: '2025-06-18',
+      amount: 65000.00,
+      currency: 'USD',
+      payer: 'Western Merchants Co., Ltd.',
+      bank: '民生银行上海分行',
+      bank_reference_no: 'BK20250618009',
+      status: 'archived',
+      has_difference: 0,
+      import_source_data: JSON.stringify({ settlement_date: '2025-06-18', amount: 68000, currency: 'USD', payer: 'Western Merchants Ltd.', bank: '民生银行上海分行', bank_reference_no: 'BK20250618009' }),
+      online_verified_data: JSON.stringify({ settlement_date: '2025-06-18', amount: 65000, currency: 'USD', payer: 'Western Merchants Co., Ltd.', bank: '民生银行上海分行', bank_reference_no: 'BK20250618009' }),
+      difference_fields: null,
+      evidence_description: '差异补正后复核通过，完成归档。原导入金额误填68000实为65000，付款人名称有误',
+      exception_reason: null,
+      created_at: '2025-06-19 09:00:00',
+      updated_at: '2025-06-20 15:30:00',
+      verified_by: docsUser.id,
+      verified_at: '2025-06-20 11:00:00',
+      archived_by: managerUser.id,
+      archived_at: '2025-06-20 15:30:00',
+      stage: '闭环归档',
+      from_status: 'pending_review',
+    },
   ];
 
   async function addAuditTrail(recordId, action, fromStatus, toStatus, user, remark = null, evidence = null, exceptionReason = null) {
@@ -263,6 +287,29 @@ async function seed() {
         recordId, '完成归档', 'pending_review', 'archived',
         managerUser, '业务经理确认，收汇记录已归档', rec.evidence_description, null
       );
+    } else if (rec.stage === '闭环归档') {
+      await addAuditTrail(recordId, '创建草稿', null, 'draft', salesUser, '业务员录入收汇记录', null, null);
+      await addAuditTrail(recordId, '提交待复核', 'draft', 'pending_review', salesUser, '提交单证主管复核', null, null);
+      await addAuditTrail(
+        recordId, '核验发现差异', 'pending_review', 'pending_review',
+        docsUser, '核验发现数据差异，待补正',
+        '线上银行水单显示金额为65,000 USD，付款人为Western Merchants Co., Ltd.，与导入数据不一致',
+        '金额差异（68000 → 65000）、付款人名称拼写差异（Ltd. → Co., Ltd.）'
+      );
+      await addAuditTrail(
+        recordId, '数据补正', 'pending_review', 'pending_review',
+        salesUser, '业务员补正数据差异，调整金额与付款人名称', null, null
+      );
+      await addAuditTrail(
+        recordId, '核验通过', 'pending_review', 'pending_review',
+        docsUser, '补正后复核通过，提交业务经理确认',
+        '金额与付款人已补正为线上一致数据，其余信息核对无误',
+        null
+      );
+      await addAuditTrail(
+        recordId, '完成归档', 'pending_review', 'archived',
+        managerUser, '业务经理确认，收汇记录已归档', rec.evidence_description, null
+      );
     }
   }
   console.log('✓ 收汇记录演示数据已创建');
@@ -270,6 +317,7 @@ async function seed() {
 
   const rec3 = await get('SELECT id FROM settlement_records WHERE record_no = ?', ['SH20250601003']);
   const rec7 = await get('SELECT id FROM settlement_records WHERE record_no = ?', ['SH20250601007']);
+  const rec9 = await get('SELECT id FROM settlement_records WHERE record_no = ?', ['SH20250601009']);
 
   const existingCorr = await get('SELECT id FROM corrections WHERE record_id = ?', [rec3.id]);
   if (!existingCorr) {
@@ -280,6 +328,14 @@ async function seed() {
     await run(
       'INSERT INTO corrections (record_id, correction_type, field_name, old_value, new_value, reason, operator_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [rec7.id, '补正申请', 'payer', 'Southern Hemisphere Trading', 'Southern Hemisphere Trading Co.', '付款人全称应包含Co.，系缩写录入错误', salesUser.id]
+    );
+    await run(
+      'INSERT INTO corrections (record_id, correction_type, field_name, old_value, new_value, reason, operator_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [rec9.id, '补正申请', 'amount', '68000', '65000', '银行水单实际到账金额为65,000美元，原批量导入录入错误', salesUser.id]
+    );
+    await run(
+      'INSERT INTO corrections (record_id, correction_type, field_name, old_value, new_value, reason, operator_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [rec9.id, '补正申请', 'payer', 'Western Merchants Ltd.', 'Western Merchants Co., Ltd.', '付款人全称应包含Co., Ltd.，原导入系缩写录入错误', salesUser.id]
     );
   }
   console.log('✓ 补正记录已创建');
@@ -292,9 +348,9 @@ async function seed() {
   console.log('');
   console.log('=== 演示数据分类 ===');
   console.log('1. 草稿状态（登记线）: 2 条');
-  console.log('2. 待复核状态（核验线）: 3 条（含 2 条异常差异）');
-  console.log('3. 已归档状态（归档线）: 3 条');
-  console.log('4. 批量导入批次: 1 个（8条记录，7成功1异常）');
+  console.log('2. 待复核状态（核验线）: 3 条（含 2 条异常差异，等待补正）');
+  console.log('3. 已归档状态（归档线）: 4 条（含 1 条核验出差异→补正→再核验→归档的完整闭环样例 SH20250601009）');
+  console.log('4. 批量导入批次: 1 个（9条记录，8成功1异常）');
   console.log('');
   console.log('数据填充完成！');
 

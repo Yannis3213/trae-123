@@ -30,11 +30,21 @@ export default function RecordDetail() {
   const [activeTab, setActiveTab] = useState("info");
   const [showVerifyModal, setShowVerifyModal] = useState(false);
   const [showCorrectModal, setShowCorrectModal] = useState(false);
+  const VERIFY_FIELDS = [
+    { key: "settlement_date", label: "收汇日期", type: "date" },
+    { key: "amount", label: "金额", type: "number" },
+    { key: "currency", label: "币种", type: "text" },
+    { key: "payer", label: "付款人", type: "text" },
+    { key: "bank", label: "银行", type: "text" },
+    { key: "bank_reference_no", label: "银行参考号", type: "text" },
+  ];
   const [verifyData, setVerifyData] = useState({
     passed: true,
     remark: "",
     evidence: "",
     exception_reason: "",
+    online_verified_data: {} as Record<string, any>,
+    difference_fields: [] as string[],
   });
   const [correctData, setCorrectData] = useState<{
     corrections: Array<{ field: string; old_value: string; new_value: string }>;
@@ -98,31 +108,63 @@ export default function RecordDetail() {
     }
   };
 
+  const openVerifyModal = () => {
+    if (!record) return;
+    const sourceData = record.import_source_data || {};
+    const onlineData = record.online_verified_data || {};
+    const existingDiffs = record.difference_fields || [];
+
+    const initialOnlineData: Record<string, any> = {};
+    VERIFY_FIELDS.forEach((f) => {
+      initialOnlineData[f.key] = onlineData[f.key] !== undefined ? onlineData[f.key] : sourceData[f.key] !== undefined ? sourceData[f.key] : record[f.key as keyof SettlementRecord];
+    });
+
+    setVerifyData({
+      passed: existingDiffs.length === 0,
+      remark: record.evidence_description || "",
+      evidence: record.evidence_description || "",
+      exception_reason: record.exception_reason || "",
+      online_verified_data: initialOnlineData,
+      difference_fields: [...existingDiffs],
+    });
+    setShowVerifyModal(true);
+  };
+
+  const toggleDiffField = (field: string) => {
+    setVerifyData((prev) => {
+      const has = prev.difference_fields.includes(field);
+      const newDiffFields = has
+        ? prev.difference_fields.filter((f) => f !== field)
+        : [...prev.difference_fields, field];
+      return {
+        ...prev,
+        difference_fields: newDiffFields,
+        passed: newDiffFields.length === 0 ? true : prev.passed,
+      };
+    });
+  };
+
+  const updateOnlineField = (field: string, value: any) => {
+    setVerifyData((prev) => ({
+      ...prev,
+      online_verified_data: {
+        ...prev.online_verified_data,
+        [field]: value,
+      },
+    }));
+  };
+
   const handleVerify = async () => {
     if (!record) return;
     setError("");
     try {
-      const sourceData = record.import_source_data || {};
-      const onlineData = record.online_verified_data || {};
-      const diffFields = record.difference_fields || [];
-
-      let onlineVerifiedData = onlineData;
-      let differenceFields = diffFields;
-
-      if (verifyData.passed === false) {
-        onlineVerifiedData = {};
-        differenceFields = [];
-      } else if (diffFields.length > 0) {
-        differenceFields = diffFields;
-      }
-
       await api.verifyRecord(record.id, {
         passed: verifyData.passed,
         remark: verifyData.remark,
         evidence: verifyData.evidence,
         exception_reason: verifyData.exception_reason || undefined,
-        online_verified_data: Object.keys(onlineVerifiedData).length > 0 ? onlineVerifiedData : undefined,
-        difference_fields: differenceFields.length > 0 ? differenceFields : undefined,
+        online_verified_data: verifyData.online_verified_data,
+        difference_fields: verifyData.difference_fields,
       });
       setShowVerifyModal(false);
       loadRecordDetail();
@@ -196,7 +238,7 @@ export default function RecordDetail() {
 
     if (userRole === "docs_supervisor" && record.status === "pending_review") {
       buttons.push(
-        <button key="verify" className="btn btn-primary" onClick={() => setShowVerifyModal(true)}>
+        <button key="verify" className="btn btn-primary" onClick={openVerifyModal}>
           核验处理
         </button>
       );
@@ -464,21 +506,23 @@ export default function RecordDetail() {
 
       {showVerifyModal && (
         <div className="modal-overlay" onClick={() => setShowVerifyModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">核验处理</div>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ width: "640px" }}>
+            <div className="modal-header">核验处理 - 线上数据录入与差异比对</div>
             {error && <div className="alert alert-error">{error}</div>}
 
             <div className="form-group">
-              <label className="form-label">核验结果</label>
+              <label className="form-label">核验结论</label>
               <div style={{ display: "flex", gap: "16px" }}>
                 <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                   <input
                     type="radio"
                     name="verifyResult"
                     checked={verifyData.passed}
-                    onChange={() => setVerifyData({ ...verifyData, passed: true })}
+                    onChange={() =>
+                      setVerifyData({ ...verifyData, passed: true, exception_reason: "" })
+                    }
                   />
-                  核验通过
+                  核验通过（无差异或差异可接受）
                 </label>
                 <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                   <input
@@ -487,34 +531,120 @@ export default function RecordDetail() {
                     checked={!verifyData.passed}
                     onChange={() => setVerifyData({ ...verifyData, passed: false })}
                   />
-                  退回补正
+                  退回业务员补正
                 </label>
               </div>
             </div>
 
             <div className="form-group">
-              <label className="form-label">备注</label>
+              <label className="form-label">
+                差异字段勾选（与导入来源不一致的字段）
+              </label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 16px" }}>
+                {VERIFY_FIELDS.map((f) => {
+                  const importVal = record
+                    ? (record.import_source_data?.[f.key] ??
+                      (record as any)[f.key] ??
+                      "")
+                    : "";
+                  const onlineVal = verifyData.online_verified_data[f.key] ?? "";
+                  const hasDiff =
+                    verifyData.difference_fields.includes(f.key) ||
+                    String(importVal) !== String(onlineVal);
+                  return (
+                    <label
+                      key={f.key}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        padding: "8px",
+                        borderRadius: "4px",
+                        background: hasDiff ? "#fef2f2" : "#f9fafb",
+                        border: hasDiff ? "1px solid #fecaca" : "1px solid #e5e7eb",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={verifyData.difference_fields.includes(f.key)}
+                        onChange={() => toggleDiffField(f.key)}
+                      />
+                      <span style={{ fontWeight: 500, fontSize: "13px" }}>{f.label}</span>
+                      {hasDiff && (
+                        <span
+                          style={{
+                            fontSize: "11px",
+                            color: "#b91c1c",
+                            marginLeft: "auto",
+                          }}
+                        >
+                          不一致
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">线上核验数据录入</label>
+              <div className="form-row">
+                {VERIFY_FIELDS.map((f) => (
+                  <div className="form-group" key={f.key} style={{ marginBottom: "8px" }}>
+                    <div className="field-label" style={{ marginBottom: "4px" }}>
+                      {f.label}
+                      <span style={{ color: "#9ca3af", marginLeft: "8px" }}>
+                        导入: {String(
+                          record
+                            ? (record.import_source_data?.[f.key] ??
+                              (record as any)[f.key] ??
+                              "")
+                            : ""
+                        )}
+                      </span>
+                    </div>
+                    <input
+                      type={f.type}
+                      className="form-input"
+                      value={verifyData.online_verified_data[f.key] ?? ""}
+                      onChange={(e) =>
+                        updateOnlineField(
+                          f.key,
+                          f.type === "number"
+                            ? e.target.value === ""
+                              ? ""
+                              : parseFloat(e.target.value)
+                            : e.target.value
+                        )
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">核验备注/证据说明</label>
               <textarea
                 className="form-textarea"
                 value={verifyData.remark}
                 onChange={(e) => setVerifyData({ ...verifyData, remark: e.target.value })}
-                placeholder="请输入核验备注"
+                placeholder="请输入核验备注、证据说明等"
               />
             </div>
 
-            {!verifyData.passed && (
-              <div className="form-group">
-                <label className="form-label">退回原因</label>
-                <textarea
-                  className="form-textarea"
-                  value={verifyData.exception_reason}
-                  onChange={(e) =>
-                    setVerifyData({ ...verifyData, exception_reason: e.target.value })
-                  }
-                  placeholder="请输入退回原因"
-                />
-              </div>
-            )}
+            <div className="form-group">
+              <label className="form-label">异常原因（如有差异或退回时必填）</label>
+              <textarea
+                className="form-textarea"
+                value={verifyData.exception_reason}
+                onChange={(e) =>
+                  setVerifyData({ ...verifyData, exception_reason: e.target.value })
+                }
+                placeholder="请描述异常原因，例如：银行水单金额不符、付款人名称拼写错误等"
+              />
+            </div>
 
             <div className="form-actions">
               <button
@@ -525,7 +655,7 @@ export default function RecordDetail() {
                 取消
               </button>
               <button type="button" className="btn btn-primary" onClick={handleVerify}>
-                确认核验
+                确认核验并写入审计轨迹
               </button>
             </div>
           </div>

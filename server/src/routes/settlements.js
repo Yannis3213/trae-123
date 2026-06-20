@@ -324,9 +324,10 @@ router.post('/records/:id/verify', authMiddleware, requireRole('docs_supervisor'
     if (passed === false) {
       await run(
         `UPDATE settlement_records
-        SET status = 'draft', updated_at = CURRENT_TIMESTAMP
+        SET status = 'draft', evidence_description = ?, exception_reason = ?,
+            verified_by = ?, verified_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?`,
-        [id]
+        [remark || null, exception_reason || null, req.user.id, id]
       );
 
       await addAuditTrail(
@@ -335,21 +336,42 @@ router.post('/records/:id/verify', authMiddleware, requireRole('docs_supervisor'
       );
     } else {
       const hasDiff = difference_fields && difference_fields.length > 0;
+      const onlineData = online_verified_data || {};
+
+      const updateFields = [
+        'online_verified_data = ?',
+        'has_difference = ?',
+        'difference_fields = ?',
+        'evidence_description = ?',
+        'exception_reason = ?',
+        'verified_by = ?',
+        'verified_at = CURRENT_TIMESTAMP',
+        'updated_at = CURRENT_TIMESTAMP',
+      ];
+      const updateParams = [
+        online_verified_data ? JSON.stringify(onlineData) : null,
+        hasDiff ? 1 : 0,
+        difference_fields ? JSON.stringify(difference_fields) : null,
+        remark || null,
+        exception_reason || null,
+        req.user.id,
+      ];
+
+      if (!hasDiff && onlineData) {
+        const mainFields = ['settlement_date', 'amount', 'currency', 'payer', 'bank', 'bank_reference_no'];
+        for (const f of mainFields) {
+          if (onlineData[f] !== undefined && onlineData[f] !== null && onlineData[f] !== '') {
+            updateFields.push(`${f} = ?`);
+            updateParams.push(f === 'amount' ? Number(onlineData[f]) : String(onlineData[f]));
+          }
+        }
+      }
+
+      updateParams.push(id);
 
       await run(
-        `UPDATE settlement_records
-        SET online_verified_data = ?, has_difference = ?, difference_fields = ?,
-            exception_reason = ?, verified_by = ?, verified_at = CURRENT_TIMESTAMP,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?`,
-        [
-          online_verified_data ? JSON.stringify(online_verified_data) : null,
-          hasDiff ? 1 : 0,
-          difference_fields ? JSON.stringify(difference_fields) : null,
-          exception_reason || null,
-          req.user.id,
-          id
-        ]
+        `UPDATE settlement_records SET ${updateFields.join(', ')} WHERE id = ?`,
+        updateParams
       );
 
       await addAuditTrail(
@@ -431,7 +453,12 @@ router.post('/records/:id/correct', authMiddleware, requireRole('salesman'), asy
 
     const sourceData = parseJSONField(record.import_source_data) || {};
     let updatedData = { ...sourceData };
+    const onlineData = parseJSONField(record.online_verified_data) || {};
+    let updatedOnlineData = { ...onlineData };
     let diffFields = parseJSONField(record.difference_fields) || [];
+
+    const updateFields = [];
+    const updateParams = [];
 
     for (const corr of corrections) {
       await run(
@@ -440,23 +467,34 @@ router.post('/records/:id/correct', authMiddleware, requireRole('salesman'), asy
         [id, corr.field, String(corr.old_value), String(corr.new_value), reason || '数据补正', req.user.id]
       );
       updatedData[corr.field] = corr.new_value;
+      updatedOnlineData[corr.field] = corr.new_value;
       diffFields = diffFields.filter(f => f !== corr.field);
+
+      if (['settlement_date', 'amount', 'currency', 'payer', 'bank', 'bank_reference_no'].includes(corr.field)) {
+        updateFields.push(`${corr.field} = ?`);
+        updateParams.push(corr.field === 'amount' ? Number(corr.new_value) : String(corr.new_value));
+      }
     }
 
     const hasRemainingDiff = diffFields.length > 0;
 
+    updateFields.push('import_source_data = ?');
+    updateParams.push(JSON.stringify(updatedData));
+    updateFields.push('online_verified_data = ?');
+    updateParams.push(JSON.stringify(updatedOnlineData));
+    updateFields.push('has_difference = ?');
+    updateParams.push(hasRemainingDiff ? 1 : 0);
+    updateFields.push('difference_fields = ?');
+    updateParams.push(hasRemainingDiff ? JSON.stringify(diffFields) : null);
+    updateFields.push('exception_reason = ?');
+    updateParams.push(hasRemainingDiff ? record.exception_reason : null);
+    updateFields.push('updated_at = CURRENT_TIMESTAMP');
+
+    updateParams.push(id);
+
     await run(
-      `UPDATE settlement_records
-      SET import_source_data = ?, has_difference = ?, difference_fields = ?,
-          exception_reason = ?, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?`,
-      [
-        JSON.stringify(updatedData),
-        hasRemainingDiff ? 1 : 0,
-        hasRemainingDiff ? JSON.stringify(diffFields) : null,
-        hasRemainingDiff ? record.exception_reason : null,
-        id
-      ]
+      `UPDATE settlement_records SET ${updateFields.join(', ')} WHERE id = ?`,
+      updateParams
     );
 
     await addAuditTrail(
