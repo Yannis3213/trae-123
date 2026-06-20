@@ -199,8 +199,8 @@ export default function HomePage() {
         api.get('/api/orders'),
         api.get('/api/orders/summary'),
       ])
-      setOrders(ordersRes.data?.orders || ordersRes.data || [])
-      setSummary(summaryRes.data?.summary || summaryRes.data || DEFAULT_SUMMARY)
+      setOrders((ordersRes.data || []).map((o) => ({ ...o.base, created_by: o.created_by_name })))
+      setSummary(summaryRes.data || DEFAULT_SUMMARY)
     } catch {
       setOrders(MOCK_ORDERS)
       setSummary(DEFAULT_SUMMARY)

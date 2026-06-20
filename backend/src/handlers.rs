@@ -12,9 +12,9 @@ use crate::{
     db,
     error::AppError,
     models::{
-        BatchImportRequest, CorrectionRequest, CreateOrderRequest, ImportResultRow,
-        LoginRequest, LoginResponse, OrderDetail, ReviewRequest, SideSummary, SignoffRequest,
-        SubmitCorrectionRequest, UserInfo,
+        BatchImportRequest, BatchImportResponse, CorrectionRequest, CreateOrderRequest,
+        LoginRequest, LoginResponse, OrderDetailView, OrderWithOwner, ReviewRequest,
+        SideSummaryFlat, SignoffRequest, SubmitCorrectionRequest, UserInfo,
     },
 };
 
@@ -27,6 +27,13 @@ pub struct OrderQuery {
 pub struct MessageResponse {
     pub message: String,
     pub success: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ActionSuccessResponse {
+    pub ok: bool,
+    pub order_id: String,
+    pub trace_id: Option<String>,
 }
 
 pub async fn login(
@@ -60,7 +67,7 @@ pub async fn list_orders(
     State(pool): State<SqlitePool>,
     AuthUser { id, role, .. }: AuthUser,
     Query(query): Query<OrderQuery>,
-) -> Result<Json<Vec<crate::models::AnnualFeeOrder>>, AppError> {
+) -> Result<Json<Vec<OrderWithOwner>>, AppError> {
     let orders = db::query_orders_by_role(&pool, &role, &id, query.status).await?;
     Ok(Json(orders))
 }
@@ -69,7 +76,7 @@ pub async fn get_order(
     State(pool): State<SqlitePool>,
     AuthUser { .. }: AuthUser,
     Path(id): Path<String>,
-) -> Result<Json<OrderDetail>, AppError> {
+) -> Result<Json<OrderDetailView>, AppError> {
     let detail = db::get_order_detail(&pool, &id).await?;
     Ok(Json(detail))
 }
@@ -89,12 +96,13 @@ pub async fn signoff_order(
     AuthUser { id, role, .. }: AuthUser,
     Path(order_id): Path<String>,
     Json(req): Json<SignoffRequest>,
-) -> Result<Json<MessageResponse>, AppError> {
+) -> Result<Json<ActionSuccessResponse>, AppError> {
     require_role(&AuthUser { id: id.clone(), username: String::new(), role: role.clone() }, &["supervisor"])?;
     db::signoff_order(&pool, &order_id, &id, &req.opinion, req.audit_note.as_deref()).await?;
-    Ok(Json(MessageResponse {
-        message: "签核成功".to_string(),
-        success: true,
+    Ok(Json(ActionSuccessResponse {
+        ok: true,
+        order_id: order_id.clone(),
+        trace_id: None,
     }))
 }
 
@@ -103,14 +111,15 @@ pub async fn return_order(
     AuthUser { id, role, .. }: AuthUser,
     Path(order_id): Path<String>,
     Json(req): Json<CorrectionRequest>,
-) -> Result<Json<MessageResponse>, AppError> {
+) -> Result<Json<ActionSuccessResponse>, AppError> {
     require_role(&AuthUser { id: id.clone(), username: String::new(), role: role.clone() }, &["supervisor"])?;
     let deadline = NaiveDate::parse_from_str(&req.correction_deadline, "%Y-%m-%d")
         .map_err(|_| AppError::BadRequest("截止日期格式错误，应为YYYY-MM-DD".to_string()))?;
     db::return_correction(&pool, &order_id, &id, &req.correction_reason, deadline, &req.opinion).await?;
-    Ok(Json(MessageResponse {
-        message: "退回补正成功".to_string(),
-        success: true,
+    Ok(Json(ActionSuccessResponse {
+        ok: true,
+        order_id: order_id.clone(),
+        trace_id: None,
     }))
 }
 
@@ -119,7 +128,7 @@ pub async fn correct_order(
     AuthUser { id, role, .. }: AuthUser,
     Path(order_id): Path<String>,
     Json(req): Json<SubmitCorrectionRequest>,
-) -> Result<Json<MessageResponse>, AppError> {
+) -> Result<Json<ActionSuccessResponse>, AppError> {
     require_role(&AuthUser { id: id.clone(), username: String::new(), role: role.clone() }, &["registrar"])?;
     let pay_date = match req.pay_date {
         Some(d) => Some(
@@ -139,9 +148,10 @@ pub async fn correct_order(
         req.pay_amount,
     )
     .await?;
-    Ok(Json(MessageResponse {
-        message: "提交补正成功".to_string(),
-        success: true,
+    Ok(Json(ActionSuccessResponse {
+        ok: true,
+        order_id: order_id.clone(),
+        trace_id: None,
     }))
 }
 
@@ -150,12 +160,13 @@ pub async fn review_order(
     AuthUser { id, role, .. }: AuthUser,
     Path(order_id): Path<String>,
     Json(req): Json<ReviewRequest>,
-) -> Result<Json<MessageResponse>, AppError> {
+) -> Result<Json<ActionSuccessResponse>, AppError> {
     require_role(&AuthUser { id: id.clone(), username: String::new(), role: role.clone() }, &["reviewer"])?;
     db::review_order(&pool, &order_id, &id, &req.review_opinion, &req.review_result).await?;
-    Ok(Json(MessageResponse {
-        message: format!("复核成功，结果: {}", req.review_result),
-        success: true,
+    Ok(Json(ActionSuccessResponse {
+        ok: true,
+        order_id: order_id.clone(),
+        trace_id: None,
     }))
 }
 
@@ -163,7 +174,7 @@ pub async fn batch_import(
     State(pool): State<SqlitePool>,
     AuthUser { id, role, .. }: AuthUser,
     Json(req): Json<BatchImportRequest>,
-) -> Result<Json<Vec<ImportResultRow>>, AppError> {
+) -> Result<Json<BatchImportResponse>, AppError> {
     require_role(&AuthUser { id: id.clone(), username: String::new(), role: role.clone() }, &["registrar", "supervisor"])?;
     let results = db::batch_import(&pool, &id, req).await?;
     Ok(Json(results))
@@ -172,7 +183,7 @@ pub async fn batch_import(
 pub async fn get_summary(
     State(pool): State<SqlitePool>,
     AuthUser { .. }: AuthUser,
-) -> Result<Json<SideSummary>, AppError> {
+) -> Result<Json<SideSummaryFlat>, AppError> {
     let summary = db::get_side_summary(&pool).await?;
     Ok(Json(summary))
 }

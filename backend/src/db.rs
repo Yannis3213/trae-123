@@ -1,14 +1,17 @@
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::{
     auth::hash_password,
     error::AppError,
     models::{
-        AnnualFeeOrder, Attachment, BatchImportRequest, CorrectionRecord, CreateOrderRequest,
-        FailureRecord, ImportBatch, ImportBatchItem, ImportOrderRow, ImportResultRow, OrderDetail,
-        ProcessingTrace, ReviewRecord, SideSummary, SideSummaryItem, User, new_uuid,
+        AnnualFeeOrder, Attachment, AttachmentView, BatchImportRequest, BatchImportResponse,
+        CorrectionRecord, CorrectionView, CreateOrderRequest, FailureRecord, FailureView,
+        ImportBatch, ImportBatchItem, ImportOrderRow, ImportResultRow, OrderDetailView,
+        OrderWithOwner, ProcessingTrace, ReviewRecord, ReviewView, SideSummaryFlat, TraceView,
+        User, new_uuid,
     },
 };
 
@@ -46,7 +49,7 @@ pub async fn run_seed(pool: &SqlitePool) -> Result<(), AppError> {
     .bind(&registrar_id)
     .bind("registrar")
     .bind(&password_hash)
-    .bind("年费缴纳登记员")
+    .bind("张登记")
     .bind("registrar")
     .execute(pool)
     .await?;
@@ -57,7 +60,7 @@ pub async fn run_seed(pool: &SqlitePool) -> Result<(), AppError> {
     .bind(&supervisor_id)
     .bind("supervisor")
     .bind(&password_hash)
-    .bind("年费缴纳审核主管")
+    .bind("李审核")
     .bind("supervisor")
     .execute(pool)
     .await?;
@@ -68,7 +71,7 @@ pub async fn run_seed(pool: &SqlitePool) -> Result<(), AppError> {
     .bind(&reviewer_id)
     .bind("reviewer")
     .bind(&password_hash)
-    .bind("知识产权代理所复核负责人")
+    .bind("王复核")
     .bind("reviewer")
     .execute(pool)
     .await?;
@@ -200,7 +203,7 @@ pub async fn run_seed(pool: &SqlitePool) -> Result<(), AppError> {
         .bind::<Option<String>>(None)
         .bind(Some("pending_signoff"))
         .bind(Some("批量导入创建订单"))
-        .bind(Some("年费缴纳登记员"))
+        .bind(Some("张登记"))
         .execute(pool)
         .await?;
 
@@ -218,7 +221,7 @@ pub async fn run_seed(pool: &SqlitePool) -> Result<(), AppError> {
             .bind(Some("pending_signoff"))
             .bind(Some("signoff_completed"))
             .bind(Some("审核通过，凭证齐全"))
-            .bind(Some("年费缴纳审核主管"))
+            .bind(Some("李审核"))
             .execute(pool)
             .await?;
 
@@ -235,7 +238,7 @@ pub async fn run_seed(pool: &SqlitePool) -> Result<(), AppError> {
             .bind(Some("signoff_completed"))
             .bind(Some("signoff_completed"))
             .bind(Some("复核通过，已归档"))
-            .bind(Some("知识产权代理所复核负责人"))
+            .bind(Some("王复核"))
             .execute(pool)
             .await?;
 
@@ -271,7 +274,7 @@ pub async fn run_seed(pool: &SqlitePool) -> Result<(), AppError> {
             .bind(Some("pending_signoff"))
             .bind(Some("exception_return"))
             .bind(Some("凭证信息不完整，需补正"))
-            .bind(Some("年费缴纳审核主管"))
+            .bind(Some("李审核"))
             .execute(pool)
             .await?;
 
@@ -362,17 +365,9 @@ pub async fn query_orders_by_role(
     role: &str,
     user_id: &str,
     status_filter: Option<String>,
-) -> Result<Vec<AnnualFeeOrder>, AppError> {
+) -> Result<Vec<OrderWithOwner>, AppError> {
     let mut query = String::from("SELECT * FROM annual_fee_orders WHERE 1=1");
-    let params: Vec<&str> = Vec::new();
     let has_status_filter = status_filter.as_ref().map(|s| !s.is_empty()).unwrap_or(false);
-
-    match role {
-        "registrar" => {
-            query.push_str(" AND created_by = ?");
-        }
-        _ => {}
-    }
 
     if has_status_filter {
         query.push_str(" AND status = ?");
@@ -381,26 +376,54 @@ pub async fn query_orders_by_role(
     query.push_str(" ORDER BY created_at DESC");
 
     let mut sql_query = sqlx::query_as::<_, AnnualFeeOrder>(&query);
-    if role == "registrar" {
-        sql_query = sql_query.bind(user_id);
-    }
     if has_status_filter {
         if let Some(status) = status_filter {
             sql_query = sql_query.bind(status);
         }
     }
-    let _ = params;
 
     let orders = sql_query.fetch_all(pool).await?;
-    Ok(orders)
+
+    let users: Vec<User> = sqlx::query_as::<_, User>("SELECT * FROM users")
+        .fetch_all(pool)
+        .await?;
+    let name_map: HashMap<String, String> = users
+        .into_iter()
+        .map(|u| (u.id, u.real_name))
+        .collect();
+    let _ = (role, user_id);
+
+    Ok(orders
+        .into_iter()
+        .map(|o| OrderWithOwner {
+            created_by_name: name_map
+                .get(&o.created_by)
+                .cloned()
+                .unwrap_or_else(|| "系统".into()),
+            base: o,
+        })
+        .collect())
 }
 
-pub async fn get_order_detail(pool: &SqlitePool, order_id: &str) -> Result<OrderDetail, AppError> {
+pub async fn get_order_detail(pool: &SqlitePool, order_id: &str) -> Result<OrderDetailView, AppError> {
     let order = sqlx::query_as::<_, AnnualFeeOrder>("SELECT * FROM annual_fee_orders WHERE id = ?")
         .bind(order_id)
         .fetch_optional(pool)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("订单 {} 不存在", order_id)))?;
+
+    let users: Vec<User> = sqlx::query_as::<_, User>("SELECT * FROM users")
+        .fetch_all(pool)
+        .await?;
+    let name_map: HashMap<String, String> = users
+        .into_iter()
+        .map(|u| (u.id, u.real_name))
+        .collect();
+
+    let created_by_name = name_map
+        .get(&order.created_by)
+        .cloned()
+        .unwrap_or_else(|| "系统".into());
 
     let traces =
         sqlx::query_as::<_, ProcessingTrace>("SELECT * FROM processing_traces WHERE order_id = ? ORDER BY created_at ASC")
@@ -408,11 +431,46 @@ pub async fn get_order_detail(pool: &SqlitePool, order_id: &str) -> Result<Order
             .fetch_all(pool)
             .await?;
 
+    let traces: Vec<TraceView> = traces
+        .into_iter()
+        .map(|t| {
+            let operator = t
+                .handler_name
+                .clone()
+                .or_else(|| name_map.get(&t.operator_id).cloned())
+                .unwrap_or_else(|| "系统".into());
+            TraceView {
+                id: t.id,
+                time: format_datetime(t.created_at),
+                operator,
+                action: t.action,
+                old_status: t.old_status,
+                new_status: t.new_status,
+                comment: t.opinion,
+                audit_note: t.audit_note,
+                handler_name: t.handler_name,
+            }
+        })
+        .collect();
+
     let corrections =
         sqlx::query_as::<_, CorrectionRecord>("SELECT * FROM correction_records WHERE order_id = ? ORDER BY created_at DESC")
             .bind(order_id)
             .fetch_all(pool)
             .await?;
+
+    let corrections: Vec<CorrectionView> = corrections
+        .into_iter()
+        .map(|c| CorrectionView {
+            id: c.id,
+            correction_reason: c.correction_reason,
+            correction_content: c.correction_content,
+            deadline: format_naive_date(c.correction_deadline),
+            submitted_by: c.corrector_id.and_then(|id| name_map.get(&id).cloned()),
+            submitted_at: c.corrected_at.map(|dt| format_datetime(Some(dt))),
+            status: c.status,
+        })
+        .collect();
 
     let reviews =
         sqlx::query_as::<_, ReviewRecord>("SELECT * FROM review_records WHERE order_id = ? ORDER BY created_at DESC")
@@ -420,11 +478,47 @@ pub async fn get_order_detail(pool: &SqlitePool, order_id: &str) -> Result<Order
             .fetch_all(pool)
             .await?;
 
+    let reviews: Vec<ReviewView> = reviews
+        .into_iter()
+        .map(|r| ReviewView {
+            id: r.id,
+            review_opinion: r.review_opinion,
+            result: r.review_result,
+            reviewer: name_map
+                .get(&r.reviewer_id)
+                .cloned()
+                .unwrap_or_else(|| "未知".into()),
+            reviewed_at: format_datetime(r.created_at),
+            archived: r.archived.unwrap_or(0) == 1,
+        })
+        .collect();
+
     let attachments =
         sqlx::query_as::<_, Attachment>("SELECT * FROM attachments WHERE order_id = ? ORDER BY created_at ASC")
             .bind(order_id)
             .fetch_all(pool)
             .await?;
+
+    let attachments: Vec<AttachmentView> = attachments
+        .into_iter()
+        .map(|a| {
+            let size_kb = (a.file_size / 1024.max(1)).to_string();
+            let attach_id = a.id.clone();
+            AttachmentView {
+                id: a.id,
+                name: a.file_name,
+                file_type: a.file_type,
+                size: format!("{}KB", size_kb),
+                uploaded_by: name_map
+                    .get(&a.uploader_id)
+                    .cloned()
+                    .unwrap_or_else(|| "系统".into()),
+                uploaded_at: format_datetime(a.created_at),
+                category: a.category,
+                url: format!("#/attachments/{}", attach_id),
+            }
+        })
+        .collect();
 
     let failures =
         sqlx::query_as::<_, FailureRecord>("SELECT * FROM failure_records WHERE order_id = ? ORDER BY created_at DESC")
@@ -432,12 +526,30 @@ pub async fn get_order_detail(pool: &SqlitePool, order_id: &str) -> Result<Order
             .fetch_all(pool)
             .await?;
 
-    Ok(OrderDetail {
+    let failures: Vec<FailureView> = failures
+        .into_iter()
+        .map(|f| FailureView {
+            id: f.id,
+            failure_type: f.failure_type,
+            reason: f.failure_reason,
+            detail: f.failure_detail,
+            reported_at: format_datetime(f.created_at),
+            reporter: f
+                .operator_id
+                .and_then(|id| name_map.get(&id).cloned())
+                .unwrap_or_else(|| "系统校验".into()),
+            retry_count: f.retry_count.unwrap_or(0),
+            resolved: f.resolved.unwrap_or(0) == 1,
+        })
+        .collect();
+
+    Ok(OrderDetailView {
         order,
+        created_by_name,
         traces,
+        attachments,
         corrections,
         reviews,
-        attachments,
         failures,
     })
 }
@@ -525,7 +637,7 @@ pub async fn batch_import(
     pool: &SqlitePool,
     user_id: &str,
     req: BatchImportRequest,
-) -> Result<Vec<ImportResultRow>, AppError> {
+) -> Result<BatchImportResponse, AppError> {
     let mode = req.mode.as_str();
     if !["add", "overwrite", "conflict_check"].contains(&mode) {
         return Err(AppError::BadRequest(format!(
@@ -533,6 +645,8 @@ pub async fn batch_import(
             mode
         )));
     }
+
+    let retry_of_batch_id = req.retry_of_batch_id.clone();
 
     let mut tx = pool.begin().await?;
 
@@ -544,14 +658,27 @@ pub async fn batch_import(
     );
     let total_count = req.rows.len() as i64;
 
+    let original_batch_items: HashMap<String, String> = if let Some(ref orig_batch_id) = retry_of_batch_id {
+        let items: Vec<(String, String)> = sqlx::query_as(
+            "SELECT order_no, id FROM import_batch_items WHERE batch_id = ?",
+        )
+        .bind(orig_batch_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        items.into_iter().collect()
+    } else {
+        HashMap::new()
+    };
+
     sqlx::query(
-        "INSERT INTO import_batches (id, batch_no, imported_by, mode, total_count, success_count, fail_count) VALUES (?, ?, ?, ?, ?, 0, 0)",
+        "INSERT INTO import_batches (id, batch_no, imported_by, mode, total_count, success_count, fail_count, retry_of_batch_id) VALUES (?, ?, ?, ?, ?, 0, 0, ?)",
     )
     .bind(&batch_id)
     .bind(&batch_no)
     .bind(user_id)
     .bind(mode)
     .bind(total_count)
+    .bind(&retry_of_batch_id)
     .execute(&mut *tx)
     .await?;
 
@@ -561,14 +688,17 @@ pub async fn batch_import(
 
     for (idx, row) in req.rows.iter().enumerate() {
         let row_index = (idx + 1) as i64;
+        let is_retry = retry_of_batch_id.is_some();
+        let original_batch_item_id = original_batch_items.get(&row.order_no).cloned();
+
         let result = process_import_row(&mut tx, user_id, &batch_id, row_index, row, mode).await;
         match result {
             Ok((import_result, order_id_opt)) => {
                 let item_id = new_uuid();
                 sqlx::query(
                     "INSERT INTO import_batch_items (
-                        id, batch_id, row_index, order_no, patent_no, patent_name, result, action_taken, fail_reason, annual_fee_order_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        id, batch_id, row_index, order_no, patent_no, patent_name, result, action_taken, fail_reason, annual_fee_order_id, is_retry, original_batch_item_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 )
                 .bind(&item_id)
                 .bind(&batch_id)
@@ -580,6 +710,8 @@ pub async fn batch_import(
                 .bind(&import_result.action_taken)
                 .bind(&import_result.fail_reason)
                 .bind(&order_id_opt)
+                .bind(if is_retry { 1_i64 } else { 0_i64 })
+                .bind(&original_batch_item_id)
                 .execute(&mut *tx)
                 .await?;
 
@@ -613,8 +745,8 @@ pub async fn batch_import(
                 let item_id = new_uuid();
                 sqlx::query(
                     "INSERT INTO import_batch_items (
-                        id, batch_id, row_index, order_no, patent_no, patent_name, result, action_taken, fail_reason
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'fail', 'skip', ?)",
+                        id, batch_id, row_index, order_no, patent_no, patent_name, result, action_taken, fail_reason, is_retry, original_batch_item_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'fail', 'skip', ?, ?, ?)",
                 )
                 .bind(&item_id)
                 .bind(&batch_id)
@@ -623,6 +755,8 @@ pub async fn batch_import(
                 .bind(&row.patent_no)
                 .bind(&row.patent_name)
                 .bind(&fail_reason)
+                .bind(if is_retry { 1_i64 } else { 0_i64 })
+                .bind(&original_batch_item_id)
                 .execute(&mut *tx)
                 .await?;
                 results.push(ImportResultRow {
@@ -645,7 +779,11 @@ pub async fn batch_import(
         .await?;
 
     tx.commit().await?;
-    Ok(results)
+    Ok(BatchImportResponse {
+        batch_id,
+        batch_no,
+        results,
+    })
 }
 
 async fn process_import_row(
@@ -675,22 +813,13 @@ async fn process_import_row(
     let evidence_count = if row.voucher_no.is_some() { 1 } else { 0 };
 
     let (result, action, order_id, fail_reason) = match (existing, mode) {
-        (Some((id, status)), "conflict_check") => {
-            if status == "signoff_completed" {
-                (
-                    "conflict",
-                    "conflict",
-                    Some(id),
-                    Some(format!("订单已完成签核，存在冲突")),
-                )
-            } else {
-                (
-                    "success",
-                    "skip",
-                    Some(id),
-                    None,
-                )
-            }
+        (Some((id, _status)), "conflict_check") => {
+            (
+                "conflict",
+                "conflict",
+                Some(id),
+                Some(format!("单号已存在，检测到冲突")),
+            )
         }
         (Some((id, _)), "overwrite") => {
             sqlx::query(
@@ -1001,8 +1130,8 @@ pub async fn submit_correction(
     let trace_id = new_uuid();
     sqlx::query(
         "INSERT INTO processing_traces (
-            id, order_id, operator_id, action, old_status, new_status, opinion, handler_name
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            id, order_id, operator_id, action, old_status, new_status, opinion, audit_note, handler_name
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&trace_id)
     .bind(order_id)
@@ -1010,6 +1139,7 @@ pub async fn submit_correction(
     .bind("correct")
     .bind(Some("exception_return"))
     .bind(Some("pending_signoff"))
+    .bind(Some(content))
     .bind(Some(content))
     .bind(handler_name)
     .execute(&mut *tx)
@@ -1130,69 +1260,86 @@ pub async fn review_order(
     Ok(())
 }
 
-pub async fn get_side_summary(pool: &SqlitePool) -> Result<SideSummary, AppError> {
+fn format_datetime(dt: Option<DateTime<Utc>>) -> String {
+    match dt {
+        Some(d) => d.to_rfc3339_opts(SecondsFormat::Secs, false),
+        None => String::new(),
+    }
+}
+
+fn format_naive_date(d: NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+
+pub async fn get_side_summary(pool: &SqlitePool) -> Result<SideSummaryFlat, AppError> {
+    let today = Utc::now().date_naive();
+    let seven_days_later = today + Duration::days(7);
+    let month_start = today.format("%Y-%m-01").to_string();
+
+    let reminder_count: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM annual_fee_orders WHERE status = 'pending_signoff' AND due_date <= ?",
+    )
+    .bind(seven_days_later)
+    .fetch_one(pool)
+    .await?;
+
+    let confirm_count: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM annual_fee_orders WHERE status = 'pending_signoff' AND (evidence_count IS NULL OR evidence_count = 0)",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let writeback_count: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM annual_fee_orders WHERE status = 'signoff_completed' AND (voucher_no IS NULL OR voucher_no = '')",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let my_todo = reminder_count.0;
+
+    let month_processed: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM annual_fee_orders WHERE status = 'signoff_completed' AND updated_at >= ?",
+    )
+    .bind(month_start)
+    .fetch_one(pool)
+    .await?;
+
+    let exception_status: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM annual_fee_orders WHERE status = 'exception_return'",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let exception_scenario: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM annual_fee_orders WHERE scenario IN ('missing_evidence', 'status_conflict')",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let exception_count = exception_status.0 + exception_scenario.0;
+
     let total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM annual_fee_orders")
         .fetch_one(pool)
         .await?;
-    let pending: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM annual_fee_orders WHERE status = 'pending_signoff'")
-            .fetch_one(pool)
-            .await?;
-    let exception: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM annual_fee_orders WHERE status = 'exception_return'")
-            .fetch_one(pool)
-            .await?;
     let completed: (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM annual_fee_orders WHERE status = 'signoff_completed'")
             .fetch_one(pool)
             .await?;
 
-    let has_voucher: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM annual_fee_orders WHERE voucher_no IS NOT NULL AND voucher_no != ''",
-    )
-    .fetch_one(pool)
-    .await?;
-    let need_correction: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM correction_records WHERE status = 'pending'",
-    )
-    .fetch_one(pool)
-    .await?;
+    let completion_rate = if total.0 > 0 {
+        ((completed.0 as f64 / total.0 as f64) * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
 
-    let archived: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM review_records WHERE archived = 1",
-    )
-    .fetch_one(pool)
-    .await?;
-    let to_review: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM annual_fee_orders o WHERE status = 'signoff_completed' AND NOT EXISTS (
-            SELECT 1 FROM review_records r WHERE r.order_id = o.id AND r.review_result IN ('archive','pass')
-        )",
-    )
-    .fetch_one(pool)
-    .await?;
-
-    Ok(SideSummary {
-        annual_reminder: SideSummaryItem {
-            total: total.0,
-            pending: pending.0,
-            processing: exception.0,
-            completed: completed.0,
-            exception: exception.0,
-        },
-        payment_confirm: SideSummaryItem {
-            total: total.0,
-            pending: pending.0,
-            processing: need_correction.0,
-            completed: has_voucher.0,
-            exception: exception.0,
-        },
-        voucher_writeback: SideSummaryItem {
-            total: total.0,
-            pending: to_review.0,
-            processing: 0,
-            completed: archived.0,
-            exception: exception.0,
-        },
+    Ok(SideSummaryFlat {
+        my_todo,
+        month_processed: month_processed.0,
+        exception_count,
+        completion_rate,
+        reminder_count: reminder_count.0,
+        confirm_count: confirm_count.0,
+        writeback_count: writeback_count.0,
     })
 }
 

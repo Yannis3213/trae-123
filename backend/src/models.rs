@@ -190,6 +190,7 @@ pub struct OrderDetail {
 pub struct BatchImportRequest {
     pub mode: String,
     pub rows: Vec<ImportOrderRow>,
+    pub retry_of_batch_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -274,6 +275,102 @@ pub struct SideSummaryItem {
     pub processing: i64,
     pub completed: i64,
     pub exception: i64,
+}
+
+// ============== View Models (API 响应) ==============
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrderWithOwner {
+    #[serde(flatten)]
+    pub base: AnnualFeeOrder,
+    pub created_by_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SideSummaryFlat {
+    pub my_todo: i64,
+    pub month_processed: i64,
+    pub exception_count: i64,
+    pub completion_rate: f64,
+    pub reminder_count: i64,
+    pub confirm_count: i64,
+    pub writeback_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchImportResponse {
+    pub batch_id: String,
+    pub batch_no: String,
+    pub results: Vec<ImportResultRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceView {
+    pub id: String,
+    pub time: String,
+    pub operator: String,
+    pub action: String,
+    pub old_status: Option<String>,
+    pub new_status: Option<String>,
+    pub comment: Option<String>,
+    pub audit_note: Option<String>,
+    pub handler_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentView {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub file_type: String,
+    pub size: String,
+    pub uploaded_by: String,
+    pub uploaded_at: String,
+    pub category: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CorrectionView {
+    pub id: String,
+    pub correction_reason: String,
+    pub correction_content: Option<String>,
+    pub deadline: String,
+    pub submitted_by: Option<String>,
+    pub submitted_at: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewView {
+    pub id: String,
+    pub review_opinion: String,
+    pub result: String,
+    pub reviewer: String,
+    pub reviewed_at: String,
+    pub archived: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailureView {
+    pub id: String,
+    pub failure_type: String,
+    pub reason: String,
+    pub detail: Option<String>,
+    pub reported_at: String,
+    pub reporter: String,
+    pub retry_count: i64,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrderDetailView {
+    pub order: AnnualFeeOrder,
+    pub created_by_name: String,
+    pub traces: Vec<TraceView>,
+    pub attachments: Vec<AttachmentView>,
+    pub corrections: Vec<CorrectionView>,
+    pub reviews: Vec<ReviewView>,
+    pub failures: Vec<FailureView>,
 }
 
 pub fn new_uuid() -> String {

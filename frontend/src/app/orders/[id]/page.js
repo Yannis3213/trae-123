@@ -92,40 +92,34 @@ export default function OrderDetailPage() {
     setLoading(true)
     try {
       const res = await api.get(`/api/orders/${orderId}`)
-      const data = res.data?.order || res.data || MOCK_ORDER
-      setOrder({ ...MOCK_ORDER, ...data })
+      const data = res.data || {}
+      if (data.order) {
+        setOrder({
+          ...MOCK_ORDER,
+          ...data.order,
+          created_by: data.created_by_name || data.order.created_by || MOCK_ORDER.created_by,
+          created_at: data.order.created_at || MOCK_ORDER.created_at,
+        })
+        setTrace(data.traces || MOCK_TRACE)
+        setAttachments(data.attachments || MOCK_ATTACHMENTS)
+        setCorrections(data.corrections || MOCK_CORRECTIONS)
+        setReviews(data.reviews || MOCK_REVIEWS)
+        setFailReasons(data.failures || MOCK_FAIL_REASONS)
+      } else {
+        setOrder(MOCK_ORDER)
+        setTrace(MOCK_TRACE)
+        setAttachments(MOCK_ATTACHMENTS)
+        setCorrections(MOCK_CORRECTIONS)
+        setReviews(MOCK_REVIEWS)
+        setFailReasons(MOCK_FAIL_REASONS)
+      }
     } catch {
       setOrder(MOCK_ORDER)
-    }
-    try {
-      const res = await api.get(`/api/orders/${orderId}/attachments`)
-      setAttachments(res.data?.attachments || res.data || MOCK_ATTACHMENTS)
-    } catch {
-      setAttachments(MOCK_ATTACHMENTS)
-    }
-    try {
-      const res = await api.get(`/api/orders/${orderId}/trace`)
-      setTrace(res.data?.trace || res.data || MOCK_TRACE)
-    } catch {
       setTrace(MOCK_TRACE)
-    }
-    try {
-      const res = await api.get(`/api/orders/${orderId}/fail-reasons`)
-      setFailReasons(res.data?.fail_reasons || res.data || MOCK_FAIL_REASONS)
-    } catch {
-      setFailReasons(MOCK_FAIL_REASONS)
-    }
-    try {
-      const res = await api.get(`/api/orders/${orderId}/corrections`)
-      setCorrections(res.data?.corrections || res.data || MOCK_CORRECTIONS)
-    } catch {
+      setAttachments(MOCK_ATTACHMENTS)
       setCorrections(MOCK_CORRECTIONS)
-    }
-    try {
-      const res = await api.get(`/api/orders/${orderId}/reviews`)
-      setReviews(res.data?.reviews || res.data || MOCK_REVIEWS)
-    } catch {
       setReviews(MOCK_REVIEWS)
+      setFailReasons(MOCK_FAIL_REASONS)
     }
     setLoading(false)
   }
@@ -158,12 +152,14 @@ export default function OrderDetailPage() {
     setSubmitting(true)
     try {
       await api.post(`/api/orders/${orderId}/signoff`, {
-        comment: signoffComment,
+        opinion: signoffComment,
+        audit_note: '主管办理签收',
       })
       setOrder((prev) => ({ ...prev, status: 'signoff_completed' }))
       addTrace('signoff', signoffComment)
       setShowSignoffModal(false)
       setSignoffComment('')
+      fetchAllData()
     } catch {
       setOrder((prev) => ({ ...prev, status: 'signoff_completed' }))
       addTrace('signoff', signoffComment)
@@ -182,14 +178,16 @@ export default function OrderDetailPage() {
     setSubmitting(true)
     try {
       await api.post(`/api/orders/${orderId}/return`, {
-        reason: returnReason,
-        deadline: returnDeadline,
+        correction_reason: returnReason,
+        correction_deadline: returnDeadline,
+        opinion: returnReason,
       })
       setOrder((prev) => ({ ...prev, status: 'exception_return', scenario: 'return_correction' }))
       addTrace('return', `${returnReason}，截止日：${returnDeadline}`)
       setShowReturnModal(false)
       setReturnReason('')
       setReturnDeadline('')
+      fetchAllData()
     } catch {
       setOrder((prev) => ({ ...prev, status: 'exception_return', scenario: 'return_correction' }))
       addTrace('return', `${returnReason}，截止日：${returnDeadline}`)
@@ -202,16 +200,20 @@ export default function OrderDetailPage() {
   }
 
   const handleCorrect = async () => {
-    if (!correctContent.trim() || !correctDeadline) {
-      alert('请填写补正内容和截止日期')
+    if (!correctContent.trim()) {
+      alert('请填写补正内容')
+      return
+    }
+    const pendingCorrection = corrections.find((c) => c.status === 'pending')
+    if (!pendingCorrection) {
+      alert('未找到待处理的补正记录')
       return
     }
     setSubmitting(true)
     try {
       await api.post(`/api/orders/${orderId}/correct`, {
-        content: correctContent,
-        deadline: correctDeadline,
-        attachments: correctFiles,
+        correction_id: pendingCorrection.id,
+        correction_content: correctContent,
       })
       setOrder((prev) => ({ ...prev, status: 'pending_signoff' }))
       addTrace('correct', correctContent)
@@ -219,7 +221,7 @@ export default function OrderDetailPage() {
         {
           id: Date.now(),
           correction_content: correctContent,
-          deadline: correctDeadline,
+          deadline: correctDeadline || pendingCorrection.deadline,
           submitted_by: user?.real_name || user?.name,
           submitted_at: new Date().toLocaleString('zh-CN'),
           attachments: correctFiles.map((f, i) => ({ id: i + 100, name: f.name, size: '上传中' })),
@@ -230,6 +232,7 @@ export default function OrderDetailPage() {
       setCorrectContent('')
       setCorrectDeadline('')
       setCorrectFiles([])
+      fetchAllData()
     } catch {
       setOrder((prev) => ({ ...prev, status: 'pending_signoff' }))
       addTrace('correct', correctContent)
@@ -237,7 +240,7 @@ export default function OrderDetailPage() {
         {
           id: Date.now(),
           correction_content: correctContent,
-          deadline: correctDeadline,
+          deadline: correctDeadline || pendingCorrection.deadline,
           submitted_by: user?.real_name || user?.name,
           submitted_at: new Date().toLocaleString('zh-CN'),
           attachments: correctFiles.map((f, i) => ({ id: i + 100, name: f.name, size: '上传中' })),
@@ -262,8 +265,8 @@ export default function OrderDetailPage() {
     const action = reviewResult === 'pass' ? 'archive' : 'reject'
     try {
       await api.post(`/api/orders/${orderId}/review`, {
-        result: reviewResult,
-        opinion: reviewOpinion,
+        review_opinion: reviewOpinion,
+        review_result: reviewResult,
       })
       addTrace(action, reviewOpinion)
       setReviews((prev) => [
@@ -280,6 +283,7 @@ export default function OrderDetailPage() {
       setShowReviewModal(false)
       setReviewOpinion('')
       setReviewResult('pass')
+      fetchAllData()
     } catch {
       addTrace(action, reviewOpinion)
       setReviews((prev) => [
