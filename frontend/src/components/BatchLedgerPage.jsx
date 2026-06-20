@@ -106,10 +106,10 @@ export default function BatchLedgerPage({ role, onSelectWarning }) {
         await api.disposeDuplicate(dispositionModal.data.id, dispositionForm)
       }
       setDispositionModal(null)
+      await loadData()
       if (selectedBatch) {
-        loadBatchDetail(selectedBatch)
+        await loadBatchDetail(selectedBatch)
       }
-      loadData()
     } catch (err) {
       console.error('Failed to submit disposition:', err)
     }

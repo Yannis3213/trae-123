@@ -4,22 +4,30 @@ from ninja import Router, Query
 from typing import List, Optional
 from ..models import (
     RiskWarning, Attachment, ProcessingRecord, AuditNote, ExceptionReason,
+    BatchImportRecord, BatchDetail, VarianceRecord, DuplicateRecord,
     STATUS_PENDING_DISPATCH, STATUS_PROCESSING, STATUS_CLOSED,
     QUEUE_CUSTOMER_OPS, QUEUE_RISK_CONTROL, QUEUE_FUNDS_MANAGER,
     ROLE_REGISTRAR, ROLE_AUDITOR, ROLE_REVIEWER,
-    SOURCE_MANUAL, SOURCE_CUSTOMER_OPS,
+    SOURCE_MANUAL, SOURCE_CUSTOMER_OPS, SOURCE_BATCH_IMPORT,
     EXCEPTION_MATERIAL_MISSING, EXCEPTION_RETURNED,
+    IMPORT_STATUS_SUCCESS,
+    DISPOSITION_KEEP_EXISTING, DISPOSITION_OVERWRITE, DISPOSITION_CREATE_NEW, DISPOSITION_MERGE,
 )
 from ..schemas import (
     RiskWarningSchema, RiskWarningDetailSchema,
     RiskWarningCreateSchema, RiskWarningUpdateSchema,
     RoleInfoSchema, StatusCountSchema, QueueCountSchema,
-    AuditNoteCreateSchema,
+    AuditNoteCreateSchema, DispositionSchema,
 )
 from .common import (
     serialize_risk_warning, serialize_detail,
+    serialize_batch_detail, serialize_batch_detail_with_related,
+    serialize_variance, serialize_variance_with_related,
+    serialize_duplicate, serialize_duplicate_with_related,
+    serialize_batch_import, serialize_batch_import_detail,
     add_processing_record, check_overdue,
     ROLE_NAMES, USER_NAMES,
+    DISPOSITION_DISPLAY,
 )
 
 router = Router(tags=['登记员接口'])
@@ -309,24 +317,138 @@ def get_variance(request, variance_id: int):
 
 
 @router.post('/batch-ledger/variances/{variance_id}/resolve')
-def resolve_variance(request, variance_id: int, data: dict):
-    from ..models import DISPOSITION_OVERWRITE
+def resolve_variance(request, variance_id: int, data: DispositionSchema):
     v = VarianceRecord.objects.get(id=variance_id)
+    action = data.action or DISPOSITION_OVERWRITE
     v.resolved = True
-    v.resolution = data.get('action', DISPOSITION_OVERWRITE)
+    v.resolution = action
     v.resolved_by_role = ROLE
     v.resolved_by_name = USER_NAME
     v.resolved_at = timezone.now()
     v.save()
 
-    pr = add_processing_record(
-        risk_warning=v.risk_warning,
-        action='差异处置',
-        operator_role=ROLE,
-        operator_name=USER_NAME,
-        comment=data.get('comment', '') + f'｜差异字段：{v.field_name}，处置方式：{v.get_resolution_display()}',
-    )
-    v.processing_records.add(pr)
+    rw = v.risk_warning
+    comment = data.comment
+
+    if action == DISPOSITION_OVERWRITE:
+        if v.field_name == 'warning_type' and rw:
+            rw.warning_type = v.new_value
+        elif v.field_name == 'evidence' and rw:
+            rw.evidence = v.new_value
+        elif v.field_name == 'customer_name' and rw:
+            rw.customer_name = v.new_value
+        if rw:
+            rw.save()
+
+        pr = add_processing_record(
+            risk_warning=rw,
+            action='差异处置-覆盖现有',
+            operator_role=ROLE,
+            operator_name=USER_NAME,
+            comment=f'差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，已覆盖写入预警单。{comment}',
+        )
+        v.processing_records.add(pr)
+
+        if rw:
+            an = AuditNote.objects.create(
+                risk_warning=rw,
+                note=f'差异处置-覆盖：字段「{v.field_name}」由「{v.old_value}」变更为「{v.new_value}」，处置人：{USER_NAME}',
+                author_role=ROLE,
+                author_name=USER_NAME,
+            )
+            v.audit_notes.add(an)
+            rw.audit_notes.add(an)
+
+    elif action == DISPOSITION_KEEP_EXISTING:
+        pr = add_processing_record(
+            risk_warning=rw,
+            action='差异处置-保留现有',
+            operator_role=ROLE,
+            operator_name=USER_NAME,
+            comment=f'差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，保留原值不变。{comment}',
+        )
+        v.processing_records.add(pr)
+
+        if rw:
+            an = AuditNote.objects.create(
+                risk_warning=rw,
+                note=f'差异处置-保留：字段「{v.field_name}」保留原值「{v.old_value}」，忽略新值「{v.new_value}」，处置人：{USER_NAME}',
+                author_role=ROLE,
+                author_name=USER_NAME,
+            )
+            v.audit_notes.add(an)
+            rw.audit_notes.add(an)
+
+    elif action == DISPOSITION_MERGE:
+        if v.field_name == 'evidence' and rw:
+            rw.evidence = rw.evidence + '\n\n--- 合并追加 ---\n\n' + v.new_value
+            rw.save()
+
+        pr = add_processing_record(
+            risk_warning=rw,
+            action='差异处置-合并记录',
+            operator_role=ROLE,
+            operator_name=USER_NAME,
+            comment=f'差异字段：{v.field_name}，原值：{v.old_value}，新值：{v.new_value}，已合并。{comment}',
+        )
+        v.processing_records.add(pr)
+
+        if rw:
+            an = AuditNote.objects.create(
+                risk_warning=rw,
+                note=f'差异处置-合并：字段「{v.field_name}」将新值「{v.new_value}」合并至原记录，处置人：{USER_NAME}',
+                author_role=ROLE,
+                author_name=USER_NAME,
+            )
+            v.audit_notes.add(an)
+            rw.audit_notes.add(an)
+
+    elif action == DISPOSITION_CREATE_NEW:
+        import datetime
+        today = datetime.date.today()
+        count = RiskWarning.objects.filter(created_at__date=today).count() + 1
+        warning_no = f'RW{today.strftime("%Y%m%d")}{count:04d}'
+        new_w = RiskWarning.objects.create(
+            warning_no=warning_no,
+            batch_no=v.batch_import.batch_no,
+            source=SOURCE_BATCH_IMPORT,
+            customer_name=rw.customer_name if rw else '',
+            warning_type=v.new_value if v.field_name == 'warning_type' else (rw.warning_type if rw else ''),
+            warning_level='medium',
+            status=STATUS_PENDING_DISPATCH,
+            current_queue=QUEUE_CUSTOMER_OPS,
+            evidence=v.new_value if v.field_name == 'evidence' else (rw.evidence if rw else ''),
+            created_by_role=ROLE,
+            created_by_name=USER_NAME,
+            deadline=timezone.now() + timezone.timedelta(days=3),
+        )
+
+        pr = add_processing_record(
+            risk_warning=new_w,
+            action='差异处置-新建预警单',
+            operator_role=ROLE,
+            operator_name=USER_NAME,
+            comment=f'差异字段：{v.field_name}，基于新值「{v.new_value}」新建预警单。原预警单：{rw.warning_no if rw else ""}。{comment}',
+            to_status=STATUS_PENDING_DISPATCH,
+            to_queue=QUEUE_CUSTOMER_OPS,
+        )
+        v.processing_records.add(pr)
+        new_w.processing_records.add(pr)
+
+        an = AuditNote.objects.create(
+            risk_warning=new_w,
+            note=f'差异处置-新建：基于差异字段「{v.field_name}」新值「{v.new_value}」创建，原预警单：{rw.warning_no if rw else ""}，处置人：{USER_NAME}',
+            author_role=ROLE,
+            author_name=USER_NAME,
+        )
+        v.audit_notes.add(an)
+        new_w.audit_notes.add(an)
+
+    v.batch_detail.status = IMPORT_STATUS_SUCCESS
+    v.batch_detail.processed_by_role = ROLE
+    v.batch_detail.processed_by_name = USER_NAME
+    v.batch_detail.processed_at = timezone.now()
+    v.batch_detail.save()
 
     return serialize_variance_with_related(v)
 
@@ -361,19 +483,106 @@ def get_duplicate(request, duplicate_id: int):
 
 
 @router.post('/batch-ledger/duplicates/{duplicate_id}/dispose')
-def dispose_duplicate(request, duplicate_id: int, data: dict):
-    from ..models import (
-        DISPOSITION_KEEP_EXISTING, DISPOSITION_OVERWRITE, DISPOSITION_CREATE_NEW, DISPOSITION_MERGE,
-        IMPORT_STATUS_SUCCESS, STATUS_PENDING_DISPATCH,
-    )
+def dispose_duplicate(request, duplicate_id: int, data: DispositionSchema):
     d = DuplicateRecord.objects.get(id=duplicate_id)
-    action = data.get('action', DISPOSITION_KEEP_EXISTING)
+    action = data.action or DISPOSITION_KEEP_EXISTING
     d.disposition = action
     d.disposed_by_role = ROLE
     d.disposed_by_name = USER_NAME
     d.disposed_at = timezone.now()
 
-    if action == DISPOSITION_CREATE_NEW:
+    existing = d.existing_risk_warning
+    comment = data.comment
+
+    if action == DISPOSITION_KEEP_EXISTING:
+        d.batch_detail.risk_warning = existing
+        d.batch_detail.status = IMPORT_STATUS_SUCCESS
+        d.batch_detail.processed_by_role = ROLE
+        d.batch_detail.processed_by_name = USER_NAME
+        d.batch_detail.processed_at = timezone.now()
+        d.batch_detail.save()
+
+        pr = add_processing_record(
+            risk_warning=existing,
+            action='重复拦截-保留现有',
+            operator_role=ROLE,
+            operator_name=USER_NAME,
+            comment=f'保留现有预警单 {existing.warning_no}，忽略导入数据。客户：{d.incoming_customer_name}，规则：{d.get_duplicate_rule_display()}。{comment}',
+        )
+        d.processing_records.add(pr)
+
+        an = AuditNote.objects.create(
+            risk_warning=existing,
+            note=f'重复拦截-保留：按{d.get_duplicate_rule_display()}规则匹配，保留现有记录，忽略导入数据「{d.incoming_customer_name}」，处置人：{USER_NAME}',
+            author_role=ROLE,
+            author_name=USER_NAME,
+        )
+        d.audit_notes.add(an)
+        existing.audit_notes.add(an)
+
+    elif action == DISPOSITION_OVERWRITE:
+        existing.customer_name = d.incoming_customer_name
+        existing.warning_type = d.incoming_warning_type
+        existing.evidence = d.incoming_evidence
+        existing.save()
+
+        d.batch_detail.risk_warning = existing
+        d.batch_detail.status = IMPORT_STATUS_SUCCESS
+        d.batch_detail.processed_by_role = ROLE
+        d.batch_detail.processed_by_name = USER_NAME
+        d.batch_detail.processed_at = timezone.now()
+        d.batch_detail.save()
+
+        pr = add_processing_record(
+            risk_warning=existing,
+            action='重复拦截-覆盖现有',
+            operator_role=ROLE,
+            operator_name=USER_NAME,
+            comment=f'覆盖预警单 {existing.warning_no}，客户名称/预警类型/证据已更新。{comment}',
+        )
+        d.processing_records.add(pr)
+
+        an = AuditNote.objects.create(
+            risk_warning=existing,
+            note=f'重复拦截-覆盖：预警单 {existing.warning_no} 的客户名称/预警类型/证据已按导入数据覆盖，处置人：{USER_NAME}',
+            author_role=ROLE,
+            author_name=USER_NAME,
+        )
+        d.audit_notes.add(an)
+        existing.audit_notes.add(an)
+
+    elif action == DISPOSITION_MERGE:
+        existing.evidence = existing.evidence + '\n\n--- 合并追加 ---\n\n' + d.incoming_evidence
+        if d.incoming_warning_type and d.incoming_warning_type != existing.warning_type:
+            existing.warning_type = existing.warning_type + '；' + d.incoming_warning_type
+        existing.save()
+
+        d.batch_detail.risk_warning = existing
+        d.batch_detail.status = IMPORT_STATUS_SUCCESS
+        d.batch_detail.processed_by_role = ROLE
+        d.batch_detail.processed_by_name = USER_NAME
+        d.batch_detail.processed_at = timezone.now()
+        d.batch_detail.save()
+
+        pr = add_processing_record(
+            risk_warning=existing,
+            action='重复拦截-合并记录',
+            operator_role=ROLE,
+            operator_name=USER_NAME,
+            comment=f'合并至预警单 {existing.warning_no}，证据内容已追加，预警类型已合并。{comment}',
+        )
+        d.processing_records.add(pr)
+
+        an = AuditNote.objects.create(
+            risk_warning=existing,
+            note=f'重复拦截-合并：导入数据已合并至预警单 {existing.warning_no}，证据追加、类型合并，处置人：{USER_NAME}',
+            author_role=ROLE,
+            author_name=USER_NAME,
+        )
+        d.audit_notes.add(an)
+        existing.audit_notes.add(an)
+
+    elif action == DISPOSITION_CREATE_NEW:
         import datetime
         today = datetime.date.today()
         count = RiskWarning.objects.filter(created_at__date=today).count() + 1
@@ -394,39 +603,41 @@ def dispose_duplicate(request, duplicate_id: int, data: dict):
         )
         d.new_risk_warning = new_w
 
-        pr = add_processing_record(
-            risk_warning=new_w,
-            action='重复拦截-新建预警单',
-            operator_role=ROLE,
-            operator_name=USER_NAME,
-            comment=f'批量导入重复拦截，已新建预警单。原预警单：{d.existing_risk_warning.warning_no}。{data.get("comment", "")}',
-            to_status=STATUS_PENDING_DISPATCH,
-            to_queue=QUEUE_CUSTOMER_OPS,
-        )
-        d.processing_records.add(pr)
-
         d.batch_detail.risk_warning = new_w
         d.batch_detail.status = IMPORT_STATUS_SUCCESS
         d.batch_detail.processed_by_role = ROLE
         d.batch_detail.processed_by_name = USER_NAME
         d.batch_detail.processed_at = timezone.now()
         d.batch_detail.save()
-    else:
-        d.batch_detail.risk_warning = d.existing_risk_warning
-        d.batch_detail.status = IMPORT_STATUS_SUCCESS
-        d.batch_detail.processed_by_role = ROLE
-        d.batch_detail.processed_by_name = USER_NAME
-        d.batch_detail.processed_at = timezone.now()
-        d.batch_detail.save()
 
         pr = add_processing_record(
-            risk_warning=d.existing_risk_warning,
-            action='重复拦截处置',
+            risk_warning=new_w,
+            action='重复拦截-新建预警单',
             operator_role=ROLE,
             operator_name=USER_NAME,
-            comment=f'处置方式：{d.get_disposition_display()}。{data.get("comment", "")}',
+            comment=f'基于导入数据新建预警单 {new_w.warning_no}，原预警单：{existing.warning_no}。{comment}',
+            to_status=STATUS_PENDING_DISPATCH,
+            to_queue=QUEUE_CUSTOMER_OPS,
         )
         d.processing_records.add(pr)
+        new_w.processing_records.add(pr)
+
+        an = AuditNote.objects.create(
+            risk_warning=new_w,
+            note=f'重复拦截-新建：基于导入数据创建预警单 {new_w.warning_no}，原预警单：{existing.warning_no}，处置人：{USER_NAME}',
+            author_role=ROLE,
+            author_name=USER_NAME,
+        )
+        d.audit_notes.add(an)
+        new_w.audit_notes.add(an)
+
+        an2 = AuditNote.objects.create(
+            risk_warning=existing,
+            note=f'重复拦截：导入数据已通过新建预警单 {new_w.warning_no} 处置，保留本预警单不变，处置人：{USER_NAME}',
+            author_role=ROLE,
+            author_name=USER_NAME,
+        )
+        existing.audit_notes.add(an2)
 
     d.save()
     return serialize_duplicate_with_related(d)

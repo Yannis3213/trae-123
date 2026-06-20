@@ -89,13 +89,20 @@ export default function DuplicateInterceptionPage({ role, onSelectWarning }) {
   async function submitDisposition() {
     if (!dispositionModal || !dispositionForm.action) return
     try {
+      let result
       if (dispositionModal.type === 'duplicate') {
-        await api.disposeDuplicate(dispositionModal.data.id, dispositionForm)
+        result = await api.disposeDuplicate(dispositionModal.data.id, dispositionForm)
       } else {
-        await api.resolveVariance(dispositionModal.data.id, dispositionForm)
+        result = await api.resolveVariance(dispositionModal.data.id, dispositionForm)
       }
       setDispositionModal(null)
-      loadData()
+      await loadData()
+      if (result && selectedItem) {
+        const refreshed = dispositionModal.type === 'duplicate'
+          ? await api.getDuplicate(selectedItem.id)
+          : await api.getVariance(selectedItem.id)
+        setSelectedItem(refreshed)
+      }
     } catch (err) {
       console.error('Failed to submit disposition:', err)
     }
