@@ -65,6 +65,14 @@ export default function BatchDetail() {
   const successRate = batch.total_count > 0 
     ? ((batch.success_count / batch.total_count) * 100).toFixed(1) 
     : "0";
+  const b: any = batch;
+  const actual = b.actual_record_count ?? batch.success_count;
+  const draftCount = b.draft_count ?? 0;
+  const pendingCount = b.pending_count ?? 0;
+  const archivedCount = b.archived_count ?? 0;
+  const differenceCount = b.difference_count ?? 0;
+  const diffPendingCount = b.diff_pending_count ?? 0;
+  const verifiedCount = b.verified_count ?? 0;
 
   return (
     <AppLayout>
@@ -90,26 +98,59 @@ export default function BatchDetail() {
         </div>
         <div className="stat-card">
           <div className="stat-icon stat-icon-blue">📊</div>
-          <div className="stat-label">总记录数</div>
+          <div className="stat-label">导入总数</div>
           <div className="stat-value">{batch.total_count}</div>
         </div>
         <div className="stat-card">
           <div className="stat-icon stat-icon-green">✅</div>
-          <div className="stat-label">成功</div>
+          <div className="stat-label">导入成功</div>
           <div className="stat-value" style={{ color: "#059669" }}>{batch.success_count}</div>
         </div>
         <div className="stat-card">
           <div className="stat-icon stat-icon-red">❌</div>
-          <div className="stat-label">失败</div>
+          <div className="stat-label">导入失败</div>
           <div className="stat-value" style={{ color: "#dc2626" }}>{batch.fail_count}</div>
         </div>
         <div className="stat-card">
-          <div className="stat-icon stat-icon-yellow">📈</div>
-          <div className="stat-label">成功率</div>
-          <div className="stat-value">{successRate}%</div>
+          <div className="stat-icon stat-icon-blue">📋</div>
+          <div className="stat-label">实际登记记录</div>
+          <div className="stat-value">{actual}</div>
         </div>
         <div className="stat-card">
-          <div className="stat-icon stat-icon-blue">👤</div>
+          <div className="stat-icon stat-icon-yellow">📈</div>
+          <div className="stat-label">导入成功率</div>
+          <div className="stat-value">{successRate}%</div>
+        </div>
+      </div>
+
+      <div className="stats-grid">
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#fef3c7" }}>📝</div>
+          <div className="stat-label">草稿（登记线）</div>
+          <div className="stat-value" style={{ color: "#d97706" }}>{draftCount}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#dbeafe" }}>🔍</div>
+          <div className="stat-label">待复核（核验线）</div>
+          <div className="stat-value" style={{ color: "#2563eb" }}>{pendingCount}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#d1fae5" }}>📁</div>
+          <div className="stat-label">已归档（归档线）</div>
+          <div className="stat-value" style={{ color: "#059669" }}>{archivedCount}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#fee2e2" }}>⚠️</div>
+          <div className="stat-label">存在数据差异</div>
+          <div className="stat-value" style={{ color: "#dc2626" }}>{differenceCount}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#fce7f3" }}>🛠️</div>
+          <div className="stat-label">待补正</div>
+          <div className="stat-value" style={{ color: "#be185d" }}>{diffPendingCount}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#e0e7ff" }}>👤</div>
           <div className="stat-label">导入人</div>
           <div className="stat-value" style={{ fontSize: "16px" }}>{batch.imported_by_name}</div>
         </div>

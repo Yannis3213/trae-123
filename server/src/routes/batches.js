@@ -52,6 +52,31 @@ async function addAuditTrail(recordId, action, fromStatus, toStatus, user, remar
   );
 }
 
+async function getBatchStats(batchId) {
+  const stats = await get(`
+    SELECT
+      COUNT(*) as actual_record_count,
+      SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) as draft_count,
+      SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END) as pending_count,
+      SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) as archived_count,
+      SUM(CASE WHEN has_difference = 1 THEN 1 ELSE 0 END) as difference_count,
+      SUM(CASE WHEN has_difference = 1 AND status = 'pending_review' THEN 1 ELSE 0 END) as diff_pending_count,
+      SUM(CASE WHEN verified_by IS NOT NULL THEN 1 ELSE 0 END) as verified_count,
+      SUM(CASE WHEN archived_by IS NOT NULL THEN 1 ELSE 0 END) as final_archived_count
+    FROM settlement_records WHERE batch_id = ?
+  `, [batchId]);
+  return {
+    actual_record_count: stats.actual_record_count || 0,
+    draft_count: stats.draft_count || 0,
+    pending_count: stats.pending_count || 0,
+    archived_count: stats.archived_count || 0,
+    difference_count: stats.difference_count || 0,
+    diff_pending_count: stats.diff_pending_count || 0,
+    verified_count: stats.verified_count || 0,
+    final_archived_count: stats.final_archived_count || 0,
+  };
+}
+
 router.get('/batches', authMiddleware, async (req, res) => {
   try {
     const batches = await all(`
@@ -60,7 +85,12 @@ router.get('/batches', authMiddleware, async (req, res) => {
       LEFT JOIN users u ON b.imported_by = u.id
       ORDER BY b.imported_at DESC
     `);
-    res.json(batches);
+    const batchesWithStats = [];
+    for (const b of batches) {
+      const stats = await getBatchStats(b.id);
+      batchesWithStats.push({ ...b, ...stats });
+    }
+    res.json(batchesWithStats);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: '获取批次列表失败' });
@@ -93,10 +123,13 @@ router.get('/batches/:id', authMiddleware, async (req, res) => {
       status_text: r.status === 'draft' ? '草稿' : r.status === 'pending_review' ? '待复核' : '已归档',
       import_source_data: r.import_source_data ? JSON.parse(r.import_source_data) : null,
       difference_fields: r.difference_fields ? JSON.parse(r.difference_fields) : null,
+      online_verified_data: r.online_verified_data ? JSON.parse(r.online_verified_data) : null,
     }));
 
+    const stats = await getBatchStats(req.params.id);
+
     res.json({
-      batch,
+      batch: { ...batch, ...stats },
       records: formattedRecords,
     });
   } catch (err) {

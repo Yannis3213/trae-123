@@ -116,9 +116,14 @@ export default function Batches() {
               <tr>
                 <th>批次编号</th>
                 <th>文件名</th>
-                <th>总数量</th>
-                <th>成功</th>
-                <th>失败</th>
+                <th>导入总数</th>
+                <th>导入成功</th>
+                <th>导入失败</th>
+                <th>实际登记</th>
+                <th>草稿</th>
+                <th>待复核</th>
+                <th>已归档</th>
+                <th>差异待补正</th>
                 <th>导入人</th>
                 <th>导入时间</th>
                 <th>操作</th>
@@ -136,6 +141,25 @@ export default function Batches() {
                   <td>{batch.total_count}</td>
                   <td style={{ color: "#059669" }}>{batch.success_count}</td>
                   <td style={{ color: "#dc2626" }}>{batch.fail_count}</td>
+                  <td>{(batch as any).actual_record_count || batch.success_count}</td>
+                  <td style={{ color: "#d97706" }}>
+                    {(batch as any).draft_count || 0}
+                  </td>
+                  <td style={{ color: "#2563eb" }}>
+                    {(batch as any).pending_count || 0}
+                  </td>
+                  <td style={{ color: "#059669" }}>
+                    {(batch as any).archived_count || 0}
+                  </td>
+                  <td>
+                    {((batch as any).difference_count || 0) > 0 ? (
+                      <span className="status-badge difference-badge">
+                        {(batch as any).difference_count} 条
+                      </span>
+                    ) : (
+                      <span style={{ color: "#059669" }}>0</span>
+                    )}
+                  </td>
                   <td>{batch.imported_by_name}</td>
                   <td>{batch.imported_at}</td>
                   <td>

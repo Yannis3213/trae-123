@@ -6,6 +6,7 @@ import {
   SettlementRecord,
   AuditTrail,
   Correction,
+  BatchImport,
   statusMap,
   roleMap,
 } from "~/lib/api";
@@ -26,6 +27,7 @@ export default function RecordDetail() {
   const [record, setRecord] = useState<SettlementRecord | null>(null);
   const [auditTrails, setAuditTrails] = useState<AuditTrail[]>([]);
   const [corrections, setCorrections] = useState<Correction[]>([]);
+  const [batchInfo, setBatchInfo] = useState<BatchImport | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("info");
   const [showVerifyModal, setShowVerifyModal] = useState(false);
@@ -77,6 +79,15 @@ export default function RecordDetail() {
       setRecord(data.record);
       setAuditTrails(data.audit_trails);
       setCorrections(data.corrections);
+
+      if (data.record.batch_id) {
+        try {
+          const batchData = await api.getBatchDetail(data.record.batch_id);
+          setBatchInfo(batchData.batch);
+        } catch (e) {
+          console.error("加载批次信息失败", e);
+        }
+      }
 
       if (data.record.has_difference === 1 && data.record.difference_fields) {
         const sourceData = data.record.import_source_data || {};
@@ -358,18 +369,6 @@ export default function RecordDetail() {
                 <span className="detail-value">{record.bank_reference_no || "-"}</span>
               </div>
               <div className="detail-item">
-                <span className="detail-label">所属批次</span>
-                <span className="detail-value">
-                  {record.batch_no ? (
-                    <Link to={`/batches/${record.batch_id}`} className="record-link">
-                      {record.batch_no}
-                    </Link>
-                  ) : (
-                    "-"
-                  )}
-                </span>
-              </div>
-              <div className="detail-item">
                 <span className="detail-label">创建人</span>
                 <span className="detail-value">{record.created_by_name}</span>
               </div>
@@ -378,6 +377,85 @@ export default function RecordDetail() {
                 <span className="detail-value">{record.created_at}</span>
               </div>
             </div>
+
+            {batchInfo && (
+              <div style={{ marginTop: "20px" }}>
+                <div className="section-title">
+                  所属批量导入结果
+                  <span style={{ fontSize: "12px", fontWeight: "normal", color: "#6b7280", marginLeft: "8px" }}>
+                    与批次列表/详情页同一统计口径
+                  </span>
+                </div>
+                <div className="stats-grid" style={{ gridTemplateColumns: "repeat(6, 1fr)", gap: "10px" }}>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>批次编号</div>
+                    <div className="stat-value" style={{ fontSize: "14px" }}>
+                      <Link to={`/batches/${batchInfo.id}`} className="record-link">
+                        {batchInfo.batch_no}
+                      </Link>
+                    </div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>导入总数</div>
+                    <div className="stat-value" style={{ fontSize: "18px" }}>{batchInfo.total_count}</div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>导入成功</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: "#059669" }}>{batchInfo.success_count}</div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>导入失败</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: "#dc2626" }}>{batchInfo.fail_count}</div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>实际登记</div>
+                    <div className="stat-value" style={{ fontSize: "18px" }}>
+                      {(batchInfo as any).actual_record_count ?? batchInfo.success_count}
+                    </div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>差异待补正</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: ((batchInfo as any).difference_count ?? 0) > 0 ? "#dc2626" : "#059669" }}>
+                      {(batchInfo as any).difference_count ?? 0}
+                    </div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>草稿（登记）</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: "#d97706" }}>
+                      {(batchInfo as any).draft_count ?? 0}
+                    </div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>待复核（核验）</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: "#2563eb" }}>
+                      {(batchInfo as any).pending_count ?? 0}
+                    </div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>已归档（归档）</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: "#059669" }}>
+                      {(batchInfo as any).archived_count ?? 0}
+                    </div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>已核验</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: "#4338ca" }}>
+                      {(batchInfo as any).verified_count ?? 0}
+                    </div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>导入人</div>
+                    <div className="stat-value" style={{ fontSize: "14px" }}>
+                      {(batchInfo as any).imported_by_name ?? "-"}
+                    </div>
+                  </div>
+                  <div className="stat-card" style={{ padding: "12px" }}>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>导入文件</div>
+                    <div className="stat-value" style={{ fontSize: "12px" }}>{batchInfo.file_name}</div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {record.evidence_description && (
               <div style={{ marginTop: "20px" }}>

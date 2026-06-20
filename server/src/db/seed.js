@@ -30,7 +30,7 @@ async function seed() {
   if (!existingBatch) {
     await run(
       'INSERT INTO batch_imports (batch_no, file_name, total_count, success_count, fail_count, imported_by) VALUES (?, ?, ?, ?, ?, ?)',
-      ['BATCH20250601001', '收汇明细_202506.xlsx', 8, 7, 1, salesUser.id]
+      ['BATCH20250601001', '收汇明细_202506.xlsx', 9, 9, 0, salesUser.id]
     );
   }
   const batch = await get('SELECT * FROM batch_imports WHERE batch_no = ?', ['BATCH20250601001']);
@@ -88,6 +88,8 @@ async function seed() {
       exception_reason: '线上核验金额为120,000美元，与导入数据125,000美元不符',
       created_at: '2025-06-11 08:45:00',
       updated_at: '2025-06-15 16:30:00',
+      verified_by: docsUser.id,
+      verified_at: '2025-06-15 16:30:00',
       stage: '核验',
       from_status: 'draft',
     },
@@ -169,6 +171,8 @@ async function seed() {
       exception_reason: '付款人名称差异（Trading vs Trading Co.）、银行参考号不符',
       created_at: '2025-06-04 10:30:00',
       updated_at: '2025-06-13 11:00:00',
+      verified_by: docsUser.id,
+      verified_at: '2025-06-13 11:00:00',
       stage: '核验',
       from_status: 'draft',
     },
@@ -350,7 +354,7 @@ async function seed() {
   console.log('1. 草稿状态（登记线）: 2 条');
   console.log('2. 待复核状态（核验线）: 3 条（含 2 条异常差异，等待补正）');
   console.log('3. 已归档状态（归档线）: 4 条（含 1 条核验出差异→补正→再核验→归档的完整闭环样例 SH20250601009）');
-  console.log('4. 批量导入批次: 1 个（9条记录，8成功1异常）');
+  console.log('4. 批量导入批次: 1 个（9条记录，9条导入成功，其中2条在核验阶段发现数据差异）');
   console.log('');
   console.log('数据填充完成！');
 
