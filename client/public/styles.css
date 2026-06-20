@@ -303,6 +303,16 @@ th {
   color: #991b1b;
 }
 
+.stat-icon-orange {
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+.stat-icon-pink {
+  background: #fce7f3;
+  color: #9d174d;
+}
+
 .filter-bar {
   display: flex;
   gap: 12px;

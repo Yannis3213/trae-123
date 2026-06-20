@@ -11,8 +11,16 @@ export default function Records() {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
+  const getInitialDiffFilter = () => {
+    if (searchParams.get("diff_pending") === "1") return "diff_pending";
+    if (searchParams.get("ever_had_difference") === "1") return "ever_diff";
+    if (searchParams.get("has_difference") === "1") return "has_diff";
+    if (searchParams.get("has_difference") === "0") return "no_diff";
+    return "";
+  };
+
   const [statusFilter, setStatusFilter] = useState(searchParams.get("status") || "");
-  const [diffFilter, setDiffFilter] = useState(searchParams.get("has_difference") || "");
+  const [diffFilter, setDiffFilter] = useState(getInitialDiffFilter());
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [formData, setFormData] = useState({
     record_no: "",
@@ -42,7 +50,10 @@ export default function Records() {
     try {
       const params: any = { page, page_size: pageSize };
       if (statusFilter) params.status = statusFilter;
-      if (diffFilter !== "") params.has_difference = parseInt(diffFilter);
+      if (diffFilter === "has_diff") params.has_difference = 1;
+      if (diffFilter === "no_diff") params.has_difference = 0;
+      if (diffFilter === "ever_diff") params.ever_had_difference = 1;
+      if (diffFilter === "diff_pending") params.diff_pending = 1;
 
       const data = await api.getRecords(params);
       setRecords(data.records);
@@ -130,7 +141,7 @@ export default function Records() {
             </select>
           </div>
           <div className="filter-item">
-            <span className="filter-label">差异：</span>
+            <span className="filter-label">差异口径：</span>
             <select
               value={diffFilter}
               onChange={(e) => {
@@ -139,8 +150,10 @@ export default function Records() {
               }}
             >
               <option value="">全部</option>
-              <option value="1">存在差异</option>
-              <option value="0">无差异</option>
+              <option value="ever_diff">历史曾有差异</option>
+              <option value="has_diff">当前存在差异</option>
+              <option value="diff_pending">待补正</option>
+              <option value="no_diff">无差异</option>
             </select>
           </div>
           <div style={{ marginLeft: "auto", fontSize: "13px", color: "#6b7280" }}>

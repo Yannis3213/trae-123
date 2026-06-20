@@ -21,6 +21,7 @@ export interface SettlementRecord {
   batch_id: number | null;
   batch_no: string | null;
   has_difference: number;
+  ever_had_difference: number;
   difference_fields: string[] | null;
   evidence_description: string | null;
   exception_reason: string | null;
@@ -122,6 +123,8 @@ export const api = {
   getRecords: (params?: {
     status?: string;
     has_difference?: number;
+    ever_had_difference?: number;
+    diff_pending?: number;
     page?: number;
     page_size?: number;
   }): Promise<{ total: number; page: number; page_size: number; records: SettlementRecord[] }> => {
@@ -129,6 +132,10 @@ export const api = {
     if (params?.status) query.set("status", params.status);
     if (params?.has_difference !== undefined)
       query.set("has_difference", String(params.has_difference));
+    if (params?.ever_had_difference !== undefined)
+      query.set("ever_had_difference", String(params.ever_had_difference));
+    if (params?.diff_pending !== undefined)
+      query.set("diff_pending", String(params.diff_pending));
     if (params?.page) query.set("page", String(params.page));
     if (params?.page_size) query.set("page_size", String(params.page_size));
     const queryStr = query.toString();
@@ -142,6 +149,9 @@ export const api = {
     draft: number;
     pending_review: number;
     archived: number;
+    ever_diff_count: number;
+    difference_count: number;
+    diff_pending_count: number;
     has_difference: number;
     total_amount: number;
     draft_amount: number;

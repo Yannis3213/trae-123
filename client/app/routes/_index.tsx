@@ -8,6 +8,9 @@ interface Stats {
   draft: number;
   pending_review: number;
   archived: number;
+  ever_diff_count: number;
+  difference_count: number;
+  diff_pending_count: number;
   has_difference: number;
   total_amount: number;
   draft_amount: number;
@@ -82,14 +85,37 @@ export default function Index() {
       link: "/records?status=archived",
     },
     {
-      label: "存在差异",
-      value: stats?.has_difference || 0,
+      label: "历史曾有差异",
+      value: stats?.ever_diff_count || 0,
+      amount: 0,
+      icon: "📜",
+      color: "orange",
+      link: "/records?ever_had_difference=1",
+    },
+    {
+      label: "当前存在差异",
+      value: stats?.difference_count || 0,
       amount: 0,
       icon: "⚠️",
       color: "red",
       link: "/records?has_difference=1",
     },
+    {
+      label: "待补正",
+      value: stats?.diff_pending_count || 0,
+      amount: 0,
+      icon: "🛠️",
+      color: "pink",
+      link: "/records?diff_pending=1",
+    },
   ];
+
+  const lineCards = statCards.filter((c) =>
+    ["全部收汇", "草稿（登记线）", "待复核（核验线）", "已归档（归档线）"].includes(c.label)
+  );
+  const diffCards = statCards.filter((c) =>
+    ["历史曾有差异", "当前存在差异", "待补正"].includes(c.label)
+  );
 
   return (
     <AppLayout>
@@ -98,19 +124,44 @@ export default function Index() {
         <p className="page-desc">收汇记录登记、过程核验、复核归档 - 三条业务线总览</p>
       </div>
 
-      <div className="stats-grid">
-        {statCards.map((card, index) => (
-          <Link to={card.link} key={index}>
-            <div className="stat-card">
-              <div className={`stat-icon stat-icon-${card.color}`}>{card.icon}</div>
-              <div className="stat-label">{card.label}</div>
-              <div className="stat-value">{card.value}</div>
-              {card.amount > 0 && (
-                <div className="stat-amount">金额: ${card.amount.toLocaleString()}</div>
-              )}
-            </div>
-          </Link>
-        ))}
+      <div className="card">
+        <div className="card-header">
+          <div className="card-title">三业务线统计</div>
+        </div>
+        <div className="stats-grid" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
+          {lineCards.map((card, index) => (
+            <Link to={card.link} key={index}>
+              <div className="stat-card">
+                <div className={`stat-icon stat-icon-${card.color}`}>{card.icon}</div>
+                <div className="stat-label">{card.label}</div>
+                <div className="stat-value">{card.value}</div>
+                {card.amount > 0 && (
+                  <div className="stat-amount">金额: ${card.amount.toLocaleString()}</div>
+                )}
+              </div>
+            </Link>
+          ))}
+        </div>
+      </div>
+
+      <div className="card" style={{ marginTop: "20px" }}>
+        <div className="card-header">
+          <div className="card-title">差异统计口径（与批次详情同一口径）</div>
+        </div>
+        <div className="stats-grid" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
+          {diffCards.map((card, index) => (
+            <Link to={card.link} key={index}>
+              <div className="stat-card">
+                <div className={`stat-icon stat-icon-${card.color}`}>{card.icon}</div>
+                <div className="stat-label">{card.label}</div>
+                <div className="stat-value">{card.value}</div>
+                {card.amount > 0 && (
+                  <div className="stat-amount">金额: ${card.amount.toLocaleString()}</div>
+                )}
+              </div>
+            </Link>
+          ))}
+        </div>
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "20px" }}>
@@ -159,8 +210,14 @@ export default function Index() {
             <Link to="/audit-trails" className="btn btn-outline" style={{ textAlign: "center", padding: "16px" }}>
               📝 审计轨迹查询
             </Link>
-            <Link to="/records?has_difference=1" className="btn btn-danger" style={{ textAlign: "center", padding: "16px" }}>
-              ⚠️ 异常差异处理
+            <Link to="/records?diff_pending=1" className="btn btn-danger" style={{ textAlign: "center", padding: "16px" }}>
+              🛠️ 待补正处理
+            </Link>
+            <Link to="/records?has_difference=1" className="btn btn-outline" style={{ textAlign: "center", padding: "16px", borderColor: "#fca5a5", color: "#dc2626" }}>
+              ⚠️ 当前存在差异
+            </Link>
+            <Link to="/records?ever_had_difference=1" className="btn btn-outline" style={{ textAlign: "center", padding: "16px", borderColor: "#fdba74", color: "#c2410c" }}>
+              📜 历史曾有差异
             </Link>
           </div>
         </div>

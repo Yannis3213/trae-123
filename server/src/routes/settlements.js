@@ -44,7 +44,7 @@ async function addAuditTrail(recordId, action, fromStatus, toStatus, user, remar
 
 router.get('/records', authMiddleware, async (req, res) => {
   try {
-    const { status, has_difference, page = 1, page_size = 20 } = req.query;
+    const { status, has_difference, ever_had_difference, diff_pending, page = 1, page_size = 20 } = req.query;
     
     let whereClauses = [];
     let params = [];
@@ -59,9 +59,19 @@ router.get('/records', authMiddleware, async (req, res) => {
       params.push(has_difference === '1' ? 1 : 0);
     }
 
+    if (ever_had_difference !== undefined && ever_had_difference !== '') {
+      whereClauses.push('sr.ever_had_difference = ?');
+      params.push(ever_had_difference === '1' ? 1 : 0);
+    }
+
+    if (diff_pending === '1') {
+      whereClauses.push('sr.has_difference = ? AND sr.status = ?');
+      params.push(1, 'pending_review');
+    }
+
     const whereSQL = whereClauses.length > 0 ? 'WHERE ' + whereClauses.join(' AND ') : '';
     
-    const totalResult = await get(`SELECT COUNT(*) as count FROM settlement_records ${whereSQL}`, params);
+    const totalResult = await get(`SELECT COUNT(*) as count FROM settlement_records sr ${whereSQL}`, params);
     const total = totalResult.count;
 
     const offset = (page - 1) * page_size;
@@ -94,7 +104,9 @@ router.get('/records/stats', authMiddleware, async (req, res) => {
     const draftRow = await get('SELECT COUNT(*) as count FROM settlement_records WHERE status = ?', ['draft']);
     const pendingRow = await get('SELECT COUNT(*) as count FROM settlement_records WHERE status = ?', ['pending_review']);
     const archivedRow = await get('SELECT COUNT(*) as count FROM settlement_records WHERE status = ?', ['archived']);
+    const everDiffRow = await get('SELECT COUNT(*) as count FROM settlement_records WHERE ever_had_difference = ?', [1]);
     const diffRow = await get('SELECT COUNT(*) as count FROM settlement_records WHERE has_difference = ?', [1]);
+    const diffPendingRow = await get('SELECT COUNT(*) as count FROM settlement_records WHERE has_difference = ? AND status = ?', [1, 'pending_review']);
 
     const totalAmtRow = await get('SELECT SUM(amount) as amount FROM settlement_records');
     const draftAmtRow = await get('SELECT SUM(amount) as amount FROM settlement_records WHERE status = ?', ['draft']);
@@ -106,6 +118,9 @@ router.get('/records/stats', authMiddleware, async (req, res) => {
       draft: draftRow.count,
       pending_review: pendingRow.count,
       archived: archivedRow.count,
+      ever_diff_count: everDiffRow.count,
+      difference_count: diffRow.count,
+      diff_pending_count: diffPendingRow.count,
       has_difference: diffRow.count,
       total_amount: totalAmtRow.amount || 0,
       draft_amount: draftAmtRow.amount || 0,

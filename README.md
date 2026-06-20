@@ -150,7 +150,21 @@ npm run seed
 
 ## 统计口径说明（全系统统一）
 
-批次统计在**批次列表、批次详情、收汇记录详情**三处保持同一口径：
+批次统计和收汇记录统计在**数据概览、收汇记录列表、批次列表、批次详情、收汇记录详情**五处保持同一口径：
+
+### 收汇记录统计口径
+
+| 统计名称 | 计算口径 | API 字段 | 筛选参数 |
+|----------|----------|----------|----------|
+| 全部收汇 | COUNT(*) 全部记录 | `total` | — |
+| 草稿（登记线） | status = 'draft' | `draft` | `?status=draft` |
+| 待复核（核验线） | status = 'pending_review' | `pending_review` | `?status=pending_review` |
+| 已归档（归档线） | status = 'archived' | `archived` | `?status=archived` |
+| **历史曾有差异** | ever_had_difference = 1 | `ever_diff_count` | `?ever_had_difference=1` |
+| **当前存在差异** | has_difference = 1 | `difference_count` | `?has_difference=1` |
+| **待补正** | has_difference = 1 AND status = 'pending_review' | `diff_pending_count` | `?diff_pending=1` |
+
+### 批次统计口径
 
 | 统计名称 | 计算口径 | 来源 |
 |----------|----------|------|
