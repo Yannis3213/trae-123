@@ -19,6 +19,7 @@ export default function FollowUpDetail() {
   const [followUpResult, setFollowUpResult] = useState('');
   const [rejectReason, setRejectReason] = useState('');
   const [evidenceReason, setEvidenceReason] = useState('');
+  const [overdueReason, setOverdueReason] = useState('');
   const [showAppealModal, setShowAppealModal] = useState(false);
   const [appealReason, setAppealReason] = useState('');
   const [showEvidenceModal, setShowEvidenceModal] = useState(false);
@@ -74,6 +75,7 @@ export default function FollowUpDetail() {
         follow_up_result: followUpResult,
         reject_reason: rejectReason,
         evidence_reason: evidenceReason,
+        overdue_reason: overdueReason,
         operator: user.id,
         operator_name: user.name,
         operator_role: user.role,
@@ -86,6 +88,7 @@ export default function FollowUpDetail() {
       setFollowUpResult('');
       setRejectReason('');
       setEvidenceReason('');
+      setOverdueReason('');
       loadDetail();
     } catch (err: any) {
       if (err.response?.status === 409) {
@@ -270,6 +273,31 @@ export default function FollowUpDetail() {
           )}
         </div>
       </div>
+
+      {record.overdue_reason && (
+        <div className={record.status === 'overdue' ? "bg-red-50 border border-red-200 rounded-lg p-4" : "bg-red-50 border border-red-100 rounded-lg p-4"}>
+          <div className="flex">
+            <div className="flex-shrink-0">
+              <span className="text-red-500">
+                {record.status === 'overdue' ? "[!]" : "[H]"}
+              </span>
+            </div>
+            <div className="ml-3">
+              <h3 className={record.status === 'overdue' ? "text-sm font-medium text-red-800" : "text-sm font-medium text-red-700"}>
+                {record.status === 'overdue' ? "逾期原因（待处理）" : "历史逾期追溯记录"}
+              </h3>
+              <p className={record.status === 'overdue' ? "text-sm mt-0.5 text-red-700" : "text-sm mt-0.5 text-red-600"}>
+                {record.overdue_reason}
+              </p>
+              {record.status === 'overdue' && (
+                <p className="text-sm mt-0.5 text-red-600">
+                  请尽快联系患者完成随访或标记为已接单处理。
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {record.evidence_reason && (
         <div className={record.status === 'evidence_missing' ? "bg-red-50 border border-red-200 rounded-lg p-4" : "bg-amber-50 border border-amber-200 rounded-lg p-4"}>
@@ -887,6 +915,21 @@ export default function FollowUpDetail() {
                     rows={3}
                     className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 px-3 py-2 border"
                     placeholder="请详细说明缺失的证据类型和原因"
+                  />
+                </div>
+              )}
+
+              {actionType === 'mark_overdue' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    逾期原因说明
+                  </label>
+                  <textarea
+                    value={overdueReason}
+                    onChange={(e) => setOverdueReason(e.target.value)}
+                    rows={3}
+                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 px-3 py-2 border"
+                    placeholder="请详细说明逾期原因，如患者未到诊、无法联系等"
                   />
                 </div>
               )}

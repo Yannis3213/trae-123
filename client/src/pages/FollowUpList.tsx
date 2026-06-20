@@ -23,6 +23,7 @@ export default function FollowUpList() {
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [batchAction, setBatchAction] = useState('');
   const [batchRemark, setBatchRemark] = useState('');
+  const [batchOverdueReason, setBatchOverdueReason] = useState('');
 
   const loadRecords = async () => {
     setLoading(true);
@@ -78,6 +79,8 @@ export default function FollowUpList() {
         status = 'returned';
       } else if (batchAction === 'submit_review') {
         status = 'reviewing';
+      } else if (batchAction === 'mark_overdue') {
+        status = 'overdue';
       }
 
       const versions: Record<string, number> = {};
@@ -93,6 +96,7 @@ export default function FollowUpList() {
         handler: '',
         handler_name: '',
         remark: batchRemark,
+        overdue_reason: batchAction === 'mark_overdue' ? batchOverdueReason : '',
         operator: user.id,
         operator_name: user.name,
         operator_role: user.role,
@@ -103,6 +107,7 @@ export default function FollowUpList() {
       setShowBatchModal(false);
       setBatchAction('');
       setBatchRemark('');
+      setBatchOverdueReason('');
       loadRecords();
     } catch (err) {
       console.error('Batch update failed', err);
@@ -293,19 +298,24 @@ export default function FollowUpList() {
                           </span>
                         )}
                       </div>
+                      {record.overdue_reason && (
+                        <div className={record.status === 'overdue' ? "mt-1 text-xs text-red-600" : "mt-1 text-xs text-red-500"}>
+                          {record.status === 'overdue' ? "[已逾期] " : "[历史逾期] "}{record.overdue_reason}
+                        </div>
+                      )}
+                      {!record.overdue_reason && record.is_overdue && (
+                        <div className="mt-1 text-xs text-red-600">
+                          已逾期，请优先处理
+                        </div>
+                      )}
                       {record.evidence_reason && (
                         <div className={record.status === 'evidence_missing' ? "mt-1 text-xs text-red-600" : "mt-1 text-xs text-amber-700"}>
-                          {record.status === 'evidence_missing' ? "⚠️ 缺证据：" : "📋 历史缺料："}{record.evidence_reason}
+                          {record.status === 'evidence_missing' ? "[缺证据] " : "[历史缺料] "}{record.evidence_reason}
                         </div>
                       )}
                       {record.reject_reason && (
                         <div className={record.status === 'returned' ? "mt-1 text-xs text-orange-700" : "mt-1 text-xs text-orange-600"}>
-                          {record.status === 'returned' ? "🔙 退回：" : "📌 历史退回："}{record.reject_reason}
-                        </div>
-                      )}
-                      {record.is_overdue && !record.evidence_reason && !record.reject_reason && (
-                        <div className="mt-1 text-xs text-red-600">
-                          已逾期，请优先处理
+                          {record.status === 'returned' ? "[已退回] " : "[历史退回] "}{record.reject_reason}
                         </div>
                       )}
                     </td>
@@ -397,6 +407,9 @@ export default function FollowUpList() {
                   {user?.role === 'medical_director' && (
                     <option value="return">退回医生处理</option>
                   )}
+                  {user?.role === 'general_doctor' && (
+                    <option value="mark_overdue">批量标记逾期</option>
+                  )}
                 </select>
               </div>
               <div>
@@ -411,6 +424,20 @@ export default function FollowUpList() {
                   placeholder="请输入备注信息"
                 />
               </div>
+              {batchAction === 'mark_overdue' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    逾期原因说明（必填）
+                  </label>
+                  <textarea
+                    value={batchOverdueReason}
+                    onChange={(e) => setBatchOverdueReason(e.target.value)}
+                    rows={3}
+                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 px-3 py-2 border"
+                    placeholder="请详细说明逾期原因，如患者未到诊、无法联系等"
+                  />
+                </div>
+              )}
             </div>
             <div className="mt-6 flex justify-end space-x-3">
               <button

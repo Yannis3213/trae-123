@@ -83,6 +83,7 @@ export const followUpApi = {
       follow_up_result?: string;
       reject_reason?: string;
       evidence_reason?: string;
+      overdue_reason?: string;
       operator: string;
       operator_name: string;
       operator_role: string;
@@ -96,6 +97,7 @@ export const followUpApi = {
     handler?: string;
     handler_name?: string;
     remark?: string;
+    overdue_reason?: string;
     operator: string;
     operator_name: string;
     operator_role: string;

@@ -72,6 +72,11 @@ export default function Dashboard() {
     : [];
 
   const getReasonDisplay = (record: FollowUpRecord) => {
+    if (record.overdue_reason) {
+      const isHistorical = record.status !== 'overdue';
+      const prefix = isHistorical ? '[历史逾期] ' : '[已逾期] ';
+      return { text: prefix + record.overdue_reason, color: isHistorical ? 'text-red-500' : 'text-red-600', icon: '[O]' };
+    }
     if (record.evidence_reason) {
       const isHistorical = record.status !== 'evidence_missing';
       const prefix = isHistorical ? '[历史缺料] ' : '[缺证据] ';
@@ -81,9 +86,6 @@ export default function Dashboard() {
       const isHistorical = record.status !== 'returned';
       const prefix = isHistorical ? '[历史退回] ' : '[已退回] ';
       return { text: prefix + record.reject_reason, color: isHistorical ? 'text-orange-600' : 'text-orange-700', icon: isHistorical ? '[H]' : '[R]' };
-    }
-    if (record.is_overdue) {
-      return { text: '[已逾期] 超过预期随访日期未处理', color: 'text-red-600', icon: '[O]' };
     }
     return null;
   };

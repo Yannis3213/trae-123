@@ -32,6 +32,7 @@ export interface FollowUpRecord {
   evidence_missing: boolean;
   evidence_reason?: string;
   is_overdue: boolean;
+  overdue_reason?: string;
   reject_reason?: string;
   appointment_id?: string;
   triage_id?: string;

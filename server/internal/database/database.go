@@ -189,6 +189,7 @@ func SeedDemoData() error {
 			FollowUpContent:  "康复训练，定期复查",
 			EvidenceMissing: false,
 			IsOverdue:       true,
+			OverdueReason:   "患者钱七康复评估预约逾期5天未到诊，多次电话联系未接听，家属表示患者近期行动不便需择日复诊",
 		},
 		{
 			ID:                "rec-006",
@@ -795,7 +796,7 @@ func SeedDemoData() error {
 			NewStatus:    StatusOverdue,
 			Operator:     "user-doctor-001",
 			OperatorName: "王医生",
-			Remark:       "标记逾期：康复评估预约患者逾期未到，已超预期随访日期5天，需尽快联系，v2保留",
+			Remark:       "标记逾期：患者钱七康复评估预约逾期5天未到诊，多次电话联系未接听，家属表示患者近期行动不便需择日复诊，v2保留，overdue_reason已持久化",
 		},
 		{
 			ID:           "audit-013",

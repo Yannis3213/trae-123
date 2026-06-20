@@ -33,6 +33,7 @@ type UpdateStatusRequest struct {
 	FollowUpResult string `json:"follow_up_result"`
 	RejectReason   string `json:"reject_reason"`
 	EvidenceReason string `json:"evidence_reason"`
+	OverdueReason  string `json:"overdue_reason"`
 	Operator       string `json:"operator" validate:"required"`
 	OperatorName   string `json:"operator_name" validate:"required"`
 	OperatorRole   string `json:"operator_role" validate:"required"`
@@ -45,6 +46,7 @@ type BatchUpdateRequest struct {
 	Handler      string                 `json:"handler"`
 	HandlerName  string                 `json:"handler_name"`
 	Remark       string                 `json:"remark"`
+	OverdueReason string                `json:"overdue_reason"`
 	Operator     string                 `json:"operator" validate:"required"`
 	OperatorName string                 `json:"operator_name" validate:"required"`
 	OperatorRole string                 `json:"operator_role" validate:"required"`
@@ -316,6 +318,10 @@ func UpdateFollowUpStatus(c *fiber.Ctx) error {
 			return fiber.NewError(http.StatusForbidden, "当前角色无权限执行此操作")
 		}
 
+		if req.Status == database.StatusOverdue && req.OverdueReason == "" {
+			return fiber.NewError(http.StatusBadRequest, "标记逾期必须填写逾期原因")
+		}
+
 		if req.Status == database.StatusReturned && req.RejectReason == "" {
 			return fiber.NewError(http.StatusBadRequest, "退回操作必须填写退回原因")
 		}
@@ -357,6 +363,9 @@ func UpdateFollowUpStatus(c *fiber.Ctx) error {
 
 		if req.Status == database.StatusOverdue {
 			record.IsOverdue = true
+			if req.OverdueReason != "" {
+				record.OverdueReason = req.OverdueReason
+			}
 		} else if req.Status != database.StatusOverdue {
 			record.IsOverdue = false
 		}
@@ -484,6 +493,9 @@ func BatchUpdateFollowUpStatus(c *fiber.Ctx) error {
 
 			if req.Status == database.StatusOverdue {
 				record.IsOverdue = true
+				if req.OverdueReason != "" {
+					record.OverdueReason = req.OverdueReason
+				}
 			} else if req.Status != database.StatusOverdue {
 				record.IsOverdue = false
 			}

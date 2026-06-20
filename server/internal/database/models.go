@@ -39,6 +39,7 @@ type FollowUpRecord struct {
 	EvidenceMissing bool      `gorm:"default:false" json:"evidence_missing"`
 	EvidenceReason  string    `gorm:"type:text" json:"evidence_reason"`
 	IsOverdue       bool      `gorm:"default:false" json:"is_overdue"`
+	OverdueReason   string    `gorm:"type:text" json:"overdue_reason"`
 	RejectReason    string    `gorm:"type:text" json:"reject_reason"`
 	AppointmentID      string    `gorm:"type:varchar(36)" json:"appointment_id"`
 	TriageID         string    `gorm:"type:varchar(36)" json:"triage_id"`
