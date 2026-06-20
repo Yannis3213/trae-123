@@ -271,38 +271,44 @@ export default function FollowUpDetail() {
         </div>
       </div>
 
-      {record.evidence_missing && record.evidence_reason && (
-        <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+      {record.evidence_reason && (
+        <div className={record.status === 'evidence_missing' ? "bg-red-50 border border-red-200 rounded-lg p-4" : "bg-amber-50 border border-amber-200 rounded-lg p-4"}>
           <div className="flex">
             <div className="flex-shrink-0">
-              <span className="text-red-500">⚠️</span>
+              <span className={record.status === 'evidence_missing' ? "text-red-500" : "text-amber-500"}>
+                {record.status === 'evidence_missing' ? "⚠️" : "📋"}
+              </span>
             </div>
             <div className="ml-3">
-              <h3 className="text-sm font-medium text-red-800">
-                随访回访证据缺失
+              <h3 className={record.status === 'evidence_missing' ? "text-sm font-medium text-red-800" : "text-sm font-medium text-amber-800"}>
+                {record.status === 'evidence_missing' ? "随访回访证据缺失（待补充）" : "历史缺料追溯记录"}
               </h3>
-              <p className="text-sm mt-0.5 text-red-700">
+              <p className={record.status === 'evidence_missing' ? "text-sm mt-0.5 text-red-700" : "text-sm mt-0.5 text-amber-700"}>
                 {record.evidence_reason}
               </p>
-              <p className="text-sm mt-0.5 text-red-600">
-                请补充相关证据材料后再提交处理。
-              </p>
+              {record.status === 'evidence_missing' && (
+                <p className="text-sm mt-0.5 text-red-600">
+                  请补充相关证据材料后再提交处理。
+                </p>
+              )}
             </div>
           </div>
         </div>
       )}
 
       {record.reject_reason && (
-        <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
+        <div className={record.status === 'returned' ? "bg-orange-50 border border-orange-200 rounded-lg p-4" : "bg-orange-50 border border-orange-100 rounded-lg p-4"}>
           <div className="flex">
             <div className="flex-shrink-0">
-              <span className="text-orange-500">⚠️</span>
+              <span className="text-orange-500">
+                {record.status === 'returned' ? "🔙" : "📌"}
+              </span>
             </div>
             <div className="ml-3">
-              <h3 className="text-sm font-medium text-orange-800">
-                退回原因
+              <h3 className={record.status === 'returned' ? "text-sm font-medium text-orange-800" : "text-sm font-medium text-orange-700"}>
+                {record.status === 'returned' ? "退回原因（待补充）" : "历史退回追溯记录"}
               </h3>
-              <p className="text-sm mt-0.5 text-orange-700">
+              <p className={record.status === 'returned' ? "text-sm mt-0.5 text-orange-700" : "text-sm mt-0.5 text-orange-600"}>
                 {record.reject_reason}
               </p>
             </div>

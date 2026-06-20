@@ -357,8 +357,7 @@ func UpdateFollowUpStatus(c *fiber.Ctx) error {
 
 		if req.Status == database.StatusOverdue {
 			record.IsOverdue = true
-		}
-		if req.Status == database.StatusPending {
+		} else if req.Status != database.StatusOverdue {
 			record.IsOverdue = false
 		}
 
@@ -485,12 +484,13 @@ func BatchUpdateFollowUpStatus(c *fiber.Ctx) error {
 
 			if req.Status == database.StatusOverdue {
 				record.IsOverdue = true
+			} else if req.Status != database.StatusOverdue {
+				record.IsOverdue = false
 			}
 			if req.Status == database.StatusEvidenceMissing {
 				record.EvidenceMissing = true
-			}
-			if req.Status == database.StatusPending {
-				record.IsOverdue = false
+			} else if req.Status != database.StatusEvidenceMissing {
+				record.EvidenceMissing = false
 			}
 
 			if err := tx.Save(&record).Error; err != nil {

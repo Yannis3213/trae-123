@@ -294,13 +294,13 @@ export default function FollowUpList() {
                         )}
                       </div>
                       {record.evidence_reason && (
-                        <div className="mt-1 text-xs text-red-600">
-                          缺证据：{record.evidence_reason}
+                        <div className={record.status === 'evidence_missing' ? "mt-1 text-xs text-red-600" : "mt-1 text-xs text-amber-700"}>
+                          {record.status === 'evidence_missing' ? "⚠️ 缺证据：" : "📋 历史缺料："}{record.evidence_reason}
                         </div>
                       )}
                       {record.reject_reason && (
-                        <div className="mt-1 text-xs text-orange-600">
-                          退回：{record.reject_reason}
+                        <div className={record.status === 'returned' ? "mt-1 text-xs text-orange-700" : "mt-1 text-xs text-orange-600"}>
+                          {record.status === 'returned' ? "🔙 退回：" : "📌 历史退回："}{record.reject_reason}
                         </div>
                       )}
                       {record.is_overdue && !record.evidence_reason && !record.reject_reason && (

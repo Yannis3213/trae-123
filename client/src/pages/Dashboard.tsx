@@ -72,22 +72,26 @@ export default function Dashboard() {
     : [];
 
   const getReasonDisplay = (record: FollowUpRecord) => {
-    if (record.status === 'evidence_missing' && record.evidence_reason) {
-      return { text: `缺证据：${record.evidence_reason}`, color: 'text-red-600', icon: '📎' };
+    if (record.evidence_reason) {
+      const isHistorical = record.status !== 'evidence_missing';
+      const prefix = isHistorical ? '[历史缺料] ' : '[缺证据] ';
+      return { text: prefix + record.evidence_reason, color: isHistorical ? 'text-amber-700' : 'text-red-600', icon: isHistorical ? '[H]' : '[E]' };
     }
-    if (record.status === 'overdue') {
-      return { text: '已逾期：患者未按时完成随访', color: 'text-red-600', icon: '⏰' };
+    if (record.reject_reason) {
+      const isHistorical = record.status !== 'returned';
+      const prefix = isHistorical ? '[历史退回] ' : '[已退回] ';
+      return { text: prefix + record.reject_reason, color: isHistorical ? 'text-orange-600' : 'text-orange-700', icon: isHistorical ? '[H]' : '[R]' };
     }
-    if (record.status === 'returned' && record.reject_reason) {
-      return { text: `已退回：${record.reject_reason}`, color: 'text-orange-600', icon: '↩️' };
+    if (record.is_overdue) {
+      return { text: '[已逾期] 超过预期随访日期未处理', color: 'text-red-600', icon: '[O]' };
     }
     return null;
   };
 
   const summaryTabs = [
-    { id: 'appointments' as const, label: '预约登记', icon: '📅', count: summary?.appointments.length || 0 },
-    { id: 'triages' as const, label: '就诊分诊', icon: '🏥', count: summary?.triages.length || 0 },
-    { id: 'evidences' as const, label: '随访证据', icon: '📄', count: summary?.evidences.length || 0 },
+    { id: 'appointments' as const, label: '预约登记', icon: '[A]', count: summary?.appointments.length || 0 },
+    { id: 'triages' as const, label: '就诊分诊', icon: '[T]', count: summary?.triages.length || 0 },
+    { id: 'evidences' as const, label: '随访证据', icon: '[Ev]', count: summary?.evidences.length || 0 },
   ];
 
   const currentSummaryList =
@@ -287,7 +291,7 @@ export default function Dashboard() {
                 className="flex items-center p-3 bg-blue-50 rounded-lg hover:bg-blue-100 transition"
               >
                 <div className="w-10 h-10 bg-blue-500 rounded-lg flex items-center justify-center text-white mr-3">
-                  📋
+                  [Hist]
                 </div>
                 <div>
                   <div className="font-medium text-gray-900">随访记录</div>
@@ -299,7 +303,7 @@ export default function Dashboard() {
                 className="flex items-center p-3 bg-orange-50 rounded-lg hover:bg-orange-100 transition"
               >
                 <div className="w-10 h-10 bg-orange-500 rounded-lg flex items-center justify-center text-white mr-3">
-                  ⚠️
+                  [!]
                 </div>
                 <div>
                   <div className="font-medium text-gray-900">异常申诉</div>
