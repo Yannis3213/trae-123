@@ -71,8 +71,8 @@ export default function BatchDetail() {
   const pendingCount = b.pending_count ?? 0;
   const archivedCount = b.archived_count ?? 0;
   const differenceCount = b.difference_count ?? 0;
+  const everDiffCount = b.ever_diff_count ?? 0;
   const diffPendingCount = b.diff_pending_count ?? 0;
-  const verifiedCount = b.verified_count ?? 0;
 
   return (
     <AppLayout>
@@ -140,19 +140,19 @@ export default function BatchDetail() {
           <div className="stat-value" style={{ color: "#059669" }}>{archivedCount}</div>
         </div>
         <div className="stat-card">
+          <div className="stat-icon" style={{ background: "#fff7ed" }}>📜</div>
+          <div className="stat-label">历史曾有差异</div>
+          <div className="stat-value" style={{ color: "#c2410c" }}>{everDiffCount}</div>
+        </div>
+        <div className="stat-card">
           <div className="stat-icon" style={{ background: "#fee2e2" }}>⚠️</div>
-          <div className="stat-label">存在数据差异</div>
+          <div className="stat-label">当前存在差异</div>
           <div className="stat-value" style={{ color: "#dc2626" }}>{differenceCount}</div>
         </div>
         <div className="stat-card">
           <div className="stat-icon" style={{ background: "#fce7f3" }}>🛠️</div>
           <div className="stat-label">待补正</div>
           <div className="stat-value" style={{ color: "#be185d" }}>{diffPendingCount}</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-icon" style={{ background: "#e0e7ff" }}>👤</div>
-          <div className="stat-label">导入人</div>
-          <div className="stat-value" style={{ fontSize: "16px" }}>{batch.imported_by_name}</div>
         </div>
       </div>
 

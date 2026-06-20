@@ -60,6 +60,7 @@ async function getBatchStats(batchId) {
       SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END) as pending_count,
       SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) as archived_count,
       SUM(CASE WHEN has_difference = 1 THEN 1 ELSE 0 END) as difference_count,
+      SUM(CASE WHEN ever_had_difference = 1 THEN 1 ELSE 0 END) as ever_diff_count,
       SUM(CASE WHEN has_difference = 1 AND status = 'pending_review' THEN 1 ELSE 0 END) as diff_pending_count,
       SUM(CASE WHEN verified_by IS NOT NULL THEN 1 ELSE 0 END) as verified_count,
       SUM(CASE WHEN archived_by IS NOT NULL THEN 1 ELSE 0 END) as final_archived_count
@@ -71,6 +72,7 @@ async function getBatchStats(batchId) {
     pending_count: stats.pending_count || 0,
     archived_count: stats.archived_count || 0,
     difference_count: stats.difference_count || 0,
+    ever_diff_count: stats.ever_diff_count || 0,
     diff_pending_count: stats.diff_pending_count || 0,
     verified_count: stats.verified_count || 0,
     final_archived_count: stats.final_archived_count || 0,

@@ -123,14 +123,18 @@ export default function Batches() {
                 <th>草稿</th>
                 <th>待复核</th>
                 <th>已归档</th>
-                <th>差异待补正</th>
+                <th>历史曾有差异</th>
+                <th>当前存在差异</th>
+                <th>待补正</th>
                 <th>导入人</th>
                 <th>导入时间</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
-              {batches.map((batch) => (
+              {batches.map((batch) => {
+                const b: any = batch;
+                return (
                 <tr key={batch.id}>
                   <td>
                     <Link to={`/batches/${batch.id}`} className="record-link">
@@ -141,20 +145,52 @@ export default function Batches() {
                   <td>{batch.total_count}</td>
                   <td style={{ color: "#059669" }}>{batch.success_count}</td>
                   <td style={{ color: "#dc2626" }}>{batch.fail_count}</td>
-                  <td>{(batch as any).actual_record_count || batch.success_count}</td>
+                  <td>{b.actual_record_count || batch.success_count}</td>
                   <td style={{ color: "#d97706" }}>
-                    {(batch as any).draft_count || 0}
+                    {b.draft_count || 0}
                   </td>
                   <td style={{ color: "#2563eb" }}>
-                    {(batch as any).pending_count || 0}
+                    {b.pending_count || 0}
                   </td>
                   <td style={{ color: "#059669" }}>
-                    {(batch as any).archived_count || 0}
+                    {b.archived_count || 0}
                   </td>
                   <td>
-                    {((batch as any).difference_count || 0) > 0 ? (
+                    {(b.ever_diff_count || 0) > 0 ? (
+                      <span
+                        className="status-badge"
+                        style={{
+                          background: "#fff7ed",
+                          color: "#c2410c",
+                          border: "1px solid #fed7aa",
+                        }}
+                      >
+                        {b.ever_diff_count} 条
+                      </span>
+                    ) : (
+                      <span style={{ color: "#6b7280" }}>0</span>
+                    )}
+                  </td>
+                  <td>
+                    {(b.difference_count || 0) > 0 ? (
+                      <span
+                        className="status-badge"
+                        style={{
+                          background: "#fef2f2",
+                          color: "#b91c1c",
+                          border: "1px solid #fecaca",
+                        }}
+                      >
+                        {b.difference_count} 条
+                      </span>
+                    ) : (
+                      <span style={{ color: "#059669" }}>0</span>
+                    )}
+                  </td>
+                  <td>
+                    {(b.diff_pending_count || 0) > 0 ? (
                       <span className="status-badge difference-badge">
-                        {(batch as any).difference_count} 条
+                        {b.diff_pending_count} 条
                       </span>
                     ) : (
                       <span style={{ color: "#059669" }}>0</span>
@@ -168,7 +204,8 @@ export default function Batches() {
                     </Link>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}

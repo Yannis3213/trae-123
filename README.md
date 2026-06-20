@@ -119,8 +119,9 @@ npm run seed
 | 草稿（登记线） | 2 条 | SH20250601001、SH20250601006 |
 | 待复核（核验线） | 3 条 | SH20250601002、SH20250601003、SH20250601007 |
 | 已归档（归档线） | 4 条 | SH20250601004、SH20250601005、SH20250601008、SH20250601009 |
-| 存在数据差异 | 2 条 | SH20250601003（金额差异）、SH20250601007（付款人+银行参考号差异） |
-| 待补正 | 2 条 | 即存在差异且状态为待复核的记录 |
+| 历史曾有差异 | 3 条 | SH20250601003、SH20250601007、SH20250601009 |
+| 当前存在差异 | 2 条 | SH20250601003（金额差异）、SH20250601007（付款人+银行参考号差异） |
+| 待补正 | 2 条 | 即存在差异且状态为待复核的记录（SH20250601003、SH20250601007） |
 | 已核验 | 6 条 | verified_by 不为空（含 4 条归档 + 2 条差异） |
 | 已归档 | 4 条 | archived_by 不为空 |
 
@@ -160,9 +161,17 @@ npm run seed
 | 草稿 / draft_count | 状态为 draft 的记录数 | 动态 SUM CASE |
 | 待复核 / pending_count | 状态为 pending_review 的记录数 | 动态 SUM CASE |
 | 已归档 / archived_count | 状态为 archived 的记录数 | 动态 SUM CASE |
-| 存在数据差异 / difference_count | has_difference = 1 的记录数 | 动态 SUM CASE |
-| 待补正 / diff_pending_count | has_difference = 1 且状态为 pending_review | 动态 SUM CASE |
+| **历史曾有差异** / ever_diff_count | `ever_had_difference = 1`（核验阶段曾标记过差异，含已补正归档） | 动态 SUM CASE |
+| **当前存在差异** / difference_count | `has_difference = 1`（当前仍有差异未补正） | 动态 SUM CASE |
+| **待补正** / diff_pending_count | `has_difference = 1` 且 `status = 'pending_review'` | 动态 SUM CASE |
 | 已核验 / verified_count | verified_by 不为空的记录数 | 动态 SUM CASE |
+
+### 三个差异指标的区分（演示样例对照）
+| 指标 | 样例记录（SH2025060100X） | 数值 | 说明 |
+|------|--------------------------|------|------|
+| 历史曾有差异 | 003、007、009 | 3 条 | 009 已补正归档，但曾有差异被标记 |
+| 当前存在差异 | 003、007 | 2 条 | 009 补正后 has_difference 清零 |
+| 待补正 | 003、007 | 2 条 | 009 已归档，不在待复核状态 |
 
 ## 核验入口（单证主管）
 

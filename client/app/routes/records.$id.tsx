@@ -386,6 +386,9 @@ export default function RecordDetail() {
                     与批次列表/详情页同一统计口径
                   </span>
                 </div>
+                <div className="section-subtitle" style={{ fontSize: "12px", color: "#6b7280", marginTop: "-10px", marginBottom: "8px" }}>
+                  导入文件：{batchInfo.file_name}
+                </div>
                 <div className="stats-grid" style={{ gridTemplateColumns: "repeat(6, 1fr)", gap: "10px" }}>
                   <div className="stat-card" style={{ padding: "12px" }}>
                     <div className="stat-label" style={{ fontSize: "11px" }}>批次编号</div>
@@ -414,11 +417,13 @@ export default function RecordDetail() {
                     </div>
                   </div>
                   <div className="stat-card" style={{ padding: "12px" }}>
-                    <div className="stat-label" style={{ fontSize: "11px" }}>差异待补正</div>
-                    <div className="stat-value" style={{ fontSize: "18px", color: ((batchInfo as any).difference_count ?? 0) > 0 ? "#dc2626" : "#059669" }}>
-                      {(batchInfo as any).difference_count ?? 0}
+                    <div className="stat-label" style={{ fontSize: "11px" }}>导入人</div>
+                    <div className="stat-value" style={{ fontSize: "14px" }}>
+                      {(batchInfo as any).imported_by_name ?? "-"}
                     </div>
                   </div>
+                </div>
+                <div className="stats-grid" style={{ gridTemplateColumns: "repeat(6, 1fr)", gap: "10px", marginTop: "10px" }}>
                   <div className="stat-card" style={{ padding: "12px" }}>
                     <div className="stat-label" style={{ fontSize: "11px" }}>草稿（登记）</div>
                     <div className="stat-value" style={{ fontSize: "18px", color: "#d97706" }}>
@@ -438,20 +443,22 @@ export default function RecordDetail() {
                     </div>
                   </div>
                   <div className="stat-card" style={{ padding: "12px" }}>
-                    <div className="stat-label" style={{ fontSize: "11px" }}>已核验</div>
-                    <div className="stat-value" style={{ fontSize: "18px", color: "#4338ca" }}>
-                      {(batchInfo as any).verified_count ?? 0}
+                    <div className="stat-label" style={{ fontSize: "11px" }}>历史曾有差异</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: ((batchInfo as any).ever_diff_count ?? 0) > 0 ? "#c2410c" : "#6b7280" }}>
+                      {(batchInfo as any).ever_diff_count ?? 0}
                     </div>
                   </div>
                   <div className="stat-card" style={{ padding: "12px" }}>
-                    <div className="stat-label" style={{ fontSize: "11px" }}>导入人</div>
-                    <div className="stat-value" style={{ fontSize: "14px" }}>
-                      {(batchInfo as any).imported_by_name ?? "-"}
+                    <div className="stat-label" style={{ fontSize: "11px" }}>当前存在差异</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: ((batchInfo as any).difference_count ?? 0) > 0 ? "#dc2626" : "#059669" }}>
+                      {(batchInfo as any).difference_count ?? 0}
                     </div>
                   </div>
                   <div className="stat-card" style={{ padding: "12px" }}>
-                    <div className="stat-label" style={{ fontSize: "11px" }}>导入文件</div>
-                    <div className="stat-value" style={{ fontSize: "12px" }}>{batchInfo.file_name}</div>
+                    <div className="stat-label" style={{ fontSize: "11px" }}>待补正</div>
+                    <div className="stat-value" style={{ fontSize: "18px", color: ((batchInfo as any).diff_pending_count ?? 0) > 0 ? "#be185d" : "#059669" }}>
+                      {(batchInfo as any).diff_pending_count ?? 0}
+                    </div>
                   </div>
                 </div>
               </div>

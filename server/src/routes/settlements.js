@@ -341,6 +341,7 @@ router.post('/records/:id/verify', authMiddleware, requireRole('docs_supervisor'
       const updateFields = [
         'online_verified_data = ?',
         'has_difference = ?',
+        'ever_had_difference = CASE WHEN ever_had_difference = 1 THEN 1 ELSE ? END',
         'difference_fields = ?',
         'evidence_description = ?',
         'exception_reason = ?',
@@ -350,6 +351,7 @@ router.post('/records/:id/verify', authMiddleware, requireRole('docs_supervisor'
       ];
       const updateParams = [
         online_verified_data ? JSON.stringify(onlineData) : null,
+        hasDiff ? 1 : 0,
         hasDiff ? 1 : 0,
         difference_fields ? JSON.stringify(difference_fields) : null,
         remark || null,

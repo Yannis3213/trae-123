@@ -70,6 +70,7 @@ async function initDatabase() {
       import_source_data TEXT,
       online_verified_data TEXT,
       has_difference INTEGER DEFAULT 0,
+      ever_had_difference INTEGER DEFAULT 0,
       difference_fields TEXT,
       evidence_description TEXT,
       exception_reason TEXT,
