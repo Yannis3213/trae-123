@@ -3,13 +3,12 @@
   import { api } from '$lib/api';
   import { goto } from '$app/navigation';
   import { onMount, onDestroy } from 'svelte';
+  import { browser } from '$app/environment';
   import type {
     ChangeRequest, DetailResponse, ChangeRequestStatus, ProcessAction, ProcessRecord,
     ExceptionType, Attachment, AuditNote, ExceptionRecord, UserRole
   } from '$lib/types';
   import { page } from '$app/stores';
-
-  $: if (!$isLoggedIn) goto('/login');
 
   let loading = true;
   let error = '';
@@ -18,12 +17,14 @@
   let editMode = false;
   let editing: any = {};
   let savingEdit = false;
+  let editAuditNote = '';
 
   let actionType: ProcessAction | '' = '';
   let actionComment = '';
   let actionEvidence = '';
   let actionExceptionType: ExceptionType | '' = '';
   let actionExceptionReason = '';
+  let actionAuditNote = '';
   let executingAction = false;
 
   let newAttachment = '';
@@ -63,7 +64,13 @@
     }
   }
 
-  onMount(loadDetail);
+  onMount(async () => {
+    if (!$isLoggedIn) {
+      goto('/login');
+      return;
+    }
+    await loadDetail();
+  });
 
   onDestroy(() => {
     if (detail && $currentUser) {
@@ -184,7 +191,17 @@
 
       const res = await api.updateRequest(detail.request.id, payload);
       detail.request = res.request;
+
+      if (editAuditNote.trim()) {
+        await api.addAuditNote(detail.request.id, {
+          note_type: 'comment',
+          content: `[补正说明] ${editAuditNote.trim()}`,
+        });
+      }
+
       editMode = false;
+      editAuditNote = '';
+      await loadDetail();
     } catch (e: any) {
       if (e?.status === 409) {
         error = e?.body?.error ?? '并发冲突，请刷新后重试';
@@ -209,12 +226,12 @@
         action: actionType,
         expected_version: detail.request.version,
       };
-      if (actionComment) payload.comment = actionComment;
-      if (actionEvidence) payload.evidence = actionEvidence;
-      if (actionType.includes('reject') || actionType === 'return') {
-        if (actionExceptionType) payload.exception_type = actionExceptionType;
-        if (actionExceptionReason) payload.exception_reason = actionExceptionReason;
-      }
+      if (actionComment.trim()) payload.comment = actionComment.trim();
+      if (actionEvidence.trim()) payload.evidence = actionEvidence.trim();
+      if (actionExceptionType) payload.exception_type = actionExceptionType;
+      if (actionExceptionReason.trim()) payload.exception_reason = actionExceptionReason.trim();
+      if (actionAuditNote.trim()) payload.audit_note = actionAuditNote.trim();
+
       const res = await api.actionRequest(detail.request.id, payload);
       detail.request = res.request;
       actionType = '';
@@ -222,6 +239,7 @@
       actionEvidence = '';
       actionExceptionType = '';
       actionExceptionReason = '';
+      actionAuditNote = '';
       await loadDetail();
     } catch (e: any) {
       if (e?.status === 409) {
@@ -426,6 +444,12 @@
           </div>
         </div>
 
+        <div class="divider mt-4"></div>
+        <div class="form-group">
+          <label class="form-label">补正说明（审计备注，保存后自动写入审计轨迹）</label>
+          <textarea class="form-textarea" rows="2" placeholder="说明本次补正修改的内容和原因，例如：修正目标岗位名称" bind:value={editAuditNote}></textarea>
+        </div>
+
         <div class="mt-3 flex gap-2">
           <button class="btn btn-primary" on:click={saveEdit} disabled={savingEdit}>
             {savingEdit ? '保存中...' : '保存异动申请'}
@@ -573,6 +597,15 @@
         <div class="form-group">
           <label class="form-label">办理备注</label>
           <textarea class="form-textarea" rows="2" placeholder="办理意见或备注（可选）" bind:value={actionComment}></textarea>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">审计备注（可选，提交后自动写入审计轨迹）</label>
+          <textarea class="form-textarea" rows="2" placeholder="审计追踪备注，例如：复核时核对了薪酬制度第3条" bind:value={actionAuditNote}></textarea>
+        </div>
+
+        <div class="text-sm text-muted mb-3">
+          办理证据、异常原因和审计备注将分别写入处理记录、异常记录和审计备注表
         </div>
 
         <button

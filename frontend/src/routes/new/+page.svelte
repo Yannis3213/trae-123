@@ -2,11 +2,14 @@
   import { currentUser, isLoggedIn, metaInfo } from '$lib/stores';
   import { api } from '$lib/api';
   import { goto } from '$app/navigation';
-  import type { ChangeType } from '$lib/types';
+  import type { ChangeType, Attachment, AuditNote } from '$lib/types';
   import { onMount } from 'svelte';
+  import { browser } from '$app/environment';
 
-  $: if (!$isLoggedIn) goto('/login');
-  $: if ($currentUser && $currentUser.role !== 'hr_specialist') goto('/');
+  onMount(() => {
+    if (!$isLoggedIn) goto('/login');
+    if ($currentUser && $currentUser.role !== 'hr_specialist') goto('/');
+  });
 
   let form = {
     employee_id: '',
@@ -28,6 +31,10 @@
   let change_type_opts: { value: ChangeType; label: string }[] = [];
   let urgency_opts: { value: string; label: string }[] = [];
 
+  let tempAttachments: { file_name: string; file_type: string }[] = [];
+  let newAttachmentName = '';
+  let auditNoteContent = '';
+
   onMount(() => {
     change_type_opts = [
       { value: 'transfer', label: '调岗' },
@@ -43,6 +50,22 @@
 
   $: showTransfer = form.change_type === 'transfer' || form.change_type === 'transfer_and_salary';
   $: showSalary = form.change_type === 'salary_adjust' || form.change_type === 'transfer_and_salary';
+
+  function addTempAttachment() {
+    if (!newAttachmentName.trim()) return;
+    tempAttachments.push({
+      file_name: newAttachmentName.trim(),
+      file_type: newAttachmentName.endsWith('.pdf') ? 'application/pdf' :
+                 newAttachmentName.endsWith('.xlsx') ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' :
+                 'application/octet-stream',
+    });
+    newAttachmentName = '';
+  }
+
+  function removeTempAttachment(idx: number) {
+    tempAttachments.splice(idx, 1);
+    tempAttachments = [...tempAttachments];
+  }
 
   async function submit() {
     error = '';
@@ -90,7 +113,24 @@
       }
 
       const res = await api.createRequest(payload);
-      goto(`/change-requests/${res.request.id}`);
+      const requestId = res.request.id;
+
+      for (const att of tempAttachments) {
+        await api.addAttachment(requestId, {
+          file_name: att.file_name,
+          file_type: att.file_type,
+          file_size: Math.floor(Math.random() * 300000) + 50000,
+        });
+      }
+
+      if (auditNoteContent.trim()) {
+        await api.addAuditNote(requestId, {
+          note_type: 'comment',
+          content: auditNoteContent.trim(),
+        });
+      }
+
+      goto(`/change-requests/${requestId}`);
     } catch (e: any) {
       error = e?.body?.error ?? '提交失败，请稍后再试';
     } finally {
@@ -190,6 +230,52 @@
         </select>
       </div>
     </div>
+  </div>
+</div>
+
+<div class="card mt-4">
+  <div class="card-header">
+    <h3 class="card-title">附件材料（登记时同步上传）</h3>
+  </div>
+  <div class="card-body">
+    <div class="flex gap-2 mb-3">
+      <input class="form-input" placeholder="输入文件名（例如：调岗审批单.pdf）" bind:value={newAttachmentName} />
+      <button class="btn btn-primary" on:click={addTempAttachment}>添加附件</button>
+    </div>
+    {#if tempAttachments.length > 0}
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>文件名</th>
+            <th>类型</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each tempAttachments as att, idx (idx)}
+            <tr>
+              <td>📎 {att.file_name}</td>
+              <td>{att.file_type}</td>
+              <td>
+                <button class="btn btn-sm btn-danger" on:click={() => removeTempAttachment(idx)}>删除</button>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {:else}
+      <div class="text-sm text-muted">暂无附件，可在登记时同步添加</div>
+    {/if}
+  </div>
+</div>
+
+<div class="card mt-4">
+  <div class="card-header">
+    <h3 class="card-title">登记备注（审计备注，提交后自动写入审计轨迹）</h3>
+  </div>
+  <div class="card-body">
+    <textarea class="form-textarea" rows="3" placeholder="可填写登记说明、特殊情况备注等，将作为审计备注保存" bind:value={auditNoteContent}></textarea>
+    <div class="text-sm text-muted mt-2">备注提交后将以「备注」类型写入异动申请的审计备注</div>
   </div>
 </div>
 

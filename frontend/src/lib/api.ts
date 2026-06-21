@@ -65,6 +65,7 @@ export const api = {
     evidence?: string;
     exception_type?: 'missing_materials' | 'overdue' | 'returned';
     exception_reason?: string;
+    audit_note?: string;
     expected_version?: number;
   }): Promise<{ request: ChangeRequest }> =>
     request(`/api/change-requests/${id}/action`, { method: 'POST', body: JSON.stringify(data) }),
@@ -74,6 +75,9 @@ export const api = {
     action: ProcessAction;
     comment?: string;
     evidence?: string;
+    exception_type?: 'missing_materials' | 'overdue' | 'returned';
+    exception_reason?: string;
+    audit_note?: string;
   }): Promise<{ results: { id: number; success: boolean; error?: string }[] }> =>
     request('/api/change-requests/batch-action', { method: 'POST', body: JSON.stringify(data) }),
 

@@ -333,6 +333,8 @@ const actionSchema = z.object({
   evidence: z.string().optional(),
   exception_type: z.enum(['missing_materials', 'overdue', 'returned']).optional(),
   exception_reason: z.string().optional(),
+  audit_note: z.string().optional(),
+  expected_version: z.number().optional(),
 });
 
 type ActionInfo = {
@@ -353,8 +355,68 @@ const ACTION_MAP: Record<ProcessAction, ActionInfo> = {
   effective_confirm_reject: { from: ['pending_effective_confirm'], to: 'pending_correction', role: 'hrbp_manager', assignee: 'hr_specialist' },
   correction_submit: { from: ['pending_correction'], to: 'pending_correction', role: 'hr_specialist', assignee: 'hr_specialist' },
   return: { from: ['pending_transfer_salary_review', 'pending_budget_verify', 'pending_effective_confirm'], to: 'pending_correction', role: 'salary_supervisor', assignee: 'hr_specialist' },
-  archive: { from: ['archived'], to: 'archived', role: 'hrbp_manager', assignee: null },
+  archive: { from: ['archived', 'pending_effective_confirm'], to: 'archived', role: 'hrbp_manager', assignee: null },
 };
+
+function validateRoleQueue(userRole: UserRole, assigneeRole: UserRole | null, actionRole: UserRole): { ok: boolean; error?: string } {
+  if (actionRole !== null && userRole !== actionRole) {
+    return { ok: false, error: `该操作应由${actionRole}处理，当前用户无权限` };
+  }
+
+  if (assigneeRole && userRole !== assigneeRole) {
+    return { ok: false, error: `该申请指定由${assigneeRole}处理，请移交对应角色` };
+  }
+
+  return { ok: true };
+}
+
+function writeStatusTransition(
+  tx: Database.Transaction,
+  requestId: number,
+  action: ProcessAction,
+  fromStatus: ChangeRequestStatus | null,
+  toStatus: ChangeRequestStatus,
+  userRole: UserRole,
+  username: string,
+  evidence: string | null,
+  comment: string | null
+) {
+  db.prepare(`
+    UPDATE change_requests
+    SET status = ?, assignee_role = ?, updated_at = CURRENT_TIMESTAMP, version = version + 1
+    WHERE id = ?
+  `).run(toStatus, ACTION_MAP[action].assignee, requestId);
+
+  db.prepare(`
+    INSERT INTO process_records (request_id, action, from_status, to_status, operator_role, operator, evidence, comment)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(requestId, action, fromStatus, toStatus, userRole, username, evidence, comment);
+}
+
+function writeException(
+  requestId: number,
+  exceptionType: ExceptionType,
+  exceptionReason: string,
+  username: string
+) {
+  db.prepare(`
+    INSERT INTO exception_records (request_id, exception_type, exception_reason, status, operator)
+    VALUES (?, ?, ?, 'open', ?)
+  `).run(requestId, exceptionType, exceptionReason, username);
+}
+
+function writeAuditNote(
+  requestId: number,
+  noteType: AuditNoteType,
+  content: string,
+  username: string,
+  userRole: UserRole
+) {
+  db.prepare(`
+    INSERT INTO audit_notes (request_id, note_type, content, operator, operator_role)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(requestId, noteType, content, username, userRole);
+}
 
 app.post('/api/change-requests/:id/action', async (c) => {
   const user = getUserFromHeaders(c);
@@ -365,41 +427,51 @@ app.post('/api/change-requests/:id/action', async (c) => {
   try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
   const parsed = actionSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.issues }, 400);
-  const { action, comment, evidence, exception_type, exception_reason } = parsed.data;
+  const { action, comment, evidence, exception_type, exception_reason, audit_note, expected_version } = parsed.data;
 
   const existing = db.prepare('SELECT * FROM change_requests WHERE id = ?').get(id) as ChangeRequest | undefined;
   if (!existing) return c.json({ error: 'Not found' }, 404);
 
   const info = ACTION_MAP[action];
   if (!info) return c.json({ error: 'Invalid action' }, 400);
-  if (user.role !== info.role) return c.json({ error: '角色无权执行此操作' }, 403);
+
+  const roleCheck = validateRoleQueue(user.role, existing.assignee_role as UserRole | null, info.role);
+  if (!roleCheck.ok) return c.json({ error: roleCheck.error }, 403);
+
   if (!info.from.includes(existing.status as ChangeRequestStatus) && action !== 'archive') {
     return c.json({ error: `当前状态(${existing.status})不能执行此操作` }, 400);
   }
 
-  if (existing.version !== (body.expected_version ?? existing.version)) {
+  if (existing.version !== (expected_version ?? existing.version)) {
+    writeException(id, 'concurrent_conflict', `数据版本冲突：本地版本v${existing.version}已过期，请刷新后重试`, user.username);
     return c.json({ error: '数据版本冲突，请刷新后重试', type: 'concurrent_conflict' }, 409);
   }
 
-  db.prepare('UPDATE change_requests SET status = ?, assignee_role = ?, updated_at = CURRENT_TIMESTAMP, version = version + 1 WHERE id = ?')
-    .run(info.to, info.assignee, id);
-
-  db.prepare(`
-    INSERT INTO process_records (request_id, action, from_status, to_status, operator_role, operator, evidence, comment)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, action, existing.status, info.to, user.role, user.username, evidence ?? null, comment ?? null);
-
-  if ((action.includes('reject') || action === 'return') && exception_type && exception_reason) {
-    db.prepare(`
-      INSERT INTO exception_records (request_id, exception_type, exception_reason, status, operator)
-      VALUES (?, ?, ?, 'open', ?)
-    `).run(id, exception_type, exception_reason, user.username);
+  if ((action.includes('reject') || action === 'return') && !exception_reason) {
+    return c.json({ error: '退回操作必须填写异常原因' }, 400);
   }
 
-  if (action === 'effective_confirm_pass') {
-    db.prepare("UPDATE exception_records SET status = 'resolved', resolved_at = CURRENT_TIMESTAMP WHERE request_id = ? AND status = 'open'")
-      .run(id);
-  }
+  const tx = db.transaction(() => {
+    writeStatusTransition(
+      tx, id, action, existing.status as ChangeRequestStatus, info.to,
+      user.role, user.username, evidence ?? null, comment ?? null
+    );
+
+    if ((action.includes('reject') || action === 'return') && exception_type && exception_reason) {
+      writeException(id, exception_type, exception_reason, user.username);
+    }
+
+    if (audit_note && audit_note.trim()) {
+      writeAuditNote(id, action.includes('reject') || action === 'return' ? 'exception' : 'comment', audit_note, user.username, user.role);
+    }
+
+    if (action === 'effective_confirm_pass') {
+      db.prepare("UPDATE exception_records SET status = 'resolved', resolved_at = CURRENT_TIMESTAMP WHERE request_id = ? AND status = 'open'")
+        .run(id);
+      writeAuditNote(id, 'flag', '异动申请已生效确认，所有异常已标记处理完成', user.username, user.role);
+    }
+  });
+  tx();
 
   const updated = db.prepare('SELECT * FROM change_requests WHERE id = ?').get(id);
   return c.json({ request: updated });
@@ -416,6 +488,9 @@ const batchActionSchema = z.object({
   ]),
   comment: z.string().optional(),
   evidence: z.string().optional(),
+  exception_type: z.enum(['missing_materials', 'overdue', 'returned']).optional(),
+  exception_reason: z.string().optional(),
+  audit_note: z.string().optional(),
 });
 
 app.post('/api/change-requests/batch-action', async (c) => {
@@ -426,18 +501,19 @@ app.post('/api/change-requests/batch-action', async (c) => {
   try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
   const parsed = batchActionSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.issues }, 400);
-  const { ids, action, comment, evidence } = parsed.data;
+  const { ids, action, comment, evidence, exception_type, exception_reason, audit_note } = parsed.data;
 
   const info = ACTION_MAP[action];
   if (!info) return c.json({ error: 'Invalid action' }, 400);
-  if (user.role !== info.role) return c.json({ error: '角色无权执行此操作' }, 403);
+
+  if ((action.includes('reject') || action === 'return') && !exception_reason) {
+    return c.json({ error: '批量退回操作必须填写异常原因' }, 400);
+  }
+
+  const roleCheck = validateRoleQueue(user.role, null, info.role);
+  if (!roleCheck.ok) return c.json({ error: roleCheck.error }, 403);
 
   const results: { id: number; success: boolean; error?: string }[] = [];
-  const insertProc = db.prepare(`
-    INSERT INTO process_records (request_id, action, from_status, to_status, operator_role, operator, evidence, comment)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const updateReq = db.prepare('UPDATE change_requests SET status = ?, assignee_role = ?, updated_at = CURRENT_TIMESTAMP, version = version + 1 WHERE id = ?');
 
   const tx = db.transaction(() => {
     for (const id of ids) {
@@ -450,12 +526,26 @@ app.post('/api/change-requests/batch-action', async (c) => {
         results.push({ id, success: false, error: `状态 ${existing.status} 不可执行此操作` });
         continue;
       }
-      updateReq.run(info.to, info.assignee, id);
-      insertProc.run(id, action, existing.status, info.to, user.role, user.username, evidence ?? null, comment ?? null);
+
+      writeStatusTransition(
+        tx, id, action, existing.status as ChangeRequestStatus, info.to,
+        user.role, user.username, evidence ?? null, comment ?? null
+      );
+
+      if ((action.includes('reject') || action === 'return') && exception_type && exception_reason) {
+        writeException(id, exception_type, exception_reason, user.username);
+      }
+
+      if (audit_note && audit_note.trim()) {
+        writeAuditNote(id, action.includes('reject') || action === 'return' ? 'exception' : 'comment', audit_note, user.username, user.role);
+      }
+
       if (action === 'effective_confirm_pass') {
         db.prepare("UPDATE exception_records SET status = 'resolved', resolved_at = CURRENT_TIMESTAMP WHERE request_id = ? AND status = 'open'")
           .run(id);
+        writeAuditNote(id, 'flag', '批量生效确认完成，所有异常已标记处理', user.username, user.role);
       }
+
       results.push({ id, success: true });
     }
   });

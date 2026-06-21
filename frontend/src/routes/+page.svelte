@@ -3,10 +3,12 @@
   import { api } from '$lib/api';
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
+  import { browser } from '$app/environment';
   import type { ChangeRequest, ChangeRequestStatus, ExceptionType, ListResponse, ProcessAction, UserRole } from '$lib/types';
-  import '../../app.css';
 
-  $: if (!$isLoggedIn) goto('/login');
+  onMount(() => {
+    if (!$isLoggedIn) goto('/login');
+  });
 
   let listData: ListResponse | null = null;
   let loading = true;
@@ -22,6 +24,9 @@
   let batchAction: ProcessAction | '' = '';
   let batchComment = '';
   let batchEvidence = '';
+  let batchExceptionType = '';
+  let batchExceptionReason = '';
+  let batchAuditNote = '';
   let batchResults: { id: number; success: boolean; error?: string }[] = [];
   let showBatchResults = false;
 
@@ -84,12 +89,17 @@
   async function executeBatch() {
     if (!batchAction || selectedIds.size === 0) return;
     try {
-      const res = await api.batchAction({
+      const payload: any = {
         ids: Array.from(selectedIds),
         action: batchAction as ProcessAction,
-        comment: batchComment || undefined,
-        evidence: batchEvidence || undefined,
-      });
+      };
+      if (batchComment.trim()) payload.comment = batchComment.trim();
+      if (batchEvidence.trim()) payload.evidence = batchEvidence.trim();
+      if (batchExceptionType) payload.exception_type = batchExceptionType as any;
+      if (batchExceptionReason.trim()) payload.exception_reason = batchExceptionReason.trim();
+      if (batchAuditNote.trim()) payload.audit_note = batchAuditNote.trim();
+
+      const res = await api.batchAction(payload);
       batchResults = res.results;
       showBatchResults = true;
     } catch (e: any) {
@@ -103,6 +113,9 @@
     batchAction = '';
     batchComment = '';
     batchEvidence = '';
+    batchExceptionType = '';
+    batchExceptionReason = '';
+    batchAuditNote = '';
     loadList();
   }
 
@@ -384,6 +397,27 @@
           <div class="form-group">
             <label class="form-label">备注</label>
             <textarea class="form-textarea" rows="3" placeholder="操作备注" bind:value={batchComment}></textarea>
+          </div>
+          <div class="divider"></div>
+          <div class="form-group">
+            <label class="form-label">异常类型（可选）</label>
+            <select class="form-select" bind:value={batchExceptionType}>
+              <option value="">无异常</option>
+              <option value="missing_materials">缺材料</option>
+              <option value="overdue">逾期</option>
+              <option value="returned">退回</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">异常原因（选择异常类型后必填）</label>
+            <textarea class="form-textarea" rows="2" placeholder="描述异常原因，例如：缺失调岗审批单、已超过截止日期" bind:value={batchExceptionReason}></textarea>
+          </div>
+          <div class="form-group">
+            <label class="form-label">审计备注（可选，提交后自动写入审计轨迹）</label>
+            <textarea class="form-textarea" rows="2" placeholder="审计追踪备注，如：批量复核时发现部分申请材料不全" bind:value={batchAuditNote}></textarea>
+          </div>
+          <div class="text-sm text-muted">
+            批量操作时，证据、异常原因和审计备注将同步写入每条异动申请的对应表中
           </div>
         </div>
         <div class="modal-footer">
