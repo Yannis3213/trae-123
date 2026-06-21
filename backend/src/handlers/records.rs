@@ -176,34 +176,37 @@ pub async fn list_records(
         .map(|s| s.split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect())
         .unwrap_or_default();
 
-    let (base_sql, params_needed): (&str, bool) = match claims.role.as_str() {
-        "registrar" => ("SELECT * FROM immunization_records WHERE registrar_id = ?", true),
-        "auditor" => ("SELECT * FROM immunization_records WHERE status = 'reviewing' AND auditor_id IS NULL", false),
-        "reviewer" => ("SELECT * FROM immunization_records", false),
-        _ => ("SELECT * FROM immunization_records", false),
-    };
+    let mut conditions: Vec<String> = Vec::new();
 
-    let mut sql = base_sql.to_string();
-    let mut bind_values: Vec<String> = Vec::new();
-
-    if !status_list.is_empty() {
-        let placeholders: Vec<String> = status_list.iter().map(|_| "?".to_string()).collect();
-        sql.push_str(" AND status IN (");
-        sql.push_str(&placeholders.join(", "));
-        sql.push(')');
-        for s in &status_list {
-            bind_values.push(s.clone());
+    match claims.role.as_str() {
+        "registrar" => {
+            conditions.push("registrar_id = ?".to_string());
         }
+        "auditor" => {
+            conditions.push("auditor_id IS NULL".to_string());
+        }
+        "reviewer" => {}
+        _ => {}
     }
 
+    if !status_list.is_empty() {
+        let placeholders = status_list.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        conditions.push(format!("status IN ({})", placeholders));
+    }
+
+    let mut sql = "SELECT * FROM immunization_records".to_string();
+    if !conditions.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&conditions.join(" AND "));
+    }
     sql.push_str(" ORDER BY created_at DESC");
 
     let mut query_builder = sqlx::query_as::<_, ImmunizationRecord>(&sql);
-    if params_needed {
+    if claims.role == "registrar" {
         query_builder = query_builder.bind(claims.sub);
     }
-    for v in &bind_values {
-        query_builder = query_builder.bind(v);
+    for s in &status_list {
+        query_builder = query_builder.bind(s);
     }
 
     let records = query_builder

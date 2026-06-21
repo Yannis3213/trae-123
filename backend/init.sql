@@ -142,7 +142,7 @@ INSERT OR IGNORE INTO immunization_records (
     'REC202606002', 1, '口蹄疫疫苗', 'BATCH202606001', '肉牛', 200,
     '2026-06-20', '李登记', 'pending_correction', 'registration', 'approaching',
     1, 1, 0, '疫苗库存不足，仅接种150头，缺50头', 1,
-    1, 2,
+    1, NULL,
     '2026-06-20 09:00:00', '2026-06-20 11:00:00',
     '2026-06-25'
 );
@@ -176,7 +176,7 @@ INSERT OR IGNORE INTO immunization_records (
     'REC202606004', 1, '口蹄疫疫苗', 'BATCH202606003', '肉牛', 150,
     '2026-06-21', '李登记', 'pending_correction', 'review', 'approaching',
     1, 0, 0, '异常原因描述不清晰，需补充具体处理措施', 2,
-    1, 2,
+    1, NULL,
     '2026-06-21 10:00:00', '2026-06-21 15:00:00',
     '2026-06-26'
 );
@@ -212,19 +212,29 @@ INSERT OR IGNORE INTO abnormal_reviews (record_id, abnormal_type, abnormal_count
 
 -- 操作日志
 INSERT OR IGNORE INTO record_operation_logs (record_id, operator_id, operation, from_status, to_status, remark) VALUES
+-- 场景1 REC202606001 顺利完成（id=1）
 (1, 1, 'create', NULL, 'pending_correction', '创建免疫记录'),
-(1, 1, 'submit', 'pending_correction', 'reviewing', '提交接种登记'),
-(1, 2, 'audit', 'reviewing', 'reviewing', '主管审核通过'),
-(1, 3, 'review', 'reviewing', 'completed', '场长复核通过，办结'),
+(1, 1, 'submit', 'pending_correction', 'reviewing', '提交人：李登记'),
+(1, 2, 'audit_pass', 'reviewing', 'reviewing', '办理人：王主管'),
+(1, 3, 'review_pass', 'reviewing', 'completed', '复核人：张场长'),
+-- 场景2 REC202606002 缺料退回（id=2）
 (2, 1, 'create', NULL, 'pending_correction', '创建免疫记录'),
-(2, 1, 'submit', 'pending_correction', 'reviewing', '提交接种登记'),
-(2, 2, 'reject', 'reviewing', 'pending_correction', '缺料，退回补正'),
-(3, 1, 'create', NULL, 'pending_correction', '创建免疫记录，已超时'),
+(2, 1, 'submit', 'pending_correction', 'reviewing', '提交人：李登记'),
+(2, 2, 'audit_reject', 'reviewing', 'pending_correction', '退回补正原因：疫苗库存不足，仅接种150头，缺50头，办理人：王主管'),
+(2, 1, 'correct', 'pending_correction', 'pending_correction', '补正人：李登记，补正说明：已申请补充疫苗调拨'),
+(2, 1, 'resubmit', 'pending_correction', 'reviewing', '重新提交人：李登记'),
+-- 场景3 REC202606003 超时（id=3）
+(3, 1, 'create', NULL, 'pending_correction', '超时责任人：李登记，超时原因：饲养员请假，延误接种时间'),
+-- 场景4 REC202606004 多次退回（id=4）
 (4, 1, 'create', NULL, 'pending_correction', '创建免疫记录'),
-(4, 1, 'submit', 'pending_correction', 'reviewing', '提交接种登记'),
-(4, 2, 'reject', 'reviewing', 'pending_correction', '异常原因描述不清，退回补正'),
-(4, 1, 'correct', 'pending_correction', 'reviewing', '补正后重新提交'),
-(4, 2, 'audit', 'reviewing', 'reviewing', '主管审核通过，提交场长复核'),
+(4, 1, 'submit', 'pending_correction', 'reviewing', '提交人：李登记'),
+(4, 2, 'audit_reject', 'reviewing', 'pending_correction', '退回补正原因：异常原因描述不清，办理人：王主管'),
+(4, 1, 'correct', 'pending_correction', 'pending_correction', '补正人：李登记，补正说明：补充了疫苗反应详情'),
+(4, 1, 'resubmit', 'pending_correction', 'reviewing', '重新提交人：李登记'),
+(4, 2, 'audit_pass', 'reviewing', 'reviewing', '办理人：王主管'),
+(4, 3, 'review_reject', 'reviewing', 'pending_correction', '退回补正原因：处理措施描述不够具体，复核人：张场长'),
+(4, 1, 'correct', 'pending_correction', 'pending_correction', '补正人：李登记，补正说明：补充了具体处理措施步骤'),
+-- 场景5 REC202606005 复核中待场长（id=5）
 (5, 1, 'create', NULL, 'pending_correction', '创建免疫记录'),
-(5, 1, 'submit', 'pending_correction', 'reviewing', '提交接种登记'),
-(5, 2, 'audit', 'reviewing', 'reviewing', '主管审核通过，提交场长复核');
+(5, 1, 'submit', 'pending_correction', 'reviewing', '提交人：李登记'),
+(5, 2, 'audit_pass', 'reviewing', 'reviewing', '办理人：王主管');
