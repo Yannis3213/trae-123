@@ -24,6 +24,13 @@ function getRoleAppealScope(role) {
   return ROLE_APPEAL_SCOPE[role] || ROLE_APPEAL_SCOPE.registrar;
 }
 
+function canAccessAppeal(user, appeal) {
+  const allowed = getRoleAppealScope(user.role);
+  if (!allowed.includes(appeal.status)) return false;
+  if (user.role === 'registrar' && appeal.submitter_id !== user.id) return false;
+  return true;
+}
+
 router.get('/', authMiddleware, (req, res) => {
   const { status, page = 1, pageSize = 10 } = req.query;
 
@@ -37,6 +44,9 @@ router.get('/', authMiddleware, (req, res) => {
   params.push(...allowedStatuses);
 
   if (status) {
+    if (!allowedStatuses.includes(status)) {
+      return res.status(403).json({ error: '无权查询该状态的申诉' });
+    }
     where.push('a.status = ?');
     params.push(status);
   }
@@ -113,6 +123,25 @@ router.get('/', authMiddleware, (req, res) => {
   });
 });
 
+router.get('/:id', authMiddleware, (req, res) => {
+  const { id } = req.params;
+  const appeal = queryOne('SELECT * FROM appeals WHERE id = ?', [id]);
+  if (!appeal) {
+    return res.status(404).json({ error: '申诉不存在' });
+  }
+
+  if (!canAccessAppeal(req.user, appeal)) {
+    return res.status(403).json({ error: '无权查看该申诉' });
+  }
+
+  const plan = queryOne('SELECT plan_no, resident_name, status FROM care_plans WHERE id = ?', [appeal.care_plan_id]);
+
+  res.json({
+    appeal: { ...appeal, status_label: APPEAL_STATUS_MAP[appeal.status] },
+    plan,
+  });
+});
+
 router.post('/', authMiddleware, roleMiddleware('registrar', 'admin'), (req, res) => {
   const { care_plan_id, appeal_reason } = req.body;
 
@@ -123,6 +152,22 @@ router.post('/', authMiddleware, roleMiddleware('registrar', 'admin'), (req, res
   const plan = queryOne('SELECT * FROM care_plans WHERE id = ?', [care_plan_id]);
   if (!plan) {
     return res.status(404).json({ error: '护理计划单不存在' });
+  }
+
+  if (plan.status !== 'verification_failed') {
+    return res.status(400).json({ error: '只有核验失败的护理计划单才能发起申诉' });
+  }
+
+  if (req.user.role === 'registrar' && plan.created_by !== req.user.id) {
+    return res.status(403).json({ error: '无权对他人创建的护理计划单发起申诉' });
+  }
+
+  const existing = queryOne(
+    `SELECT id FROM appeals WHERE care_plan_id = ? AND status IN ('submitted','accepted','pending_correction','resubmitted')`,
+    [care_plan_id]
+  );
+  if (existing) {
+    return res.status(400).json({ error: '该护理计划单已有进行中的申诉，请先处理完毕' });
   }
 
   const appealNo = `AP-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`;
@@ -149,6 +194,9 @@ router.post('/:id/accept', authMiddleware, roleMiddleware('supervisor', 'reviewe
   if (!appeal) {
     return res.status(404).json({ error: '申诉不存在' });
   }
+  if (!canAccessAppeal(req.user, appeal)) {
+    return res.status(403).json({ error: '无权处理该申诉' });
+  }
   if (appeal.status !== 'submitted') {
     return res.status(400).json({ error: '当前状态不支持受理操作' });
   }
@@ -174,7 +222,10 @@ router.post('/:id/reject-correction', authMiddleware, roleMiddleware('supervisor
   if (!appeal) {
     return res.status(404).json({ error: '申诉不存在' });
   }
-  if (appeal.status !== 'submitted' && appeal.status !== 'accepted' && appeal.status !== 'resubmitted') {
+  if (!canAccessAppeal(req.user, appeal)) {
+    return res.status(403).json({ error: '无权处理该申诉' });
+  }
+  if (!['submitted', 'accepted', 'resubmitted'].includes(appeal.status)) {
     return res.status(400).json({ error: '当前状态不支持驳回补正操作' });
   }
 
@@ -199,8 +250,14 @@ router.post('/:id/resubmit', authMiddleware, roleMiddleware('registrar', 'admin'
   if (!appeal) {
     return res.status(404).json({ error: '申诉不存在' });
   }
+  if (!canAccessAppeal(req.user, appeal)) {
+    return res.status(403).json({ error: '无权处理该申诉' });
+  }
   if (appeal.status !== 'pending_correction') {
     return res.status(400).json({ error: '当前状态不支持再次提交操作' });
+  }
+  if (req.user.role === 'registrar' && appeal.submitter_id !== req.user.id) {
+    return res.status(403).json({ error: '只有原申诉提交人才能再次提交' });
   }
 
   const now = new Date().toISOString();
@@ -224,7 +281,10 @@ router.post('/:id/complete', authMiddleware, roleMiddleware('supervisor', 'revie
   if (!appeal) {
     return res.status(404).json({ error: '申诉不存在' });
   }
-  if (appeal.status !== 'accepted' && appeal.status !== 'resubmitted') {
+  if (!canAccessAppeal(req.user, appeal)) {
+    return res.status(403).json({ error: '无权处理该申诉' });
+  }
+  if (!['accepted', 'resubmitted'].includes(appeal.status)) {
     return res.status(400).json({ error: '当前状态不支持完成操作' });
   }
 
@@ -260,19 +320,4 @@ router.post('/:id/complete', authMiddleware, roleMiddleware('supervisor', 'revie
   res.json({ appeal: { ...updated, status_label: APPEAL_STATUS_MAP[updated.status] } });
 });
 
-router.get('/:id', authMiddleware, (req, res) => {
-  const { id } = req.params;
-  const appeal = queryOne('SELECT * FROM appeals WHERE id = ?', [id]);
-  if (!appeal) {
-    return res.status(404).json({ error: '申诉不存在' });
-  }
-
-  const plan = queryOne('SELECT plan_no, resident_name, status FROM care_plans WHERE id = ?', [appeal.care_plan_id]);
-
-  res.json({
-    appeal: { ...appeal, status_label: APPEAL_STATUS_MAP[appeal.status] },
-    plan,
-  });
-});
-
-module.exports = router;
+module.exports = { router, getRoleAppealScope, canAccessAppeal, APPEAL_STATUS_MAP, ROLE_APPEAL_SCOPE };

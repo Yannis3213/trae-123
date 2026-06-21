@@ -28,6 +28,7 @@ async function seed() {
 
   const now = new Date().toISOString();
   const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
+  const hoursAgo = (n) => new Date(Date.now() - n * 3600000).toISOString();
 
   const demoPlans = [
     {
@@ -71,9 +72,9 @@ async function seed() {
       status: 'verification_failed',
       fail_reason: '护理措施与入住评估不符，缺少康复训练项目；用药剂量需核对',
       created_by: userIds.registrar,
-      created_at: daysAgo(5),
+      created_at: daysAgo(20),
       verified_by: userIds.supervisor,
-      verified_at: daysAgo(3),
+      verified_at: daysAgo(18),
       reviewed_by: null,
       reviewed_at: null,
       items: [
@@ -97,11 +98,11 @@ async function seed() {
       status: 'verification_completed',
       fail_reason: null,
       created_by: userIds.registrar,
-      created_at: daysAgo(10),
+      created_at: daysAgo(30),
       verified_by: userIds.supervisor,
-      verified_at: daysAgo(8),
+      verified_at: daysAgo(28),
       reviewed_by: userIds.reviewer,
-      reviewed_at: daysAgo(6),
+      reviewed_at: daysAgo(26),
       items: [
         { item_name: '钙片补充', item_type: '用药', frequency: '每日1次', dosage: '600mg', status: 'completed' },
         { item_name: '关节活动训练', item_type: '康复', frequency: '每日2次', dosage: '', status: 'completed' },
@@ -134,6 +135,106 @@ async function seed() {
         { item_name: '防走失监护', item_type: '护理', frequency: '24小时', dosage: '', status: 'pending' },
         { item_name: '血糖监测', item_type: '监测', frequency: '每日2次', dosage: '', status: 'pending' },
         { item_name: '血压监测', item_type: '监测', frequency: '每日2次', dosage: '', status: 'pending' },
+      ],
+    },
+    {
+      plan_no: 'CP-2024-0005',
+      resident_name: '孙美华',
+      resident_gender: '女',
+      resident_age: 79,
+      room_no: '201',
+      bed_no: 'B',
+      admission_date: '2024-04-01',
+      admission_assessment_id: 'AA-2024-0201',
+      nursing_level: '二级护理',
+      primary_diagnosis: '慢性支气管炎、肺气肿',
+      allergies: '无',
+      status: 'verification_failed',
+      fail_reason: '氧疗方案未明确、雾化吸入频次需确认',
+      created_by: userIds.registrar,
+      created_at: daysAgo(15),
+      verified_by: userIds.supervisor,
+      verified_at: daysAgo(13),
+      reviewed_by: null,
+      reviewed_at: null,
+      items: [
+        { item_name: '低流量吸氧', item_type: '护理', frequency: '每日12小时', dosage: '2L/min', status: 'failed', fail_reason: '氧疗方案需与呼吸科会诊确认' },
+        { item_name: '布地奈德雾化', item_type: '用药', frequency: '待确认', dosage: '', status: 'failed', fail_reason: '频次和剂量未明确' },
+      ],
+    },
+    {
+      plan_no: 'CP-2024-0006',
+      resident_name: '周立群',
+      resident_gender: '男',
+      resident_age: 88,
+      room_no: '503',
+      bed_no: 'A',
+      admission_date: '2024-02-28',
+      admission_assessment_id: 'AA-2024-0156',
+      nursing_level: '一级护理',
+      primary_diagnosis: '前列腺增生术后、高血压',
+      allergies: '海鲜过敏',
+      status: 'verification_failed',
+      fail_reason: '术后护理记录不完整，膀胱冲洗频次待确认',
+      created_by: userIds.registrar,
+      created_at: daysAgo(12),
+      verified_by: userIds.supervisor,
+      verified_at: daysAgo(10),
+      reviewed_by: null,
+      reviewed_at: null,
+      items: [
+        { item_name: '膀胱冲洗', item_type: '护理', frequency: '待确认', dosage: '', status: 'failed', fail_reason: '频次未明确' },
+        { item_name: '导尿管护理', item_type: '护理', frequency: '每日2次', dosage: '', status: 'failed', fail_reason: '缺少感染预防措施记录' },
+      ],
+    },
+    {
+      plan_no: 'CP-2024-0007',
+      resident_name: '钱丽娟',
+      resident_gender: '女',
+      resident_age: 81,
+      room_no: '308',
+      bed_no: 'B',
+      admission_date: '2024-05-01',
+      admission_assessment_id: 'AA-2024-0289',
+      nursing_level: '三级护理',
+      primary_diagnosis: '慢性胃炎、失眠',
+      allergies: '无',
+      status: 'verification_failed',
+      fail_reason: '失眠护理方案需精神科会诊意见',
+      created_by: userIds.registrar,
+      created_at: daysAgo(9),
+      verified_by: userIds.supervisor,
+      verified_at: daysAgo(7),
+      reviewed_by: null,
+      reviewed_at: null,
+      items: [
+        { item_name: '睡眠监测', item_type: '监测', frequency: '每晚', dosage: '', status: 'failed', fail_reason: '监测方案不完整' },
+        { item_name: '胃部热敷', item_type: '护理', frequency: '每日2次', dosage: '', status: 'pending' },
+      ],
+    },
+    {
+      plan_no: 'CP-2024-0008',
+      resident_name: '吴志明',
+      resident_gender: '男',
+      resident_age: 76,
+      room_no: '102',
+      bed_no: 'A',
+      admission_date: '2024-03-20',
+      admission_assessment_id: 'AA-2024-0188',
+      nursing_level: '二级护理',
+      primary_diagnosis: '糖尿病足、外周神经病变',
+      allergies: '无',
+      status: 'verification_failed',
+      fail_reason: '糖尿病足换药方案待完善，足部评估缺少分级记录',
+      created_by: userIds.registrar,
+      created_at: daysAgo(6),
+      verified_by: userIds.supervisor,
+      verified_at: daysAgo(4),
+      reviewed_by: null,
+      reviewed_at: null,
+      items: [
+        { item_name: '糖尿病足换药', item_type: '护理', frequency: '每日1次', dosage: '', status: 'failed', fail_reason: '缺少伤口分级和用药明细' },
+        { item_name: '下肢皮肤观察', item_type: '监测', frequency: '每日2次', dosage: '', status: 'pending' },
       ],
     },
   ];
@@ -220,7 +321,9 @@ async function seed() {
     });
   });
 
-  const appealCarePlanId = planIds['CP-2024-0002'];
+  // ==================== 申诉数据（覆盖 6 种状态）====================
+  // AP-2024-0001：pending_correction（已驳回补正，待再次提交）
+  const p1 = planIds['CP-2024-0002'];
   run(
     `INSERT INTO appeals (
       care_plan_id, appeal_no, status, submitter_id, submitter_name,
@@ -228,29 +331,171 @@ async function seed() {
       correction_content, submitted_at, handled_at, resubmitted_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      appealCarePlanId, 'AP-2024-0001', 'pending_correction',
+      p1, 'AP-2024-0001', 'pending_correction',
       userIds.registrar, '李护理员',
       '康复训练项目已补充，请重新核验',
       userIds.supervisor, '王护士长',
-      '请补充具体康复训练内容和频次',
+      '请补充具体康复训练内容、频次和每次时长',
       null,
-      daysAgo(3), daysAgo(2), null
+      daysAgo(17), daysAgo(16), null
     ]
   );
-
   run(
-    `INSERT INTO audit_trails (
-      care_plan_id, action, status_from, status_to,
-      user_id, user_name, user_role, reason, remark
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [appealCarePlanId, 'appeal_submit', 'verification_failed', 'verification_failed', userIds.registrar, '李护理员', 'registrar', '异常申诉提交', '康复训练项目已补充，请重新核验']
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p1, 'appeal_submit', 'verification_failed', 'verification_failed', userIds.registrar, '李护理员', 'registrar', '异常申诉提交', '康复训练项目已补充，请重新核验']
   );
   run(
-    `INSERT INTO audit_trails (
-      care_plan_id, action, status_from, status_to,
-      user_id, user_name, user_role, reason, remark
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [appealCarePlanId, 'appeal_reject_correction', 'verification_failed', 'verification_failed', userIds.supervisor, '王护士长', 'supervisor', '驳回补正', '请补充具体康复训练内容和频次']
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p1, 'appeal_accept', 'verification_failed', 'verification_failed', userIds.supervisor, '王护士长', 'supervisor', '申诉受理', '已受理，进入审核']
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p1, 'appeal_reject_correction', 'verification_failed', 'verification_failed', userIds.supervisor, '王护士长', 'supervisor', '驳回补正', '请补充具体康复训练内容、频次和每次时长']
+  );
+
+  // AP-2024-0002：submitted（刚提交，待受理）
+  const p2 = planIds['CP-2024-0005'];
+  run(
+    `INSERT INTO appeals (
+      care_plan_id, appeal_no, status, submitter_id, submitter_name,
+      appeal_reason, handler_id, handler_name, handle_remark,
+      correction_content, submitted_at, handled_at, resubmitted_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      p2, 'AP-2024-0002', 'submitted',
+      userIds.registrar, '李护理员',
+      '已根据呼吸科会诊意见更新氧疗方案和雾化吸入频次，申请重新核验',
+      null, null, null, null,
+      hoursAgo(6), null, null
+    ]
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p2, 'appeal_submit', 'verification_failed', 'verification_failed', userIds.registrar, '李护理员', 'registrar', '异常申诉提交', '已根据呼吸科会诊意见更新氧疗方案']
+  );
+
+  // AP-2024-0003：accepted（已受理，审核中）
+  const p3 = planIds['CP-2024-0006'];
+  run(
+    `INSERT INTO appeals (
+      care_plan_id, appeal_no, status, submitter_id, submitter_name,
+      appeal_reason, handler_id, handler_name, handle_remark,
+      correction_content, submitted_at, handled_at, resubmitted_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      p3, 'AP-2024-0003', 'accepted',
+      userIds.registrar, '李护理员',
+      '已补充膀胱冲洗频次和感染预防护理记录',
+      userIds.reviewer, '张主任',
+      '已受理，正在与外科核对术后护理方案',
+      null,
+      daysAgo(8), daysAgo(7), null
+    ]
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p3, 'appeal_submit', 'verification_failed', 'verification_failed', userIds.registrar, '李护理员', 'registrar', '异常申诉提交', '已补充膀胱冲洗频次和感染预防护理记录']
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p3, 'appeal_accept', 'verification_failed', 'verification_failed', userIds.reviewer, '张主任', 'reviewer', '申诉受理', '正在与外科核对术后护理方案']
+  );
+
+  // AP-2024-0004：resubmitted（已再次提交）
+  const p4 = planIds['CP-2024-0007'];
+  run(
+    `INSERT INTO appeals (
+      care_plan_id, appeal_no, status, submitter_id, submitter_name,
+      appeal_reason, handler_id, handler_name, handle_remark,
+      correction_content, submitted_at, handled_at, resubmitted_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      p4, 'AP-2024-0004', 'resubmitted',
+      userIds.registrar, '李护理员',
+      '失眠护理方案过于简单，缺少多学科评估',
+      userIds.supervisor, '王护士长',
+      '请补充精神科会诊意见和非药物干预方案',
+      '已补充精神科会诊意见单，增加音乐疗法、睡前放松训练等非药物干预方案',
+      daysAgo(6), daysAgo(5), daysAgo(3)
+    ]
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p4, 'appeal_submit', 'verification_failed', 'verification_failed', userIds.registrar, '李护理员', 'registrar', '异常申诉提交', '失眠护理方案过于简单，缺少多学科评估']
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p4, 'appeal_accept', 'verification_failed', 'verification_failed', userIds.supervisor, '王护士长', 'supervisor', '申诉受理', '进入审核']
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p4, 'appeal_reject_correction', 'verification_failed', 'verification_failed', userIds.supervisor, '王护士长', 'supervisor', '驳回补正', '请补充精神科会诊意见和非药物干预方案']
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p4, 'appeal_resubmit', 'verification_failed', 'verification_failed', userIds.registrar, '李护理员', 'registrar', '再次提交', '已补充精神科会诊意见和非药物干预方案']
+  );
+
+  // AP-2024-0005：completed（已处理完成）
+  const p5 = planIds['CP-2024-0008'];
+  run(
+    `INSERT INTO appeals (
+      care_plan_id, appeal_no, status, submitter_id, submitter_name,
+      appeal_reason, handler_id, handler_name, handle_remark,
+      correction_content, submitted_at, handled_at, resubmitted_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      p5, 'AP-2024-0005', 'completed',
+      userIds.registrar, '李护理员',
+      '糖尿病足护理方案已按指南更新分级标准和用药明细',
+      userIds.reviewer, '张主任',
+      '申诉成立，已同步将护理计划单状态改为核验中，等待复核',
+      '已按 Wanger 分级标准补充伤口评估，增加银离子敷料使用记录',
+      daysAgo(5), hoursAgo(2), null
+    ]
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p5, 'appeal_submit', 'verification_failed', 'verification_failed', userIds.registrar, '李护理员', 'registrar', '异常申诉提交', '糖尿病足护理方案已按指南更新分级标准和用药明细']
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p5, 'appeal_accept', 'verification_failed', 'verification_failed', userIds.reviewer, '张主任', 'reviewer', '申诉受理', '进入审核']
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p5, 'appeal_complete', 'verification_failed', 'verifying', userIds.reviewer, '张主任', 'reviewer', '申诉处理完成', '申诉成立，已同步更新护理计划单状态为核验中']
+  );
+
+  // AP-2024-0006：rejected（已驳回，仅 admin 可见）
+  const p6 = planIds['CP-2024-0002'];
+  run(
+    `INSERT INTO appeals (
+      care_plan_id, appeal_no, status, submitter_id, submitter_name,
+      appeal_reason, handler_id, handler_name, handle_remark,
+      correction_content, submitted_at, handled_at, resubmitted_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      p6, 'AP-2024-0006', 'rejected',
+      userIds.registrar, '李护理员',
+      '对原核验结果不认同，认为缺少的项目非必需',
+      userIds.admin, '系统管理员',
+      '申诉理由不成立：康复训练为一级护理必需项目，原核验结论无误，予以驳回',
+      null,
+      daysAgo(19), daysAgo(18), null
+    ]
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p6, 'appeal_submit', 'verification_failed', 'verification_failed', userIds.registrar, '李护理员', 'registrar', '异常申诉提交', '对原核验结果不认同，认为缺少的项目非必需']
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p6, 'appeal_accept', 'verification_failed', 'verification_failed', userIds.admin, '系统管理员', 'admin', '申诉受理', '进入终审']
+  );
+  run(
+    `INSERT INTO audit_trails (care_plan_id, action, status_from, status_to, user_id, user_name, user_role, reason, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p6, 'appeal_complete', 'verification_failed', 'verification_failed', userIds.admin, '系统管理员', 'admin', '申诉驳回', '申诉理由不成立，康复训练为一级护理必需项目，原核验结论无误']
   );
 
   console.log('Seed data inserted successfully!');
@@ -259,7 +504,19 @@ async function seed() {
   console.log('  护理计划审核主管: supervisor / 123456');
   console.log('  养老护理院复核负责人: reviewer / 123456');
   console.log('  系统管理员: admin / 123456');
-  console.log('Care plans seeded: 4 (四类演示数据: 待核验、核验失败、核验完成、复杂病例)');
+  console.log('');
+  console.log('Care plans seeded: 8');
+  console.log('  - 待核验 (pending_verification): 2 条');
+  console.log('  - 核验失败 (verification_failed): 5 条');
+  console.log('  - 核验完成 (verification_completed): 1 条');
+  console.log('');
+  console.log('Appeals seeded: 6（覆盖全部 6 种申诉状态）');
+  console.log('  - submitted 已提交: AP-2024-0002');
+  console.log('  - accepted 已受理: AP-2024-0003');
+  console.log('  - pending_correction 待补正: AP-2024-0001');
+  console.log('  - resubmitted 已再次提交: AP-2024-0004');
+  console.log('  - completed 已完成: AP-2024-0005');
+  console.log('  - rejected 已驳回（仅 admin 可见）: AP-2024-0006');
 }
 
 if (require.main === module) {

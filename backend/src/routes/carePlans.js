@@ -1,6 +1,7 @@
 const express = require('express');
 const { query, queryOne, run } = require('../db');
 const { authMiddleware, roleMiddleware, addAuditTrail } = require('../middleware/auth');
+const { getRoleAppealScope } = require('./appeals');
 
 const router = express.Router();
 
@@ -166,14 +167,23 @@ router.get('/:id', authMiddleware, (req, res) => {
     [id]
   );
   const auditTrails = query('SELECT * FROM audit_trails WHERE care_plan_id = ? ORDER BY created_at DESC', [id]);
+
+  const appealAllowed = getRoleAppealScope(userRole);
+  let appealsWhere = ['care_plan_id = ?', `status IN (${appealAllowed.map(() => '?').join(',')})`];
+  let appealsParams = [id, ...appealAllowed];
+  if (userRole === 'registrar') {
+    appealsWhere.push('submitter_id = ?');
+    appealsParams.push(req.user.id);
+  }
+  const appealsSql = `WHERE ${appealsWhere.join(' AND ')}`;
   const appeals = query(
     `SELECT a.*, u.name as submitter_name, u2.name as handler_name
      FROM appeals a
      LEFT JOIN users u ON a.submitter_id = u.id
      LEFT JOIN users u2 ON a.handler_id = u2.id
-     WHERE a.care_plan_id = ?
+     ${appealsSql}
      ORDER BY a.submitted_at DESC`,
-    [id]
+    appealsParams
   );
 
   const attachmentsGrouped = {

@@ -5,7 +5,8 @@ const { initDb } = require('./db');
 
 const authRoutes = require('./routes/auth');
 const carePlanRoutes = require('./routes/carePlans');
-const appealRoutes = require('./routes/appeals');
+const appealModule = require('./routes/appeals');
+const appealRoutes = appealModule.router || appealModule;
 
 const app = express();
 const PORT = 8001;

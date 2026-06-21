@@ -163,7 +163,26 @@
                 入住评估（入口数据）
                 <span class="ml-2 text-xs text-gray-400">{{ attachments_grouped?.admission_assessment?.length || 0 }} 个</span>
               </h3>
-              <AttachmentList :list="attachments_grouped?.admission_assessment || []" />
+              <div v-if="!attachments_grouped?.admission_assessment?.length" class="text-xs text-gray-400 ml-4 py-2">
+                暂无附件
+              </div>
+              <div v-else class="space-y-2 ml-4">
+                <div
+                  v-for="att in attachments_grouped.admission_assessment"
+                  :key="att.id"
+                  class="flex items-center p-2 border border-gray-200 rounded hover:bg-gray-50"
+                >
+                  <div class="w-8 h-8 bg-gray-100 rounded flex items-center justify-center mr-2 text-sm">
+                    📄
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="text-sm font-medium text-gray-900 truncate">{{ att.original_name }}</div>
+                    <div class="text-xs text-gray-500">
+                      {{ att.uploader_name }} · {{ formatSize(att.file_size) }} · {{ formatDate(att.uploaded_at) }}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div>
@@ -172,7 +191,26 @@
                 护理计划（过程核对）
                 <span class="ml-2 text-xs text-gray-400">{{ attachments_grouped?.care_plan?.length || 0 }} 个</span>
               </h3>
-              <AttachmentList :list="attachments_grouped?.care_plan || []" />
+              <div v-if="!attachments_grouped?.care_plan?.length" class="text-xs text-gray-400 ml-4 py-2">
+                暂无附件
+              </div>
+              <div v-else class="space-y-2 ml-4">
+                <div
+                  v-for="att in attachments_grouped.care_plan"
+                  :key="att.id"
+                  class="flex items-center p-2 border border-gray-200 rounded hover:bg-gray-50"
+                >
+                  <div class="w-8 h-8 bg-gray-100 rounded flex items-center justify-center mr-2 text-sm">
+                    📄
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="text-sm font-medium text-gray-900 truncate">{{ att.original_name }}</div>
+                    <div class="text-xs text-gray-500">
+                      {{ att.uploader_name }} · {{ formatSize(att.file_size) }} · {{ formatDate(att.uploaded_at) }}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div>
@@ -181,15 +219,47 @@
                 家属确认（最终证据）
                 <span class="ml-2 text-xs text-gray-400">{{ attachments_grouped?.family_confirmation?.length || 0 }} 个</span>
               </h3>
-              <AttachmentList :list="attachments_grouped?.family_confirmation || []" />
-              <p v-if="!attachments_grouped?.family_confirmation?.length" class="text-xs text-gray-400 ml-4 mt-1">
+              <div v-if="!attachments_grouped?.family_confirmation?.length" class="text-xs text-gray-400 ml-4 mt-1 py-2">
                 家属确认附件将在复核归档后补充
-              </p>
+              </div>
+              <div v-else class="space-y-2 ml-4">
+                <div
+                  v-for="att in attachments_grouped.family_confirmation"
+                  :key="att.id"
+                  class="flex items-center p-2 border border-gray-200 rounded hover:bg-gray-50"
+                >
+                  <div class="w-8 h-8 bg-gray-100 rounded flex items-center justify-center mr-2 text-sm">
+                    📄
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="text-sm font-medium text-gray-900 truncate">{{ att.original_name }}</div>
+                    <div class="text-xs text-gray-500">
+                      {{ att.uploader_name }} · {{ formatSize(att.file_size) }} · {{ formatDate(att.uploaded_at) }}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div v-if="attachments_grouped?.other?.length > 0">
               <h3 class="text-sm font-medium text-gray-700 mb-2">其他附件</h3>
-              <AttachmentList :list="attachments_grouped.other" />
+              <div class="space-y-2 ml-4">
+                <div
+                  v-for="att in attachments_grouped.other"
+                  :key="att.id"
+                  class="flex items-center p-2 border border-gray-200 rounded hover:bg-gray-50"
+                >
+                  <div class="w-8 h-8 bg-gray-100 rounded flex items-center justify-center mr-2 text-sm">
+                    📄
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="text-sm font-medium text-gray-900 truncate">{{ att.original_name }}</div>
+                    <div class="text-xs text-gray-500">
+                      {{ att.uploader_name }} · {{ formatSize(att.file_size) }} · {{ formatDate(att.uploaded_at) }}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -427,32 +497,6 @@ const statusLabels: Record<string, string> = {
   verifying: '核验中',
   verification_failed: '核验失败',
   verification_completed: '核验完成',
-};
-
-const AttachmentList = {
-  props: ['list'],
-  template: `
-    <div v-if="!list || list.length === 0" class="text-xs text-gray-400 ml-4 py-2">
-      暂无附件
-    </div>
-    <div v-else class="space-y-2 ml-4">
-      <div
-        v-for="att in list"
-        :key="att.id"
-        class="flex items-center p-2 border border-gray-200 rounded hover:bg-gray-50"
-      >
-        <div class="w-8 h-8 bg-gray-100 rounded flex items-center justify-center mr-2 text-sm">
-          📄
-        </div>
-        <div class="flex-1 min-w-0">
-          <div class="text-sm font-medium text-gray-900 truncate">{{ att.original_name }}</div>
-          <div class="text-xs text-gray-500">
-            {{ att.uploader_name }} · {{ formatSize(att.file_size) }} · {{ formatDate(att.uploaded_at) }}
-          </div>
-        </div>
-      </div>
-    </div>
-  `,
 };
 
 const formatSize = (bytes: number) => {
