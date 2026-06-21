@@ -91,6 +91,7 @@ func createTables() {
 		operator_role TEXT NOT NULL,
 		remark TEXT,
 		failure_reason TEXT,
+		exception_reason TEXT,
 		created_at DATETIME NOT NULL,
 		FOREIGN KEY (work_order_id) REFERENCES work_orders(id)
 	);

@@ -54,7 +54,13 @@ export default function WorkOrderList(props) {
   }
 
   const canCreate = () => props.user?.role === '报修登记员'
-  const canEdit = () => props.user?.role === '报修登记员' || props.user?.role === '客服管家'
+  const canEdit = (order) => {
+    if (!order || order.stage === '已归档') return false
+    const role = props.user?.role
+    if (role === '客服管家') return order.stage === '业主报修' || order.stage === '维修派单'
+    if (role === '报修登记员') return order.stage === '业主报修' && order.created_by === props.user?.id
+    return false
+  }
   const canAuditBatch = () => props.user?.role === '报修审核主管'
   const canReviewBatch = () => props.user?.role === '物业服务中心复核负责人'
 
@@ -192,7 +198,7 @@ export default function WorkOrderList(props) {
                   <td style="color:#6b7280; font-size:12px;">{new Date(o.created_at).toLocaleString('zh-CN')}</td>
                   <td>
                     <button class="btn-link" onClick={() => setDetailId(o.id)}>详情</button>
-                    <Show when={canEdit()}>
+                    <Show when={canEdit(o)}>
                       <button class="btn-link" onClick={() => setShowSupplement(o)}>补正/补录</button>
                     </Show>
                   </td>
