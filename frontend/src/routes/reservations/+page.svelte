@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { currentUser } from '$lib/stores';
-  import type { ExperimentReservation, BulkResult, BulkResultItem } from '$lib/types';
+  import type { ExperimentReservation, BulkResult } from '$lib/types';
+  import ReservationForm from '$lib/components/ReservationForm.svelte';
 
   $: user = $currentUser;
 
@@ -19,6 +20,10 @@
   let bulkStatus = '';
   let bulkRemark = '';
   let showCreateModal = false;
+  let createSubmitting = false;
+  let createError = '';
+  let createSuccess = '';
+  let formRef: ReservationForm;
 
   $: allSelected = reservations.length > 0 && reservations.every((r) => selectedIds.has(r.id));
   $: someSelected = selectedIds.size > 0;
@@ -34,6 +39,7 @@
       const res = await fetch(`/api/reservations?${params.toString()}`);
       reservations = await res.json();
       selectedIds.clear();
+      selectedIds = new Set(selectedIds);
     } finally {
       loading = false;
     }
@@ -124,6 +130,42 @@
     URL.revokeObjectURL(url);
   }
 
+  async function submitCreate() {
+    const err = formRef.validate();
+    if (err) {
+      createError = err;
+      return;
+    }
+    createError = '';
+    createSuccess = '';
+    createSubmitting = true;
+
+    try {
+      const payload = formRef.getPayload();
+      const res = await fetch('/api/reservations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        createError = text || '创建失败';
+        return;
+      }
+      createSuccess = '实验预约单创建成功！';
+      await loadData();
+      setTimeout(() => {
+        showCreateModal = false;
+        createSuccess = '';
+        createError = '';
+      }, 1200);
+    } catch (e) {
+      createError = (e as Error).message;
+    } finally {
+      createSubmitting = false;
+    }
+  }
+
   $: bulkTargetStatus = (() => {
     if (!selectedIds.size) return '';
     const selected = reservations.filter((r) => selectedIds.has(r.id));
@@ -139,7 +181,7 @@
     <div class="card-title">📋 实验预约单列表</div>
     <div style="display:flex;gap:8px;">
       {#if user?.role === '实验助教'}
-        <button class="btn btn-primary" on:click={() => (showCreateModal = true)}>
+        <button class="btn btn-primary" on:click={() => { showCreateModal = true; createError = ''; createSuccess = ''; }}>
           + 新建预约单
         </button>
       {/if}
@@ -338,6 +380,35 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-primary" on:click={() => (showBulkResultModal = false)}>确定</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if showCreateModal && user}
+  <div class="modal-backdrop" on:click={() => !createSubmitting && (showCreateModal = false)}>
+    <div class="modal" style="max-width:880px;" on:click|stopPropagation>
+      <div class="modal-header">
+        <div class="modal-title">📝 新建实验预约单</div>
+        <button class="modal-close" on:click={() => !createSubmitting && (showCreateModal = false)} disabled={createSubmitting}>×</button>
+      </div>
+      <div class="modal-body" style="max-height:70vh;overflow:auto;">
+        {#if createSuccess}
+          <div class="alert alert-success">{createSuccess}</div>
+        {/if}
+        <ReservationForm
+          bind:this={formRef}
+          mode="create"
+          {user}
+          submitting={createSubmitting}
+          errorMsg={createError}
+        />
+      </div>
+      <div class="modal-footer">
+        <button class="btn" on:click={() => (showCreateModal = false)} disabled={createSubmitting}>取消</button>
+        <button class="btn btn-primary" on:click={submitCreate} disabled={createSubmitting}>
+          {createSubmitting ? '提交中...' : '✓ 提交创建'}
+        </button>
       </div>
     </div>
   </div>

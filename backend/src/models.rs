@@ -181,6 +181,7 @@ pub struct BulkResult {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateReservationRequest {
+    pub operator_id: String,
     pub course_name: String,
     pub experiment_name: String,
     pub lab_room: String,

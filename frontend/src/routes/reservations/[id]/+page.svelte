@@ -8,8 +8,8 @@
     ReservationRecord,
     AuditLog,
     StatusTransitionRequest,
-    SupplementalRecordRequest,
   } from '$lib/types';
+  import ReservationForm from '$lib/components/ReservationForm.svelte';
 
   $: user = $currentUser;
   $: reservationId = $page.params.id;
@@ -26,10 +26,20 @@
   let transitionRemark = '';
   let deanOpinion = '';
   let closeReason = '';
+  let transitionSubmitting = false;
+  let transitionError = '';
+
+  let showEditModal = false;
+  let editSubmitting = false;
+  let editError = '';
+  let editSuccess = '';
+  let editFormRef: ReservationForm;
 
   let showSupplementModal = false;
   let supplementContent = '';
   let supplementRemark = '';
+  let supplementSubmitting = false;
+  let supplementError = '';
 
   async function loadAll() {
     loading = true;
@@ -68,6 +78,14 @@
     return '';
   }
 
+  function canEdit(): boolean {
+    if (!user || !reservation) return false;
+    if (reservation.status === '已关闭') return false;
+    if (user.role !== '实验助教') return false;
+    if (reservation.ta_id !== user.id) return false;
+    return true;
+  }
+
   function canSupplement(): boolean {
     if (!user || !reservation) return false;
     if (reservation.status === '已关闭') return false;
@@ -79,62 +97,120 @@
     transitionRemark = '';
     deanOpinion = '';
     closeReason = '';
+    transitionError = '';
+    transitionSubmitting = false;
     showTransitionModal = true;
   }
 
   async function doTransition() {
     if (!reservation || !user) return;
-    const req: StatusTransitionRequest = {
-      reservation_id: reservation.id,
-      version: reservation.version,
-      operator_id: user.id,
-      new_status: transitionTo,
-      remark: transitionRemark || undefined,
-      dean_opinion: deanOpinion || undefined,
-      close_reason: closeReason || undefined,
-    };
-    const res = await fetch('/api/reservations/transition', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
-    });
-    if (!res.ok) {
-      const msg = await res.text();
-      alert('操作失败：' + msg);
+    transitionSubmitting = true;
+    transitionError = '';
+    try {
+      const req: StatusTransitionRequest = {
+        reservation_id: reservation.id,
+        version: reservation.version,
+        operator_id: user.id,
+        new_status: transitionTo,
+        remark: transitionRemark || undefined,
+        dean_opinion: deanOpinion || undefined,
+        close_reason: closeReason || undefined,
+      };
+      const res = await fetch('/api/reservations/transition', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+      });
+      if (!res.ok) {
+        transitionError = await res.text();
+        return;
+      }
+      showTransitionModal = false;
+      await loadAll();
+    } catch (e) {
+      transitionError = (e as Error).message;
+    } finally {
+      transitionSubmitting = false;
+    }
+  }
+
+  function openEdit() {
+    showEditModal = true;
+    editError = '';
+    editSuccess = '';
+    editSubmitting = false;
+  }
+
+  async function doEdit() {
+    if (!reservation || !user) return;
+    const err = editFormRef.validate();
+    if (err) {
+      editError = err;
       return;
     }
-    showTransitionModal = false;
-    await loadAll();
+    editSubmitting = true;
+    editError = '';
+    try {
+      const payload = editFormRef.getPayload();
+      const res = await fetch('/api/reservations', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        editError = await res.text();
+        return;
+      }
+      editSuccess = '补正成功，版本号已递增，正在刷新...';
+      setTimeout(async () => {
+        showEditModal = false;
+        await loadAll();
+      }, 900);
+    } catch (e) {
+      editError = (e as Error).message;
+    } finally {
+      editSubmitting = false;
+    }
   }
 
   async function doSupplement() {
     if (!reservation || !user) return;
-    const data: Record<string, any> = {};
-    try {
-      data.content = JSON.parse(supplementContent);
-    } catch {
-      data.content = supplementContent;
-    }
-    const req: SupplementalRecordRequest = {
-      reservation_id: reservation.id,
-      operator_id: user.id,
-      record_data: data,
-      remark: supplementRemark || undefined,
-    };
-    const res = await fetch('/api/reservations/supplement', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
-    });
-    if (!res.ok) {
-      const msg = await res.text();
-      alert('提交失败：' + msg);
+    if (!supplementContent.trim()) {
+      supplementError = '请填写补录内容';
       return;
     }
-    showSupplementModal = false;
-    supplementContent = '';
-    supplementRemark = '';
-    await loadAll();
+    supplementSubmitting = true;
+    supplementError = '';
+    try {
+      let data: any;
+      try {
+        data = { content: JSON.parse(supplementContent) };
+      } catch {
+        data = { content: supplementContent };
+      }
+      const res = await fetch('/api/reservations/supplement', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservation_id: reservation.id,
+          operator_id: user.id,
+          record_data: data,
+          remark: supplementRemark || undefined,
+        }),
+      });
+      if (!res.ok) {
+        supplementError = await res.text();
+        return;
+      }
+      showSupplementModal = false;
+      supplementContent = '';
+      supplementRemark = '';
+      await loadAll();
+    } catch (e) {
+      supplementError = (e as Error).message;
+    } finally {
+      supplementSubmitting = false;
+    }
   }
 
   $: originalRecords = records.filter((r) => r.source === '原始记录');
@@ -142,7 +218,18 @@
 
   function formatData(data: Record<string, any>): string {
     if (typeof data.content === 'string') return data.content;
-    return JSON.stringify(data, null, 2);
+    if (data.content !== undefined) {
+      try {
+        return JSON.stringify(data.content, null, 2);
+      } catch {
+        return String(data.content);
+      }
+    }
+    try {
+      return JSON.stringify(data, null, 2);
+    } catch {
+      return String(data);
+    }
   }
 
   function formatTime(t: string): string {
@@ -155,7 +242,7 @@
 </script>
 
 <div>
-  <div style="display:flex;gap:8px;margin-bottom:16px;">
+  <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;">
     <button class="btn" on:click={() => goto('/reservations')}>← 返回列表</button>
     <button class="btn" on:click={loadAll}>🔄 刷新</button>
     {#if reservation && canTransitionTo(reservation.status)}
@@ -163,9 +250,14 @@
         变更为「{canTransitionTo(reservation.status)}」
       </button>
     {/if}
+    {#if canEdit()}
+      <button class="btn btn-success" on:click={openEdit}>
+        ✏️ 补正（编辑三模块信息）
+      </button>
+    {/if}
     {#if canSupplement()}
-      <button class="btn btn-success" on:click={() => (showSupplementModal = true)}>
-        ✏️ 补正 / 提交补录记录
+      <button class="btn" on:click={() => { showSupplementModal = true; supplementError = ''; }}>
+        📎 提交补录记录
       </button>
     {/if}
   </div>
@@ -177,13 +269,16 @@
   {:else if reservation}
     <div class="card" style="margin-bottom:20px;">
       <div class="card-header">
-        <div style="display:flex;align-items:center;gap:12px;">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
           <span class="card-title">{reservation.reservation_no}</span>
           <span class={statusBadge(reservation.status)}>{reservation.status}</span>
           <span style="font-size:12px;color:var(--color-text-muted);">版本 v{reservation.version}</span>
+          {#if reservation.handler_name}
+            <span style="font-size:12px;color:var(--color-text-muted);">处理人：{reservation.handler_name}</span>
+          {/if}
         </div>
         <div style="font-size:12px;color:var(--color-text-muted);">
-          创建时间：{formatTime(reservation.created_at)} · 更新时间：{formatTime(reservation.updated_at)}
+          创建：{formatTime(reservation.created_at)} · 更新：{formatTime(reservation.updated_at)}
         </div>
       </div>
       <div class="info-grid">
@@ -195,7 +290,7 @@
         <div class="info-item"><span class="info-label">实验助教：</span><span class="info-value">{reservation.ta_name}</span></div>
         <div class="info-item"><span class="info-label">预约日期：</span><span class="info-value">{reservation.scheduled_date}</span></div>
         <div class="info-item"><span class="info-label">时间节次：</span><span class="info-value">{reservation.scheduled_time_slot}</span></div>
-        <div class="info-item"><span class="info-label">处理人：</span><span class="info-value">{reservation.handler_name || '暂无'}</span></div>
+        <div class="info-item"><span class="info-label">处理人：</span><span class="info-value">{reservation.handler_name || '-'}</span></div>
         {#if reservation.dean_opinion}
           <div class="info-item" style="grid-column: 1 / -1;"><span class="info-label">学院负责人意见：</span><span class="info-value">{reservation.dean_opinion}</span></div>
         {/if}
@@ -381,15 +476,18 @@
 </div>
 
 {#if showTransitionModal && reservation}
-  <div class="modal-backdrop" on:click={() => (showTransitionModal = false)}>
+  <div class="modal-backdrop" on:click={() => !transitionSubmitting && (showTransitionModal = false)}>
     <div class="modal" on:click|stopPropagation>
       <div class="modal-header">
         <div class="modal-title">
           状态变更：{reservation.status} → <span class="badge badge-processing">{transitionTo}</span>
         </div>
-        <button class="modal-close" on:click={() => (showTransitionModal = false)}>×</button>
+        <button class="modal-close" on:click={() => !transitionSubmitting && (showTransitionModal = false)} disabled={transitionSubmitting}>×</button>
       </div>
       <div class="modal-body">
+        {#if transitionError}
+          <div class="alert alert-error">{transitionError}</div>
+        {/if}
         <div class="form-group">
           <label class="form-label">操作备注（审计轨迹记录）</label>
           <textarea class="form-textarea" bind:value={transitionRemark} placeholder="请填写变更说明"></textarea>
@@ -409,28 +507,66 @@
         {/if}
       </div>
       <div class="modal-footer">
-        <button class="btn" on:click={() => (showTransitionModal = false)}>取消</button>
-        <button class="btn btn-primary" on:click={doTransition}>确认提交</button>
+        <button class="btn" on:click={() => (showTransitionModal = false)} disabled={transitionSubmitting}>取消</button>
+        <button class="btn btn-primary" on:click={doTransition} disabled={transitionSubmitting}>
+          {transitionSubmitting ? '提交中...' : '确认提交'}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if showEditModal && reservation && user}
+  <div class="modal-backdrop" on:click={() => !editSubmitting && (showEditModal = false)}>
+    <div class="modal" style="max-width:880px;" on:click|stopPropagation>
+      <div class="modal-header">
+        <div class="modal-title">✏️ 补正实验预约单（v{reservation.version} → v{reservation.version + 1}）</div>
+        <button class="modal-close" on:click={() => !editSubmitting && (showEditModal = false)} disabled={editSubmitting}>×</button>
+      </div>
+      <div class="modal-body" style="max-height:70vh;overflow:auto;">
+        {#if editSuccess}
+          <div class="alert alert-success">{editSuccess}</div>
+        {/if}
+        <div class="alert alert-warning" style="margin-bottom:16px;">
+          当前版本 v{reservation.version}，提交后版本号自动递增并写入审计轨迹（含补正备注）。
+        </div>
+        <ReservationForm
+          bind:this={editFormRef}
+          mode="edit"
+          {user}
+          existing={reservation}
+          submitting={editSubmitting}
+          errorMsg={editError}
+        />
+      </div>
+      <div class="modal-footer">
+        <button class="btn" on:click={() => (showEditModal = false)} disabled={editSubmitting}>取消</button>
+        <button class="btn btn-success" on:click={doEdit} disabled={editSubmitting}>
+          {editSubmitting ? '提交中...' : '✓ 提交补正'}
+        </button>
       </div>
     </div>
   </div>
 {/if}
 
 {#if showSupplementModal}
-  <div class="modal-backdrop" on:click={() => (showSupplementModal = false)}>
+  <div class="modal-backdrop" on:click={() => !supplementSubmitting && (showSupplementModal = false)}>
     <div class="modal" on:click|stopPropagation>
       <div class="modal-header">
-        <div class="modal-title">提交补录记录 / 补正</div>
-        <button class="modal-close" on:click={() => (showSupplementModal = false)}>×</button>
+        <div class="modal-title">📎 提交补录记录</div>
+        <button class="modal-close" on:click={() => !supplementSubmitting && (showSupplementModal = false)} disabled={supplementSubmitting}>×</button>
       </div>
       <div class="modal-body">
+        {#if supplementError}
+          <div class="alert alert-error">{supplementError}</div>
+        {/if}
         <div class="form-group">
           <label class="form-label">补录内容 <span class="required">*</span></label>
           <textarea
             class="form-textarea"
-            bind:value={supplementContent}
             style="min-height:160px;"
-            placeholder="请填写需要补录或补正的内容。支持 JSON 或纯文本。"
+            bind:value={supplementContent}
+            placeholder="请填写需要补录的内容。支持 JSON 或纯文本。"
           ></textarea>
         </div>
         <div class="form-group">
@@ -438,12 +574,14 @@
           <input type="text" class="form-input" bind:value={supplementRemark} placeholder="说明补录原因" />
         </div>
         <div class="alert alert-warning">
-          补录记录将以「补录记录」来源与「原始记录」分栏展示，包含来源、时间和提交人。
+          补录记录将与原始记录分栏展示，包含来源、时间和提交人。
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn" on:click={() => (showSupplementModal = false)}>取消</button>
-        <button class="btn btn-success" on:click={doSupplement}>提交补录</button>
+        <button class="btn" on:click={() => (showSupplementModal = false)} disabled={supplementSubmitting}>取消</button>
+        <button class="btn btn-success" on:click={doSupplement} disabled={supplementSubmitting}>
+          {supplementSubmitting ? '提交中...' : '提交补录'}
+        </button>
       </div>
     </div>
   </div>

@@ -165,9 +165,38 @@ impl Database {
         Ok(users)
     }
 
-    pub fn create_reservation(&self, req: &CreateReservationRequest) -> Result<ExperimentReservation> {
+    pub fn create_reservation(&self, req: &CreateReservationRequest) -> Result<Result<ExperimentReservation, String>> {
         let conn = self.conn.lock().unwrap();
         let now = Utc::now();
+
+        let operator = match self.get_user_unchecked(&conn, &req.operator_id)? {
+            Some(u) => u,
+            None => {
+                return Ok(Err("操作人不存在，越权操作".to_string()));
+            }
+        };
+
+        if operator.role.as_str() != "实验助教" {
+            return Ok(Err(format!("越权操作：只有'实验助教'可以创建实验预约单，当前角色为'{}'", operator.role.as_str())));
+        }
+
+        if req.ta_id != operator.id {
+            return Ok(Err("实验助教ID必须与当前登录人一致".to_string()));
+        }
+
+        if req.course_name.trim().is_empty()
+            || req.experiment_name.trim().is_empty()
+            || req.lab_room.trim().is_empty()
+            || req.class_name.trim().is_empty()
+            || req.student_count <= 0
+            || req.scheduled_date.trim().is_empty()
+            || req.scheduled_time_slot.trim().is_empty()
+            || req.experiment_purpose.trim().is_empty()
+            || req.experiment_content.trim().is_empty()
+        {
+            return Ok(Err("缺证据：必填字段不能为空，学生人数必须大于0".to_string()));
+        }
+
         let id = Uuid::new_v4().to_string();
         let reservation_no = format!("RES-{}-{:04}", now.format("%Y%m%d%H%M%S"), rand::random::<u16>() % 10000);
 
@@ -276,7 +305,8 @@ impl Database {
             now,
         )?;
 
-        Ok(reservation)
+        drop(conn);
+        Ok(Ok(self.get_reservation(&reservation.id)?.unwrap()))
     }
 
     fn add_audit_log_unchecked(
@@ -945,6 +975,7 @@ impl Database {
 
         if let Some(ta) = ta1.clone() {
             let req = CreateReservationRequest {
+                operator_id: ta.id.clone(),
                 course_name: "有机化学实验".to_string(),
                 experiment_name: "乙酸乙酯的制备".to_string(),
                 lab_room: "化学实验楼A301".to_string(),
@@ -970,11 +1001,12 @@ impl Database {
                 experiment_purpose: "掌握酯化反应原理及分馏操作技术".to_string(),
                 experiment_content: "冰醋酸与无水乙醇在浓硫酸催化下加热回流制备乙酸乙酯，经饱和碳酸钠、饱和食盐水、饱和氯化钙洗涤，无水硫酸镁干燥后蒸馏收集产物。".to_string(),
             };
-            let _ = self.create_reservation(&req)?;
+            let _ = self.create_reservation(&req)?.map_err(|e| rusqlite::Error::InvalidQuery)?;
         }
 
         if let Some(ta) = ta1.clone() {
             let req = CreateReservationRequest {
+                operator_id: ta.id.clone(),
                 course_name: "分析化学实验".to_string(),
                 experiment_name: "酸碱滴定法".to_string(),
                 lab_room: "化学实验楼B205".to_string(),
@@ -1000,7 +1032,7 @@ impl Database {
                 experiment_purpose: "学习滴定分析基本操作，掌握酸碱滴定原理".to_string(),
                 experiment_content: "用邻苯二甲酸氢钾标定NaOH溶液，然后用标定后的NaOH溶液滴定未知浓度的HCl溶液。".to_string(),
             };
-            let mut r = self.create_reservation(&req)?;
+            let mut r = self.create_reservation(&req)?.map_err(|e| rusqlite::Error::InvalidQuery)?;
 
             let admin001 = self.get_user("admin001")?.unwrap();
             let _ = self.transition_status(&StatusTransitionRequest {
@@ -1011,7 +1043,7 @@ impl Database {
                 remark: Some("实验室已安排，耗材正在准备".to_string()),
                 dean_opinion: None,
                 close_reason: None,
-            })?;
+            })?.map_err(|e| rusqlite::Error::InvalidQuery)?;
             r = self.get_reservation(&r.id)?.unwrap();
 
             let dean001 = self.get_user("dean001")?.unwrap();
@@ -1023,11 +1055,12 @@ impl Database {
                 remark: Some("实验方案合理，安全措施到位".to_string()),
                 dean_opinion: Some("同意通过，实验按计划开展。请做好课后实验器材回收和废液处理。".to_string()),
                 close_reason: Some("复核通过，预约完成".to_string()),
-            })?;
+            })?.map_err(|e| rusqlite::Error::InvalidQuery)?;
         }
 
         if let Some(ta) = ta2.clone() {
             let req = CreateReservationRequest {
+                operator_id: ta.id.clone(),
                 course_name: "大学物理实验".to_string(),
                 experiment_name: "牛顿第二定律验证".to_string(),
                 lab_room: "物理实验楼C102".to_string(),
@@ -1053,7 +1086,7 @@ impl Database {
                 experiment_purpose: "验证牛顿第二定律F=ma".to_string(),
                 experiment_content: "使用气垫导轨和光电计时器，测量不同外力下滑块的加速度，验证力与加速度的线性关系。".to_string(),
             };
-            let r = self.create_reservation(&req)?;
+            let r = self.create_reservation(&req)?.map_err(|e| rusqlite::Error::InvalidQuery)?;
 
             let admin002 = self.get_user("admin002")?.unwrap();
             let _ = self.transition_status(&StatusTransitionRequest {
@@ -1064,7 +1097,7 @@ impl Database {
                 remark: Some("实验室安排中".to_string()),
                 dean_opinion: None,
                 close_reason: None,
-            })?;
+            })?.map_err(|e| rusqlite::Error::InvalidQuery)?;
 
             let _ = self.add_supplemental_record(&SupplementalRecordRequest {
                 reservation_id: r.id.clone(),
@@ -1074,11 +1107,12 @@ impl Database {
                     "emergency_kit_check": true,
                 }),
                 remark: Some("补正：应急药箱已检查完毕".to_string()),
-            })?;
+            })?.map_err(|e| rusqlite::Error::InvalidQuery)?;
         }
 
         if let Some(ta) = ta2.clone() {
             let req = CreateReservationRequest {
+                operator_id: ta.id.clone(),
                 course_name: "光学实验".to_string(),
                 experiment_name: "迈克尔逊干涉仪".to_string(),
                 lab_room: "物理实验楼D401".to_string(),
@@ -1104,7 +1138,7 @@ impl Database {
                 experiment_purpose: "观察等倾干涉条纹，测量氦氖激光波长".to_string(),
                 experiment_content: "调节迈克尔逊干涉仪，观察等倾干涉和等厚干涉条纹，通过计数移动反射镜过程中涌出或陷入的条纹数计算激光波长。".to_string(),
             };
-            let _ = self.create_reservation(&req)?;
+            let _ = self.create_reservation(&req)?.map_err(|e| rusqlite::Error::InvalidQuery)?;
         }
 
         Ok(())

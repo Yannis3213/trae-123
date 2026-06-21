@@ -66,10 +66,14 @@ fn get_reservation(db: &State<Db>, id: String) -> Option<Json<ExperimentReservat
 }
 
 #[post("/reservations", format = "json", data = "<req>")]
-fn create_reservation(db: &State<Db>, req: Json<CreateReservationRequest>) -> Result<Json<ExperimentReservation>, Status> {
+fn create_reservation(
+    db: &State<Db>,
+    req: Json<CreateReservationRequest>,
+) -> Result<Json<ExperimentReservation>, (Status, Json<String>)> {
     match db.create_reservation(&req.into_inner()) {
-        Ok(r) => Ok(Json(r)),
-        Err(_) => Err(Status::InternalServerError),
+        Ok(Ok(r)) => Ok(Json(r)),
+        Ok(Err(e)) => Err((Status::BadRequest, Json(e))),
+        Err(_) => Err((Status::InternalServerError, Json("数据库错误".to_string()))),
     }
 }
 
