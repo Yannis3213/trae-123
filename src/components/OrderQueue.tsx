@@ -166,7 +166,7 @@ export default function OrderQueue() {
                   <td className="px-4 py-3">
                     <StatusBadge status={order.status} size="sm" />
                   </td>
-                  <td className="px-4 py-3 text-sm text-gray-400">{order.created_by_name || `用户${order.created_by}`}</td>
+                  <td className="px-4 py-3 text-sm text-gray-400">{order.created_by_name}</td>
                   <td className="px-4 py-3 text-sm text-gray-400">{new Date(order.created_at).toLocaleString('zh-CN')}</td>
                   <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                     <button

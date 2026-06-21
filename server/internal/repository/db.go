@@ -64,12 +64,13 @@ func createTables(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS order_items (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			order_id INTEGER NOT NULL,
-			record_id INTEGER NOT NULL DEFAULT 0,
+			record_id INTEGER NOT NULL,
 			product_name TEXT NOT NULL,
 			quantity REAL NOT NULL,
 			unit TEXT NOT NULL,
 			unit_price REAL NOT NULL,
-			FOREIGN KEY (order_id) REFERENCES purchase_orders(id)
+			FOREIGN KEY (order_id) REFERENCES purchase_orders(id),
+			FOREIGN KEY (record_id) REFERENCES order_records(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS order_records (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,11 +98,13 @@ func createTables(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS failure_records (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			order_id INTEGER NOT NULL,
+			trace_id INTEGER NOT NULL DEFAULT 0,
 			failure_type TEXT NOT NULL,
 			description TEXT NOT NULL DEFAULT '',
 			occurred_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			resolved INTEGER NOT NULL DEFAULT 0,
-			FOREIGN KEY (order_id) REFERENCES purchase_orders(id)
+			FOREIGN KEY (order_id) REFERENCES purchase_orders(id),
+			FOREIGN KEY (trace_id) REFERENCES order_traces(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS evidence_summaries (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,12 +119,14 @@ func createTables(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS attachments (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			order_id INTEGER NOT NULL,
+			evidence_id INTEGER NOT NULL DEFAULT 0,
 			file_name TEXT NOT NULL,
 			file_path TEXT NOT NULL,
 			file_type TEXT NOT NULL DEFAULT '',
 			uploaded_by INTEGER NOT NULL,
 			uploaded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (order_id) REFERENCES purchase_orders(id),
+			FOREIGN KEY (evidence_id) REFERENCES evidence_summaries(id) ON DELETE SET NULL,
 			FOREIGN KEY (uploaded_by) REFERENCES users(id)
 		)`,
 	}
@@ -145,8 +150,10 @@ func createIndexes(db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_order_records_order_id ON order_records(order_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_order_traces_order_id ON order_traces(order_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_failure_records_order_id ON failure_records(order_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_failure_records_trace_id ON failure_records(trace_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_evidence_summaries_order_id ON evidence_summaries(order_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_attachments_order_id ON attachments(order_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_attachments_evidence_id ON attachments(evidence_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)`,
 		`CREATE INDEX IF NOT EXISTS idx_users_role ON users(role)`,
 	}
@@ -238,56 +245,6 @@ func seedData(db *sql.DB) error {
 		orderIDs[i], _ = res.LastInsertId()
 	}
 
-	orderItemsData := []struct {
-		orderID     int64
-		productName string
-		quantity    float64
-		unit        string
-		unitPrice   float64
-	}{
-		{orderIDs[0], "有机白菜", 500, "公斤", 2.80},
-		{orderIDs[0], "新鲜土豆", 800, "公斤", 3.50},
-		{orderIDs[0], "红富士苹果", 300, "公斤", 8.50},
-		{orderIDs[0], "优质猪肉", 200, "公斤", 28.00},
-		{orderIDs[1], "有机花菜", 400, "公斤", 4.20},
-		{orderIDs[1], "鲜鸡蛋", 1000, "个", 1.50},
-		{orderIDs[1], "三文鱼", 50, "公斤", 68.00},
-		{orderIDs[2], "有机菠菜", 600, "公斤", 5.80},
-		{orderIDs[2], "进口牛肉", 150, "公斤", 65.00},
-		{orderIDs[2], "鲜虾", 100, "公斤", 55.00},
-		{orderIDs[3], "有机胡萝卜", 700, "公斤", 3.20},
-		{orderIDs[3], "有机西红柿", 500, "公斤", 4.50},
-		{orderIDs[4], "有机生菜", 300, "公斤", 6.80},
-		{orderIDs[4], "冰鲜带鱼", 200, "公斤", 32.50},
-		{orderIDs[4], "优质鸡肉", 250, "公斤", 22.00},
-		{orderIDs[5], "有机青椒", 400, "公斤", 5.60},
-		{orderIDs[5], "有机黄瓜", 500, "公斤", 4.20},
-		{orderIDs[5], "鲜牛奶", 200, "箱", 18.50},
-		{orderIDs[6], "有机茄子", 350, "公斤", 5.00},
-		{orderIDs[6], "有机芹菜", 450, "公斤", 4.80},
-		{orderIDs[6], "鲜羊肉", 100, "公斤", 72.00},
-		{orderIDs[7], "有机豆角", 300, "公斤", 7.50},
-		{orderIDs[7], "冰鲜鲈鱼", 150, "公斤", 38.00},
-		{orderIDs[8], "有机西兰花", 400, "公斤", 8.20},
-		{orderIDs[8], "鲜豆腐", 500, "块", 3.50},
-		{orderIDs[9], "有机洋葱", 600, "公斤", 3.00},
-		{orderIDs[9], "进口车厘子", 100, "公斤", 58.00},
-	}
-
-	recordIDs := make(map[int64]int64)
-
-	for i, item := range orderItemsData {
-		res, err := tx.Exec(
-			"INSERT INTO order_items (order_id, record_id, product_name, quantity, unit, unit_price) VALUES (?, ?, ?, ?, ?, ?)",
-			item.orderID, 0, item.productName, item.quantity, item.unit, item.unitPrice,
-		)
-		if err != nil {
-			return fmt.Errorf("insert order item %d: %w", i, err)
-		}
-		itemID, _ := res.LastInsertId()
-		recordIDs[item.orderID] = itemID
-	}
-
 	records := []struct {
 		orderID    int64
 		recordType string
@@ -318,13 +275,66 @@ func seedData(db *sql.DB) error {
 		{orderIDs[9], "supplementary", "audit_supervisor", userIDs[1], "2026-06-18 16:00:00", "审核通过"},
 	}
 
+	recordIDs := make([]int64, len(records))
+	originalRecordIDs := make(map[int64]int64)
 	for i, r := range records {
-		_, err := tx.Exec(
+		res, err := tx.Exec(
 			"INSERT INTO order_records (order_id, record_type, source, submitted_by, submitted_at, content) VALUES (?, ?, ?, ?, ?, ?)",
 			r.orderID, r.recordType, r.source, r.submittedBy, r.submittedAt, r.content,
 		)
 		if err != nil {
 			return fmt.Errorf("insert record %d: %w", i, err)
+		}
+		recordIDs[i], _ = res.LastInsertId()
+		if r.recordType == "original" {
+			originalRecordIDs[r.orderID] = recordIDs[i]
+		}
+	}
+
+	orderItemsData := []struct {
+		orderID     int64
+		recordID    int64
+		productName string
+		quantity    float64
+		unit        string
+		unitPrice   float64
+	}{
+		{orderIDs[0], originalRecordIDs[orderIDs[0]], "有机白菜", 500, "公斤", 2.80},
+		{orderIDs[0], originalRecordIDs[orderIDs[0]], "新鲜土豆", 800, "公斤", 3.50},
+		{orderIDs[0], originalRecordIDs[orderIDs[0]], "红富士苹果", 300, "公斤", 8.50},
+		{orderIDs[0], originalRecordIDs[orderIDs[0]], "优质猪肉", 200, "公斤", 28.00},
+		{orderIDs[1], originalRecordIDs[orderIDs[1]], "有机花菜", 400, "公斤", 4.20},
+		{orderIDs[1], originalRecordIDs[orderIDs[1]], "鲜鸡蛋", 1000, "个", 1.50},
+		{orderIDs[1], originalRecordIDs[orderIDs[1]], "三文鱼", 50, "公斤", 68.00},
+		{orderIDs[2], originalRecordIDs[orderIDs[2]], "有机菠菜", 600, "公斤", 5.80},
+		{orderIDs[2], originalRecordIDs[orderIDs[2]], "进口牛肉", 150, "公斤", 65.00},
+		{orderIDs[2], originalRecordIDs[orderIDs[2]], "鲜虾", 100, "公斤", 55.00},
+		{orderIDs[3], originalRecordIDs[orderIDs[3]], "有机胡萝卜", 700, "公斤", 3.20},
+		{orderIDs[3], originalRecordIDs[orderIDs[3]], "有机西红柿", 500, "公斤", 4.50},
+		{orderIDs[4], originalRecordIDs[orderIDs[4]], "有机生菜", 300, "公斤", 6.80},
+		{orderIDs[4], originalRecordIDs[orderIDs[4]], "冰鲜带鱼", 200, "公斤", 32.50},
+		{orderIDs[4], originalRecordIDs[orderIDs[4]], "优质鸡肉", 250, "公斤", 22.00},
+		{orderIDs[5], originalRecordIDs[orderIDs[5]], "有机青椒", 400, "公斤", 5.60},
+		{orderIDs[5], originalRecordIDs[orderIDs[5]], "有机黄瓜", 500, "公斤", 4.20},
+		{orderIDs[5], originalRecordIDs[orderIDs[5]], "鲜牛奶", 200, "箱", 18.50},
+		{orderIDs[6], originalRecordIDs[orderIDs[6]], "有机茄子", 350, "公斤", 5.00},
+		{orderIDs[6], originalRecordIDs[orderIDs[6]], "有机芹菜", 450, "公斤", 4.80},
+		{orderIDs[6], originalRecordIDs[orderIDs[6]], "鲜羊肉", 100, "公斤", 72.00},
+		{orderIDs[7], originalRecordIDs[orderIDs[7]], "有机豆角", 300, "公斤", 7.50},
+		{orderIDs[7], originalRecordIDs[orderIDs[7]], "冰鲜鲈鱼", 150, "公斤", 38.00},
+		{orderIDs[8], originalRecordIDs[orderIDs[8]], "有机西兰花", 400, "公斤", 8.20},
+		{orderIDs[8], originalRecordIDs[orderIDs[8]], "鲜豆腐", 500, "块", 3.50},
+		{orderIDs[9], originalRecordIDs[orderIDs[9]], "有机洋葱", 600, "公斤", 3.00},
+		{orderIDs[9], originalRecordIDs[orderIDs[9]], "进口车厘子", 100, "公斤", 58.00},
+	}
+
+	for i, item := range orderItemsData {
+		_, err := tx.Exec(
+			"INSERT INTO order_items (order_id, record_id, product_name, quantity, unit, unit_price) VALUES (?, ?, ?, ?, ?, ?)",
+			item.orderID, item.recordID, item.productName, item.quantity, item.unit, item.unitPrice,
+		)
+		if err != nil {
+			return fmt.Errorf("insert order item %d: %w", i, err)
 		}
 	}
 
@@ -359,25 +369,32 @@ func seedData(db *sql.DB) error {
 		{orderIDs[9], "verify_pass", userIDs[1], "李审核", "audit_supervisor", "2026-06-18 16:00:00", "审核通过"},
 	}
 
+	traceIDs := make([]int64, len(traces))
+	verifyFailTraceIDs := make(map[int64]int64)
 	for i, t := range traces {
-		_, err := tx.Exec(
+		res, err := tx.Exec(
 			"INSERT INTO order_traces (order_id, action, operator_id, operator_name, operator_role, operated_at, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			t.orderID, t.action, t.operatorID, t.operatorName, t.operatorRole, t.operatedAt, t.detail,
 		)
 		if err != nil {
 			return fmt.Errorf("insert trace %d: %w", i, err)
 		}
+		traceIDs[i], _ = res.LastInsertId()
+		if t.action == "verify_fail" || t.action == "reject" {
+			verifyFailTraceIDs[t.orderID] = traceIDs[i]
+		}
 	}
 
 	failures := []struct {
 		orderID     int64
+		traceID     int64
 		failureType string
 		description string
 		occurredAt  string
 		resolved    bool
 	}{
-		{orderIDs[4], "missing_material", "带鱼供应商缺乏冷链运输资质证明，无法保证生鲜产品运输品质", "2026-06-08 16:00:00", false},
-		{orderIDs[6], "returned", "鲜羊肉报价72元/公斤，高于市场均价55元/公斤约30%，存在价格异常风险", "2026-06-12 15:30:00", false},
+		{orderIDs[4], verifyFailTraceIDs[orderIDs[4]], "missing_material", "带鱼供应商缺乏冷链运输资质证明，无法保证生鲜产品运输品质", "2026-06-08 16:00:00", false},
+		{orderIDs[6], verifyFailTraceIDs[orderIDs[6]], "returned", "鲜羊肉报价72元/公斤，高于市场均价55元/公斤约30%，存在价格异常风险", "2026-06-12 15:30:00", false},
 	}
 
 	for i, f := range failures {
@@ -386,8 +403,8 @@ func seedData(db *sql.DB) error {
 			resolvedInt = 1
 		}
 		_, err := tx.Exec(
-			"INSERT INTO failure_records (order_id, failure_type, description, occurred_at, resolved) VALUES (?, ?, ?, ?, ?)",
-			f.orderID, f.failureType, f.description, f.occurredAt, resolvedInt,
+			"INSERT INTO failure_records (order_id, trace_id, failure_type, description, occurred_at, resolved) VALUES (?, ?, ?, ?, ?, ?)",
+			f.orderID, f.traceID, f.failureType, f.description, f.occurredAt, resolvedInt,
 		)
 		if err != nil {
 			return fmt.Errorf("insert failure %d: %w", i, err)
@@ -413,13 +430,42 @@ func seedData(db *sql.DB) error {
 		{orderIDs[9], "supplier_quote", "审核通过", userIDs[1], "2026-06-18 16:00:00"},
 	}
 
+	evidenceIDs := make([]int64, len(evidences))
 	for i, e := range evidences {
-		_, err := tx.Exec(
+		res, err := tx.Exec(
 			"INSERT INTO evidence_summaries (order_id, evidence_type, summary, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
 			e.orderID, e.evidenceType, e.summary, e.createdBy, e.createdAt,
 		)
 		if err != nil {
 			return fmt.Errorf("insert evidence %d: %w", i, err)
+		}
+		evidenceIDs[i], _ = res.LastInsertId()
+	}
+
+	attachments := []struct {
+		orderID    int64
+		evidenceID int64
+		fileName   string
+		filePath   string
+		fileType   string
+		uploadedBy int64
+		uploadedAt string
+	}{
+		{orderIDs[1], evidenceIDs[0], "供应商资质证书.pdf", "/uploads/1/supplier_qualification.pdf", "supplier_quote", userIDs[1], "2026-06-02 14:00:00"},
+		{orderIDs[1], evidenceIDs[0], "营业执照.jpg", "/uploads/1/business_license.jpg", "supplier_quote", userIDs[1], "2026-06-02 14:00:00"},
+		{orderIDs[2], evidenceIDs[1], "食品检测报告.pdf", "/uploads/2/food_test_report.pdf", "supplier_quote", userIDs[1], "2026-06-03 15:30:00"},
+		{orderIDs[2], evidenceIDs[2], "到货检验单.pdf", "/uploads/2/arrival_inspection.pdf", "arrival_inspection", userIDs[2], "2026-06-04 09:00:00"},
+		{orderIDs[4], evidenceIDs[5], "冷链资质缺失说明.pdf", "/uploads/4/cold_chain_missing.pdf", "supplier_quote", userIDs[1], "2026-06-08 16:00:00"},
+		{orderIDs[6], evidenceIDs[7], "价格对比分析表.xlsx", "/uploads/6/price_comparison.xlsx", "supplier_quote", userIDs[1], "2026-06-12 15:30:00"},
+	}
+
+	for i, a := range attachments {
+		_, err := tx.Exec(
+			"INSERT INTO attachments (order_id, evidence_id, file_name, file_path, file_type, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			a.orderID, a.evidenceID, a.fileName, a.filePath, a.fileType, a.uploadedBy, a.uploadedAt,
+		)
+		if err != nil {
+			return fmt.Errorf("insert attachment %d: %w", i, err)
 		}
 	}
 

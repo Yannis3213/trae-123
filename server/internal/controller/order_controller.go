@@ -48,7 +48,10 @@ func (ctrl *OrderController) GetOrderDetail(c *gin.Context) {
 		return
 	}
 
-	result, err := ctrl.orderService.GetOrderDetail(id)
+	userID := c.GetInt64("user_id")
+	role := c.GetString("role")
+
+	result, err := ctrl.orderService.GetOrderDetail(id, userID, role)
 	if err != nil {
 		c.JSON(500, model.ApiResponse{Code: 500, Message: err.Error()})
 		return
@@ -100,15 +103,24 @@ func (ctrl *OrderController) ActionOnOrder(c *gin.Context) {
 }
 
 func (ctrl *OrderController) BatchAction(c *gin.Context) {
-	var req model.BatchActionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	var body struct {
+		OrderIDs []int64 `json:"order_ids" binding:"required,min=1"`
+		Action   string  `json:"action" binding:"required"`
+		Reason   string  `json:"reason"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(400, model.ApiResponse{Code: 400, Message: "请求参数错误"})
 		return
 	}
 
+	action := body.Action
+	if len(action) > 6 && action[:6] == "batch_" {
+		action = action[6:]
+	}
+
 	userID := c.GetInt64("user_id")
 
-	if err := ctrl.orderService.BatchAction(req, userID); err != nil {
+	if err := ctrl.orderService.BatchAction(body.OrderIDs, action, body.Reason, userID); err != nil {
 		c.JSON(400, model.ApiResponse{Code: 400, Message: err.Error()})
 		return
 	}
@@ -165,7 +177,10 @@ func (ctrl *OrderController) UploadAttachment(c *gin.Context) {
 
 	userID := c.GetInt64("user_id")
 
-	if err := ctrl.orderService.UploadAttachment(id, header.Filename, filePath, fileType, userID); err != nil {
+	evidenceIDStr := c.PostForm("evidence_id")
+	evidenceID, _ := strconv.ParseInt(evidenceIDStr, 10, 64)
+
+	if err := ctrl.orderService.UploadAttachment(id, evidenceID, header.Filename, filePath, fileType, userID); err != nil {
 		c.JSON(500, model.ApiResponse{Code: 500, Message: err.Error()})
 		return
 	}
@@ -181,7 +196,10 @@ func (ctrl *OrderController) GetEvidence(c *gin.Context) {
 		return
 	}
 
-	evidence, err := ctrl.orderService.GetEvidenceSummaries(id)
+	userID := c.GetInt64("user_id")
+	role := c.GetString("role")
+
+	evidence, err := ctrl.orderService.GetEvidenceSummaries(id, userID, role)
 	if err != nil {
 		c.JSON(500, model.ApiResponse{Code: 500, Message: err.Error()})
 		return

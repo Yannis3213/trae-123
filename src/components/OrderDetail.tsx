@@ -10,7 +10,7 @@ import { useAuthStore } from '@/store/auth'
 import StatusBadge from '@/components/StatusBadge'
 import RoleGuard from '@/components/RoleGuard'
 import { api } from '@/api/client'
-import type { EvidenceSummary, FailureRecord } from '@/types'
+import type { EvidenceSummary, FailureRecord, OrderAction } from '@/types'
 
 const FAILURE_ICONS: Record<string, typeof AlertTriangle> = {
   missing_material: Package,
@@ -40,7 +40,7 @@ export default function OrderDetail() {
 
   const [activeTab, setActiveTab] = useState<string>('supplier_quote')
   const [actionLoading, setActionLoading] = useState(false)
-  const [reasonModal, setReasonModal] = useState<{ action: string; label: string } | null>(null)
+  const [reasonModal, setReasonModal] = useState<{ action: OrderAction; label: string } | null>(null)
   const [reason, setReason] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
@@ -63,7 +63,7 @@ export default function OrderDetail() {
   const originalRecords = records.filter(r => r.record_type === 'original')
   const supplementaryRecords = records.filter(r => r.record_type === 'supplementary')
 
-  const handleAction = async (action: string) => {
+  const handleAction = async (action: OrderAction) => {
     setActionLoading(true)
     try {
       await orderAction(orderId, action, reason || undefined)
@@ -122,7 +122,7 @@ export default function OrderDetail() {
                 <div key={record.id}>
                   <div className="flex items-center gap-4 text-sm text-gray-400 mb-3">
                     <span className="flex items-center gap-1"><Clock size={14} /> {new Date(record.submitted_at).toLocaleString('zh-CN')}</span>
-                    <span className="flex items-center gap-1"><User size={14} /> {record.submitted_by_name || `用户${record.submitted_by}`}</span>
+                    <span className="flex items-center gap-1"><User size={14} /> {record.submitted_by_name}</span>
                     <span>来源: {record.source}</span>
                   </div>
                   {record.items.length > 0 && (
@@ -168,7 +168,7 @@ export default function OrderDetail() {
                 <div key={record.id} className="bg-gray-900 rounded-lg p-4">
                   <div className="flex items-center gap-4 text-sm text-gray-400 mb-2">
                     <span className="flex items-center gap-1"><Clock size={14} /> {new Date(record.submitted_at).toLocaleString('zh-CN')}</span>
-                    <span className="flex items-center gap-1"><User size={14} /> {record.submitted_by_name || `用户${record.submitted_by}`}</span>
+                    <span className="flex items-center gap-1"><User size={14} /> {record.submitted_by_name}</span>
                     <span>来源: {record.source}</span>
                   </div>
                   {record.content && <p className="text-sm text-gray-300">{record.content}</p>}

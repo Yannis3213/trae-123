@@ -12,14 +12,16 @@ type User struct {
 }
 
 type PurchaseOrder struct {
-	ID           int64     `json:"id"`
-	OrderNo      string    `json:"order_no"`
-	SupplierName string    `json:"supplier_name"`
-	Amount       float64   `json:"amount"`
-	Status       string    `json:"status"`
-	CreatedBy    int64     `json:"created_by"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID            int64     `json:"id"`
+	OrderNo       string    `json:"order_no"`
+	SupplierName  string    `json:"supplier_name"`
+	Amount        float64   `json:"amount"`
+	Status        string    `json:"status"`
+	CreatedBy     int64     `json:"created_by"`
+	CreatedByName string    `json:"created_by_name"`
+	StatusLabel   string    `json:"status_label"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type OrderItem struct {
@@ -33,13 +35,15 @@ type OrderItem struct {
 }
 
 type OrderRecord struct {
-	ID          int64     `json:"id"`
-	OrderID     int64     `json:"order_id"`
-	RecordType  string    `json:"record_type"`
-	Source      string    `json:"source"`
-	SubmittedBy int64     `json:"submitted_by"`
-	SubmittedAt time.Time `json:"submitted_at"`
-	Content     string    `json:"content"`
+	ID              int64       `json:"id"`
+	OrderID         int64       `json:"order_id"`
+	RecordType      string      `json:"record_type"`
+	Source          string      `json:"source"`
+	SubmittedBy     int64       `json:"submitted_by"`
+	SubmittedByName string      `json:"submitted_by_name"`
+	SubmittedAt     time.Time   `json:"submitted_at"`
+	Content         string      `json:"content"`
+	Items           []OrderItem `json:"items"`
 }
 
 type OrderTrace struct {
@@ -56,6 +60,7 @@ type OrderTrace struct {
 type FailureRecord struct {
 	ID           int64     `json:"id"`
 	OrderID      int64     `json:"order_id"`
+	TraceID      int64     `json:"trace_id"`
 	FailureType  string    `json:"failure_type"`
 	Description  string    `json:"description"`
 	OccurredAt   time.Time `json:"occurred_at"`
@@ -63,17 +68,20 @@ type FailureRecord struct {
 }
 
 type EvidenceSummary struct {
-	ID           int64     `json:"id"`
-	OrderID      int64     `json:"order_id"`
-	EvidenceType string    `json:"evidence_type"`
-	Summary      string    `json:"summary"`
-	CreatedBy    int64     `json:"created_by"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID             int64     `json:"id"`
+	OrderID        int64     `json:"order_id"`
+	EvidenceType   string    `json:"evidence_type"`
+	Summary        string    `json:"summary"`
+	CreatedBy      int64     `json:"created_by"`
+	CreatedByName  string    `json:"created_by_name"`
+	AttachmentIDs  []int64   `json:"attachment_ids"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type Attachment struct {
 	ID         int64     `json:"id"`
 	OrderID    int64     `json:"order_id"`
+	EvidenceID int64     `json:"evidence_id"`
 	FileName   string    `json:"file_name"`
 	FilePath   string    `json:"file_path"`
 	FileType   string    `json:"file_type"`
@@ -119,36 +127,43 @@ type BatchActionRequest struct {
 
 type OrderListQuery struct {
 	Status       string `form:"status"`
+	Supplier     string `form:"supplier"`
+	DateFrom     string `form:"date_from"`
+	DateTo       string `form:"date_to"`
+	CreatedBy    int64  `form:"created_by"`
 	SupplierName string `form:"supplier_name"`
 	StartDate    string `form:"start_date"`
 	EndDate      string `form:"end_date"`
-	CreatedBy    int64  `form:"created_by"`
 	Page         int    `form:"page,default=1"`
 	PageSize     int    `form:"page_size,default=10"`
 }
 
 type OrderListResponse struct {
-	Total  int64           `json:"total"`
-	Page   int             `json:"page"`
-	Size   int             `json:"size"`
-	Orders []PurchaseOrder `json:"orders"`
+	Total int64           `json:"total"`
+	Page  int             `json:"page"`
+	Size  int             `json:"size"`
+	Items []PurchaseOrder `json:"items"`
 }
 
 type OrderDetailResponse struct {
-	Order      PurchaseOrder     `json:"order"`
-	Records    []OrderRecord     `json:"records"`
-	Items      []OrderItem       `json:"items"`
-	Traces     []OrderTrace      `json:"traces"`
-	Failures   []FailureRecord   `json:"failures"`
-	Evidence   []EvidenceSummary `json:"evidence"`
-	Attachments []Attachment     `json:"attachments"`
+	Order       PurchaseOrder     `json:"order"`
+	Records     []OrderRecord     `json:"records"`
+	Traces      []OrderTrace      `json:"traces"`
+	Failures    []FailureRecord   `json:"failures"`
+	Evidences   []EvidenceSummary `json:"evidences"`
+	Attachments []Attachment      `json:"attachments"`
 }
 
 type StatisticsResponse struct {
-	TotalOrders    int64            `json:"total_orders"`
-	StatusCounts   map[string]int64 `json:"status_counts"`
-	TotalAmount    float64          `json:"total_amount"`
-	RecentOrders   []PurchaseOrder  `json:"recent_orders"`
+	Total         int64            `json:"total"`
+	PendingVerify int64            `json:"pending_verify"`
+	VerifyFailed  int64            `json:"verify_failed"`
+	VerifyPassed  int64            `json:"verify_passed"`
+	Reviewed      int64            `json:"reviewed"`
+	Archived      int64            `json:"archived"`
+	FailureRate   float64          `json:"failure_rate"`
+	StatusCounts  map[string]int64 `json:"status_counts"`
+	TotalAmount   float64          `json:"total_amount"`
 }
 
 type ApiResponse struct {

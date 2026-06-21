@@ -27,6 +27,26 @@ func (s *OrderService) ListOrders(query model.OrderListQuery, userID int64, role
 		orders, total, err = s.orderRepo.ListOrdersByCreator(userID, query)
 	case "store_manager":
 		orders, total, err = s.orderRepo.ListOrdersByCreator(userID, query)
+	case "area_supervisor":
+		orders, total, err = s.orderRepo.ListOrders(query)
+		if err == nil && orders != nil {
+			var filtered []model.PurchaseOrder
+			allowedStatuses := map[string]bool{
+				"pending_verify": true,
+				"verify_failed":  true,
+				"verify_passed":  true,
+			}
+			for _, o := range orders {
+				if allowedStatuses[o.Status] {
+					creator, _ := s.userRepo.GetUserByID(o.CreatedBy)
+					if creator != nil && (creator.Role == "purchaser" || creator.Role == "store_manager") {
+						filtered = append(filtered, o)
+					}
+				}
+			}
+			orders = filtered
+			total = int64(len(orders))
+		}
 	default:
 		orders, total, err = s.orderRepo.ListOrders(query)
 	}
@@ -40,79 +60,53 @@ func (s *OrderService) ListOrders(query model.OrderListQuery, userID int64, role
 	}
 
 	return &model.OrderListResponse{
-		Total:  total,
-		Page:   query.Page,
-		Size:   query.PageSize,
-		Orders: orders,
+		Total: total,
+		Page:  query.Page,
+		Size:  query.PageSize,
+		Items: orders,
 	}, nil
 }
 
-func (s *OrderService) GetOrderDetail(id int64) (*model.OrderDetailResponse, error) {
-	order, err := s.orderRepo.GetOrderByID(id)
+func (s *OrderService) GetOrderDetail(id int64, userID int64, role string) (*model.OrderDetailResponse, error) {
+	detail, err := s.orderRepo.GetOrderDetail(id)
 	if err != nil {
 		return nil, err
 	}
-	if order == nil {
+	if detail == nil {
 		return nil, fmt.Errorf("订单不存在")
 	}
 
-	records, err := s.orderRepo.GetOrderRecords(id)
-	if err != nil {
+	if err := s.checkOrderVisibility(&detail.Order, userID, role); err != nil {
 		return nil, err
 	}
-	if records == nil {
-		records = []model.OrderRecord{}
-	}
 
-	items, err := s.orderRepo.GetOrderItems(id)
-	if err != nil {
-		return nil, err
-	}
-	if items == nil {
-		items = []model.OrderItem{}
-	}
+	return detail, nil
+}
 
-	traces, err := s.orderRepo.GetOrderTraces(id)
-	if err != nil {
-		return nil, err
+func (s *OrderService) checkOrderVisibility(order *model.PurchaseOrder, userID int64, role string) error {
+	switch role {
+	case "purchaser", "store_manager":
+		if order.CreatedBy != userID {
+			return fmt.Errorf("无权限查看此订单")
+		}
+	case "area_supervisor":
+		allowedStatuses := map[string]bool{
+			"pending_verify": true,
+			"verify_failed":  true,
+			"verify_passed":  true,
+		}
+		if !allowedStatuses[order.Status] {
+			return fmt.Errorf("无权限查看此订单")
+		}
+		creator, err := s.userRepo.GetUserByID(order.CreatedBy)
+		if err != nil || creator == nil {
+			return fmt.Errorf("无权限查看此订单")
+		}
+		if creator.Role != "purchaser" && creator.Role != "store_manager" {
+			return fmt.Errorf("无权限查看此订单")
+		}
 	}
-	if traces == nil {
-		traces = []model.OrderTrace{}
-	}
-
-	failures, err := s.orderRepo.GetFailureRecords(id)
-	if err != nil {
-		return nil, err
-	}
-	if failures == nil {
-		failures = []model.FailureRecord{}
-	}
-
-	evidence, err := s.orderRepo.GetEvidenceSummaries(id)
-	if err != nil {
-		return nil, err
-	}
-	if evidence == nil {
-		evidence = []model.EvidenceSummary{}
-	}
-
-	attachments, err := s.orderRepo.GetAttachments(id)
-	if err != nil {
-		return nil, err
-	}
-	if attachments == nil {
-		attachments = []model.Attachment{}
-	}
-
-	return &model.OrderDetailResponse{
-		Order:       *order,
-		Records:     records,
-		Items:       items,
-		Traces:      traces,
-		Failures:    failures,
-		Evidence:    evidence,
-		Attachments: attachments,
-	}, nil
+	return nil
 }
 
 func (s *OrderService) CreateOrder(req model.CreateOrderRequest, userID int64) (*model.PurchaseOrder, error) {
@@ -156,7 +150,7 @@ func (s *OrderService) CreateOrder(req model.CreateOrderRequest, userID int64) (
 
 	record := &model.OrderRecord{
 		OrderID:     orderID,
-		RecordType:  "initial",
+		RecordType:  "original",
 		Source:      "registrar",
 		SubmittedBy: userID,
 		SubmittedAt: now,
@@ -236,9 +230,14 @@ func (s *OrderService) ActionOnOrder(orderID int64, req model.ActionRequest, use
 		}
 	}
 
+	recordType := req.Action
+	if req.Action == "correct" {
+		recordType = "supplementary"
+	}
+
 	record := &model.OrderRecord{
 		OrderID:     orderID,
-		RecordType:  req.Action,
+		RecordType:  recordType,
 		Source:      user.Role,
 		SubmittedBy: userID,
 		SubmittedAt: now,
@@ -279,7 +278,8 @@ func (s *OrderService) ActionOnOrder(orderID int64, req model.ActionRequest, use
 		OperatedAt:   now,
 		Detail:       s.getTraceDetail(req),
 	}
-	if _, err := s.orderRepo.CreateOrderTrace(trace); err != nil {
+	traceID, err := s.orderRepo.CreateOrderTrace(trace)
+	if err != nil {
 		return err
 	}
 
@@ -300,6 +300,7 @@ func (s *OrderService) ActionOnOrder(orderID int64, req model.ActionRequest, use
 
 		failure := &model.FailureRecord{
 			OrderID:     orderID,
+			TraceID:     traceID,
 			FailureType: failureType,
 			Description: description,
 			OccurredAt:  now,
@@ -319,9 +320,11 @@ func (s *OrderService) ActionOnOrder(orderID int64, req model.ActionRequest, use
 		CreatedBy:    userID,
 		CreatedAt:    now,
 	}
-	if _, err := s.orderRepo.CreateEvidenceSummary(evidence); err != nil {
+	evidenceID, err := s.orderRepo.CreateEvidenceSummary(evidence)
+	if err != nil {
 		return err
 	}
+	_ = evidenceID
 
 	return nil
 }
@@ -466,7 +469,7 @@ func (s *OrderService) getEvidenceSummary(req model.ActionRequest) string {
 	}
 }
 
-func (s *OrderService) BatchAction(req model.BatchActionRequest, userID int64) error {
+func (s *OrderService) BatchAction(orderIDs []int64, action string, reason string, userID int64) error {
 	user, err := s.userRepo.GetUserByID(userID)
 	if err != nil {
 		return err
@@ -475,11 +478,34 @@ func (s *OrderService) BatchAction(req model.BatchActionRequest, userID int64) e
 		return fmt.Errorf("用户不存在")
 	}
 
-	for _, orderID := range req.OrderIDs {
+	var allowedStatuses map[string]bool
+	switch action {
+	case "verify_pass", "verify_fail":
+		allowedStatuses = map[string]bool{"pending_verify": true}
+	case "archive":
+		allowedStatuses = map[string]bool{"reviewed": true}
+	default:
+		return fmt.Errorf("不支持的批量操作: %s", action)
+	}
+
+	for _, orderID := range orderIDs {
+		order, err := s.orderRepo.GetOrderByID(orderID)
+		if err != nil {
+			return err
+		}
+		if order == nil {
+			return fmt.Errorf("订单%d不存在", orderID)
+		}
+		if !allowedStatuses[order.Status] {
+			return fmt.Errorf("订单%d状态不符合要求，当前状态: %s", orderID, order.Status)
+		}
+	}
+
+	for _, orderID := range orderIDs {
 		actionReq := model.ActionRequest{
-			Action:      req.Action,
-			Detail:      req.Detail,
-			Description: req.Detail,
+			Action:      action,
+			Detail:      reason,
+			Description: reason,
 		}
 		if err := s.ActionOnOrder(orderID, actionReq, userID); err != nil {
 			return fmt.Errorf("订单%d操作失败: %w", orderID, err)
@@ -488,7 +514,7 @@ func (s *OrderService) BatchAction(req model.BatchActionRequest, userID int64) e
 	return nil
 }
 
-func (s *OrderService) UploadAttachment(orderID int64, fileName, filePath, fileType string, uploadedBy int64) error {
+func (s *OrderService) UploadAttachment(orderID int64, evidenceID int64, fileName, filePath, fileType string, uploadedBy int64) error {
 	_, err := s.orderRepo.GetOrderByID(orderID)
 	if err != nil {
 		return err
@@ -496,6 +522,7 @@ func (s *OrderService) UploadAttachment(orderID int64, fileName, filePath, fileT
 
 	attachment := &model.Attachment{
 		OrderID:    orderID,
+		EvidenceID: evidenceID,
 		FileName:   fileName,
 		FilePath:   filePath,
 		FileType:   fileType,
@@ -506,8 +533,20 @@ func (s *OrderService) UploadAttachment(orderID int64, fileName, filePath, fileT
 	return err
 }
 
-func (s *OrderService) GetEvidenceSummaries(orderID int64) ([]model.EvidenceSummary, error) {
-	evidence, err := s.orderRepo.GetEvidenceSummaries(orderID)
+func (s *OrderService) GetEvidenceSummaries(orderID int64, userID int64, role string) ([]model.EvidenceSummary, error) {
+	order, err := s.orderRepo.GetOrderByID(orderID)
+	if err != nil {
+		return nil, err
+	}
+	if order == nil {
+		return nil, fmt.Errorf("订单不存在")
+	}
+
+	if err := s.checkOrderVisibility(order, userID, role); err != nil {
+		return nil, err
+	}
+
+	evidence, err := s.orderRepo.GetEvidenceSummariesWithAttachments(orderID)
 	if err != nil {
 		return nil, err
 	}
@@ -517,12 +556,30 @@ func (s *OrderService) GetEvidenceSummaries(orderID int64) ([]model.EvidenceSumm
 	return evidence, nil
 }
 
-func (s *OrderService) GetStatistics() (*model.StatisticsResponse, error) {
-	totalOrders, err := s.orderRepo.GetTotalOrderCount()
+func (s *OrderService) GetAttachments(orderID int64, userID int64, role string) ([]model.Attachment, error) {
+	order, err := s.orderRepo.GetOrderByID(orderID)
 	if err != nil {
 		return nil, err
 	}
+	if order == nil {
+		return nil, fmt.Errorf("订单不存在")
+	}
 
+	if err := s.checkOrderVisibility(order, userID, role); err != nil {
+		return nil, err
+	}
+
+	attachments, err := s.orderRepo.GetAttachments(orderID)
+	if err != nil {
+		return nil, err
+	}
+	if attachments == nil {
+		attachments = []model.Attachment{}
+	}
+	return attachments, nil
+}
+
+func (s *OrderService) GetStatistics() (*model.StatisticsResponse, error) {
 	statusCounts, err := s.orderRepo.GetStatusCounts()
 	if err != nil {
 		return nil, err
@@ -533,18 +590,22 @@ func (s *OrderService) GetStatistics() (*model.StatisticsResponse, error) {
 		return nil, err
 	}
 
-	recentOrders, err := s.orderRepo.GetRecentOrders(5)
-	if err != nil {
-		return nil, err
-	}
-	if recentOrders == nil {
-		recentOrders = []model.PurchaseOrder{}
+	total := statusCounts["pending_verify"] + statusCounts["verify_failed"] + statusCounts["verify_passed"] + statusCounts["reviewed"] + statusCounts["archived"]
+
+	failureRate := 0.0
+	if total > 0 {
+		failureRate = float64(statusCounts["verify_failed"]) / float64(total)
 	}
 
 	return &model.StatisticsResponse{
-		TotalOrders:  totalOrders,
-		StatusCounts: statusCounts,
-		TotalAmount:  totalAmount,
-		RecentOrders: recentOrders,
+		Total:         total,
+		PendingVerify: statusCounts["pending_verify"],
+		VerifyFailed:  statusCounts["verify_failed"],
+		VerifyPassed:  statusCounts["verify_passed"],
+		Reviewed:      statusCounts["reviewed"],
+		Archived:      statusCounts["archived"],
+		FailureRate:   failureRate,
+		StatusCounts:  statusCounts,
+		TotalAmount:   totalAmount,
 	}, nil
 }

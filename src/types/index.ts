@@ -24,7 +24,8 @@ export interface PurchaseOrder {
   amount: number
   status: Status
   created_by: number
-  created_by_name?: string
+  created_by_name: string
+  status_label: string
   created_at: string
   updated_at: string
 }
@@ -43,7 +44,7 @@ export interface OrderRecord {
   record_type: 'original' | 'supplementary'
   source: string
   submitted_by: number
-  submitted_by_name?: string
+  submitted_by_name: string
   submitted_at: string
   content: string
   items: OrderItem[]
@@ -77,6 +78,7 @@ export interface EvidenceSummary {
   attachment_ids: number[]
   created_at: string
   created_by: number
+  created_by_name: string
 }
 
 export interface Attachment {
@@ -120,6 +122,8 @@ export interface OrderListRequest {
 
 export interface OrderListResponse {
   total: number
+  page: number
+  size: number
   items: PurchaseOrder[]
 }
 
@@ -142,6 +146,20 @@ export interface BatchActionRequest {
   reason?: string
 }
 
+export interface BackendActionRequest {
+  action: OrderAction
+  detail?: string
+  failure_type?: FailureType
+  description?: string
+  items?: OrderItem[]
+}
+
+export interface BackendBatchActionRequest {
+  order_ids: number[]
+  action: BatchAction
+  detail?: string
+}
+
 export interface StatisticsData {
   total: number
   pending_verify: number
@@ -150,4 +168,6 @@ export interface StatisticsData {
   reviewed: number
   archived: number
   failure_rate: number
+  status_counts: Record<string, number>
+  total_amount: number
 }

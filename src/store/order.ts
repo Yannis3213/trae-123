@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { PurchaseOrder, OrderDetail, OrderListRequest } from '@/types'
+import type { PurchaseOrder, OrderDetail, OrderListRequest, OrderAction, BatchAction, FailureType, OrderItem } from '@/types'
 import { api } from '@/api/client'
 
 interface OrderFilters {
@@ -13,9 +13,10 @@ interface OrderFilters {
 interface OrderState {
   orders: PurchaseOrder[]
   total: number
+  page: number
+  size: number
   currentOrder: OrderDetail | null
   filters: OrderFilters
-  page: number
   pageSize: number
   selectedIds: Set<number>
   loading: boolean
@@ -24,8 +25,8 @@ interface OrderState {
   fetchOrders: () => Promise<void>
   fetchOrderDetail: (id: number) => Promise<void>
   createOrder: (data: { supplier_name: string; items: Array<{ product_name: string; quantity: number; unit: string; unit_price: number }>; remark?: string }) => Promise<number>
-  orderAction: (id: number, action: string, reason?: string, items?: Array<{ product_name: string; quantity: number; unit: string; unit_price: number }>) => Promise<void>
-  batchAction: (action: string, reason?: string) => Promise<void>
+  orderAction: (id: number, action: OrderAction, reason?: string, items?: OrderItem[], remark?: string) => Promise<void>
+  batchAction: (action: BatchAction, reason?: string) => Promise<void>
   setFilter: (key: keyof OrderFilters, value: string | number | undefined) => void
   resetFilters: () => void
   setPage: (page: number) => void
@@ -45,9 +46,10 @@ const defaultFilters: OrderFilters = {
 export const useOrderStore = create<OrderState>((set, get) => ({
   orders: [],
   total: 0,
+  page: 1,
+  size: 20,
   currentOrder: null,
   filters: { ...defaultFilters },
-  page: 1,
   pageSize: 20,
   selectedIds: new Set(),
   loading: false,
@@ -67,7 +69,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
       if (filters.date_to) params.date_to = filters.date_to
       if (filters.created_by) params.created_by = filters.created_by
       const res = await api.getOrders(params)
-      set({ orders: res.items, total: res.total, loading: false })
+      set({ orders: res.items, total: res.total, page: res.page, size: res.size, loading: false })
     } catch {
       set({ loading: false })
     }
@@ -88,8 +90,23 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     return res.order.id
   },
 
-  orderAction: async (id, action, reason, items) => {
-    await api.orderAction(id, { action: action as any, reason, items })
+  orderAction: async (id, action, reason, items, remark) => {
+    const requestData: any = {
+      action,
+      detail: reason,
+      description: reason,
+      items,
+      remark,
+    }
+    if (action === 'verify_fail' || action === 'reject') {
+      const reasonLower = (reason || '').toLowerCase()
+      let failure_type: FailureType = 'missing_material'
+      if (reasonLower.includes('退回') || reasonLower.includes('return') || reasonLower.includes('退货')) {
+        failure_type = 'returned'
+      }
+      requestData.failure_type = failure_type
+    }
+    await api.orderAction(id, requestData)
     const { fetchOrders, fetchOrderDetail } = get()
     await fetchOrders()
     await fetchOrderDetail(id)
@@ -100,8 +117,8 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     if (selectedIds.size === 0) return
     await api.batchAction({
       order_ids: Array.from(selectedIds),
-      action: action as any,
-      reason,
+      action,
+      detail: reason,
     })
     set({ selectedIds: new Set() })
     await fetchOrders()

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { CheckCircle, XCircle, Archive, AlertTriangle } from 'lucide-react'
 import { useOrderStore } from '@/store/order'
 import { useAuthStore } from '@/store/auth'
+import type { BatchAction } from '@/types'
 
 interface BatchActionBarProps {
   onActionComplete?: () => void
@@ -10,7 +11,7 @@ interface BatchActionBarProps {
 export default function BatchActionBar({ onActionComplete }: BatchActionBarProps) {
   const { selectedIds, batchAction, clearSelection } = useOrderStore()
   const canAction = useAuthStore((s) => s.canAction)
-  const [confirmAction, setConfirmAction] = useState<string | null>(null)
+  const [confirmAction, setConfirmAction] = useState<BatchAction | null>(null)
   const [reason, setReason] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -22,7 +23,7 @@ export default function BatchActionBar({ onActionComplete }: BatchActionBarProps
     icon: typeof CheckCircle
     color: string
     permission: string
-    actionName: string
+    actionName: BatchAction
   }> = [
     { key: 'batch_verify_pass', label: '批量核验通过', icon: CheckCircle, color: 'bg-emerald-600 hover:bg-emerald-700', permission: 'batch_verify', actionName: 'batch_verify_pass' },
     { key: 'batch_verify_fail', label: '批量核验失败', icon: XCircle, color: 'bg-red-600 hover:bg-red-700', permission: 'batch_verify', actionName: 'batch_verify_fail' },

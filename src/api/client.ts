@@ -7,6 +7,8 @@ import type {
   OrderDetail,
   OrderActionRequest,
   BatchActionRequest,
+  BackendActionRequest,
+  BackendBatchActionRequest,
   EvidenceSummary,
   StatisticsData,
 } from '@/types'
@@ -30,11 +32,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...options,
     headers,
   })
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({ message: '请求失败' }))
-    throw new Error(error.message || `HTTP ${res.status}`)
+  const json = await res.json()
+  if (!res.ok || json.code !== 200) {
+    throw new Error(json.message || `HTTP ${res.status}`)
   }
-  return res.json()
+  return json.data as T
 }
 
 export const api = {
@@ -68,14 +70,14 @@ export const api = {
     })
   },
 
-  orderAction(id: number, data: OrderActionRequest): Promise<{ message: string }> {
+  orderAction(id: number, data: BackendActionRequest): Promise<{ message: string }> {
     return request(`/orders/${id}/action`, {
       method: 'POST',
       body: JSON.stringify(data),
     })
   },
 
-  batchAction(data: BatchActionRequest): Promise<{ message: string }> {
+  batchAction(data: BackendBatchActionRequest): Promise<{ message: string }> {
     return request('/orders/batch', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -92,12 +94,15 @@ export const api = {
       body: formData,
     }).then(res => {
       if (!res.ok) throw new Error('上传失败')
-      return res.json()
+      return res.json().then(json => {
+        if (json.code !== 200) throw new Error(json.message || '上传失败')
+        return json.data
+      })
     })
   },
 
   getEvidence(orderId: number): Promise<EvidenceSummary[]> {
-    return request(`/orders/${orderId}/evidences`)
+    return request(`/orders/${orderId}/evidence`)
   },
 
   getStatistics(): Promise<StatisticsData> {

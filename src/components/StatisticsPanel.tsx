@@ -11,6 +11,8 @@ const defaultStats: StatisticsData = {
   reviewed: 0,
   archived: 0,
   failure_rate: 0,
+  status_counts: {},
+  total_amount: 0,
 }
 
 export default function StatisticsPanel() {
@@ -40,6 +42,7 @@ export default function StatisticsPanel() {
 
   const cards = [
     { label: '采购单总数', value: stats.total, icon: FileText, color: 'text-white', bg: 'bg-gray-700' },
+    { label: '总金额', value: `¥${stats.total_amount.toFixed(2)}`, icon: FileText, color: 'text-emerald-400', bg: 'bg-emerald-500/20' },
     { label: '待核验', value: stats.pending_verify, icon: Clock, color: 'text-amber-400', bg: 'bg-amber-500/20' },
     { label: '核验失败', value: stats.verify_failed, icon: XCircle, color: 'text-red-400', bg: 'bg-red-500/20' },
     { label: '核验完成', value: stats.verify_passed, icon: CheckCircle, color: 'text-emerald-400', bg: 'bg-emerald-500/20' },
