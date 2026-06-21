@@ -397,3 +397,37 @@ table.data-table tr:hover td { background: var(--gray-50); }
   font-size: 12px;
   margin-right: 4px;
 }
+
+.error-chain {
+  font-size: 12px;
+  line-height: 1.6;
+}
+.chain-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+}
+.chain-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gray-300);
+  margin-top: 6px;
+}
+.chain-dot.latest {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px rgba(220,38,38,0.15);
+}
+.chain-text {
+  color: var(--gray-700);
+  word-break: break-all;
+}
+.chain-step:first-child .chain-text {
+  color: var(--gray-500);
+}
+.chain-step:last-child .chain-text {
+  color: var(--danger);
+  font-weight: 500;
+}

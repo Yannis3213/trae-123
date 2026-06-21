@@ -108,6 +108,7 @@ def init_db():
                 retry_count INTEGER NOT NULL DEFAULT 0,
                 payload TEXT,
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
                 FOREIGN KEY (batch_id) REFERENCES import_batches(id) ON DELETE CASCADE
             )
         """)
@@ -186,7 +187,7 @@ def init_db():
             )
 
             demo_batches = [
-                (1, "BATCH-DEMO-001", 5, 2, 2, 1, "register01"),
+                (1, "BATCH-DEMO-001", 6, 3, 2, 2, "register01"),
             ]
             cur.executemany(
                 """INSERT INTO import_batches
@@ -202,10 +203,15 @@ def init_db():
                  '{"order_no":"MO-IMPORT-DEMO-02","title":"批量导入演示-新增成功2","copyright_material":"演示版权来源B"}'),
                 (3, 1, "MO-2026-0001", 2, "skipped", "conflict", "已跳过冲突（单号已存在）", 0,
                  '{"order_no":"MO-2026-0001","title":"覆盖冲突示例-春季新闻"}'),
-                (4, 1, "MO-2026-0003", 3, "failed", "conflict", "冲突重试：首次失败待重试", 1,
-                 '{"order_no":"MO-2026-0003","title":"已归档素材-不可覆盖","copyright_material":"冲突覆盖尝试"}'),
-                (5, 1, "MO-BAD-ROW", 4, "failed", "invalid", "必填字段缺失：缺少title", 2,
+                (4, 1, "MO-2026-0003", 3, "success", "overwrite",
+                 "冲突重试：首次失败→重试覆盖成功（覆盖模式）", 1,
+                 '{"order_no":"MO-2026-0003","title":"已归档素材-冲突重试后覆盖成功","copyright_material":"重试覆盖成功案例"}'),
+                (5, 1, "MO-BAD-ROW", 4, "failed", "invalid",
+                 "必填字段缺失：缺少title → 第1次重试失败：仍缺title → 第2次重试失败：仍缺title", 2,
                  '{"order_no":"MO-BAD-ROW"}'),
+                (6, 1, "MO-2026-0007", 5, "failed", "conflict",
+                 "冲突重试：首次导入冲突（已归档，不可覆盖）→ 第1次重试失败：状态为已归档不可覆盖", 1,
+                 '{"order_no":"MO-2026-0007","title":"已归档-冲突待重试","copyright_material":"冲突重试待处理"}'),
             ]
             cur.executemany(
                 """INSERT INTO import_records

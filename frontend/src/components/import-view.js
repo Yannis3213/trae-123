@@ -105,6 +105,20 @@ class ImportView extends LitElement {
     window.dispatchEvent(new CustomEvent('mo-navigate', { detail: { view: 'orders' } }));
   }
 
+  _formatErrorChain(errorMsg) {
+    if (!errorMsg) return [];
+    return errorMsg.split('→').map(s => s.trim()).filter(Boolean);
+  }
+
+  _statusLabel(status) {
+    const map = {
+      success: '成功',
+      failed: '失败',
+      skipped: '已跳过',
+    };
+    return map[status] || status;
+  }
+
   createRenderRoot() { return this; }
 
   render() {
@@ -220,10 +234,12 @@ class ImportView extends LitElement {
               <thead><tr>
                 <th style="width:40px;"></th>
                 <th>行号</th><th>申请单号</th><th>状态</th><th>结果类型</th>
-                <th>错误信息</th><th>重试次数</th><th>创建时间</th>
+                <th>重试次数</th><th>错误链路</th><th>更新时间</th>
               </tr></thead>
               <tbody>
-                ${this.records.map(r => html`
+                ${this.records.map(r => {
+                  const chain = this._formatErrorChain(r.error_message);
+                  return html`
                   <tr>
                     <td>
                       ${r.status !== 'success' ? html`
@@ -232,14 +248,38 @@ class ImportView extends LitElement {
                       ` : ''}
                     </td>
                     <td>${r.row_index ?? '-'}</td>
-                    <td>${r.order_no}</td>
-                    <td><span class="result-tag ${r.status}">${r.status}</span></td>
+                    <td><strong>${r.order_no}</strong></td>
+                    <td>
+                      <span class="result-tag ${r.status}">${this._statusLabel(r.status)}</span>
+                      ${r.retry_count > 0 ? html`
+                        <span class="pill" style="margin-left:6px;">已重试 ${r.retry_count} 次</span>
+                      ` : ''}
+                    </td>
                     <td><span class="result-type ${r.result_type || ''}">${r.result_type || '-'}</span></td>
-                    <td style="color:#dc2626;">${r.error_message || '-'}</td>
-                    <td>${r.retry_count}</td>
-                    <td style="white-space:nowrap;">${r.created_at}</td>
+                    <td>
+                      ${r.retry_count > 0 ? html`
+                        <span style="color:#d97706;font-weight:500;">${r.retry_count} 次</span>
+                      ` : html`
+                        <span style="color:#9ca3af;">0 次</span>
+                      `}
+                    </td>
+                    <td style="max-width:360px;">
+                      ${chain.length > 0 ? html`
+                        <div class="error-chain">
+                          ${chain.map((step, i) => html`
+                            <div class="chain-step">
+                              <span class="chain-dot ${i === chain.length - 1 ? 'latest' : ''}"></span>
+                              <span class="chain-text">${step}</span>
+                            </div>
+                          `)}
+                        </div>
+                      ` : html`<span style="color:#9ca3af;">-</span>`}
+                    </td>
+                    <td style="white-space:nowrap;font-size:12px;color:#6b7280;">
+                      ${r.updated_at || r.created_at}
+                    </td>
                   </tr>
-                `)}
+                `})}
               </tbody>
             </table>
           `}
