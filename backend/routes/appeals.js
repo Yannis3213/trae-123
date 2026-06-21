@@ -4,11 +4,12 @@ const { query, queryOne, run, transaction } = require('../db/database');
 const router = new Router({ prefix: '/api/appeals' });
 
 const APPEAL_STATUSES = ['待受理', '受理中', '驳回补正', '已完成'];
+const ORDER_STATUSES = ['待签收', '异常回传', '签收完成'];
 
 const APPEAL_ROLE_PERMISSIONS = {
   '运营专员': ['submit', 'resubmit'],
   '仓配主管': ['accept'],
-  '店铺负责人': ['accept', 'reject', 'complete'],
+  '店铺负责人': ['reject', 'complete'],
 };
 
 const APPEAL_OPERATION_NAMES = {
@@ -424,7 +425,8 @@ router.put('/:id/resubmit', async (ctx) => {
 
 router.put('/:id/complete', async (ctx) => {
   const { id } = ctx.params;
-  const { handler = '王店铺', handler_role = '店铺负责人', new_status = '签收完成' } = ctx.request.body;
+  const { handler = '王店铺', handler_role = '店铺负责人' } = ctx.request.body;
+  const new_status = '签收完成';
 
   const permCheck = validateAppealPermission(handler_role, 'complete');
   if (!permCheck.valid) {
@@ -444,6 +446,12 @@ router.put('/:id/complete', async (ctx) => {
   if (appeal.status !== '受理中') {
     ctx.status = 400;
     ctx.body = { success: false, message: '当前申诉状态不允许完成' };
+    return;
+  }
+
+  if (!ORDER_STATUSES.includes(new_status)) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '订单状态不合法' };
     return;
   }
 
@@ -476,14 +484,18 @@ router.put('/:id/complete', async (ctx) => {
     run(
       `INSERT INTO operation_logs (
         order_id, order_no, operation_type, from_status, to_status,
-        operator, operator_role, evidence, exception_reason, remark
-      ) VALUES (?, ?, '申诉完成', ?, ?, ?, ?, ?, ?, '申诉通过，订单状态更新')`,
+        operator, operator_id, operator_role, evidence, exception_reason, remark,
+        operation_stage, ip_address
+      ) VALUES (?, ?, '申诉完成', ?, ?, ?,
+        (SELECT id FROM users WHERE name = ? LIMIT 1), ?, ?, ?, ?, ?, ?)`,
       [appeal.order_id, order.order_no,
         order.status, new_status,
-        handler, handler_role,
+        handler, handler, handler_role,
         order.evidence,
         null,
-        '申诉通过，订单状态已更新为正常']
+        '申诉通过，订单状态已更新为正常',
+        '归档',
+        '192.168.1.103']
     );
   });
 

@@ -14,11 +14,11 @@ const ROLE_OPERATIONS = {
 
 const STATUS_TRANSITIONS = {
   '运营专员': {
-    '订单登记': { from: [null], to: ['待签收'] },
-    '信息更新': { from: ['待签收'], to: ['待签收'] },
+    '订单登记': { from: [null, '待签收'], to: ['待签收', '异常回传'] },
+    '信息更新': { from: ['待签收', '异常回传'], to: ['待签收', '异常回传'] },
   },
   '仓配主管': {
-    '过程核验': { from: ['待签收'], to: ['待签收', '异常回传'] },
+    '过程核验': { from: ['待签收', '异常回传'], to: ['待签收', '异常回传'] },
   },
   '店铺负责人': {
     '复核归档': { from: ['待签收', '异常回传'], to: ['待签收', '签收完成'] },
@@ -296,6 +296,7 @@ router.put('/:id', async (ctx) => {
   const {
     sku, product_name, quantity, amount, destination_country,
     tracking_no, evidence, exception_reason, remark,
+    status, record_type,
     operator = '张运营', operator_role = '运营专员', operation_type = '信息更新'
   } = body;
 
@@ -314,6 +315,30 @@ router.put('/:id', async (ctx) => {
     return;
   }
 
+  const from_status = order.status;
+  let to_status = from_status;
+
+  if (status && status !== from_status) {
+    if (!VALID_STATUSES.includes(status)) {
+      ctx.status = 400;
+      ctx.body = { success: false, message: '无效的订单状态' };
+      return;
+    }
+    const statusCheck = validateStatusTransition(operator_role, operation_type, from_status, status);
+    if (!statusCheck.valid) {
+      ctx.status = 400;
+      ctx.body = { success: false, message: statusCheck.message };
+      return;
+    }
+    to_status = status;
+  }
+
+  if (record_type && !VALID_RECORD_TYPES.includes(record_type)) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '无效的记录类型' };
+    return;
+  }
+
   const updateFields = [];
   const updateParams = [];
 
@@ -326,6 +351,8 @@ router.put('/:id', async (ctx) => {
   if (evidence !== undefined) { updateFields.push('evidence = ?'); updateParams.push(evidence); }
   if (exception_reason !== undefined) { updateFields.push('exception_reason = ?'); updateParams.push(exception_reason); }
   if (remark !== undefined) { updateFields.push('remark = ?'); updateParams.push(remark); }
+  if (status !== undefined && status !== from_status) { updateFields.push('status = ?'); updateParams.push(status); }
+  if (record_type !== undefined) { updateFields.push('record_type = ?'); updateParams.push(record_type); }
 
   if (updateFields.length === 0) {
     ctx.body = { success: true, message: '无更新内容' };
@@ -340,14 +367,17 @@ router.put('/:id', async (ctx) => {
   run(
     `INSERT INTO operation_logs (
       order_id, order_no, operation_type, from_status, to_status,
-      operator, operator_role, evidence, exception_reason, remark
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      operator, operator_id, operator_role, evidence, exception_reason, remark,
+      operation_stage, ip_address
+    ) VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM users WHERE name = ? LIMIT 1), ?, ?, ?, ?, ?, ?)`,
     [id, order.order_no, operation_type,
-      order.status, order.status,
-      operator, operator_role,
-      evidence || order.evidence,
-      exception_reason || order.exception_reason,
-      remark || '订单信息更新']
+      from_status, to_status,
+      operator, operator, operator_role,
+      evidence !== undefined ? evidence : order.evidence,
+      exception_reason !== undefined ? exception_reason : order.exception_reason,
+      remark || (to_status !== from_status ? '订单登记：状态已更新' : '订单信息更新'),
+      '登记',
+      '192.168.1.101']
   );
 
   ctx.body = {

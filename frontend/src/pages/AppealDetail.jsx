@@ -105,7 +105,6 @@ function AppealDetail() {
       await appealApi.complete(id, {
         handler: currentUser.name,
         handler_role: currentUser.role,
-        new_status: '签收完成',
       });
       showToast('申诉处理完成，订单状态已更新', 'success');
       loadDetail();
@@ -150,7 +149,7 @@ function AppealDetail() {
     return '';
   };
 
-  const canAccept = appeal?.status === '待受理' && (currentUser.role === '仓配主管' || currentUser.role === '店铺负责人');
+  const canAccept = appeal?.status === '待受理' && currentUser.role === '仓配主管';
   const canReject = appeal?.status === '受理中' && currentUser.role === '店铺负责人';
   const canComplete = appeal?.status === '受理中' && currentUser.role === '店铺负责人';
   const canResubmit = appeal?.status === '驳回补正' && currentUser.role === '运营专员';

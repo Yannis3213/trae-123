@@ -145,6 +145,8 @@ function OrderDetail() {
         amount: registerForm.amount,
         destination_country: registerForm.destination_country,
         tracking_no: registerForm.tracking_no,
+        status: registerForm.status,
+        record_type: registerForm.record_type,
         evidence: registerForm.evidence,
         exception_reason: registerForm.exception_reason,
         remark: registerForm.remark,
@@ -152,19 +154,6 @@ function OrderDetail() {
         operator_role: currentUser.role,
         operation_type: '订单登记',
       });
-
-      if (registerForm.status !== order.status) {
-        await orderApi.updateStatus(id, {
-          status: registerForm.status,
-          record_type: registerForm.record_type,
-          evidence: registerForm.evidence,
-          exception_reason: registerForm.exception_reason,
-          remark: registerForm.remark,
-          operation_type: '订单登记',
-          operator: currentUser.name,
-          operator_role: currentUser.role,
-        });
-      }
 
       showToast('订单登记更新成功', 'success');
       loadDetail();
