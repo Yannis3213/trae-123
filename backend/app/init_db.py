@@ -85,7 +85,11 @@ def _seed_harvest_records(db):
 
         status_idx = rng.randint(0, len(statuses) - 1)
         status = statuses[status_idx]
-        current_role = current_roles[min(status_idx, len(current_roles) - 1)]
+        if status == "异常回传":
+            # 异常回传时，办理角色应回退到田间管理员，等待补正
+            current_role = "田间管理员"
+        else:
+            current_role = current_roles[min(status_idx, len(current_roles) - 1)]
 
         offset = rng.randint(-15, 20)
         deadline = today + timedelta(days=offset)

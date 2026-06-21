@@ -40,6 +40,7 @@ export default function RecordDetailPage() {
   const [exceptionStage, setExceptionStage] = useState("分级入库");
   const [notes, setNotes] = useState("");
   const [evidence, setEvidence] = useState("");
+  const [resolution, setResolution] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const [editAppt, setEditAppt] = useState(false);
@@ -118,6 +119,9 @@ export default function RecordDetailPage() {
         data.exception_reason = exceptionReason;
         data.exception_stage = exceptionStage;
       }
+      if (type === "reassign") {
+        data.resolution = resolution || undefined;
+      }
       const r = await api.processRecord(record.id, data);
       setRecord(r);
       const freshLogs = await api.getLogs(r.id);
@@ -127,6 +131,7 @@ export default function RecordDetailPage() {
       setEditHd(false);
       setNotes("");
       setEvidence("");
+      setResolution("");
       setExceptionReason("");
       setShowExceptionModal(false);
       showToast("操作成功", "success");
@@ -190,6 +195,10 @@ export default function RecordDetailPage() {
   const totalGrade = (wh.grade_superior || 0) + (wh.grade_normal || 0) + (wh.grade_inferior || 0);
   const saleAmount = (hd.sale_weight || 0) * (hd.sale_unit_price || 0);
 
+  const unresolvedExceptions = logs.exceptions.filter((e) => !e.resolved);
+  const isExceptionReturned = record.status === "异常回传";
+  const isMyFieldManager = user && record.field_manager === user.id;
+
   return (
     <div>
       <div className="breadcrumb">
@@ -252,6 +261,92 @@ export default function RecordDetailPage() {
           <span className="v">{record.director_user?.full_name || "待确认"}</span>
         </div>
       </div>
+
+      {isExceptionReturned && (
+        <div
+          className="card"
+          style={{
+            background: "linear-gradient(135deg,#fff5f5 0%,#fffcbf 100%)",
+            border: "1px solid #fc8181",
+            boxShadow: "0 4px 12px rgba(197,48,48,0.08)",
+          }}
+        >
+          <h3 style={{ color: "var(--danger)", marginTop: 0 }}>
+            ⚠ 异常回传 —— 待田间管理员补正并重提
+          </h3>
+          {unresolvedExceptions.length === 0 ? (
+            <div style={{ color: "var(--gray-600)" }}>
+              未找到待解决的异常登记，但单据状态为异常回传。请补正后重新提交。
+            </div>
+          ) : (
+            unresolvedExceptions.map((e) => (
+              <div
+                key={e.id}
+                style={{
+                  padding: "12px 16px",
+                  background: "#fff",
+                  borderRadius: 8,
+                  marginBottom: 10,
+                  border: "1px dashed #fc8181",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    marginBottom: 6,
+                    fontSize: 12,
+                    color: "var(--gray-500)",
+                  }}
+                >
+                  <span>
+                    <strong style={{ color: "var(--danger)" }}>【{e.stage}】</strong>
+                    登记人：{e.reporter_name}（{e.reporter_role}） · {formatDate(e.created_at, true)}
+                  </span>
+                </div>
+                <div style={{ fontWeight: 600, color: "var(--gray-800)", marginBottom: 6 }}>
+                  异常原因：{e.reason}
+                </div>
+                {e.evidence_urls?.length > 0 && (
+                  <div className="tag-list">
+                    {e.evidence_urls.map((u, i) => (
+                      <a
+                        key={i}
+                        href={u}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{
+                          padding: "2px 8px",
+                          background: "var(--gray-100)",
+                          borderRadius: 4,
+                          fontSize: 11,
+                          color: "var(--primary)",
+                        }}
+                      >
+                        🔗 异常证据{i + 1}
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+          {isMyFieldManager ? (
+            <div style={{ marginTop: 8, fontSize: 13, color: "var(--gray-700)" }}>
+              ✅ 您是该单据的田间管理员，请在下方三大区域点击「补正/编辑」，
+              填写修改内容和补正证据，然后使用「保存补正并重新提交至农技员」按钮推进流程。
+            </div>
+          ) : (
+            <div style={{ marginTop: 8, fontSize: 13, color: "var(--gray-600)" }}>
+              💡 请通知该单据的田间管理员
+              <strong style={{ color: "var(--primary-dark)" }}>
+                （{record.field_manager_user?.full_name || "-"}）
+              </strong>
+              登录系统进行补正后重新提交。
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="step-bar">
         {[
@@ -577,6 +672,27 @@ export default function RecordDetailPage() {
             />
           </div>
         </div>
+        {isExceptionReturned && (
+          <div style={{ marginTop: 14 }}>
+            <div className="form-grid">
+              <div className="form-field full">
+                <label>
+                  针对异常的补正说明
+                  <span className="required">*</span>
+                  <span style={{ fontWeight: 400, color: "var(--gray-500)", marginLeft: 6 }}>
+                    （重提至农技员时会一并同步到异常日志的处理结果中）
+                  </span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={resolution}
+                  onChange={(e) => setResolution(e.target.value)}
+                  placeholder="请说明针对上述异常你做了哪些补正，例如：已重新安排设备、调整了采收日期、按要求重新分级入库等。"
+                />
+              </div>
+            </div>
+          </div>
+        )}
         {record.evidence_urls?.length > 0 && (
           <div style={{ marginTop: 12 }}>
             <div style={{ fontSize: 12, color: "var(--gray-500)", marginBottom: 6 }}>
@@ -735,6 +851,7 @@ function renderRoleButtons(
   const anyEdit = editA || editW || editH;
 
   if (role === "田间管理员") {
+    const isException = record.status === "异常回传";
     return (
       <>
         <button
@@ -744,18 +861,29 @@ function renderRoleButtons(
         >
           📤 提交至农技员处理
         </button>
-        {record.status === "异常回传" && (
-          <button
-            className="btn accent"
-            disabled={disabledStatus || submitting || !anyEdit}
-            onClick={() => onAction("reassign")}
-          >
-            🔄 补正后重新发起
-          </button>
+        {isException && (
+          <>
+            <button
+              className="btn accent"
+              disabled={
+                disabledStatus ||
+                submitting
+              }
+              onClick={() => onAction("reassign")}
+              title="保存已补正的字段、处理结果说明、证据链接，并标记异常为已解决，然后推进到农技员待签收"
+            >
+              🔄 保存补正并重新提交至农技员
+            </button>
+            {(!anyEdit) && (
+              <span style={{ fontSize: 12, color: "var(--danger)" }}>
+                💡 请先在三大区域点击「补正/编辑」填写修改内容
+              </span>
+            )}
+          </>
         )}
         {anyEdit && (
           <button className="btn default" disabled={submitting} onClick={onRectify}>
-            💾 保存补正（留痕）
+            💾 仅保存补正（留痕，不推进状态）
           </button>
         )}
         {disabledStatus && (
@@ -834,6 +962,10 @@ function mergeTimeline(
   description?: string | null;
   reason?: string;
   evidence_urls: string[];
+  resolved?: boolean;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  resolution?: string | null;
 }[] {
   const all = [
     ...ops.map((o) => ({
@@ -852,10 +984,16 @@ function mergeTimeline(
       created_at: e.created_at,
       name: e.reporter_name,
       role: e.reporter_role,
-      action: `在【${e.stage}】环节登记异常${e.resolved ? "（已解决）" : ""}`,
+      action: `在【${e.stage}】环节登记异常${e.resolved ? "（✅ 已解决）" : "（⏳ 待补正）"}`,
       reason: e.reason,
-      description: e.resolution,
+      description: e.resolved
+        ? `处理人：${e.resolved_by}，处理时间：${formatDate(e.resolved_at, true)}。处理结果：${e.resolution}`
+        : undefined,
       evidence_urls: e.evidence_urls || [],
+      resolved: e.resolved,
+      resolved_by: e.resolved_by,
+      resolved_at: e.resolved_at,
+      resolution: e.resolution,
     })),
   ];
   return all.sort(

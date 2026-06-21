@@ -161,6 +161,7 @@ class ProcessRequest(BaseModel):
     evidence_urls: Optional[list[str]] = None
     exception_reason: Optional[str] = None
     exception_stage: Optional[str] = None
+    resolution: Optional[str] = None
     notes: Optional[str] = None
 
 

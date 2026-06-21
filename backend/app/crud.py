@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime
 from typing import Optional
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_, and_
@@ -170,16 +170,41 @@ def update_harvest_record(db: Session, record_id: int, data: schemas.HarvestReco
     _apply_section_data(record, "handover", data.handover)
 
     if data.evidence_urls is not None:
-        record.evidence_urls = data.evidence_urls
+        new_ev = data.evidence_urls
+        record.evidence_urls = list(set((record.evidence_urls or []) + new_ev))
 
     if operator:
+        parts = []
+        if data.appointment:
+            parts.append("采收预约字段")
+        if data.warehousing:
+            parts.append("分级入库字段")
+        if data.handover:
+            parts.append("销售交接字段")
+        if data.evidence_urls:
+            parts.append(f"{len(data.evidence_urls)}条证据")
+        desc_suffix = f"更新了：{'、'.join(parts) if parts else '基础信息'}"
+
+        if record.status == "异常回传":
+            unresolved_exs = (
+                db.query(models.ExceptionLog)
+                .filter(
+                    models.ExceptionLog.harvest_record_id == record.id,
+                    models.ExceptionLog.resolved.is_(False),
+                )
+                .all()
+            )
+            if unresolved_exs and data.evidence_urls:
+                for ex in unresolved_exs:
+                    ex.evidence_urls = list(set((ex.evidence_urls or []) + (data.evidence_urls or [])))
+
         db.add(models.OperationLog(
             harvest_record_id=record.id,
             operator_id=operator.id,
             operator_name=operator.full_name,
             operator_role=operator.role,
-            action="补正更新",
-            description=f"{operator.full_name} 对采收记录进行了补正更新。",
+            action=f"{operator.role}补正更新",
+            description=f"{operator.full_name} 对采收记录进行了补正更新（{desc_suffix}）。",
             evidence_urls=data.evidence_urls or [],
         ))
 
@@ -216,10 +241,57 @@ def process_harvest_record(db: Session, record_id: int, data: schemas.ProcessReq
             record.appointment_booked = True
             action_text = "提交至农技员处理"
         elif action == "rectify":
-            action_text = "补正采收预约信息"
+            action_text = "补正采收预约/分级入库信息"
         elif action == "reassign":
+            if (not operator) or record.field_manager != operator.id:
+                from litestar.exceptions import HTTPException
+                raise HTTPException(
+                    status_code=403,
+                    detail="只有原田间管理员可以进行补正后重新提交"
+                )
+            if operator.role != "田间管理员":
+                from litestar.exceptions import HTTPException
+                raise HTTPException(
+                    status_code=403,
+                    detail="身份不匹配，请切换到田间管理员身份后再执行补正重提"
+                )
+            if record.status != "异常回传":
+                from litestar.exceptions import HTTPException
+                raise HTTPException(
+                    status_code=400,
+                    detail="仅异常回传状态的单据可以进行补正重提"
+                )
+
             record.status = "待签收"
-            action_text = "重新发起"
+            record.current_role = "农技员"
+            record.appointment_booked = True
+
+            unresolved_exs = (
+                db.query(models.ExceptionLog)
+                .filter(
+                    models.ExceptionLog.harvest_record_id == record.id,
+                    models.ExceptionLog.resolved.is_(False),
+                )
+                .all()
+            )
+            resolution_text = (
+                data.resolution
+                or data.notes
+                or f"田间管理员 {op_name} 已根据异常反馈完成补正并重提至农技员。"
+            )
+            for ex in unresolved_exs:
+                ex.resolved = True
+                ex.resolved_by = op_name
+                ex.resolved_at = datetime.utcnow()
+                ex.resolution = resolution_text
+                if data.evidence_urls:
+                    ex.evidence_urls = list(set((ex.evidence_urls or []) + data.evidence_urls))
+
+            action_text = "补正后重新提交至农技员（异常已解决）"
+            log_desc = (
+                (resolution_text)
+                + (f" 异常原因为：{'; '.join(e.reason for e in unresolved_exs)}" if unresolved_exs else "")
+            )
         else:
             action_text = action
 
