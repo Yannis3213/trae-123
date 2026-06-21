@@ -182,8 +182,8 @@ function seedChangeRequests() {
       current_position, current_salary, change_type, target_department,
       target_position, target_salary, effective_date, budget_impact,
       status, assignee_role, urgency, due_date, is_overdue, is_near_due,
-      created_by, version
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      created_by, version, last_locked_by, last_locked_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const tx = db.transaction((reqs: typeof requests) => {
@@ -195,7 +195,9 @@ function seedChangeRequests() {
         r.target_salary ?? null, r.effective_date, r.budget_impact,
         r.status, r.assignee_role ?? null, r.urgency,
         r.due_date ?? null, r.is_overdue, r.is_near_due,
-        r.created_by, r.version
+        r.created_by, r.version,
+        r.last_locked_by ?? null,
+        r.last_locked_at ?? null
       );
     }
   });

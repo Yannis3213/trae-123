@@ -99,9 +99,9 @@
 
 ### 3.1 并发冲突演示样例（CR-2026-0607 吴敏）
 
-演示数据已预置并发冲突场景：
+演示数据已预置并发冲突场景，字段均已持久化到 SQLite：
 - `last_locked_by = 'salary_li'`（薪酬主管正在编辑）
-- `last_locked_at` = 当前时间
+- `last_locked_at` = 种子初始化时间（ISO 格式）
 - `version = 3`
 - 异常记录：`concurrent_conflict`，原因「薪酬主管李薪酬正在编辑该调薪申请，人事专员张人事请勿同时修改」
 
@@ -110,7 +110,22 @@
 2. 打开「CR-2026-0607 吴敏」的详情
 3. 系统会提示「该异动申请正被 salary_li 编辑，可查看但无法办理」
 
-### 3.2 种子数据概览
+### 3.2 批量退回动作口径
+
+批量操作支持以下动作，与单体办理口径一致：
+
+| 角色 | 动作（接口 `action` 字段） | 说明 |
+|------|---------------------------|------|
+| 人事专员 | `submit` | 提交复核 |
+| 薪酬主管 | `transfer_salary_review_pass` / `transfer_salary_review_reject` | 调岗调薪通过/退回 |
+| 薪酬主管 | `budget_verify_pass` / `budget_verify_reject` | 预算校验通过/退回 |
+| 薪酬主管 | `return` | 退回补正（所有复核阶段通用） |
+| HRBP负责人 | `effective_confirm_pass` / `effective_confirm_reject` | 生效确认通过/退回 |
+| HRBP负责人 | `archive` | 归档 |
+
+> 退回类动作（含 `_reject` 后缀或 `return`）必须填写 `exception_reason`，可选填写 `exception_type`，否则接口返回 400 错误。
+
+### 3.3 种子数据概览
 
 首次初始化后各表数据量：
 | 表名 | 数据量 | 说明 |

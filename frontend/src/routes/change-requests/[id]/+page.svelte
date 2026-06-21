@@ -752,7 +752,7 @@
                 <div>
                   <strong>{actionLabel(pr.action)}</strong>
                   <span class="text-sm ml-2">
-                    {pr.from_status ? statusLabel(pr.from_status as ChangeRequestStatus) + ' → ' : ''}
+                    {pr.from_status ? statusLabel(pr.from_status) + ' → ' : ''}
                     <span style="color: var(--color-primary)">{statusLabel(pr.to_status)}</span>
                   </span>
                 </div>

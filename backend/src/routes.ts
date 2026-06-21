@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import Database from 'better-sqlite3';
 import { getDb } from './db.js';
 import { runSeed } from './seed.js';
 import { STATUS_FLOW, EXCEPTION_TYPE_LABEL } from './types.js';
@@ -484,7 +485,7 @@ const batchActionSchema = z.object({
     'transfer_salary_review_pass', 'transfer_salary_review_reject',
     'budget_verify_pass', 'budget_verify_reject',
     'effective_confirm_pass', 'effective_confirm_reject',
-    'archive',
+    'return', 'archive',
   ]),
   comment: z.string().optional(),
   evidence: z.string().optional(),

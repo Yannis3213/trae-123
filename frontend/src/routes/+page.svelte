@@ -62,6 +62,7 @@
       actions.push({ value: 'transfer_salary_review_reject', label: '调岗调薪复核退回' });
       actions.push({ value: 'budget_verify_pass', label: '预算校验通过' });
       actions.push({ value: 'budget_verify_reject', label: '预算校验退回' });
+      actions.push({ value: 'return', label: '退回补正' });
     }
     if (role === 'hrbp_manager') {
       actions.push({ value: 'effective_confirm_pass', label: '生效确认通过' });
