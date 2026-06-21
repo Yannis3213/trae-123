@@ -87,7 +87,10 @@
           <el-table-column prop="title" label="标题" min-width="220" show-overflow-tooltip />
           <el-table-column label="当前状态" width="120" align="center">
             <template #default="{ row }">
-              <StatusTag v-if="row.status" :status="row.status" size="small" effect="light" />
+              <el-tooltip v-if="row.unavailable_reason" :content="row.unavailable_reason" placement="top">
+                <StatusTag v-if="row.status" :status="row.status" size="small" effect="light" />
+              </el-tooltip>
+              <StatusTag v-else-if="row.status" :status="row.status" size="small" effect="light" />
               <span v-else class="text-gray-400">-</span>
             </template>
           </el-table-column>
@@ -152,19 +155,13 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="不可操作原因" width="180" align="center" fixed="right">
-            <template #default="{ row }">
-              <div v-if="row.status === 'archived'" class="text-xs" style="color: #DC2626;">
+          <el-table-column label="不可操作原因" width="220" align="center" fixed="right">
+            <template #default="{ row, $index }">
+              <div v-if="getUnavailableReason(row, $index)" class="text-xs" :class="getUnavailableClass(row, $index)">
                 <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 inline-block mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                 </svg>
-                已归档，无法变更
-              </div>
-              <div v-else-if="!canBeAdvanced(row.status)" class="text-xs" style="color: #F59E0B;">
-                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 inline-block mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                {{ unavailableReason(row.status) }}
+                {{ getUnavailableReason(row, $index) }}
               </div>
               <span v-else class="text-gray-300 text-xs">-</span>
             </template>
@@ -238,6 +235,12 @@
                 </div>
               </template>
             </el-table-column>
+            <el-table-column label="当前状态" width="110" align="center">
+              <template #default="{ row }">
+                <StatusTag v-if="row.current_status" :status="row.current_status" size="small" effect="light" />
+                <span v-else class="text-gray-300">-</span>
+              </template>
+            </el-table-column>
             <el-table-column label="失败原因" width="120" align="center">
               <template #default="{ row }">
                 <span v-if="row.fail_reason" class="font-medium" style="color: #DC2626;">
@@ -259,9 +262,10 @@
                 <span v-else class="text-gray-300">-</span>
               </template>
             </el-table-column>
-            <el-table-column prop="fail_detail" label="失败详情" min-width="200" show-overflow-tooltip>
+            <el-table-column label="失败详情" min-width="240" show-overflow-tooltip>
               <template #default="{ row }">
-                <span v-if="row.fail_detail" style="color: #DC2626;">{{ row.fail_detail }}</span>
+                <div v-if="row.fail_detail" style="color: #DC2626;">{{ row.fail_detail }}</div>
+                <div v-else-if="row.unavailable_reason" style="color: #F59E0B;">{{ row.unavailable_reason }}</div>
                 <span v-else class="text-gray-300">-</span>
               </template>
             </el-table-column>
@@ -348,6 +352,7 @@ interface AdvanceFormRow {
 
 interface BatchImportItemWithStatus extends BatchImportItem {
   status?: FormStatus
+  unavailable_reason?: string
 }
 
 const route = useRoute()
@@ -403,6 +408,22 @@ function resultRowClassName({ row }: { row: BatchAdvanceResultItem }) {
   return ''
 }
 
+function getUnavailableReason(row: BatchImportItemWithStatus, index: number): string {
+  if (row.unavailable_reason) return row.unavailable_reason
+  if (row.status === 'archived') return '已归档，无法变更'
+  return ''
+}
+
+function getUnavailableClass(row: BatchImportItemWithStatus, index: number): string {
+  if (row.unavailable_reason?.includes('版本') || row.unavailable_reason?.includes('version')) {
+    return 'color-amber-600'
+  }
+  if (row.unavailable_reason || row.status === 'archived') {
+    return 'color-red-600'
+  }
+  return 'color-amber-500'
+}
+
 async function fetchStatusForForms(formNos: string[]): Promise<Record<string, FormStatus>> {
   if (!formNos.length) return {}
   const statusMap: Record<string, FormStatus> = {}
@@ -426,9 +447,20 @@ async function fetchDetail() {
     const successItems = data.items.filter((i) => i.result === 'success')
     const formNos = successItems.map((i) => i.form_no)
     const statusMap = await fetchStatusForForms(formNos)
+    const { data: allForms } = await getConfirmationForms({ page: 1, page_size: 500 })
+    const conflictMap: Record<string, { conflict_reason: string; status: FormStatus }> = {}
+    for (const form of allForms.items) {
+      if (form.conflict_reason) {
+        conflictMap[form.form_no] = {
+          conflict_reason: form.conflict_reason,
+          status: form.status,
+        }
+      }
+    }
     const itemsWithStatus: BatchImportItemWithStatus[] = data.items.map((item) => ({
       ...item,
       status: statusMap[item.form_no],
+      unavailable_reason: conflictMap[item.form_no]?.conflict_reason || '',
     }))
     batchData.value = { ...data, items: itemsWithStatus }
     initAdvanceForm()
@@ -465,6 +497,13 @@ async function handleAdvance() {
     const { data } = await batchAdvance(batchId, payload)
     advanceResult.value = data
     ElMessage.success(`批量推进完成：成功 ${data.advanced_count} 项，失败 ${data.fail_count} 项`)
+    for (const r of data.results) {
+      const item = batchData.value?.items.find((i) => i.form_no === r.form_no)
+      if (item) {
+        item.status = r.current_status as FormStatus
+        item.unavailable_reason = r.unavailable_reason || r.fail_detail || ''
+      }
+    }
     await fetchDetail()
   } catch {
     ElMessage.error('批量推进失败')

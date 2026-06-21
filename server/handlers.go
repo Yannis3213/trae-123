@@ -830,6 +830,13 @@ func AdvanceBatch(c *gin.Context) {
 		formTitles[fn] = title
 	}
 
+	failToConflictType := map[string]string{
+		"missing_evidence": "status_conflict",
+		"unauthorized":     "status_conflict",
+		"old_version":      "version_conflict",
+		"status_conflict":  "status_conflict",
+	}
+
 	var req BatchAdvanceRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "items required"})
@@ -843,10 +850,20 @@ func AdvanceBatch(c *gin.Context) {
 		if !allowedFormNos[item.FormNo] {
 			failCount++
 			results = append(results, gin.H{
-				"form_no":     item.FormNo,
-				"result":      "fail",
-				"fail_reason": "unauthorized",
-				"fail_detail": fmt.Sprintf("表单%s不在当前批次的成功导入明细中", item.FormNo),
+				"form_no":           item.FormNo,
+				"result":            "fail",
+				"fail_reason":       "unauthorized",
+				"fail_detail":       fmt.Sprintf("表单%s不在当前批次的成功导入明细中", item.FormNo),
+				"from_status":       "",
+				"to_status":         "",
+				"current_status":    "",
+				"conflict_type":     "status_conflict",
+				"conflict_reason":   "unauthorized: 表单不在当前批次的成功导入明细中",
+				"unavailable_reason": "表单不在当前批次的成功导入明细中",
+				"evidence_ids":      item.EvidenceIDs,
+				"client_version":    item.ClientVersion,
+				"batch_id":          b.ID,
+				"batch_no":          b.BatchNo,
 			})
 			continue
 		}
@@ -857,13 +874,17 @@ func AdvanceBatch(c *gin.Context) {
 		).Scan(&form.ID, &form.FormNo, &form.Status, &form.Version, &form.CurrentHandler)
 
 		itemResult := gin.H{
-			"form_no":         item.FormNo,
-			"from_status":     form.Status,
-			"to_status":       "",
-			"conflict_type":   "",
-			"conflict_reason": "",
-			"evidence_ids":    item.EvidenceIDs,
-			"client_version":  item.ClientVersion,
+			"form_no":           item.FormNo,
+			"from_status":       form.Status,
+			"to_status":         "",
+			"current_status":    form.Status,
+			"conflict_type":     "",
+			"conflict_reason":   "",
+			"unavailable_reason": "",
+			"evidence_ids":      item.EvidenceIDs,
+			"client_version":    item.ClientVersion,
+			"batch_id":          b.ID,
+			"batch_no":          b.BatchNo,
 		}
 
 		if err == sql.ErrNoRows {
@@ -871,6 +892,9 @@ func AdvanceBatch(c *gin.Context) {
 			itemResult["result"] = "fail"
 			itemResult["fail_reason"] = "status_conflict"
 			itemResult["fail_detail"] = "表单不存在"
+			itemResult["conflict_type"] = "status_conflict"
+			itemResult["conflict_reason"] = "status_conflict: 表单不存在"
+			itemResult["unavailable_reason"] = "表单不存在"
 			results = append(results, itemResult)
 			continue
 		}
@@ -879,6 +903,9 @@ func AdvanceBatch(c *gin.Context) {
 			itemResult["result"] = "fail"
 			itemResult["fail_reason"] = "status_conflict"
 			itemResult["fail_detail"] = fmt.Sprintf("查询错误: %v", err)
+			itemResult["conflict_type"] = "status_conflict"
+			itemResult["conflict_reason"] = fmt.Sprintf("status_conflict: 查询错误: %v", err)
+			itemResult["unavailable_reason"] = fmt.Sprintf("查询错误: %v", err)
 			results = append(results, itemResult)
 			continue
 		}
@@ -960,6 +987,17 @@ func AdvanceBatch(c *gin.Context) {
 			itemResult["result"] = "fail"
 			itemResult["fail_reason"] = failReason
 			itemResult["fail_detail"] = failDetail
+			itemResult["unavailable_reason"] = failDetail
+			ct := failToConflictType[failReason]
+			cr := failReason + ": " + failDetail
+			_, err = DB.Exec(
+				"UPDATE confirmation_forms SET conflict_type = ?, conflict_reason = ?, updated_at = ? WHERE id = ?",
+				ct, cr, time.Now().Format(time.RFC3339), form.ID,
+			)
+			if err == nil {
+				itemResult["conflict_type"] = ct
+				itemResult["conflict_reason"] = cr
+			}
 			batchPrefix := fmt.Sprintf("[batch_no: %s] ", b.BatchNo)
 			writeAuditTrail(form.ID, form.FormNo, "batch_advance", username, role, form.Status, form.Status, item.EvidenceIDs, batchPrefix+failReason+": "+failDetail)
 			results = append(results, itemResult)
@@ -1001,6 +1039,9 @@ func AdvanceBatch(c *gin.Context) {
 			itemResult["result"] = "fail"
 			itemResult["fail_reason"] = "status_conflict"
 			itemResult["fail_detail"] = fmt.Sprintf("更新失败: %v", err)
+			itemResult["conflict_type"] = "status_conflict"
+			itemResult["conflict_reason"] = fmt.Sprintf("status_conflict: 更新失败: %v", err)
+			itemResult["unavailable_reason"] = fmt.Sprintf("更新失败: %v", err)
 			results = append(results, itemResult)
 			continue
 		}
@@ -1016,8 +1057,10 @@ func AdvanceBatch(c *gin.Context) {
 		advancedCount++
 		itemResult["result"] = "success"
 		itemResult["to_status"] = item.TargetStatus
+		itemResult["current_status"] = item.TargetStatus
 		itemResult["conflict_type"] = conflictType
 		itemResult["conflict_reason"] = conflictReason
+		itemResult["unavailable_reason"] = conflictReason
 		results = append(results, itemResult)
 	}
 

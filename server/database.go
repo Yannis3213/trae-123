@@ -215,10 +215,10 @@ func seed() error {
 
 	// BI-2026-002 批量推进演示批次
 	batchForms := []ConfirmationForm{
-		{FormNo: "CF-2026-A1", Title: "批量推进样例-缺证据", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
-		{FormNo: "CF-2026-A2", Title: "批量推进样例-越权", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
-		{FormNo: "CF-2026-A3", Title: "批量推进样例-旧版本版本冲突", Version: 3, Status: "pending_process", ConflictType: "version_conflict", ConflictReason: "客户端版本v2，服务端版本v3", CreatedBy: "registrar", CurrentHandler: "supervisor"},
-		{FormNo: "CF-2026-A4", Title: "批量推进样例-状态冲突", Version: 1, Status: "archived", CreatedBy: "reviewer", CurrentHandler: "reviewer"},
+		{FormNo: "CF-2026-A1", Title: "批量推进样例-缺证据", Version: 1, Status: "draft", ConflictType: "status_conflict", ConflictReason: "missing_evidence: 推进到pending_process需要上传支撑证据", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-A2", Title: "批量推进样例-越权", Version: 1, Status: "draft", ConflictType: "status_conflict", ConflictReason: "unauthorized: 当前角色supervisor无权推进到pending_process，需registrar角色", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-A3", Title: "批量推进样例-旧版本版本冲突", Version: 3, Status: "pending_process", ConflictType: "version_conflict", ConflictReason: "version_conflict: 客户端版本v2，服务端版本v3", CreatedBy: "registrar", CurrentHandler: "supervisor"},
+		{FormNo: "CF-2026-A4", Title: "批量推进样例-状态冲突", Version: 1, Status: "archived", ConflictType: "status_conflict", ConflictReason: "status_conflict: 已归档表单无法变更状态", CreatedBy: "reviewer", CurrentHandler: "reviewer"},
 		{FormNo: "CF-2026-A5", Title: "批量推进样例-成功1", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
 		{FormNo: "CF-2026-A6", Title: "批量推进样例-成功2", Version: 1, Status: "pending_rectify", CreatedBy: "registrar", CurrentHandler: "registrar"},
 		{FormNo: "CF-2026-A7", Title: "批量推进样例-成功3", Version: 1, Status: "pending_process", CreatedBy: "registrar", CurrentHandler: "supervisor"},

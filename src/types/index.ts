@@ -92,6 +92,10 @@ export interface BatchAdvanceResultItem {
   conflict_reason?: string
   evidence_ids?: string
   client_version?: string
+  current_status?: FormStatus
+  unavailable_reason?: string
+  batch_id?: number
+  batch_no?: string
 }
 
 export interface BatchAdvanceResult {
