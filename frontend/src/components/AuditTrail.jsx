@@ -1,6 +1,7 @@
 import { Table, Tag, Space, Typography, Descriptions } from 'antd'
 import { STATUS_TEXT, STATUS_COLOR, ROLE_TEXT } from '../utils/constants'
 import { formatDate } from '../utils/date'
+import EvidenceList, { normalizeEvidenceList } from './EvidenceList'
 
 const { Text, Paragraph } = Typography
 
@@ -88,76 +89,24 @@ function AuditTrail({ dataSource = [], loading = false }) {
       dataIndex: 'evidence',
       key: 'evidence',
       width: 140,
-      render: (val, record) => {
-        const ev = val || record.evidence_urls || []
-        if (!ev || ev.length === 0) return '-'
-        if (Array.isArray(ev) && ev.every((e) => typeof e === 'string')) {
-          return (
-            <Space direction="vertical" size={4}>
-              {ev.map((url, idx) => (
-                <a
-                  key={idx}
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.preventDefault()}
-                >
-                  📎 证据文件 {idx + 1}
-                </a>
-              ))}
-            </Space>
-          )
-        }
-        return (
-          <Space direction="vertical" size={4}>
-            {ev.map((item, idx) => (
-              <a
-                key={idx}
-                href={item.url || item}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.preventDefault()}
-              >
-                📎 {item.name || `证据文件${idx + 1}`}
-              </a>
-            ))}
-          </Space>
-        )
-      }
+      render: (val, record) => <EvidenceList data={val || record.evidence_urls} maxShow={2} />
     }
   ]
 
   const renderEvidence = (record) => {
-    const ev = record.evidence || record.evidence_urls || []
-    if (!ev || ev.length === 0) return '无'
-    if (Array.isArray(ev) && ev.every((e) => typeof e === 'string')) {
-      return (
-        <Space direction="vertical">
-          {ev.map((url, idx) => (
-            <a
-              key={idx}
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.preventDefault()}
-            >
-              📎 证据文件 {idx + 1} ({url})
-            </a>
-          ))}
-        </Space>
-      )
-    }
+    const list = normalizeEvidenceList(record.evidence || record.evidence_urls)
+    if (list.length === 0) return '无'
     return (
-      <Space direction="vertical">
-        {ev.map((item, idx) => (
+      <Space direction="vertical" size={4}>
+        {list.map((item, idx) => (
           <a
             key={idx}
-            href={item.url || item}
+            href={item.url}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.preventDefault()}
           >
-            📎 {item.name || `证据文件${idx + 1}`} ({item.url || item})
+            📎 {item.name} ({item.url})
           </a>
         ))}
       </Space>

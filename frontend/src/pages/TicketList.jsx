@@ -51,6 +51,7 @@ import {
   isUrgent
 } from '../utils/date'
 import { getUser } from '../utils/auth'
+import { extractEvidenceUrls, handleFileListChange } from '../utils/evidence'
 
 const { Title } = Typography
 const { RangePicker } = DatePicker
@@ -227,7 +228,7 @@ function TicketList() {
       }
       if (batchType === 'complete_delivery') {
         extra.leader_id = values.leader_id
-        extra.evidence_urls = batchEvidenceList.filter((f) => f.url).map((f) => f.url)
+        extra.evidence_urls = extractEvidenceUrls(batchEvidenceList)
       }
       if (batchType === 'review_reject') {
         extra.anomaly_reason = values.anomaly_reason
@@ -774,18 +775,7 @@ function TicketList() {
                 <Dragger
                   fileList={batchEvidenceList}
                   onChange={({ fileList }) => {
-                    setBatchEvidenceList(
-                      fileList.map((f) => {
-                        if (f.status === 'done' && !f.url) {
-                          return {
-                            ...f,
-                            url: `/uploads/${Date.now()}-${f.name}`,
-                            name: f.name
-                          }
-                        }
-                        return f
-                      })
-                    )
+                    setBatchEvidenceList(handleFileListChange(fileList))
                   }}
                   beforeUpload={() => false}
                   customRequest={({ file, onSuccess }) => {

@@ -14,30 +14,23 @@ import {
   Col
 } from 'antd'
 import {
-  UploadOutlined,
   InboxOutlined
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { PRIORITY, PRIORITY_TEXT } from '../utils/constants'
+import { extractEvidenceUrls, buildUploadState, handleFileListChange } from '../utils/evidence'
 
 const { TextArea } = Input
 const { Dragger } = Upload
 
 function TicketRectifyForm({ onSubmit, onCancel, submitting = false, initialValues = {} }) {
   const [form] = Form.useForm()
-  const [fileList, setFileList] = useState(
-    initialValues.evidence_urls?.map((url, i) => ({
-      uid: i,
-      name: `证据文件${i + 1}`,
-      status: 'done',
-      url
-    })) || []
-  )
+  const [fileList, setFileList] = useState(buildUploadState(initialValues.evidence_urls))
 
   const handleSubmit = async () => {
     try {
       const values = await form.validateFields()
-      const evidence_urls = fileList.map((f) => f.url || `/uploads/${Date.now()}-${f.name}`)
+      const evidence_urls = extractEvidenceUrls(fileList)
       onSubmit({
         title: values.title,
         customer_name: values.customer_name,
@@ -61,14 +54,7 @@ function TicketRectifyForm({ onSubmit, onCancel, submitting = false, initialValu
   const uploadProps = {
     fileList,
     onChange: ({ fileList: newList }) => {
-      setFileList(
-        newList.map((f) => {
-          if (f.status === 'done' && !f.url) {
-            return { ...f, url: `/uploads/${Date.now()}-${f.name}` }
-          }
-          return f
-        })
-      )
+      setFileList(handleFileListChange(newList))
     },
     beforeUpload: () => {
       return false

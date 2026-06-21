@@ -1,3 +1,4 @@
+import json
 import uuid
 import datetime
 from datetime import date, timedelta
@@ -45,6 +46,96 @@ def add_timeline(ticket_id, action, operator, status_before, status_after,
     if evidence:
         timeline.set_evidence_list(evidence)
     db.session.add(timeline)
+
+
+def clean_evidence_urls(raw_input):
+    """统一证据附件入参清洗：过滤空值、去重、校验前缀，返回稳定 URL 列表。"""
+    if raw_input is None:
+        return []
+    if isinstance(raw_input, str):
+        try:
+            raw_list = json.loads(raw_input)
+        except (ValueError, TypeError):
+            raw_list = [raw_input] if raw_input.strip() else []
+    elif isinstance(raw_input, list):
+        raw_list = raw_input
+    else:
+        return []
+
+    cleaned = []
+    seen = set()
+    for item in raw_list:
+        if not item:
+            continue
+        url = item if isinstance(item, str) else item.get('url') if isinstance(item, dict) else None
+        if not url:
+            continue
+        url = url.strip()
+        if not url:
+            continue
+        # 允许本地 /uploads/ 前缀或完整 http(s) URL
+        if not (url.startswith('/uploads/') or url.startswith('http://') or url.startswith('https://')):
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        cleaned.append(url)
+    return cleaned
+
+
+def resolve_leader_user(leader_id_param=None, ticket=None):
+    """统一复核人解析：优先使用入参，其次取单据已有，最后取第一个 LEADER 角色用户。"""
+    leader = None
+    if leader_id_param:
+        leader = User.query.get(leader_id_param)
+        if leader and leader.role != 'LEADER客户成功负责人':
+            leader = None
+    if not leader and ticket and ticket.leader_id:
+        leader = User.query.get(ticket.leader_id)
+        if leader and leader.role != 'LEADER客户成功负责人':
+            leader = None
+    if not leader:
+        leader = User.query.filter_by(role='LEADER客户成功负责人').first()
+    return leader
+
+
+def apply_complete_delivery(ticket, current_user, evidence_urls, leader_user, remark=None):
+    """单条/批量共用的完成办理状态规则：合并证据、清空异常原因、设置状态和处理人。
+    返回 (is_ok, fail_reason, old_status, new_status, applied_evidence)"""
+    old_status = ticket.status
+
+    # 状态校验
+    if old_status != '办理中':
+        return False, f'状态不允许：当前状态为[{old_status}]', old_status, None, []
+
+    # 权限校验
+    if current_user.role not in ['DELIVERY交付顾问', 'LEADER客户成功负责人']:
+        return False, '无权限：仅DELIVERY交付顾问、LEADER客户成功负责人可执行此操作', old_status, None, []
+
+    if current_user.role == 'DELIVERY交付顾问' and ticket.delivery_id != current_user.id:
+        return False, '无权限：非指定交付顾问', old_status, None, []
+
+    # 证据校验
+    if not evidence_urls:
+        return False, '信息不完整：缺少办理证据附件', old_status, None, []
+
+    # 合并证据
+    existing = ticket.get_evidence_urls()
+    combined = existing + [u for u in evidence_urls if u not in existing]
+    ticket.set_evidence_urls(combined)
+
+    # 设置复核人
+    if leader_user:
+        ticket.leader_id = leader_user.id
+
+    # 清空异常原因，流转状态
+    ticket.anomaly_reason = None
+    ticket.status = '复核中'
+    ticket.current_handler_role = 'LEADER客户成功负责人'
+
+    applied_evidence = evidence_urls
+    new_status = '复核中'
+    return True, None, old_status, new_status, applied_evidence
 
 
 def get_date_info(ticket):
@@ -240,7 +331,7 @@ def create_ticket(current_user):
         priority = data.get('priority', '中')
         due_date_str = data.get('due_date')
         delivery_id = data.get('delivery_id')
-        evidence_urls = data.get('evidence_urls', [])
+        evidence_urls = clean_evidence_urls(data.get('evidence_urls'))
         remark = data.get('remark', '')
 
         if not title or not customer_name or not demand_desc:
@@ -355,8 +446,9 @@ def rectify_ticket(current_user, ticket_id):
             else:
                 ticket.delivery_id = None
 
-        evidence_urls = data.get('evidence_urls')
-        if evidence_urls is not None:
+        evidence_urls = None
+        if 'evidence_urls' in data:
+            evidence_urls = clean_evidence_urls(data.get('evidence_urls'))
             ticket.set_evidence_urls(evidence_urls)
 
         anomaly_reason = data.get('anomaly_reason')
@@ -437,10 +529,10 @@ def submit_delivery(current_user, ticket_id):
         ticket.status = '办理中'
         ticket.current_handler_role = 'DELIVERY交付顾问'
 
-        evidence_urls = data.get('evidence_urls', [])
+        evidence_urls = clean_evidence_urls(data.get('evidence_urls'))
         if evidence_urls:
             existing = ticket.get_evidence_urls()
-            combined = existing + evidence_urls
+            combined = existing + [u for u in evidence_urls if u not in existing]
             ticket.set_evidence_urls(combined)
 
         remark = data.get('remark', '')
@@ -475,48 +567,22 @@ def complete_delivery(current_user, ticket_id):
         if not ticket:
             return jsonify({'code': 404, 'message': '需求跟踪单不存在', 'data': None}), 404
 
-        if ticket.status != '办理中':
-            return jsonify({'code': 400, 'message': f'当前状态({ticket.status})不允许完成办理', 'data': None}), 400
-
-        if ticket.delivery_id != current_user.id and current_user.role not in ['LEADER客户成功负责人']:
-            return jsonify({'code': 403, 'message': '无权限办理该单据', 'data': None}), 403
-
         data = request.get_json() or {}
-        evidence_urls = data.get('evidence_urls', [])
-        leader_id = data.get('leader_id') or ticket.leader_id
+        evidence_urls = clean_evidence_urls(data.get('evidence_urls'))
+        leader_user = resolve_leader_user(data.get('leader_id'), ticket)
         remark = data.get('remark', '')
 
-        if not evidence_urls:
-            return jsonify({'code': 400, 'message': '请上传办理证据附件', 'data': None}), 400
-
-        if not leader_id:
-            leader = User.query.filter_by(role='LEADER客户成功负责人').first()
-            if leader:
-                leader_id = leader.id
-
-        if leader_id:
-            leader_user = User.query.get(leader_id)
-            if not leader_user or leader_user.role != 'LEADER客户成功负责人':
-                return jsonify({'code': 400, 'message': '指定的复核人无效', 'data': None}), 400
-
-        existing = ticket.get_evidence_urls()
-        combined = existing + evidence_urls
-        ticket.set_evidence_urls(combined)
-
-        old_status = ticket.status
-        ticket.leader_id = leader_id
-        ticket.status = '复核中'
-        ticket.current_handler_role = 'LEADER客户成功负责人'
-
-        add_timeline(
-            ticket_id=ticket.id,
-            action='办理完成',
-            operator=current_user,
-            status_before=old_status,
-            status_after='复核中',
-            remark=remark if remark else None,
-            evidence=evidence_urls
+        ok, fail_reason, old_status, new_status, applied_evidence = apply_complete_delivery(
+            ticket, current_user, evidence_urls, leader_user, remark
         )
+
+        if not ok:
+            if fail_reason and fail_reason.startswith('无权限'):
+                return jsonify({'code': 403, 'message': fail_reason, 'data': None}), 403
+            return jsonify({'code': 400, 'message': fail_reason, 'data': None}), 400
+
+        add_timeline(ticket.id, '办理完成', current_user, old_status, new_status,
+                     remark if remark else None, applied_evidence)
 
         db.session.commit()
         return jsonify({
@@ -643,7 +709,7 @@ def batch_operation(current_user):
             return jsonify({'code': 400, 'message': '操作类型和单据ID不能为空', 'data': None}), 400
 
         if action == 'complete_delivery':
-            ev = extra.get('evidence_urls', [])
+            ev = clean_evidence_urls(extra.get('evidence_urls'))
             if not ev:
                 return jsonify({'code': 400, 'message': '批量完成办理需上传证据附件', 'data': None}), 400
 
@@ -693,44 +759,19 @@ def batch_operation(current_user):
                     msg = '提交办理成功'
 
                 elif action == 'complete_delivery':
-                    if current_user.role not in ['DELIVERY交付顾问', 'LEADER客户成功负责人']:
+                    evidence_urls = clean_evidence_urls(extra.get('evidence_urls'))
+                    leader_user = resolve_leader_user(extra.get('leader_id'))
+                    ok, fail_reason, status_before, status_after, applied_evidence = apply_complete_delivery(
+                        ticket, current_user, evidence_urls, leader_user, extra.get('remark')
+                    )
+                    if not ok:
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限：仅DELIVERY交付顾问、LEADER客户成功负责人可执行此操作', 'fail_reason': '无权限：仅DELIVERY交付顾问、LEADER客户成功负责人可执行此操作', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': fail_reason, 'fail_reason': fail_reason, 'status_before': status_before, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
-                    if current_user.role == 'DELIVERY交付顾问' and ticket.delivery_id != current_user.id:
-                        fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False,
-                                        'message': '无权限：非指定交付顾问',
-                                        'fail_reason': '无权限：非指定交付顾问',
-                                        'status_before': ticket.status, 'status_after': None,
-                                        'evidence': None, 'anomaly_reason': None})
-                        continue
-                    if ticket.status != '办理中':
-                        fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许：当前状态为[{ticket.status}]', 'fail_reason': f'状态不允许：当前状态为[{ticket.status}]', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
-                        continue
-                    evidence_urls = extra.get('evidence_urls', [])
-                    if not evidence_urls:
-                        fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '信息不完整：缺少办理证据附件', 'fail_reason': '信息不完整：缺少办理证据附件', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
-                        continue
-                    existing = ticket.get_evidence_urls()
-                    combined = existing + evidence_urls
-                    ticket.set_evidence_urls(combined)
-                    if ticket.anomaly_reason:
-                        ticket.anomaly_reason = None
-                    if extra.get('leader_id'):
-                        leader = User.query.get(extra.get('leader_id'))
-                        if leader and leader.role == 'LEADER客户成功负责人':
-                            ticket.leader_id = leader.id
-                    elif not ticket.leader_id:
-                        leader = User.query.filter_by(role='LEADER客户成功负责人').first()
-                        if leader:
-                            ticket.leader_id = leader.id
-                    ticket.status = '复核中'
-                    ticket.current_handler_role = 'LEADER客户成功负责人'
-                    add_timeline(ticket.id, '办理完成', current_user, old_status, '复核中',
-                                 remark=extra.get('remark'), evidence=evidence_urls)
+                    add_timeline(ticket.id, '办理完成', current_user, status_before, status_after,
+                                 remark=extra.get('remark'), evidence=applied_evidence)
+                    evidence_urls = applied_evidence
+                    old_status = status_before
                     msg = '办理完成成功'
 
                 elif action == 'review_pass':

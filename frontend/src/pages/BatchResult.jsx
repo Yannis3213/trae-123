@@ -24,6 +24,7 @@ import {
 import { batchApi } from '../api'
 import { formatDate } from '../utils/date'
 import { STATUS_TEXT, STATUS_COLOR } from '../utils/constants'
+import EvidenceList from '../components/EvidenceList'
 
 const { Title, Text } = Typography
 
@@ -109,13 +110,8 @@ function BatchResult() {
       title: '证据',
       dataIndex: 'evidence',
       key: 'evidence',
-      width: 120,
-      render: (val) => {
-        if (Array.isArray(val) && val.length > 0) {
-          return `📎 ${val.length} 个`
-        }
-        return '-'
-      }
+      width: 160,
+      render: (val) => <EvidenceList data={val} maxShow={2} />
     },
     {
       title: '结果',

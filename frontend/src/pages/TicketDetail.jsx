@@ -50,6 +50,7 @@ import {
   isOverdue
 } from '../utils/date'
 import { getUser } from '../utils/auth'
+import { extractEvidenceUrls, handleFileListChange } from '../utils/evidence'
 
 const { Title, Text } = Typography
 const { TextArea } = Input
@@ -137,7 +138,7 @@ function TicketDetail() {
       const actionType = remarkModal.type
       const actionName = remarkModal.title
 
-      const evidenceUrls = evidenceFileList.map((f) => f.url || `/uploads/${Date.now()}-${f.name}`)
+      const evidenceUrls = extractEvidenceUrls(evidenceFileList)
 
       if (actionType === 'submit_delivery') {
         await ticketApi.submitDelivery(ticket.id, {
@@ -305,18 +306,7 @@ function TicketDetail() {
   const uploadProps = {
     fileList: evidenceFileList,
     onChange: ({ fileList: newList }) => {
-      setEvidenceFileList(
-        newList.map((f) => {
-          if (f.status === 'done' && !f.url) {
-            return {
-              ...f,
-              url: `/uploads/${Date.now()}-${f.name}`,
-              name: f.name
-            }
-          }
-          return f
-        })
-      )
+      setEvidenceFileList(handleFileListChange(newList))
     },
     beforeUpload: () => false,
     customRequest: ({ file, onSuccess }) => {
