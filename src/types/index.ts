@@ -94,6 +94,14 @@ export interface BatchAdvanceResultItem {
   client_version?: string
 }
 
+export interface BatchAdvanceResult {
+  batch_id: number
+  batch_no: string
+  advanced_count: number
+  fail_count: number
+  results: BatchAdvanceResultItem[]
+}
+
 export interface FormEvidence {
   id: number
   form_id: number

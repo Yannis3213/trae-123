@@ -788,8 +788,47 @@ func GetBatchImport(c *gin.Context) {
 }
 
 func AdvanceBatch(c *gin.Context) {
+	batchIDStr := c.Param("batchId")
+	batchID, err := strconv.Atoi(batchIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid batch id"})
+		return
+	}
 	username := c.GetString("username")
 	role := c.GetString("role")
+
+	var b BatchImport
+	err = DB.QueryRow(
+		"SELECT id, batch_no, total, success_count, fail_count, status FROM batch_imports WHERE id = ?",
+		batchID,
+	).Scan(&b.ID, &b.BatchNo, &b.Total, &b.SuccessCount, &b.FailCount, &b.Status)
+	if err == sql.ErrNoRows {
+		c.JSON(http.StatusNotFound, gin.H{"error": "batch not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	rows, err := DB.Query(
+		"SELECT form_no, title FROM batch_import_items WHERE batch_id = ? AND result = 'success'",
+		batchID,
+	)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	allowedFormNos := make(map[string]bool)
+	formTitles := make(map[string]string)
+	for rows.Next() {
+		var fn, title string
+		rows.Scan(&fn, &title)
+		allowedFormNos[fn] = true
+		formTitles[fn] = title
+	}
 
 	var req BatchAdvanceRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -801,6 +840,16 @@ func AdvanceBatch(c *gin.Context) {
 	var results []gin.H
 
 	for _, item := range req.Items {
+		if !allowedFormNos[item.FormNo] {
+			failCount++
+			results = append(results, gin.H{
+				"form_no":     item.FormNo,
+				"result":      "fail",
+				"fail_reason": "unauthorized",
+				"fail_detail": fmt.Sprintf("表单%s不在当前批次的成功导入明细中", item.FormNo),
+			})
+			continue
+		}
 		var form ConfirmationForm
 		err := DB.QueryRow(
 			"SELECT id, form_no, status, version, current_handler FROM confirmation_forms WHERE form_no = ?",
@@ -911,7 +960,8 @@ func AdvanceBatch(c *gin.Context) {
 			itemResult["result"] = "fail"
 			itemResult["fail_reason"] = failReason
 			itemResult["fail_detail"] = failDetail
-			writeAuditTrail(form.ID, form.FormNo, "batch_advance", username, role, form.Status, form.Status, item.EvidenceIDs, failReason+": "+failDetail)
+			batchPrefix := fmt.Sprintf("[batch_no: %s] ", b.BatchNo)
+			writeAuditTrail(form.ID, form.FormNo, "batch_advance", username, role, form.Status, form.Status, item.EvidenceIDs, batchPrefix+failReason+": "+failDetail)
 			results = append(results, itemResult)
 			continue
 		}
@@ -941,10 +991,10 @@ func AdvanceBatch(c *gin.Context) {
 			}
 		}
 
-		// 更新表单
+		// 更新表单 - 同步写入 conflict_reason
 		_, err = DB.Exec(
-			"UPDATE confirmation_forms SET status = ?, current_handler = ?, conflict_type = ?, updated_at = ? WHERE id = ?",
-			item.TargetStatus, nextHandler, conflictType, time.Now().Format(time.RFC3339), form.ID,
+			"UPDATE confirmation_forms SET status = ?, current_handler = ?, conflict_type = ?, conflict_reason = ?, updated_at = ? WHERE id = ?",
+			item.TargetStatus, nextHandler, conflictType, conflictReason, time.Now().Format(time.RFC3339), form.ID,
 		)
 		if err != nil {
 			failCount++
@@ -960,7 +1010,8 @@ func AdvanceBatch(c *gin.Context) {
 		if auditException != "" {
 			auditException = "version_conflict: " + auditException
 		}
-		writeAuditTrail(form.ID, form.FormNo, "batch_advance", username, role, form.Status, item.TargetStatus, item.EvidenceIDs, auditException)
+		batchPrefix := fmt.Sprintf("[batch_no: %s] ", b.BatchNo)
+		writeAuditTrail(form.ID, form.FormNo, "batch_advance", username, role, form.Status, item.TargetStatus, item.EvidenceIDs, batchPrefix+auditException)
 
 		advancedCount++
 		itemResult["result"] = "success"
@@ -971,6 +1022,8 @@ func AdvanceBatch(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
+		"batch_id":       b.ID,
+		"batch_no":       b.BatchNo,
 		"advanced_count": advancedCount,
 		"fail_count":     failCount,
 		"total":          len(req.Items),

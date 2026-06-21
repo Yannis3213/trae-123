@@ -22,9 +22,12 @@
           <el-button @click="$router.back()" style="color: #1B2A4A; border-color: #1B2A4A;">返回</el-button>
         </div>
 
-        <el-descriptions :column="5" border size="default">
+        <el-descriptions :column="6" border size="default">
+          <el-descriptions-item label="批次ID">
+            <span class="font-mono font-semibold" style="color: #1B2A4A;">{{ batchData.id }}</span>
+          </el-descriptions-item>
           <el-descriptions-item label="批次号">
-            <span class="font-semibold" style="color: #1B2A4A;">{{ batchData.batch_no }}</span>
+            <span class="font-mono font-semibold" style="color: #1B2A4A;">{{ batchData.batch_no }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="总数">
             <span class="font-bold text-lg">{{ batchData.total }}</span>
@@ -127,7 +130,7 @@
               />
             </template>
           </el-table-column>
-          <el-table-column label="校验建议" width="130" align="center" fixed="right">
+          <el-table-column label="校验建议" width="130" align="center">
             <template #default="{ row, $index }">
               <div v-if="row.status === 'archived'" class="flex items-center justify-center gap-1">
                 <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -149,6 +152,23 @@
               </div>
             </template>
           </el-table-column>
+          <el-table-column label="不可操作原因" width="180" align="center" fixed="right">
+            <template #default="{ row }">
+              <div v-if="row.status === 'archived'" class="text-xs" style="color: #DC2626;">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 inline-block mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+                已归档，无法变更
+              </div>
+              <div v-else-if="!canBeAdvanced(row.status)" class="text-xs" style="color: #F59E0B;">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 inline-block mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                {{ unavailableReason(row.status) }}
+              </div>
+              <span v-else class="text-gray-300 text-xs">-</span>
+            </template>
+          </el-table-column>
         </el-table>
       </div>
 
@@ -160,6 +180,14 @@
             </svg>
           </div>
           <h3 class="text-base font-bold" style="color: #1B2A4A;">推进结果</h3>
+        </div>
+
+        <div v-if="advanceResult" class="mb-4 p-3 rounded-lg" style="background: #F9FAFB; border: 1px solid #E5E7EB;">
+          <span class="text-sm text-gray-600">
+            批次 <span class="font-semibold" style="color: #1B2A4A;">#{{ advanceResult.batch_id }} {{ advanceResult.batch_no }}</span> 批量推进完成：
+            <span class="font-semibold" style="color: #059669;">{{ advanceResult.advanced_count }}</span> 项成功，
+            <span class="font-semibold" style="color: #DC2626;">{{ advanceResult.fail_count }}</span> 项失败
+          </span>
         </div>
 
         <div class="grid grid-cols-2 gap-4 mb-5">
@@ -308,6 +336,7 @@ import type {
   FormStatus,
   BatchAdvanceItemInput,
   BatchAdvanceResultItem,
+  BatchAdvanceResult,
 } from '@/types'
 import { FAIL_REASON_LABELS, STATUS_OPTIONS } from '@/types'
 
@@ -324,13 +353,7 @@ interface BatchImportItemWithStatus extends BatchImportItem {
 const route = useRoute()
 const batchData = ref<(BatchImport & { items: BatchImportItemWithStatus[] }) | null>(null)
 const advancing = ref(false)
-const advanceResult = ref<{
-  batch_id: number
-  batch_no: string
-  advanced_count: number
-  fail_count: number
-  results: BatchAdvanceResultItem[]
-} | null>(null)
+const advanceResult = ref<BatchAdvanceResult | null>(null)
 const advanceForm = reactive<AdvanceFormRow[]>([])
 
 const advanceEditableItems = computed(() => {
@@ -354,7 +377,23 @@ function initAdvanceForm() {
   }
 }
 
-function advanceRowClassName() {
+function canBeAdvanced(status: FormStatus | undefined): boolean {
+  if (!status) return true
+  return status !== 'archived'
+}
+
+function unavailableReason(status: FormStatus | undefined): string {
+  if (!status) return ''
+  switch (status) {
+    case 'archived':
+      return '已归档，无法变更'
+    default:
+      return ''
+  }
+}
+
+function advanceRowClassName({ row }: { row: BatchImportItemWithStatus }) {
+  if (row.status === 'archived') return 'row-archived'
   return ''
 }
 
@@ -451,6 +490,17 @@ onMounted(() => {
 }
 :deep(.el-table .row-fail:hover > td) {
   background-color: #FEE2E2 !important;
+}
+:deep(.el-table .row-archived) {
+  --el-table-tr-bg-color: #F3F4F6 !important;
+}
+:deep(.el-table .row-archived:hover > td) {
+  background-color: #E5E7EB !important;
+}
+:deep(.el-table .row-archived .el-input,
+  .el-table .row-archived .el-select) {
+  opacity: 0.5;
+  pointer-events: none;
 }
 :deep(.el-descriptions__label) {
   width: 110px;

@@ -217,7 +217,7 @@ func seed() error {
 	batchForms := []ConfirmationForm{
 		{FormNo: "CF-2026-A1", Title: "批量推进样例-缺证据", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
 		{FormNo: "CF-2026-A2", Title: "批量推进样例-越权", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
-		{FormNo: "CF-2026-A3", Title: "批量推进样例-旧版本", Version: 3, Status: "pending_rectify", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-A3", Title: "批量推进样例-旧版本版本冲突", Version: 3, Status: "pending_process", ConflictType: "version_conflict", ConflictReason: "客户端版本v2，服务端版本v3", CreatedBy: "registrar", CurrentHandler: "supervisor"},
 		{FormNo: "CF-2026-A4", Title: "批量推进样例-状态冲突", Version: 1, Status: "archived", CreatedBy: "reviewer", CurrentHandler: "reviewer"},
 		{FormNo: "CF-2026-A5", Title: "批量推进样例-成功1", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
 		{FormNo: "CF-2026-A6", Title: "批量推进样例-成功2", Version: 1, Status: "pending_rectify", CreatedBy: "registrar", CurrentHandler: "registrar"},
@@ -265,14 +265,14 @@ func seed() error {
 	}
 
 	batchAdvanceTrails := []AuditTrail{
-		{FormID: 9, FormNo: "CF-2026-A1", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "draft", ToStatus: "draft", EvidenceIDs: "", ExceptionReason: "missing_evidence: 推进到pending_process需要上传支撑证据"},
-		{FormID: 10, FormNo: "CF-2026-A2", Action: "batch_advance", Operator: "supervisor", OperatorRole: "supervisor", FromStatus: "draft", ToStatus: "draft", EvidenceIDs: "1,2", ExceptionReason: "unauthorized: 当前角色supervisor无权推进到pending_process，需registrar角色"},
-		{FormID: 11, FormNo: "CF-2026-A3", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "pending_rectify", ToStatus: "pending_rectify", EvidenceIDs: "3", ExceptionReason: "old_version: 客户端版本v1低于服务端版本v3"},
-		{FormID: 12, FormNo: "CF-2026-A4", Action: "batch_advance", Operator: "reviewer", OperatorRole: "reviewer", FromStatus: "archived", ToStatus: "archived", EvidenceIDs: "4", ExceptionReason: "status_conflict: 已归档表单无法变更状态"},
-		{FormID: 13, FormNo: "CF-2026-A5", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "draft", ToStatus: "pending_process", EvidenceIDs: "5"},
-		{FormID: 14, FormNo: "CF-2026-A6", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "pending_rectify", ToStatus: "pending_process", EvidenceIDs: "6"},
-		{FormID: 15, FormNo: "CF-2026-A7", Action: "batch_advance", Operator: "supervisor", OperatorRole: "supervisor", FromStatus: "pending_process", ToStatus: "pending_review", EvidenceIDs: "7"},
-		{FormID: 16, FormNo: "CF-2026-A8", Action: "batch_advance", Operator: "reviewer", OperatorRole: "reviewer", FromStatus: "pending_review", ToStatus: "archived", EvidenceIDs: "8"},
+		{FormID: 9, FormNo: "CF-2026-A1", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "draft", ToStatus: "draft", EvidenceIDs: "", ExceptionReason: "[batch_no: BI-2026-002] missing_evidence: 推进到pending_process需要上传支撑证据"},
+		{FormID: 10, FormNo: "CF-2026-A2", Action: "batch_advance", Operator: "supervisor", OperatorRole: "supervisor", FromStatus: "draft", ToStatus: "draft", EvidenceIDs: "1,2", ExceptionReason: "[batch_no: BI-2026-002] unauthorized: 当前角色supervisor无权推进到pending_process，需registrar角色"},
+		{FormID: 11, FormNo: "CF-2026-A3", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "pending_rectify", ToStatus: "pending_process", EvidenceIDs: "3", ExceptionReason: "[batch_no: BI-2026-002] version_conflict: 客户端版本v2，服务端版本v3"},
+		{FormID: 12, FormNo: "CF-2026-A4", Action: "batch_advance", Operator: "reviewer", OperatorRole: "reviewer", FromStatus: "archived", ToStatus: "archived", EvidenceIDs: "4", ExceptionReason: "[batch_no: BI-2026-002] status_conflict: 已归档表单无法变更状态"},
+		{FormID: 13, FormNo: "CF-2026-A5", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "draft", ToStatus: "pending_process", EvidenceIDs: "5", ExceptionReason: "[batch_no: BI-2026-002]"},
+		{FormID: 14, FormNo: "CF-2026-A6", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "pending_rectify", ToStatus: "pending_process", EvidenceIDs: "6", ExceptionReason: "[batch_no: BI-2026-002]"},
+		{FormID: 15, FormNo: "CF-2026-A7", Action: "batch_advance", Operator: "supervisor", OperatorRole: "supervisor", FromStatus: "pending_process", ToStatus: "pending_review", EvidenceIDs: "7", ExceptionReason: "[batch_no: BI-2026-002]"},
+		{FormID: 16, FormNo: "CF-2026-A8", Action: "batch_advance", Operator: "reviewer", OperatorRole: "reviewer", FromStatus: "pending_review", ToStatus: "archived", EvidenceIDs: "8", ExceptionReason: "[batch_no: BI-2026-002]"},
 	}
 
 	for _, t := range batchAdvanceTrails {
@@ -282,6 +282,71 @@ func seed() error {
 		)
 		if err != nil {
 			return fmt.Errorf("failed to seed batch advance audit trail %s: %w", t.FormNo, err)
+		}
+	}
+
+	batch3Forms := []ConfirmationForm{
+		{FormNo: "CF-2026-B1", Title: "多角色推进-登记员补正1", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-B2", Title: "多角色推进-登记员补正2", Version: 1, Status: "pending_rectify", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-B3", Title: "多角色推进-审核主管办理1", Version: 1, Status: "pending_process", CreatedBy: "registrar", CurrentHandler: "supervisor"},
+		{FormNo: "CF-2026-B4", Title: "多角色推进-审核主管办理2", Version: 2, Status: "pending_process", ConflictType: "version_conflict", ConflictReason: "客户端版本v1，服务端版本v2", CreatedBy: "registrar", CurrentHandler: "supervisor"},
+		{FormNo: "CF-2026-B5", Title: "多角色推进-复核负责人归档1", Version: 1, Status: "pending_review", CreatedBy: "supervisor", CurrentHandler: "reviewer"},
+		{FormNo: "CF-2026-B6", Title: "多角色推进-复核负责人归档2", Version: 1, Status: "pending_review", CreatedBy: "supervisor", CurrentHandler: "reviewer"},
+	}
+
+	for _, f := range batch3Forms {
+		_, err := tx.Exec(
+			"INSERT INTO confirmation_forms (form_no, title, version, status, conflict_type, conflict_reason, created_by, current_handler) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			f.FormNo, f.Title, f.Version, f.Status, f.ConflictType, f.ConflictReason, f.CreatedBy, f.CurrentHandler,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to seed batch3 form %s: %w", f.FormNo, err)
+		}
+	}
+
+	_, err = tx.Exec(
+		"INSERT INTO batch_imports (batch_no, total, success_count, fail_count, status) VALUES (?, ?, ?, ?, ?)",
+		"BI-2026-003", 6, 6, 0, "completed",
+	)
+	if err != nil {
+		return fmt.Errorf("failed to seed batch import BI-2026-003: %w", err)
+	}
+
+	batch3Items := []BatchImportItem{
+		{BatchID: 3, FormNo: "CF-2026-B1", Title: "多角色推进-登记员补正1", Result: "success"},
+		{BatchID: 3, FormNo: "CF-2026-B2", Title: "多角色推进-登记员补正2", Result: "success"},
+		{BatchID: 3, FormNo: "CF-2026-B3", Title: "多角色推进-审核主管办理1", Result: "success"},
+		{BatchID: 3, FormNo: "CF-2026-B4", Title: "多角色推进-审核主管办理2", Result: "success"},
+		{BatchID: 3, FormNo: "CF-2026-B5", Title: "多角色推进-复核负责人归档1", Result: "success"},
+		{BatchID: 3, FormNo: "CF-2026-B6", Title: "多角色推进-复核负责人归档2", Result: "success"},
+	}
+
+	for _, item := range batch3Items {
+		_, err := tx.Exec(
+			"INSERT INTO batch_import_items (batch_id, form_no, title, result, fail_reason, fail_detail) VALUES (?, ?, ?, ?, ?, ?)",
+			item.BatchID, item.FormNo, item.Title, item.Result, item.FailReason, item.FailDetail,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to seed batch3 import item %s: %w", item.FormNo, err)
+		}
+	}
+
+	batch3AdvanceTrails := []AuditTrail{
+		{FormID: 17, FormNo: "CF-2026-B1", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "draft", ToStatus: "pending_process", EvidenceIDs: "9", ExceptionReason: "[batch_no: BI-2026-003]"},
+		{FormID: 18, FormNo: "CF-2026-B2", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "pending_rectify", ToStatus: "pending_process", EvidenceIDs: "10", ExceptionReason: "[batch_no: BI-2026-003]"},
+		{FormID: 19, FormNo: "CF-2026-B3", Action: "batch_advance", Operator: "supervisor", OperatorRole: "supervisor", FromStatus: "pending_process", ToStatus: "pending_review", EvidenceIDs: "11", ExceptionReason: "[batch_no: BI-2026-003]"},
+		{FormID: 20, FormNo: "CF-2026-B4", Action: "batch_advance", Operator: "supervisor", OperatorRole: "supervisor", FromStatus: "pending_process", ToStatus: "pending_review", EvidenceIDs: "12", ExceptionReason: "[batch_no: BI-2026-003] version_conflict: 客户端版本v1，服务端版本v2"},
+		{FormID: 21, FormNo: "CF-2026-B5", Action: "batch_advance", Operator: "reviewer", OperatorRole: "reviewer", FromStatus: "pending_review", ToStatus: "archived", EvidenceIDs: "13", ExceptionReason: "[batch_no: BI-2026-003]"},
+		{FormID: 22, FormNo: "CF-2026-B6", Action: "batch_advance", Operator: "reviewer", OperatorRole: "reviewer", FromStatus: "pending_review", ToStatus: "archived", EvidenceIDs: "14", ExceptionReason: "[batch_no: BI-2026-003]"},
+	}
+
+	for _, t := range batch3AdvanceTrails {
+		_, err := tx.Exec(
+			"INSERT INTO audit_trails (form_id, form_no, action, operator, operator_role, from_status, to_status, evidence_ids, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			t.FormID, t.FormNo, t.Action, t.Operator, t.OperatorRole, t.FromStatus, t.ToStatus, t.EvidenceIDs, t.ExceptionReason,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to seed batch3 advance audit trail %s: %w", t.FormNo, err)
 		}
 	}
 
