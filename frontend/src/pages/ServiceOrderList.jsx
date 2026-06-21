@@ -12,6 +12,7 @@ function ServiceOrderList() {
   const [filters, setFilters] = useState({
     status: '',
     current_stage: '',
+    student_id: '',
     keyword: '',
     is_overdue: '',
     is_missing_materials: '',
@@ -40,8 +41,12 @@ function ServiceOrderList() {
   useEffect(() => {
     const searchParams = new URLSearchParams(location.search);
     const stage = searchParams.get('stage');
+    const studentId = searchParams.get('student_id');
     if (stage) {
       setFilters(f => ({ ...f, current_stage: stage }));
+    }
+    if (studentId) {
+      setFilters(f => ({ ...f, student_id: studentId }));
     }
   }, [location.search]);
 
@@ -71,8 +76,10 @@ function ServiceOrderList() {
 
   const handleBatchSubmit = async (action, remark) => {
     try {
+      const selectedOrders = orders.filter(o => selectedIds.includes(o.id));
       await serviceOrderAPI.batchOperation({
         order_ids: selectedIds,
+        orders: selectedOrders.map(o => ({ id: o.id, version: o.version })),
         action,
         remark,
       });
@@ -80,7 +87,11 @@ function ServiceOrderList() {
       setSelectedIds([]);
       loadOrders();
     } catch (err) {
-      alert(err.response?.data?.error || '批量操作失败');
+      if (err.response?.status === 409) {
+        alert('并发冲突：' + (err.response.data.reason || err.response.data.error));
+      } else {
+        alert(err.response?.data?.error || '批量操作失败');
+      }
     }
   };
 
@@ -111,6 +122,25 @@ function ServiceOrderList() {
       <h2 className="page-title">课程服务单台账</h2>
 
       <div className="card">
+        {filters.student_id && (
+          <div style={{ marginBottom: '16px', padding: '12px', background: '#e6f7ff', borderRadius: '4px' }}>
+            <strong>学员档案筛选模式</strong>：当前只显示指定学员的服务单
+            <button
+              className="link-btn"
+              style={{ marginLeft: '12px' }}
+              onClick={() => handleFilterChange('student_id', '')}
+            >
+              清除学员筛选
+            </button>
+            <button
+              className="link-btn"
+              style={{ marginLeft: '12px' }}
+              onClick={() => navigate(`/history-trace?student_id=${filters.student_id}`)}
+            >
+              → 查看该学员历史追溯
+            </button>
+          </div>
+        )}
         <div className="filter-bar">
           <div className="form-group">
             <label>状态</label>
@@ -163,7 +193,7 @@ function ServiceOrderList() {
           <div className="form-group">
             <label>&nbsp;</label>
             <button className="btn btn-default" onClick={() => setFilters({
-              status: '', current_stage: '', keyword: '',
+              status: '', current_stage: '', student_id: '', keyword: '',
               is_overdue: '', is_missing_materials: '', is_returned: ''
             })}>重置</button>
           </div>
@@ -225,7 +255,15 @@ function ServiceOrderList() {
                     {order.order_no}
                   </button>
                 </td>
-                <td>{order.student_name}</td>
+                <td>
+                  <button
+                    className="link-btn"
+                    onClick={() => navigate(`/service-orders?student_id=${order.student_id}`)}
+                    title="查看该学员所有服务单"
+                  >
+                    {order.student_name}
+                  </button>
+                </td>
                 <td>{order.student_no}</td>
                 <td>{order.type}</td>
                 <td>
@@ -246,6 +284,14 @@ function ServiceOrderList() {
                 <td>
                   <button className="link-btn" onClick={() => navigate(`/service-orders/${order.id}`)}>
                     详情
+                  </button>
+                  <button
+                    className="link-btn"
+                    style={{ marginLeft: '8px' }}
+                    onClick={() => navigate(`/history-trace?student_id=${order.student_id}`)}
+                    title="查看该学员历史追溯"
+                  >
+                    追溯
                   </button>
                 </td>
               </tr>

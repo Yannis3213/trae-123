@@ -85,6 +85,27 @@ function HistoryTrace() {
     <div>
       <h2 className="page-title">历史记录追溯</h2>
 
+      <div className="card" style={{ marginBottom: '16px' }}>
+        <div className="alert alert-info">
+          <strong>🔒 并发冲突拦截说明</strong>
+          <p style={{ margin: '8px 0 0 0', fontSize: '13px', lineHeight: '1.6' }}>
+            系统采用<strong>乐观锁版本号机制</strong>防止并发覆盖写入：
+          </p>
+          <ul style={{ margin: '8px 0 0 20px', fontSize: '13px', lineHeight: '1.8' }}>
+            <li>每条服务单记录都有一个 <code>version</code> 版本号字段，初始为 v1</li>
+            <li>每次修改操作（提交、核验、退回、补正、复核）都会自动递增版本号</li>
+            <li>提交修改时，系统会校验前端传递的版本号与数据库最新版本号是否一致</li>
+            <li>如果版本号不一致，说明记录已被其他人修改，将返回 <strong style={{ color: '#f5222d' }}>409 并发冲突</strong> 错误</li>
+            <li>冲突发生时，请刷新页面获取最新数据后再操作</li>
+            <li>批量操作时，每条记录单独校验版本号，冲突记录会被跳过并提示</li>
+          </ul>
+          <p style={{ margin: '8px 0 0 0', fontSize: '13px', color: '#666' }}>
+            <strong>历史追溯与证据链：</strong>每次操作都会完整记录到 <code>service_order_histories</code> 表，
+            包含操作前后状态、操作人角色、证据材料、异常原因、退回原因等，确保责任链完整可追溯。
+          </p>
+        </div>
+      </div>
+
       <div className="card">
         <div className="form-group" style={{ maxWidth: '400px' }}>
           <label>选择学员（按学员档案线索筛选）</label>
@@ -101,7 +122,7 @@ function HistoryTrace() {
           </select>
         </div>
 
-        {selectedStudent && (
+        {selectedStudentId && (
           <div style={{ marginTop: '16px', padding: '12px', background: '#f6ffed', borderRadius: '4px' }}>
             <strong>当前学员：</strong>{getSelectedStudent()?.name} - {getSelectedStudent()?.student_no}
             <span style={{ marginLeft: '16px', color: '#666' }}>

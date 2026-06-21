@@ -3,7 +3,6 @@ package handlers
 import (
 	"database/sql"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -190,6 +189,10 @@ func CreateServiceOrder(c *fiber.Ctx) error {
 		return c.Status(401).JSON(fiber.Map{"error": "未授权访问"})
 	}
 
+	if user.Role != "教务老师" {
+		return c.Status(403).JSON(fiber.Map{"error": "只有教务老师才能登记服务单"})
+	}
+
 	var req models.CreateOrderRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "请求参数错误"})
@@ -217,7 +220,7 @@ func CreateServiceOrder(c *fiber.Ctx) error {
 	orderID, _ := result.LastInsertId()
 
 	addHistory(orderID, "登记服务单", user.ID, user.Role,
-		"", "待确认", "", "登记", req.Evidence, "首次登记", "")
+		"", "待确认", "", "登记", req.Evidence, "首次登记，待班主任核验", "")
 
 	return c.JSON(fiber.Map{
 		"id":       orderID,
@@ -230,8 +233,14 @@ func SubmitForVerification(c *fiber.Ctx) error {
 	user := middleware.GetCurrentUser(c)
 	id := c.Params("id")
 
+	if user.Role != "教务老师" {
+		return c.Status(403).JSON(fiber.Map{"error": "只有教务老师才能提交核验"})
+	}
+
 	var req models.UpdateOrderStatusRequest
-	c.BodyParser(&req)
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "请求参数错误"})
+	}
 
 	order, err := getOrderByID(id)
 	if err != nil {
@@ -242,12 +251,11 @@ func SubmitForVerification(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "只有登记阶段的服务单才能提交核验"})
 	}
 
-	version := order.Version
 	existingVersion := checkVersion(id)
-	if existingVersion != version {
+	if existingVersion != req.Version {
 		return c.Status(409).JSON(fiber.Map{
 			"error":  "并发冲突：服务单已被其他人修改，请刷新后重试",
-			"reason": "版本号不匹配，检测到并发写入冲突",
+			"reason": fmt.Sprintf("版本号不匹配，当前版本v%d，期望版本v%d，检测到并发写入冲突", existingVersion, req.Version),
 		})
 	}
 
@@ -269,6 +277,10 @@ func VerifyOrder(c *fiber.Ctx) error {
 	user := middleware.GetCurrentUser(c)
 	id := c.Params("id")
 
+	if user.Role != "班主任" {
+		return c.Status(403).JSON(fiber.Map{"error": "只有班主任才能进行核验操作"})
+	}
+
 	var req models.UpdateOrderStatusRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "请求参数错误"})
@@ -284,10 +296,10 @@ func VerifyOrder(c *fiber.Ctx) error {
 	}
 
 	existingVersion := checkVersion(id)
-	if existingVersion != order.Version {
+	if existingVersion != req.Version {
 		return c.Status(409).JSON(fiber.Map{
 			"error":  "并发冲突：服务单已被其他人修改，请刷新后重试",
-			"reason": "版本号不匹配，检测到并发写入冲突",
+			"reason": fmt.Sprintf("版本号不匹配，当前版本v%d，期望版本v%d，检测到并发写入冲突", existingVersion, req.Version),
 		})
 	}
 
@@ -305,8 +317,9 @@ func VerifyOrder(c *fiber.Ctx) error {
 
 	_, err = database.DB.Exec(
 		`UPDATE service_orders SET status = ?, current_stage = ?, evidence = COALESCE(NULLIF(?, ''), evidence), 
-		 exception_reason = ?, version = version + 1, updated_at = ? WHERE id = ?`,
-		newStatus, newStage, req.Evidence, exceptionReason, time.Now(), id,
+		 exception_reason = ?, is_missing_materials = CASE WHEN ? = '异常' THEN 1 ELSE is_missing_materials END,
+		 version = version + 1, updated_at = ? WHERE id = ?`,
+		newStatus, newStage, req.Evidence, exceptionReason, req.Status, time.Now(), id,
 	)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "核验操作失败"})
@@ -322,9 +335,17 @@ func ReturnOrder(c *fiber.Ctx) error {
 	user := middleware.GetCurrentUser(c)
 	id := c.Params("id")
 
+	if user.Role != "班主任" {
+		return c.Status(403).JSON(fiber.Map{"error": "只有班主任才能退回服务单"})
+	}
+
 	var req models.UpdateOrderStatusRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "请求参数错误"})
+	}
+
+	if req.ReturnReason == "" {
+		return c.Status(400).JSON(fiber.Map{"error": "退回原因不能为空"})
 	}
 
 	order, err := getOrderByID(id)
@@ -337,10 +358,10 @@ func ReturnOrder(c *fiber.Ctx) error {
 	}
 
 	existingVersion := checkVersion(id)
-	if existingVersion != order.Version {
+	if existingVersion != req.Version {
 		return c.Status(409).JSON(fiber.Map{
 			"error":  "并发冲突：服务单已被其他人修改，请刷新后重试",
-			"reason": "版本号不匹配，检测到并发写入冲突",
+			"reason": fmt.Sprintf("版本号不匹配，当前版本v%d，期望版本v%d，检测到并发写入冲突", existingVersion, req.Version),
 		})
 	}
 
@@ -355,7 +376,7 @@ func ReturnOrder(c *fiber.Ctx) error {
 
 	addHistory(order.ID, "退回补正", user.ID, user.Role,
 		order.Status, order.Status, "过程核验", "登记",
-		"", req.Remark, req.ExceptionReason)
+		req.Evidence, req.Remark, req.ExceptionReason)
 
 	return c.JSON(fiber.Map{"message": "已退回补正"})
 }
@@ -363,6 +384,10 @@ func ReturnOrder(c *fiber.Ctx) error {
 func CorrectOrder(c *fiber.Ctx) error {
 	user := middleware.GetCurrentUser(c)
 	id := c.Params("id")
+
+	if user.Role != "教务老师" {
+		return c.Status(403).JSON(fiber.Map{"error": "只有教务老师才能进行补正操作"})
+	}
 
 	var req models.UpdateOrderStatusRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -379,10 +404,10 @@ func CorrectOrder(c *fiber.Ctx) error {
 	}
 
 	existingVersion := checkVersion(id)
-	if existingVersion != order.Version {
+	if existingVersion != req.Version {
 		return c.Status(409).JSON(fiber.Map{
 			"error":  "并发冲突：服务单已被其他人修改，请刷新后重试",
-			"reason": "版本号不匹配，检测到并发写入冲突",
+			"reason": fmt.Sprintf("版本号不匹配，当前版本v%d，期望版本v%d，检测到并发写入冲突", existingVersion, req.Version),
 		})
 	}
 
@@ -425,10 +450,10 @@ func PrincipalReview(c *fiber.Ctx) error {
 	}
 
 	existingVersion := checkVersion(id)
-	if existingVersion != order.Version {
+	if existingVersion != req.Version {
 		return c.Status(409).JSON(fiber.Map{
 			"error":  "并发冲突：服务单已被其他人修改，请刷新后重试",
-			"reason": "版本号不匹配，检测到并发写入冲突",
+			"reason": fmt.Sprintf("版本号不匹配，当前版本v%d，期望版本v%d，检测到并发写入冲突", existingVersion, req.Version),
 		})
 	}
 
@@ -503,50 +528,121 @@ func CheckDuplicate(c *fiber.Ctx) error {
 func BatchOperation(c *fiber.Ctx) error {
 	user := middleware.GetCurrentUser(c)
 
+	if user.Role != "教务老师" {
+		return c.Status(403).JSON(fiber.Map{"error": "只有教务老师才能进行批量操作"})
+	}
+
 	var req models.BatchOperationRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "请求参数错误"})
 	}
 
-	if len(req.OrderIDs) == 0 {
+	if len(req.OrderIDs) == 0 && len(req.Orders) == 0 {
 		return c.Status(400).JSON(fiber.Map{"error": "请选择要操作的服务单"})
 	}
+
+	versionMap := make(map[int64]int)
+	orderIDs := req.OrderIDs
+
+	if len(req.Orders) > 0 {
+		orderIDs = make([]int64, 0, len(req.Orders))
+		for _, item := range req.Orders {
+			orderIDs = append(orderIDs, item.ID)
+			versionMap[item.ID] = item.Version
+		}
+	}
+
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "开启事务失败"})
+	}
+	defer tx.Rollback()
 
 	successCount := 0
 	failCount := 0
 	var errors []string
 
-	for _, orderID := range req.OrderIDs {
-		idStr := strconv.FormatInt(orderID, 10)
-		order, err := getOrderByID(idStr)
+	for _, orderID := range orderIDs {
+		var order models.ServiceOrder
+		var currentStage, status string
+		var dbVersion int
+		var isOverdue, isMissingMaterials, isReturned int
+
+		err := tx.QueryRow(
+			`SELECT id, order_no, student_id, status, current_stage, created_by, version,
+			 evidence, exception_reason, is_overdue, is_missing_materials, is_returned, return_reason
+			 FROM service_orders WHERE id = ?`,
+			orderID,
+		).Scan(&order.ID, &order.OrderNo, &order.StudentID, &status, &currentStage,
+			&order.CreatedBy, &dbVersion, &order.Evidence, &order.ExceptionReason,
+			&isOverdue, &isMissingMaterials, &isReturned, &order.ReturnReason)
+
 		if err != nil {
 			failCount++
 			errors = append(errors, fmt.Sprintf("服务单%d: 不存在", orderID))
 			continue
 		}
 
+		order.CurrentStage = currentStage
+		order.Status = status
+		order.Version = dbVersion
+		order.IsOverdue = isOverdue == 1
+		order.IsMissingMaterials = isMissingMaterials == 1
+		order.IsReturned = isReturned == 1
+
+		expectedVersion, hasVersion := versionMap[orderID]
+		if hasVersion && dbVersion != expectedVersion {
+			failCount++
+			errors = append(errors, fmt.Sprintf("服务单%s: 并发冲突，版本号不匹配(期望v%d，实际v%d)，检测到并发写入冲突", order.OrderNo, expectedVersion, dbVersion))
+			continue
+		}
+
 		switch req.Action {
 		case "submit_verification":
-			if order.CurrentStage == "登记" {
-				database.DB.Exec(
-					"UPDATE service_orders SET current_stage = '过程核验', version = version + 1, updated_at = ? WHERE id = ?",
-					time.Now(), orderID,
-				)
-				addHistory(orderID, "批量提交核验", user.ID, user.Role,
-					order.Status, order.Status, "登记", "过程核验", "", req.Remark, "")
-				successCount++
-			} else {
+			if order.CurrentStage != "登记" {
 				failCount++
-				errors = append(errors, fmt.Sprintf("服务单%s: 状态不允许提交核验", order.OrderNo))
+				errors = append(errors, fmt.Sprintf("服务单%s: 状态不允许提交核验，当前处于%s阶段", order.OrderNo, order.CurrentStage))
+				continue
 			}
+
+			_, err = tx.Exec(
+				"UPDATE service_orders SET current_stage = '过程核验', version = version + 1, updated_at = ? WHERE id = ?",
+				time.Now(), orderID,
+			)
+			if err != nil {
+				failCount++
+				errors = append(errors, fmt.Sprintf("服务单%s: 更新失败 - %v", order.OrderNo, err))
+				continue
+			}
+
+			_, err = tx.Exec(
+				`INSERT INTO service_order_histories 
+				(order_id, action, operator_id, operator_role, status_before, status_after,
+				 stage_before, stage_after, evidence, remark, exception_reason, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				orderID, "批量提交核验", user.ID, user.Role,
+				order.Status, order.Status, "登记", "过程核验",
+				"", req.Remark, "", time.Now(),
+			)
+			if err != nil {
+				failCount++
+				errors = append(errors, fmt.Sprintf("服务单%s: 历史记录失败 - %v", order.OrderNo, err))
+				continue
+			}
+
+			successCount++
 		default:
 			failCount++
-			errors = append(errors, fmt.Sprintf("服务单%d: 不支持的操作", orderID))
+			errors = append(errors, fmt.Sprintf("服务单%d: 不支持的操作类型", orderID))
 		}
 	}
 
+	if err := tx.Commit(); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "提交事务失败: " + err.Error()})
+	}
+
 	return c.JSON(fiber.Map{
-		"message":      fmt.Sprintf("批量操作完成：成功%d条，失败%d条", successCount, failCount),
+		"message":       fmt.Sprintf("批量操作完成：成功%d条，失败%d条", successCount, failCount),
 		"success_count": successCount,
 		"fail_count":    failCount,
 		"errors":        errors,
@@ -591,9 +687,7 @@ func GetOrderHistories(c *fiber.Ctx) error {
 
 func getOrderByID(id string) (*models.ServiceOrder, error) {
 	var o models.ServiceOrder
-	var studentName, studentNo sql.NullString
-	var creatorName, creatorRole sql.NullString
-	var principalReviewed, isOverdue, isMissingMaterials, isReturned int
+	var isOverdue, isMissingMaterials, isReturned int
 
 	err := database.DB.QueryRow(
 		`SELECT id, order_no, student_id, status, current_stage, created_by, version,
@@ -607,12 +701,6 @@ func getOrderByID(id string) (*models.ServiceOrder, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	_ = studentName
-	_ = studentNo
-	_ = creatorName
-	_ = creatorRole
-	_ = principalReviewed
 
 	o.IsOverdue = isOverdue == 1
 	o.IsMissingMaterials = isMissingMaterials == 1

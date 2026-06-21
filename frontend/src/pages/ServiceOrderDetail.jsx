@@ -50,25 +50,25 @@ function ServiceOrderDetail() {
     try {
       switch (operationType) {
         case 'submit_verification':
-          await serviceOrderAPI.submitVerification(id);
+          await serviceOrderAPI.submitVerification(id, order.version);
           break;
         case 'verify_pass':
-          await serviceOrderAPI.verifyOrder(id, { status: '待确认', ...data });
+          await serviceOrderAPI.verifyOrder(id, { status: '待确认', version: order.version, ...data });
           break;
         case 'verify_exception':
-          await serviceOrderAPI.verifyOrder(id, { status: '异常', ...data });
+          await serviceOrderAPI.verifyOrder(id, { status: '异常', version: order.version, ...data });
           break;
         case 'return':
-          await serviceOrderAPI.returnOrder(id, data);
+          await serviceOrderAPI.returnOrder(id, { version: order.version, ...data });
           break;
         case 'correct':
-          await serviceOrderAPI.correctOrder(id, data);
+          await serviceOrderAPI.correctOrder(id, { version: order.version, ...data });
           break;
         case 'principal_pass':
-          await serviceOrderAPI.principalReview(id, { status: '已复查', ...data });
+          await serviceOrderAPI.principalReview(id, { status: '已复查', version: order.version, ...data });
           break;
         case 'principal_exception':
-          await serviceOrderAPI.principalReview(id, { status: '异常', ...data });
+          await serviceOrderAPI.principalReview(id, { status: '异常', version: order.version, ...data });
           break;
         default:
           break;
@@ -251,7 +251,7 @@ function ServiceOrderDetail() {
             </div>
 
             <div className="detail-section">
-              <h3>学员信息</h3>
+              <h3>学员信息 <button className="link-btn" onClick={() => navigate(`/history-trace?student_id=${order.student_id}`)} style={{ fontSize: '13px', marginLeft: '12px' }}>→ 查看该学员全部历史追溯</button></h3>
               <div className="detail-row">
                 <div className="detail-label">学员姓名</div>
                 <div className="detail-value">{order.student_name}</div>

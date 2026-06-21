@@ -113,13 +113,20 @@ type UpdateOrderStatusRequest struct {
 	Remark          string `json:"remark"`
 	ExceptionReason string `json:"exception_reason"`
 	ReturnReason    string `json:"return_reason"`
+	Version         int    `json:"version"`
 }
 
 type BatchOperationRequest struct {
-	OrderIDs        []int64 `json:"order_ids"`
-	Action          string  `json:"action"`
-	Remark          string  `json:"remark"`
-	ExceptionReason string  `json:"exception_reason"`
+	OrderIDs        []int64                    `json:"order_ids"`
+	Orders          []BatchOperationOrderItem  `json:"orders"`
+	Action          string                     `json:"action"`
+	Remark          string                     `json:"remark"`
+	ExceptionReason string                     `json:"exception_reason"`
+}
+
+type BatchOperationOrderItem struct {
+	ID      int64 `json:"id"`
+	Version int   `json:"version"`
 }
 
 type DuplicateCheckResult struct {
