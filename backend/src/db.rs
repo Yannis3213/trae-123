@@ -706,6 +706,11 @@ impl Database {
         let reservation = match self.get_reservation_unchecked(&conn, &req.reservation_id)? {
             Some(r) => r,
             None => {
+                self.add_audit_log_unchecked(
+                    &conn, &req.reservation_id, &req.operator_id, "未知", "未知",
+                    "补录记录", "", "", Some("实验预约单不存在".to_string()),
+                    req.remark.clone(), now,
+                )?;
                 return Ok(Err("实验预约单不存在".to_string()));
             }
         };
@@ -713,12 +718,47 @@ impl Database {
         let operator = match self.get_user_unchecked(&conn, &req.operator_id)? {
             Some(u) => u,
             None => {
-                return Ok(Err("操作人不存在".to_string()));
+                self.add_audit_log_unchecked(
+                    &conn, &req.reservation_id, &req.operator_id, "未知", "未知",
+                    "补录记录", reservation.status.as_str(), reservation.status.as_str(),
+                    Some("操作人不存在，越权操作".to_string()),
+                    req.remark.clone(), now,
+                )?;
+                return Ok(Err("操作人不存在，越权操作".to_string()));
             }
         };
 
+        if operator.id != reservation.ta_id {
+            self.add_audit_log_unchecked(
+                &conn, &req.reservation_id, &req.operator_id, &operator.name,
+                operator.role.as_str(), "补录记录",
+                reservation.status.as_str(), reservation.status.as_str(),
+                Some(format!("越权操作：只有原提交助教可以补录，当前操作人'{}'不是原提交助教", operator.name)),
+                req.remark.clone(), now,
+            )?;
+            return Ok(Err(format!("越权操作：只有原提交助教可以补录，当前操作人'{}'不是原提交助教", operator.name)));
+        }
+
+        if operator.role.as_str() != "实验助教" {
+            self.add_audit_log_unchecked(
+                &conn, &req.reservation_id, &req.operator_id, &operator.name,
+                operator.role.as_str(), "补录记录",
+                reservation.status.as_str(), reservation.status.as_str(),
+                Some(format!("越权操作：只有'实验助教'可以补录，当前角色为'{}'", operator.role.as_str())),
+                req.remark.clone(), now,
+            )?;
+            return Ok(Err(format!("越权操作：只有'实验助教'可以补录，当前角色为'{}'", operator.role.as_str())));
+        }
+
         if reservation.status.as_str() == "已关闭" {
-            return Ok(Err("已关闭的预约单不可补正".to_string()));
+            self.add_audit_log_unchecked(
+                &conn, &req.reservation_id, &req.operator_id, &operator.name,
+                operator.role.as_str(), "补录记录",
+                reservation.status.as_str(), reservation.status.as_str(),
+                Some("状态冲突：已关闭的预约单不可补录".to_string()),
+                req.remark.clone(), now,
+            )?;
+            return Ok(Err("状态冲突：已关闭的预约单不可补录".to_string()));
         }
 
         let record_id = Uuid::new_v4().to_string();
@@ -759,7 +799,7 @@ impl Database {
             &req.operator_id,
             &operator.name,
             operator.role.as_str(),
-            "补正记录",
+            "补录记录",
             reservation.status.as_str(),
             reservation.status.as_str(),
             None,
@@ -838,24 +878,70 @@ impl Database {
 
         let reservation = match self.get_reservation_unchecked(&conn, &req.reservation_id)? {
             Some(r) => r,
-            None => return Ok(Err("实验预约单不存在".to_string())),
+            None => {
+                self.add_audit_log_unchecked(
+                    &conn, &req.reservation_id, &req.operator_id, "未知", "未知",
+                    "补正编辑", "", "", Some("实验预约单不存在".to_string()),
+                    req.remark.clone(), now,
+                )?;
+                return Ok(Err("实验预约单不存在".to_string()));
+            }
         };
 
         if reservation.version != req.version {
-            return Ok(Err(format!("版本冲突：当前版本{}，提交版本{}", reservation.version, req.version)));
+            self.add_audit_log_unchecked(
+                &conn, &req.reservation_id, &req.operator_id, "未知", "未知",
+                "补正编辑", reservation.status.as_str(), reservation.status.as_str(),
+                Some(format!("版本冲突：当前版本{}，提交版本{}", reservation.version, req.version)),
+                req.remark.clone(), now,
+            )?;
+            return Ok(Err(format!("版本冲突：当前版本{}，提交版本{}，请刷新后重试", reservation.version, req.version)));
         }
 
         let operator = match self.get_user_unchecked(&conn, &req.operator_id)? {
             Some(u) => u,
-            None => return Ok(Err("操作人不存在".to_string())),
+            None => {
+                self.add_audit_log_unchecked(
+                    &conn, &req.reservation_id, &req.operator_id, "未知", "未知",
+                    "补正编辑", reservation.status.as_str(), reservation.status.as_str(),
+                    Some("操作人不存在，越权操作".to_string()),
+                    req.remark.clone(), now,
+                )?;
+                return Ok(Err("操作人不存在，越权操作".to_string()));
+            }
         };
 
-        if operator.role.as_str() != "实验助教" && reservation.ta_id != operator.id {
-            return Ok(Err("只有提交实验预约单的助教可以补正信息".to_string()));
+        if operator.id != reservation.ta_id {
+            self.add_audit_log_unchecked(
+                &conn, &req.reservation_id, &req.operator_id, &operator.name,
+                operator.role.as_str(), "补正编辑",
+                reservation.status.as_str(), reservation.status.as_str(),
+                Some(format!("越权操作：只有原提交助教可以补正，当前操作人'{}'不是原提交助教", operator.name)),
+                req.remark.clone(), now,
+            )?;
+            return Ok(Err(format!("越权操作：只有原提交助教可以补正，当前操作人'{}'不是原提交助教", operator.name)));
+        }
+
+        if operator.role.as_str() != "实验助教" {
+            self.add_audit_log_unchecked(
+                &conn, &req.reservation_id, &req.operator_id, &operator.name,
+                operator.role.as_str(), "补正编辑",
+                reservation.status.as_str(), reservation.status.as_str(),
+                Some(format!("越权操作：只有'实验助教'可以补正，当前角色为'{}'", operator.role.as_str())),
+                req.remark.clone(), now,
+            )?;
+            return Ok(Err(format!("越权操作：只有'实验助教'可以补正，当前角色为'{}'", operator.role.as_str())));
         }
 
         if reservation.status.as_str() == "已关闭" {
-            return Ok(Err("已关闭的预约单不可补正".to_string()));
+            self.add_audit_log_unchecked(
+                &conn, &req.reservation_id, &req.operator_id, &operator.name,
+                operator.role.as_str(), "补正编辑",
+                reservation.status.as_str(), reservation.status.as_str(),
+                Some("状态冲突：已关闭的预约单不可补正".to_string()),
+                req.remark.clone(), now,
+            )?;
+            return Ok(Err("状态冲突：已关闭的预约单不可补正".to_string()));
         }
 
         let new_version = reservation.version + 1;
@@ -895,6 +981,44 @@ impl Database {
                 now.to_rfc3339(),
                 req.reservation_id,
             ],
+        )?;
+
+        let record_data = serde_json::json!({
+            "course_name": course_name,
+            "experiment_name": experiment_name,
+            "lab_room": lab_room,
+            "class_name": class_name,
+            "student_count": student_count,
+            "scheduled_date": scheduled_date,
+            "scheduled_time_slot": scheduled_time_slot,
+            "materials": materials,
+            "safety": safety,
+            "experiment_purpose": experiment_purpose,
+            "experiment_content": experiment_content,
+        });
+
+        let record_id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO reservation_records (id, reservation_id, source, submitted_by, submitted_by_id, submitted_at, record_data, remark) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                record_id,
+                req.reservation_id,
+                RecordSource::Supplemental.as_str(),
+                operator.name,
+                operator.id,
+                now.to_rfc3339(),
+                serde_json::to_string(&record_data).unwrap(),
+                req.remark.clone().or(Some("补正编辑自动生成".to_string())),
+            ],
+        )?;
+
+        self.add_audit_log_unchecked(
+            &conn, &req.reservation_id, &req.operator_id, &operator.name,
+            operator.role.as_str(), "补正编辑",
+            reservation.status.as_str(), reservation.status.as_str(),
+            None,
+            req.remark.clone().or(Some("实验助教补正预约单信息".to_string())),
+            now,
         )?;
 
         drop(conn);

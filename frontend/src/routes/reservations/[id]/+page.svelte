@@ -89,7 +89,19 @@
   function canSupplement(): boolean {
     if (!user || !reservation) return false;
     if (reservation.status === '已关闭') return false;
-    return user.role === '实验助教';
+    if (user.role !== '实验助教') return false;
+    if (reservation.ta_id !== user.id) return false;
+    return true;
+  }
+
+  function parseApiError(text: string): string {
+    try {
+      const parsed = JSON.parse(text);
+      if (typeof parsed === 'string') return parsed;
+      return text;
+    } catch {
+      return text.replace(/^"|"$/g, '');
+    }
   }
 
   function openTransition(target: string) {
@@ -122,7 +134,8 @@
         body: JSON.stringify(req),
       });
       if (!res.ok) {
-        transitionError = await res.text();
+        transitionError = parseApiError(await res.text());
+        await loadAll();
         return;
       }
       showTransitionModal = false;
@@ -158,7 +171,8 @@
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
-        editError = await res.text();
+        editError = parseApiError(await res.text());
+        await loadAll();
         return;
       }
       editSuccess = '补正成功，版本号已递增，正在刷新...';
@@ -199,7 +213,8 @@
         }),
       });
       if (!res.ok) {
-        supplementError = await res.text();
+        supplementError = parseApiError(await res.text());
+        await loadAll();
         return;
       }
       showSupplementModal = false;

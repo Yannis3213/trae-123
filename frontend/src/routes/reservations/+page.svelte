@@ -149,7 +149,8 @@
       });
       if (!res.ok) {
         const text = await res.text();
-        createError = text || '创建失败';
+        try { createError = JSON.parse(text); } catch { createError = text.replace(/^"|"$/g, ''); }
+        if (!createError) createError = '创建失败';
         return;
       }
       createSuccess = '实验预约单创建成功！';
