@@ -98,6 +98,8 @@ class OperationLog(Base):
     action = Column(String(50), nullable=False)
     description = Column(Text)
     evidence_urls = Column(JSON, default=list)
+    resolution = Column(Text)
+    exception_resolved_count = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
     harvest_record = relationship("HarvestRecord", back_populates="operation_logs")

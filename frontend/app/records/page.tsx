@@ -107,10 +107,21 @@ export default function RecordsListPage() {
   };
 
   const toggleSelectAll = () => {
-    if (selected.size === records.length && records.length > 0) {
-      setSelected(new Set());
+    if (!primaryAction) return;
+    const selectable = records.filter((r) => canBulkProcess(r, effectiveRole, primaryAction.action).can);
+    const allSelected = selectable.every((r) => selected.has(r.id));
+    if (allSelected) {
+      setSelected((s) => {
+        const n = new Set(s);
+        selectable.forEach((r) => n.delete(r.id));
+        return n;
+      });
     } else {
-      setSelected(new Set(records.map((r) => r.id)));
+      setSelected((s) => {
+        const n = new Set(s);
+        selectable.forEach((r) => n.add(r.id));
+        return n;
+      });
     }
   };
 
@@ -420,16 +431,17 @@ export default function RecordsListPage() {
                             <input
                               type="checkbox"
                               className="checkbox"
-                              checked={list.every((r) => selected.has(r.id))}
+                              checked={primaryAction ? list.filter((r) => canBulkProcess(r, effectiveRole, primaryAction.action).can).every((r) => selected.has(r.id)) : false}
                               onChange={() => {
-                                const curIds = new Set(list.map((r) => r.id));
-                                const allSelected = list.every((r) => selected.has(r.id));
+                                if (!primaryAction) return;
+                                const selectable = list.filter((r) => canBulkProcess(r, effectiveRole, primaryAction.action).can);
+                                const allSelected = selectable.every((r) => selected.has(r.id));
                                 setSelected((s) => {
                                   const n = new Set(s);
                                   if (allSelected) {
-                                    curIds.forEach((i) => n.delete(i));
+                                    selectable.forEach((r) => n.delete(r.id));
                                   } else {
-                                    curIds.forEach((i) => n.add(i));
+                                    selectable.forEach((r) => n.add(r.id));
                                   }
                                   return n;
                                 });
@@ -552,9 +564,45 @@ export default function RecordsListPage() {
                     <span className="result-record-title">{r.title || "-"}</span>
                   </div>
                   <div className="result-detail">
-                    {r.success
-                      ? `${r.before_status}（${r.before_role}） → ${r.after_status}（${r.after_role}）`
-                      : r.reason}
+                    {r.success ? (
+                      <>
+                        <div>{r.before_status}（{r.before_role}） → {r.after_status}（{r.after_role}）</div>
+                        {r.type === "exception" && (
+                          <div className="result-meta">
+                            <div className="result-meta-row">
+                              <strong>异常解决：</strong>
+                              <span className="result-exc-count">{r.exception_resolved_count} 条</span>
+                            </div>
+                            {r.resolution && (
+                              <div className="result-meta-row">
+                                <strong>处理说明：</strong>
+                                {r.resolution}
+                              </div>
+                            )}
+                            {r.exception_reasons?.length > 0 && (
+                              <div className="result-meta-row">
+                                <strong>异常原因：</strong>
+                                {r.exception_reasons.join("；")}
+                              </div>
+                            )}
+                            {r.evidence_urls?.length > 0 && (
+                              <div className="result-meta-row">
+                                <strong>补正证据：</strong>
+                                <div className="result-evidence">
+                                  {r.evidence_urls.map((url: string, i: number) => (
+                                    <a key={i} href={url} target="_blank" rel="noopener noreferrer">
+                                      证据{i + 1}
+                                    </a>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      r.reason
+                    )}
                   </div>
                 </div>
               ))}

@@ -131,6 +131,8 @@ class OperationLogOut(BaseModel):
     action: str
     description: Optional[str] = None
     evidence_urls: list[str] = []
+    resolution: Optional[str] = None
+    exception_resolved_count: int = 0
     created_at: datetime
 
 

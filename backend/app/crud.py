@@ -483,6 +483,10 @@ def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
             and record.status == "异常回传"
         )
 
+        exception_count = 0
+        resolution_text = None
+        exception_reasons = []
+
         if is_exception_reassign:
             if record.field_manager != operator.id:
                 results.append({
@@ -538,6 +542,7 @@ def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
             if data.notes:
                 desc = f"{desc}\n备注：{data.notes}"
             exception_count = len(unresolved_exceptions)
+            exception_reasons = [e.reason for e in unresolved_exceptions]
 
         elif role == "田间管理员" and action == "submit":
             if data.evidence_urls:
@@ -591,6 +596,8 @@ def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
             action=action_text,
             description=desc,
             evidence_urls=data.evidence_urls or [],
+            resolution=resolution_text,
+            exception_resolved_count=exception_count,
         ))
 
         result_item = {
@@ -599,9 +606,14 @@ def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
             "reason": "办理成功",
             "after_status": record.status,
             "after_role": record.current_role,
+            "before_status": prev_status,
+            "before_role": prev_role,
+            "type": "exception" if is_exception_reassign else "normal",
+            "evidence_urls": data.evidence_urls or [],
+            "resolution": resolution_text,
+            "exception_resolved_count": exception_count,
+            "exception_reasons": exception_reasons,
         }
-        if is_exception_reassign:
-            result_item["exception_resolved_count"] = exception_count
         results.append(result_item)
 
     db.commit()
