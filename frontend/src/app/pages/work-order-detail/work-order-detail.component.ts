@@ -84,94 +84,135 @@ import {
       <div class="detail-grid">
         <div class="detail-main">
           <div class="detail-section" *ngIf="isEditing; else readOnlyInfo">
-            <h3 class="section-title">✏️ 编辑工单信息</h3>
-            <div class="form-grid">
-              <div class="form-group">
-                <label>车牌号</label>
-                <input type="text" [(ngModel)]="editForm.plate_number" class="form-input" />
-              </div>
-              <div class="form-group">
-                <label>车型</label>
-                <input type="text" [(ngModel)]="editForm.vehicle_model" class="form-input" />
-              </div>
-              <div class="form-group">
-                <label>客户姓名</label>
-                <input type="text" [(ngModel)]="editForm.customer_name" class="form-input" />
-              </div>
-              <div class="form-group">
-                <label>联系电话</label>
-                <input type="tel" [(ngModel)]="editForm.customer_phone" class="form-input" />
-              </div>
-              <div class="form-group">
-                <label>优先级</label>
-                <select [(ngModel)]="editForm.priority" class="form-select">
-                  <option [value]="Priority.LOW">低</option>
-                  <option [value]="Priority.MEDIUM">中</option>
-                  <option [value]="Priority.HIGH">高</option>
-                  <option [value]="Priority.URGENT">紧急</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label>异常类型</label>
-                <select [(ngModel)]="editForm.abnormal_type" (change)="onAbnormalTypeChange()" class="form-select">
-                  <option [value]="AbnormalType.NORMAL">顺利办结</option>
-                  <option [value]="AbnormalType.MATERIAL_SHORTAGE">缺料</option>
-                  <option [value]="AbnormalType.OVERTIME">超时</option>
-                  <option [value]="AbnormalType.RETURN_FOR_CORRECTION">退回补正</option>
-                  <option [value]="AbnormalType.STATUS_CONFLICT">状态冲突</option>
-                </select>
-              </div>
-              <div class="form-group" *ngIf="editForm.abnormal_type !== AbnormalType.NORMAL">
-                <label>异常原因</label>
-                <input type="text" [(ngModel)]="editForm.abnormal_reason" class="form-input" />
-              </div>
-              <div class="form-group full-width">
-                <label>故障描述</label>
-                <textarea [(ngModel)]="editForm.fault_description" rows="2" class="form-textarea"></textarea>
-              </div>
-            </div>
-
-            <div class="section-divider"></div>
-
-            <div class="form-grid" *ngIf="isTechnician">
-              <h4 class="subsection-title">🔧 维修过程核验（技师填写）</h4>
-              <div class="form-group">
-                <label>维修开始时间</label>
-                <input type="datetime-local" [(ngModel)]="repairStartTime" (change)="updateRepairStartTime()" class="form-input" />
-              </div>
-              <div class="form-group">
-                <label>维修结束时间</label>
-                <input type="datetime-local" [(ngModel)]="repairEndTime" (change)="updateRepairEndTime()" class="form-input" />
-              </div>
-              <div class="form-group full-width">
-                <label>维修内容</label>
-                <textarea [(ngModel)]="editForm.repair_content" rows="3" class="form-textarea" placeholder="请详细填写维修内容和过程"></textarea>
-              </div>
-              <div class="form-group full-width">
-                <label>使用配件</label>
-                <textarea [(ngModel)]="editForm.parts_used" rows="2" class="form-textarea" placeholder="请列出使用的配件名称和数量"></textarea>
-              </div>
-              <div class="form-group">
-                <label>工时（小时）</label>
-                <input type="number" [(ngModel)]="editForm.labor_hours" min="0" class="form-input" />
-              </div>
-              <div class="form-group full-width">
-                <label>维修证据 <span class="required">*</span></label>
-                <textarea [(ngModel)]="editForm.evidence" rows="2" class="form-textarea" placeholder="请上传或描述维修证据（照片、视频链接等）"></textarea>
+            <div class="edit-phase-section">
+              <h3 class="section-title">📅 第一段：预约进厂（顾问可编辑）</h3>
+              <div class="form-grid">
+                <div class="form-group">
+                  <label>车牌号</label>
+                  <input type="text" [(ngModel)]="editForm.plate_number" class="form-input" />
+                </div>
+                <div class="form-group">
+                  <label>车型</label>
+                  <input type="text" [(ngModel)]="editForm.vehicle_model" class="form-input" />
+                </div>
+                <div class="form-group">
+                  <label>客户姓名</label>
+                  <input type="text" [(ngModel)]="editForm.customer_name" class="form-input" />
+                </div>
+                <div class="form-group">
+                  <label>联系电话</label>
+                  <input type="tel" [(ngModel)]="editForm.customer_phone" class="form-input" />
+                </div>
+                <div class="form-group">
+                  <label>行驶里程</label>
+                  <input type="number" [(ngModel)]="editForm.mileage" min="0" class="form-input" />
+                </div>
+                <div class="form-group">
+                  <label>优先级</label>
+                  <select [(ngModel)]="editForm.priority" class="form-select">
+                    <option [value]="Priority.LOW">低</option>
+                    <option [value]="Priority.MEDIUM">中</option>
+                    <option [value]="Priority.HIGH">高</option>
+                    <option [value]="Priority.URGENT">紧急</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>预约进厂时间</label>
+                  <input type="datetime-local" [(ngModel)]="appointmentTimeStr" (change)="onAppointmentTimeChange()" class="form-input" />
+                </div>
+                <div class="form-group">
+                  <label>实际到店时间</label>
+                  <input type="datetime-local" [(ngModel)]="actualArrivalTimeStr" (change)="onActualArrivalTimeChange()" class="form-input" />
+                </div>
+                <div class="form-group">
+                  <label>截止时间</label>
+                  <input type="datetime-local" [(ngModel)]="deadlineStr" (change)="onDeadlineChange()" class="form-input" />
+                </div>
+                <div class="form-group" *ngIf="isAdvisor">
+                  <label>派工给技师</label>
+                  <select [(ngModel)]="editForm.assigned_to_id" (change)="onAssignChange()" class="form-select">
+                    <option [ngValue]="null">-- 请选择 --</option>
+                    <option *ngFor="let t of technicians" [ngValue]="t.id">{{ t.full_name }}</option>
+                  </select>
+                </div>
+                <div class="form-group full-width">
+                  <label>故障描述</label>
+                  <textarea [(ngModel)]="editForm.fault_description" rows="2" class="form-textarea"></textarea>
+                </div>
               </div>
             </div>
 
             <div class="section-divider"></div>
 
-            <div class="form-grid" *ngIf="isManager">
-              <h4 class="subsection-title">📋 复核归档（经理填写）</h4>
-              <div class="form-group full-width">
-                <label>复核意见</label>
-                <textarea [(ngModel)]="editForm.review_comment" rows="2" class="form-textarea" placeholder="请填写复核意见"></textarea>
+            <div class="edit-phase-section" *ngIf="isTechnician || isAdvisor">
+              <h4 class="subsection-title">🔧 第二段：工单派修（技师可核验）</h4>
+              <div class="form-grid">
+                <div class="form-group">
+                  <label>派工时间</label>
+                  <input type="datetime-local" [(ngModel)]="assignedTimeStr" (change)="onAssignedTimeChange()" class="form-input" [disabled]="!isAdvisor" />
+                </div>
+                <div class="form-group">
+                  <label>维修开始时间</label>
+                  <input type="datetime-local" [(ngModel)]="repairStartTime" (change)="updateRepairStartTime()" class="form-input" [disabled]="!isTechnician" />
+                </div>
+                <div class="form-group">
+                  <label>维修结束时间</label>
+                  <input type="datetime-local" [(ngModel)]="repairEndTime" (change)="updateRepairEndTime()" class="form-input" [disabled]="!isTechnician" />
+                </div>
+                <div class="form-group">
+                  <label>工时（小时）</label>
+                  <input type="number" [(ngModel)]="editForm.labor_hours" min="0" step="0.5" class="form-input" [disabled]="!isTechnician" />
+                </div>
+                <div class="form-group">
+                  <label>异常类型</label>
+                  <select [(ngModel)]="editForm.abnormal_type" (change)="onAbnormalTypeChange()" class="form-select" [disabled]="!isTechnician && !isManager">
+                    <option [value]="AbnormalType.NORMAL">顺利办结</option>
+                    <option [value]="AbnormalType.MATERIAL_SHORTAGE">缺料</option>
+                    <option [value]="AbnormalType.OVERTIME">超时</option>
+                    <option [value]="AbnormalType.RETURN_FOR_CORRECTION">退回补正</option>
+                    <option [value]="AbnormalType.STATUS_CONFLICT">状态冲突</option>
+                  </select>
+                </div>
+                <div class="form-group" *ngIf="editForm.abnormal_type !== AbnormalType.NORMAL">
+                  <label>异常原因</label>
+                  <input type="text" [(ngModel)]="editForm.abnormal_reason" class="form-input" />
+                </div>
+                <div class="form-group full-width">
+                  <label>维修内容</label>
+                  <textarea [(ngModel)]="editForm.repair_content" rows="3" class="form-textarea" placeholder="请详细填写维修内容和过程" [disabled]="!isTechnician"></textarea>
+                </div>
+                <div class="form-group full-width">
+                  <label>使用配件</label>
+                  <textarea [(ngModel)]="editForm.parts_used" rows="2" class="form-textarea" placeholder="请列出使用的配件名称和数量" [disabled]="!isTechnician"></textarea>
+                </div>
+                <div class="form-group full-width">
+                  <label>维修证据 <span class="required">*</span></label>
+                  <textarea [(ngModel)]="editForm.evidence" rows="2" class="form-textarea" placeholder="请上传或描述维修证据（照片、视频链接等）" [disabled]="!isTechnician"></textarea>
+                </div>
               </div>
-              <div class="form-group full-width">
-                <label>回访结果</label>
-                <textarea [(ngModel)]="editForm.follow_up_result" rows="2" class="form-textarea" placeholder="请填写客户回访结果"></textarea>
+            </div>
+
+            <div class="section-divider"></div>
+
+            <div class="edit-phase-section" *ngIf="isManager">
+              <h4 class="subsection-title">📋 第三段：交车回访（经理可核验）</h4>
+              <div class="form-grid">
+                <div class="form-group">
+                  <label>车辆交付时间</label>
+                  <input type="datetime-local" [(ngModel)]="deliveryTimeStr" (change)="onDeliveryTimeChange()" class="form-input" />
+                </div>
+                <div class="form-group">
+                  <label>交车回访时间</label>
+                  <input type="datetime-local" [(ngModel)]="followUpTimeStr" (change)="onFollowUpTimeChange()" class="form-input" />
+                </div>
+                <div class="form-group full-width">
+                  <label>复核意见</label>
+                  <textarea [(ngModel)]="editForm.review_comment" rows="2" class="form-textarea" placeholder="请填写复核意见"></textarea>
+                </div>
+                <div class="form-group full-width">
+                  <label>回访结果</label>
+                  <textarea [(ngModel)]="editForm.follow_up_result" rows="2" class="form-textarea" placeholder="请填写客户回访结果"></textarea>
+                </div>
               </div>
             </div>
 
@@ -671,6 +712,10 @@ import {
     .correction-content { flex: 1; }
     .correction-content strong { display: block; color: #92400e; font-size: 14px; margin-bottom: 4px; }
     .correction-content p { margin: 0; color: #78350f; font-size: 13px; }
+    .edit-phase-section { margin-bottom: 24px; }
+    .edit-phase-section .section-title { padding-bottom: 12px; border-bottom: 2px solid #eff6ff; margin-bottom: 16px; }
+    .edit-phase-section .subsection-title { padding: 8px 12px; background: #f8fafc; border-left: 4px solid #3b82f6; border-radius: 0 6px 6px 0; margin-bottom: 16px; }
+    .form-input:disabled, .form-select:disabled, .form-textarea:disabled { background: #f8fafc; color: #64748b; cursor: not-allowed; }
     .pending { color: #94a3b8; font-style: italic; }
     .evidence { background: #f8fafc; padding: 12px; border-radius: 6px; border-left: 3px solid #3b82f6; }
   `]
@@ -693,6 +738,12 @@ export class WorkOrderDetailComponent implements OnInit {
   editForm: WorkOrderUpdate = {};
   repairStartTime = '';
   repairEndTime = '';
+  appointmentTimeStr = '';
+  actualArrivalTimeStr = '';
+  assignedTimeStr = '';
+  deliveryTimeStr = '';
+  followUpTimeStr = '';
+  deadlineStr = '';
 
   showReviewModal = false;
   reviewApproved = false;
@@ -898,6 +949,24 @@ export class WorkOrderDetailComponent implements OnInit {
     if (this.workOrder.repair_end_time) {
       this.repairEndTime = this.formatDateTimeLocal(new Date(this.workOrder.repair_end_time));
     }
+    if (this.workOrder.appointment_time) {
+      this.appointmentTimeStr = this.formatDateTimeLocal(new Date(this.workOrder.appointment_time));
+    }
+    if (this.workOrder.actual_arrival_time) {
+      this.actualArrivalTimeStr = this.formatDateTimeLocal(new Date(this.workOrder.actual_arrival_time));
+    }
+    if (this.workOrder.assigned_time) {
+      this.assignedTimeStr = this.formatDateTimeLocal(new Date(this.workOrder.assigned_time));
+    }
+    if (this.workOrder.delivery_time) {
+      this.deliveryTimeStr = this.formatDateTimeLocal(new Date(this.workOrder.delivery_time));
+    }
+    if (this.workOrder.follow_up_time) {
+      this.followUpTimeStr = this.formatDateTimeLocal(new Date(this.workOrder.follow_up_time));
+    }
+    if (this.workOrder.deadline) {
+      this.deadlineStr = this.formatDateTimeLocal(new Date(this.workOrder.deadline));
+    }
     this.isEditing = true;
   }
 
@@ -925,6 +994,49 @@ export class WorkOrderDetailComponent implements OnInit {
   onAbnormalTypeChange() {
     if (this.editForm.abnormal_type === AbnormalType.NORMAL) {
       this.editForm.abnormal_reason = undefined;
+    }
+  }
+
+  onAppointmentTimeChange() {
+    if (this.appointmentTimeStr) {
+      this.editForm.appointment_time = new Date(this.appointmentTimeStr);
+    }
+  }
+
+  onActualArrivalTimeChange() {
+    if (this.actualArrivalTimeStr) {
+      this.editForm.actual_arrival_time = new Date(this.actualArrivalTimeStr);
+    }
+  }
+
+  onAssignedTimeChange() {
+    if (this.assignedTimeStr) {
+      this.editForm.assigned_time = new Date(this.assignedTimeStr);
+    }
+  }
+
+  onDeliveryTimeChange() {
+    if (this.deliveryTimeStr) {
+      this.editForm.delivery_time = new Date(this.deliveryTimeStr);
+    }
+  }
+
+  onFollowUpTimeChange() {
+    if (this.followUpTimeStr) {
+      this.editForm.follow_up_time = new Date(this.followUpTimeStr);
+    }
+  }
+
+  onDeadlineChange() {
+    if (this.deadlineStr) {
+      this.editForm.deadline = new Date(this.deadlineStr);
+    }
+  }
+
+  onAssignChange() {
+    if (this.editForm.assigned_to_id) {
+      this.editForm.assigned_time = new Date();
+      this.assignedTimeStr = this.formatDateTimeLocal(this.editForm.assigned_time);
     }
   }
 
@@ -1091,8 +1203,7 @@ export class WorkOrderDetailComponent implements OnInit {
         this.loading = false;
         this.showToast('已驳回，需补正', 'success');
         if (this.workOrder) {
-          this.loadAppeals(this.workOrder.id);
-          this.loadLogs(this.workOrder.id);
+          this.loadData(this.workOrder.id);
         }
       },
       error: (err) => {
@@ -1131,8 +1242,7 @@ export class WorkOrderDetailComponent implements OnInit {
         this.loading = false;
         this.showToast('已再次提交申诉', 'success');
         if (this.workOrder) {
-          this.loadAppeals(this.workOrder.id);
-          this.loadLogs(this.workOrder.id);
+          this.loadData(this.workOrder.id);
         }
       },
       error: (err) => {
@@ -1156,8 +1266,7 @@ export class WorkOrderDetailComponent implements OnInit {
         const msg = status === AppealStatus.ACCEPTED ? '已受理申诉' : '申诉已办结';
         this.showToast(msg, 'success');
         if (this.workOrder) {
-          this.loadAppeals(this.workOrder.id);
-          this.loadLogs(this.workOrder.id);
+          this.loadData(this.workOrder.id);
         }
       },
       error: (err) => {

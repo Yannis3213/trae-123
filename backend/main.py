@@ -489,6 +489,9 @@ def update_appeal(
     if not order:
         raise HTTPException(status_code=404, detail="关联工单不存在")
 
+    order_old_status = order.status.value
+    order_new_status = order.status.value
+
     if current_user.role == RoleEnum.SERVICE_MANAGER:
         if update.status == AppealStatus.ACCEPTED:
             appeal.status = AppealStatus.ACCEPTED
@@ -498,8 +501,9 @@ def update_appeal(
             log_operation(
                 db, appeal.work_order_id, current_user.id,
                 "受理申诉", old_status, AppealStatus.ACCEPTED.value,
-                f"售后经理{current_user.full_name}受理申诉，工单标记异常：{appeal.appeal_type.value}"
+                f"售后经理{current_user.full_name}受理申诉，工单标记异常：{appeal.appeal_type.value}，原因：{appeal.reason[:60]}"
             )
+
         elif update.status == AppealStatus.REJECTED:
             if not update.handler_comment:
                 raise HTTPException(status_code=400, detail="驳回时必须填写补正意见")
@@ -511,38 +515,53 @@ def update_appeal(
                 order.status = WorkOrderStatus.DRAFT
                 order_old_status = WorkOrderStatus.PENDING_REVIEW.value
                 order_new_status = WorkOrderStatus.DRAFT.value
-            else:
-                order_old_status = order.status.value
-                order_new_status = order.status.value
             log_operation(
                 db, appeal.work_order_id, current_user.id,
                 "驳回申诉", order_old_status, order_new_status,
                 f"售后经理{current_user.full_name}驳回申诉，退回补正：{update.handler_comment}"
             )
+
         elif update.status == AppealStatus.RESOLVED:
             appeal.status = AppealStatus.RESOLVED
             appeal.handler_comment = update.handler_comment or "申诉已解决"
+            order_new_status = order_old_status
+
             if appeal.appeal_type == AbnormalType.STATUS_CONFLICT:
                 if order.status == WorkOrderStatus.DRAFT:
                     order.status = WorkOrderStatus.PENDING_REVIEW
-                    order_old_status = WorkOrderStatus.DRAFT.value
                     order_new_status = WorkOrderStatus.PENDING_REVIEW.value
-                else:
-                    order_old_status = order.status.value
-                    order_new_status = order.status.value
                 order.abnormal_type = AbnormalType.NORMAL
                 order.abnormal_reason = None
-                log_operation(
-                    db, appeal.work_order_id, current_user.id,
-                    "申诉办结", order_old_status, order_new_status,
-                    f"申诉已解决，状态冲突已消除，工单恢复正常流转"
-                )
+                detail_msg = f"申诉已解决，状态冲突已消除，工单恢复正常流转"
+            elif appeal.appeal_type == AbnormalType.MATERIAL_SHORTAGE:
+                if order.status == WorkOrderStatus.DRAFT:
+                    order.status = WorkOrderStatus.PENDING_REVIEW
+                    order_new_status = WorkOrderStatus.PENDING_REVIEW.value
+                order.abnormal_type = AbnormalType.NORMAL
+                order.abnormal_reason = None
+                detail_msg = f"申诉已解决，缺料问题已处理，物料到位，可继续流转"
+            elif appeal.appeal_type == AbnormalType.OVERTIME:
+                order.abnormal_type = AbnormalType.NORMAL
+                order.abnormal_reason = None
+                detail_msg = f"申诉已解决，超时原因已核实，异常标记已清除"
+            elif appeal.appeal_type == AbnormalType.RETURN_FOR_CORRECTION:
+                if order.status == WorkOrderStatus.DRAFT:
+                    order.status = WorkOrderStatus.PENDING_REVIEW
+                    order_new_status = WorkOrderStatus.PENDING_REVIEW.value
+                order.abnormal_type = AbnormalType.NORMAL
+                order.abnormal_reason = None
+                detail_msg = f"申诉已解决，补正内容已核实，工单恢复待复核"
             else:
-                log_operation(
-                    db, appeal.work_order_id, current_user.id,
-                    "申诉办结", old_status, AppealStatus.RESOLVED.value,
-                    f"售后经理{current_user.full_name}确认申诉已解决：{appeal.appeal_type.value}"
-                )
+                order.abnormal_type = AbnormalType.NORMAL
+                order.abnormal_reason = None
+                detail_msg = f"申诉已解决：{appeal.appeal_type.value}"
+
+            log_operation(
+                db, appeal.work_order_id, current_user.id,
+                "申诉办结", order_old_status, order_new_status,
+                detail_msg
+            )
+
     else:
         if appeal.status not in [AppealStatus.REJECTED, AppealStatus.SUBMITTED]:
             raise HTTPException(status_code=400, detail="当前状态无法修改申诉")
@@ -557,18 +576,17 @@ def update_appeal(
             if update.appeal_type:
                 appeal.appeal_type = update.appeal_type
                 order.abnormal_type = update.appeal_type
-            if order.status == WorkOrderStatus.DRAFT and order.abnormal_type == AbnormalType.RETURN_FOR_CORRECTION:
+            order_old_status = order.status.value
+            order_new_status = order.status.value
+            if order.status == WorkOrderStatus.DRAFT:
                 order.status = WorkOrderStatus.PENDING_REVIEW
-                order_old_status = WorkOrderStatus.DRAFT.value
                 order_new_status = WorkOrderStatus.PENDING_REVIEW.value
-                order.abnormal_reason = None
-            else:
-                order_old_status = order.status.value
-                order_new_status = order.status.value
+                order.abnormal_type = AbnormalType.NORMAL if not update.appeal_type else update.appeal_type
+                order.abnormal_reason = None if not update.appeal_type else None
             log_operation(
                 db, appeal.work_order_id, current_user.id,
                 "再次提交", order_old_status, order_new_status,
-                f"{current_user.full_name}补正后再次提交申诉：{update.correction_content}"
+                f"{current_user.full_name}补正后再次提交申诉，补正内容：{update.correction_content}"
             )
         else:
             for key, value in update_data.items():
@@ -576,6 +594,7 @@ def update_appeal(
 
     db.commit()
     db.refresh(appeal)
+    db.refresh(order)
     return appeal
 
 

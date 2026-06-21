@@ -182,6 +182,58 @@ def seed_data(db: Session):
             evidence="已拍摄故障码照片和更换零件照片",
             created_by_id=advisor.id,
             assigned_to_id=tech1.id
+        ),
+        WorkOrder(
+            order_no=f"WO{202601006}",
+            status=WorkOrderStatus.PENDING_REVIEW,
+            priority=PriorityEnum.MEDIUM,
+            abnormal_type=AbnormalType.NORMAL,
+            plate_number="京F44444",
+            vehicle_model="奔驰GLC 2023款",
+            customer_name="郑女士",
+            customer_phone="13800138006",
+            mileage=32000,
+            appointment_time=now - timedelta(days=5),
+            actual_arrival_time=now - timedelta(days=4),
+            assigned_time=now - timedelta(days=4),
+            repair_start_time=now - timedelta(days=3, hours=2),
+            repair_end_time=now - timedelta(hours=20),
+            delivery_time=now - timedelta(hours=18),
+            follow_up_time=now - timedelta(hours=10),
+            deadline=now - timedelta(days=1),
+            fault_description="40000公里大保养，常规检查",
+            repair_content="更换机油三滤、刹车油、火花塞，全车检查",
+            parts_used="机油5L,机滤,空滤,空调滤,刹车油2L,火花塞x6",
+            labor_hours=6,
+            evidence="保养全过程拍照，旧件回收记录",
+            review_comment="缺料申诉已解决，刹车片已到货更换，复核通过",
+            follow_up_result="客户非常满意，车辆交付正常",
+            created_by_id=advisor.id,
+            assigned_to_id=tech2.id
+        ),
+        WorkOrder(
+            order_no=f"WO{202601007}",
+            status=WorkOrderStatus.PENDING_REVIEW,
+            priority=PriorityEnum.HIGH,
+            abnormal_type=AbnormalType.NORMAL,
+            plate_number="京G55555",
+            vehicle_model="特斯拉Model Y 2024款",
+            customer_name="马先生",
+            customer_phone="13800138007",
+            mileage=15000,
+            appointment_time=now - timedelta(days=2),
+            actual_arrival_time=now - timedelta(days=1),
+            assigned_time=now - timedelta(days=1),
+            repair_start_time=now - timedelta(hours=20),
+            repair_end_time=now - timedelta(hours=4),
+            deadline=now + timedelta(hours=20),
+            fault_description="底盘异响，过减速带时明显",
+            repair_content="检查并紧固底盘悬挂螺栓，调整前束",
+            parts_used="无",
+            labor_hours=3,
+            evidence="底盘检测报告，紧固前后对比照片",
+            created_by_id=advisor.id,
+            assigned_to_id=tech1.id
         )
     ]
     db.add_all(work_orders)
@@ -281,6 +333,41 @@ def seed_data(db: Session):
             details="技师提交状态冲突申诉，请求恢复正常流转"
         ))
 
+    wo6 = db.query(WorkOrder).filter(WorkOrder.order_no == f"WO{202601006}").first()
+    if wo6:
+        db.add(OperationLog(
+            work_order_id=wo6.id,
+            user_id=tech2.id,
+            action="开始维修",
+            old_status=WorkOrderStatus.DRAFT.value,
+            new_status=WorkOrderStatus.DRAFT.value,
+            details="技师开始大保养作业，发现刹车片缺货"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo6.id,
+            user_id=tech2.id,
+            action="提交申诉",
+            old_status=None,
+            new_status=None,
+            details="技师提交缺料申诉，刹车片需要紧急调货"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo6.id,
+            user_id=manager.id,
+            action="受理申诉",
+            old_status="提交",
+            new_status="受理",
+            details="售后经理受理缺料申诉，联系供应商调货"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo6.id,
+            user_id=manager.id,
+            action="申诉办结",
+            old_status=WorkOrderStatus.DRAFT.value,
+            new_status=WorkOrderStatus.PENDING_REVIEW.value,
+            details="申诉已解决，缺料问题已处理，物料到位，可继续流转"
+        ))
+
     appeals = [
         Appeal(
             work_order_id=wo3.id,
@@ -288,10 +375,10 @@ def seed_data(db: Session):
             status=AppealStatus.RESOLVED,
             appeal_type=AbnormalType.OVERTIME,
             reason="变速箱故障复杂，需要厂家技术支持，导致维修超时",
-            handler_comment="情况属实，已与客户沟通达成谅解",
-            correction_content="已补充厂家技术支持沟通记录",
-            created_at=now - timedelta(days=2),
-            updated_at=now - timedelta(days=1)
+            handler_comment="情况属实，已与客户沟通达成谅解，超时异常已清除",
+            correction_content="已补充厂家技术支持沟通记录和邮件往来凭证",
+            created_at=now - timedelta(days=3),
+            updated_at=now - timedelta(days=1, hours=5)
         ),
         Appeal(
             work_order_id=wo4.id,
@@ -313,10 +400,75 @@ def seed_data(db: Session):
             correction_content="已补充维修完成照片、检测报告和零件更换记录，确认维修已完成",
             created_at=now - timedelta(days=1, hours=2),
             updated_at=now - timedelta(hours=5)
+        ),
+        Appeal(
+            work_order_id=wo6.id,
+            user_id=tech2.id,
+            status=AppealStatus.RESOLVED,
+            appeal_type=AbnormalType.MATERIAL_SHORTAGE,
+            reason="奔驰原厂刹车片缺货，需要从北京中心库调货，预计延迟2天",
+            handler_comment="物料已紧急调货到位，缺料问题已解决，工单恢复正常流转",
+            correction_content="已补充入库单照片和物流签收记录",
+            created_at=now - timedelta(days=3, hours=5),
+            updated_at=now - timedelta(days=1, hours=3)
         )
     ]
     db.add_all(appeals)
     db.flush()
+
+    appeal3 = db.query(Appeal).filter(Appeal.work_order_id == wo3.id).first()
+    if appeal3:
+        db.add(OperationLog(
+            work_order_id=wo3.id,
+            user_id=manager.id,
+            action="受理申诉",
+            old_status="提交",
+            new_status="受理",
+            details="售后经理受理超时申诉，核实具体原因"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo3.id,
+            user_id=manager.id,
+            action="驳回申诉",
+            old_status="受理",
+            new_status="驳回补正",
+            details="要求补充厂家技术支持的沟通记录作为凭证"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo3.id,
+            user_id=tech2.id,
+            action="再次提交",
+            old_status="驳回补正",
+            new_status="再次提交",
+            details="技师补充厂家技术邮件沟通记录后再次提交"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo3.id,
+            user_id=manager.id,
+            action="申诉办结",
+            old_status="受理",
+            new_status="已解决",
+            details="申诉已解决，超时原因已核实，异常标记已清除"
+        ))
+
+    appeal6 = db.query(Appeal).filter(Appeal.work_order_id == wo6.id).first()
+    if appeal6:
+        db.add(OperationLog(
+            work_order_id=wo6.id,
+            user_id=manager.id,
+            action="驳回申诉",
+            old_status="受理",
+            new_status="驳回补正",
+            details="要求补充物料入库单和物流签收记录"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo6.id,
+            user_id=tech2.id,
+            action="再次提交",
+            old_status="驳回补正",
+            new_status="再次提交",
+            details="技师补充物料到货记录后再次提交"
+        ))
 
     appeal5 = db.query(Appeal).filter(Appeal.work_order_id == wo5.id).first()
     if appeal5:
@@ -352,7 +504,7 @@ def seed_data(db: Session):
     print("  维修技师: tech / tech123")
     print("  维修技师: tech2 / tech2123")
     print("  售后经理: manager / manager123")
-    print(f"已创建5条演示工单，覆盖五种状态和异常类型")
+    print(f"已创建7条演示工单，覆盖五种异常类型和完整申诉办结联动")
 
 
 if __name__ == "__main__":
