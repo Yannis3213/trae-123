@@ -182,7 +182,17 @@ func ListWorkOrders(c *fiber.Ctx) error {
 	}
 	defer rows.Close()
 
-	orders := []map[string]interface{}{}
+	isActionable := func(m map[string]interface{}) bool {
+		for _, k := range []string{"can_edit", "can_dispatch", "can_process", "can_abnormal", "can_complete", "can_file", "can_batch_dispatch", "can_batch_file"} {
+			if v, ok := m[k].(bool); ok && v {
+				return true
+			}
+		}
+		return false
+	}
+
+	actionable := []map[string]interface{}{}
+	readonly := []map[string]interface{}{}
 	for rows.Next() {
 		var id, orderNo, title, description, ownerName, ownerPhone, address, repairType,
 			status, displayStatus, createdBy, createdByName, stage, assignedTo, assignedToName sql.NullString
@@ -207,9 +217,45 @@ func ListWorkOrders(c *fiber.Ctx) error {
 		for k, v := range actions {
 			item[k] = v
 		}
-		orders = append(orders, item)
+		if isActionable(item) {
+			actionable = append(actionable, item)
+		} else {
+			readonly = append(readonly, item)
+		}
 	}
-	return c.JSON(orders)
+
+	actionableCounts := map[string]int{"total": 0, "待确认": 0, "异常": 0, "已复查": 0}
+	for _, o := range actionable {
+		actionableCounts["total"]++
+		if ds, ok := o["display_status"].(string); ok {
+			if ds == "待确认" {
+				actionableCounts["待确认"]++
+			} else if ds == "异常" {
+				actionableCounts["异常"]++
+			} else if ds == "已复查" {
+				actionableCounts["已复查"]++
+			}
+		}
+	}
+
+	readonlyCounts := map[string]int{"total": 0, "已归档": 0, "异常": 0, "无可办动作": 0}
+	for _, o := range readonly {
+		readonlyCounts["total"]++
+		if st, ok := o["stage"].(string); ok && st == "已归档" {
+			readonlyCounts["已归档"]++
+		} else if ds, ok := o["display_status"].(string); ok && ds == "异常" {
+			readonlyCounts["异常"]++
+		} else {
+			readonlyCounts["无可办动作"]++
+		}
+	}
+
+	return c.JSON(fiber.Map{
+		"actionable_orders": actionable,
+		"actionable_counts": actionableCounts,
+		"readonly_orders":   readonly,
+		"readonly_counts":   readonlyCounts,
+	})
 }
 
 func GetWorkOrder(c *fiber.Ctx) error {
