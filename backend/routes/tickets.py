@@ -677,15 +677,15 @@ def batch_operation(current_user):
                 if action == 'submit_delivery':
                     if current_user.role not in ['CSM客户成功经理', 'LEADER客户成功负责人']:
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限：仅CSM客户成功经理、LEADER客户成功负责人可执行此操作', 'fail_reason': '无权限：仅CSM客户成功经理、LEADER客户成功负责人可执行此操作', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if ticket.status not in ['待补正', '办理中']:
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许：当前状态为[{ticket.status}]', 'fail_reason': f'状态不允许：当前状态为[{ticket.status}]', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if not all([ticket.customer_contact, ticket.due_date, ticket.delivery_id]):
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '信息不完整', 'fail_reason': '信息不完整', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '信息不完整：缺少客户联系人/截止日期/交付顾问', 'fail_reason': '信息不完整：缺少客户联系人/截止日期/交付顾问', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     ticket.status = '办理中'
                     ticket.current_handler_role = 'DELIVERY交付顾问'
@@ -695,17 +695,35 @@ def batch_operation(current_user):
                 elif action == 'complete_delivery':
                     if current_user.role not in ['DELIVERY交付顾问', 'LEADER客户成功负责人']:
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限：仅DELIVERY交付顾问、LEADER客户成功负责人可执行此操作', 'fail_reason': '无权限：仅DELIVERY交付顾问、LEADER客户成功负责人可执行此操作', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        continue
+                    if current_user.role == 'DELIVERY交付顾问' and ticket.delivery_id != current_user.id:
+                        fail_count += 1
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False,
+                                        'message': '无权限：非指定交付顾问',
+                                        'fail_reason': '无权限：非指定交付顾问',
+                                        'status_before': ticket.status, 'status_after': None,
+                                        'evidence': None, 'anomaly_reason': None})
                         continue
                     if ticket.status != '办理中':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许：当前状态为[{ticket.status}]', 'fail_reason': f'状态不允许：当前状态为[{ticket.status}]', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     evidence_urls = extra.get('evidence_urls', [])
-                    if evidence_urls:
-                        existing = ticket.get_evidence_urls()
-                        ticket.set_evidence_urls(existing + evidence_urls)
-                    if not ticket.leader_id:
+                    if not evidence_urls:
+                        fail_count += 1
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '信息不完整：缺少办理证据附件', 'fail_reason': '信息不完整：缺少办理证据附件', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        continue
+                    existing = ticket.get_evidence_urls()
+                    combined = existing + evidence_urls
+                    ticket.set_evidence_urls(combined)
+                    if ticket.anomaly_reason:
+                        ticket.anomaly_reason = None
+                    if extra.get('leader_id'):
+                        leader = User.query.get(extra.get('leader_id'))
+                        if leader and leader.role == 'LEADER客户成功负责人':
+                            ticket.leader_id = leader.id
+                    elif not ticket.leader_id:
                         leader = User.query.filter_by(role='LEADER客户成功负责人').first()
                         if leader:
                             ticket.leader_id = leader.id
@@ -718,11 +736,11 @@ def batch_operation(current_user):
                 elif action == 'review_pass':
                     if current_user.role != 'LEADER客户成功负责人':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限：仅LEADER客户成功负责人可执行此操作', 'fail_reason': '无权限：仅LEADER客户成功负责人可执行此操作', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if ticket.status != '复核中':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许：当前状态为[{ticket.status}]', 'fail_reason': f'状态不允许：当前状态为[{ticket.status}]', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     ticket.status = '已办结'
                     ticket.current_handler_role = None
@@ -733,11 +751,11 @@ def batch_operation(current_user):
                 elif action == 'review_reject':
                     if current_user.role != 'LEADER客户成功负责人':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限：仅LEADER客户成功负责人可执行此操作', 'fail_reason': '无权限：仅LEADER客户成功负责人可执行此操作', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if ticket.status != '复核中':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许：当前状态为[{ticket.status}]', 'fail_reason': f'状态不允许：当前状态为[{ticket.status}]', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     reason = extra.get('anomaly_reason', '批量复核驳回')
                     ticket.status = '待补正'
@@ -750,11 +768,11 @@ def batch_operation(current_user):
                 elif action == 'archive':
                     if current_user.role not in ['LEADER客户成功负责人', 'CSM客户成功经理']:
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限：仅LEADER客户成功负责人、CSM客户成功经理可执行此操作', 'fail_reason': '无权限：仅LEADER客户成功负责人、CSM客户成功经理可执行此操作', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if ticket.status != '已办结':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许：当前状态为[{ticket.status}]', 'fail_reason': f'状态不允许：当前状态为[{ticket.status}]', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     ticket.status = '已归档'
                     ticket.current_handler_role = None
@@ -764,7 +782,7 @@ def batch_operation(current_user):
                 elif action == 'rectify':
                     if ticket.status != '待补正':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许：当前状态为[{ticket.status}]', 'fail_reason': f'状态不允许：当前状态为[{ticket.status}]', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     add_timeline(ticket.id, '补正', current_user, old_status, '待补正', remark=extra.get('remark'))
                     msg = '补正成功'

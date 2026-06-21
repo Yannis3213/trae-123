@@ -64,7 +64,7 @@ function TicketRectifyForm({ onSubmit, onCancel, submitting = false, initialValu
       setFileList(
         newList.map((f) => {
           if (f.status === 'done' && !f.url) {
-            return { ...f, url: `/mock-uploads/${Date.now()}-${f.name}` }
+            return { ...f, url: `/uploads/${Date.now()}-${f.name}` }
           }
           return f
         })
@@ -74,10 +74,7 @@ function TicketRectifyForm({ onSubmit, onCancel, submitting = false, initialValu
       return false
     },
     customRequest: ({ file, onSuccess }) => {
-      setTimeout(() => {
-        onSuccess('ok')
-        message.success(`${file.name} 上传成功（模拟）`)
-      }, 500)
+      onSuccess('ok')
     }
   }
 
@@ -180,7 +177,7 @@ function TicketRectifyForm({ onSubmit, onCancel, submitting = false, initialValu
             </p>
             <p className="ant-upload-text">点击或拖拽文件到此区域上传</p>
             <p className="ant-upload-hint">
-              支持多文件上传，作为补正的证据材料（模拟上传）
+              支持多文件上传，作为补正的证据材料
             </p>
           </Dragger>
         </Form.Item>

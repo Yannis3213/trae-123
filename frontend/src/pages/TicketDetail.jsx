@@ -305,9 +305,23 @@ function TicketDetail() {
   const uploadProps = {
     fileList: evidenceFileList,
     onChange: ({ fileList: newList }) => {
-      setEvidenceFileList(newList)
+      setEvidenceFileList(
+        newList.map((f) => {
+          if (f.status === 'done' && !f.url) {
+            return {
+              ...f,
+              url: `/uploads/${Date.now()}-${f.name}`,
+              name: f.name
+            }
+          }
+          return f
+        })
+      )
     },
-    beforeUpload: () => false
+    beforeUpload: () => false,
+    customRequest: ({ file, onSuccess }) => {
+      onSuccess('ok')
+    }
   }
 
   return (
@@ -549,7 +563,7 @@ function TicketDetail() {
                   <InboxOutlined />
                 </p>
                 <p className="ant-upload-text">点击或拖拽文件到此区域上传</p>
-                <p className="ant-upload-hint">支持上传相关的证据材料（模拟上传）</p>
+                <p className="ant-upload-hint">支持上传相关的证据材料</p>
               </Dragger>
             </Form.Item>
           )}

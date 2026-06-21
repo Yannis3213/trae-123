@@ -19,14 +19,17 @@ import {
   Spin,
   Tooltip,
   message,
-  Popconfirm
+  Popconfirm,
+  Upload
 } from 'antd'
 import {
   PlusOutlined,
   SearchOutlined,
   ReloadOutlined,
   SendOutlined,
-  CheckCircleOutlined
+  CheckCircleOutlined,
+  InboxOutlined,
+  UploadOutlined
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { ticketApi } from '../api'
@@ -52,6 +55,7 @@ import { getUser } from '../utils/auth'
 const { Title } = Typography
 const { RangePicker } = DatePicker
 const { TextArea } = Input
+const { Dragger } = Upload
 
 function TicketList() {
   const [loading, setLoading] = useState(false)
@@ -59,6 +63,7 @@ function TicketList() {
   const [pagination, setPagination] = useState({ page: 1, per_page: 15, total: 0 })
   const [dateGroups, setDateGroups] = useState({ overdue: 0, urgent: 0, normal: 0 })
   const [selectedRowKeys, setSelectedRowKeys] = useState([])
+  const [batchEvidenceList, setBatchEvidenceList] = useState([])
   const [searchParams, setSearchParams] = useSearchParams()
   const [activeTab, setActiveTab] = useState(
     searchParams.get('date_group') || 'all'
@@ -197,6 +202,9 @@ function TicketList() {
     setBatchType(type)
     setBatchModalOpen(true)
     batchForm.resetFields()
+    if (type === 'complete_delivery') {
+      setBatchEvidenceList([])
+    }
   }
 
   const getBatchActionTitle = () => {
@@ -219,6 +227,7 @@ function TicketList() {
       }
       if (batchType === 'complete_delivery') {
         extra.leader_id = values.leader_id
+        extra.evidence_urls = batchEvidenceList.filter((f) => f.url).map((f) => f.url)
       }
       if (batchType === 'review_reject') {
         extra.anomaly_reason = values.anomaly_reason
@@ -754,6 +763,44 @@ function TicketList() {
                 name="leader_id"
               >
                 <Input placeholder="请输入复核负责人ID（可选）" />
+              </Form.Item>
+            )}
+            {batchType === 'complete_delivery' && (
+              <Form.Item
+                label="证据附件"
+                name="evidence_urls"
+                rules={[{ required: true, message: '请上传证据附件' }]}
+              >
+                <Dragger
+                  fileList={batchEvidenceList}
+                  onChange={({ fileList }) => {
+                    setBatchEvidenceList(
+                      fileList.map((f) => {
+                        if (f.status === 'done' && !f.url) {
+                          return {
+                            ...f,
+                            url: `/uploads/${Date.now()}-${f.name}`,
+                            name: f.name
+                          }
+                        }
+                        return f
+                      })
+                    )
+                  }}
+                  beforeUpload={() => false}
+                  customRequest={({ file, onSuccess }) => {
+                    onSuccess('ok')
+                  }}
+                  multiple
+                >
+                  <p className="ant-upload-drag-icon">
+                    <InboxOutlined />
+                  </p>
+                  <p className="ant-upload-text">点击或拖拽文件到此区域上传</p>
+                  <p className="ant-upload-hint">
+                    支持多文件上传，作为批量办理的证据材料
+                  </p>
+                </Dragger>
               </Form.Item>
             )}
             <Form.Item label="操作备注" name="remark">

@@ -23,6 +23,7 @@ import {
 } from '@ant-design/icons'
 import { batchApi } from '../api'
 import { formatDate } from '../utils/date'
+import { STATUS_TEXT, STATUS_COLOR } from '../utils/constants'
 
 const { Title, Text } = Typography
 
@@ -63,6 +64,15 @@ function BatchResult() {
     }
   }
 
+  const renderStatusTag = (status) => {
+    if (!status) return '-'
+    return (
+      <Tag color={STATUS_COLOR[status]} style={{ margin: 0 }}>
+        {STATUS_TEXT[status] || status}
+      </Tag>
+    )
+  }
+
   const columns = [
     {
       title: '序号',
@@ -72,34 +82,48 @@ function BatchResult() {
     },
     {
       title: '单号',
-      dataIndex: 'ticket_id',
-      key: 'ticket_id',
+      dataIndex: 'ticket_no',
+      key: 'ticket_no',
       width: 120,
       render: (val, record) => (
-        <a onClick={() => navigate(`/tickets/${val}`)} style={{ fontWeight: 500 }}>
-          {val}
+        <a onClick={() => navigate(`/tickets/${record.ticket_id}`)} style={{ fontWeight: 500 }}>
+          {val || record.ticket_id}
         </a>
       )
     },
     {
-      title: '标题',
-      dataIndex: 'ticket_title',
-      key: 'ticket_title',
-      ellipsis: true
+      title: '状态前',
+      dataIndex: 'status_before',
+      key: 'status_before',
+      width: 110,
+      render: (val) => renderStatusTag(val)
     },
     {
-      title: '客户名称',
-      dataIndex: 'customer_name',
-      key: 'customer_name',
-      width: 160,
-      ellipsis: true
+      title: '状态后',
+      dataIndex: 'status_after',
+      key: 'status_after',
+      width: 110,
+      render: (val) => renderStatusTag(val)
+    },
+    {
+      title: '证据',
+      dataIndex: 'evidence',
+      key: 'evidence',
+      width: 120,
+      render: (val) => {
+        if (Array.isArray(val) && val.length > 0) {
+          return `📎 ${val.length} 个`
+        }
+        return '-'
+      }
     },
     {
       title: '结果',
-      key: 'result',
-      width: 100,
-      render: (_, record) =>
-        record.success ? (
+      dataIndex: 'success',
+      key: 'success',
+      width: 90,
+      render: (val) =>
+        val ? (
           <Tag color="success" icon={<CheckCircleOutlined />}>
             成功
           </Tag>
@@ -110,27 +134,29 @@ function BatchResult() {
         )
     },
     {
-      title: '说明',
-      dataIndex: 'message',
-      key: 'message',
-      render: (val, record) => (
-        <Text type={record.success ? 'secondary' : 'danger'}>
-          {val || '-'}
-        </Text>
-      )
+      title: '失败原因',
+      dataIndex: 'fail_reason',
+      key: 'fail_reason',
+      width: 200,
+      ellipsis: true,
+      render: (val, record) => {
+        if (!record.success && val) {
+          return <Text type="danger">{val}</Text>
+        }
+        return '-'
+      }
     },
     {
       title: '操作',
       key: 'action',
-      width: 100,
+      width: 90,
       render: (_, record) => (
         <Button
           type="link"
           size="small"
-          icon={<EyeOutlined />}
           onClick={() => navigate(`/tickets/${record.ticket_id}`)}
         >
-          查看
+          查看详情
         </Button>
       )
     }
