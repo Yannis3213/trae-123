@@ -159,41 +159,60 @@ pub async fn list_records(
 ) -> Result<Json<ApiResponse<RecordListResult>>> {
     let claims = get_current_user(req)?;
 
-    let records = match claims.role.as_str() {
-        "registrar" => {
-            query_as::<_, ImmunizationRecord>(
-                "SELECT * FROM immunization_records WHERE registrar_id = ? ORDER BY created_at DESC"
-            )
-            .bind(claims.sub)
-            .fetch_all(pool.0)
-            .await
-        }
-        "auditor" => {
-            query_as::<_, ImmunizationRecord>(
-                "SELECT * FROM immunization_records WHERE status = 'reviewing' AND auditor_id IS NULL ORDER BY created_at DESC"
-            )
-            .fetch_all(pool.0)
-            .await
-        }
-        "reviewer" => {
-            query_as::<_, ImmunizationRecord>(
-                "SELECT * FROM immunization_records ORDER BY created_at DESC"
-            )
-            .fetch_all(pool.0)
-            .await
-        }
-        _ => {
-            query_as::<_, ImmunizationRecord>(
-                "SELECT * FROM immunization_records ORDER BY created_at DESC"
-            )
-            .fetch_all(pool.0)
-            .await
+    let status_param: Option<String> = req.uri().query().and_then(|q| {
+        q.split('&').find_map(|pair| {
+            let mut parts = pair.splitn(2, '=');
+            if parts.next() == Some("status") {
+                parts.next().map(|s| {
+                    s.split(',').map(|x| x.trim().to_string()).collect::<Vec<_>>().join(",")
+                })
+            } else {
+                None
+            }
+        })
+    });
+
+    let status_list: Vec<String> = status_param
+        .map(|s| s.split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect())
+        .unwrap_or_default();
+
+    let (base_sql, params_needed): (&str, bool) = match claims.role.as_str() {
+        "registrar" => ("SELECT * FROM immunization_records WHERE registrar_id = ?", true),
+        "auditor" => ("SELECT * FROM immunization_records WHERE status = 'reviewing' AND auditor_id IS NULL", false),
+        "reviewer" => ("SELECT * FROM immunization_records", false),
+        _ => ("SELECT * FROM immunization_records", false),
+    };
+
+    let mut sql = base_sql.to_string();
+    let mut bind_values: Vec<String> = Vec::new();
+
+    if !status_list.is_empty() {
+        let placeholders: Vec<String> = status_list.iter().map(|_| "?".to_string()).collect();
+        sql.push_str(" AND status IN (");
+        sql.push_str(&placeholders.join(", "));
+        sql.push(')');
+        for s in &status_list {
+            bind_values.push(s.clone());
         }
     }
-    .map_err(|e| poem::Error::from_string(
-        format!("查询失败: {}", e),
-        StatusCode::INTERNAL_SERVER_ERROR,
-    ))?;
+
+    sql.push_str(" ORDER BY created_at DESC");
+
+    let mut query_builder = sqlx::query_as::<_, ImmunizationRecord>(&sql);
+    if params_needed {
+        query_builder = query_builder.bind(claims.sub);
+    }
+    for v in &bind_values {
+        query_builder = query_builder.bind(v);
+    }
+
+    let records = query_builder
+        .fetch_all(pool.0)
+        .await
+        .map_err(|e| poem::Error::from_string(
+            format!("查询失败: {}", e),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ))?;
 
     let total = records.len() as i64;
     let list = enrich_record_list(pool.0, records, &claims.role).await?;
@@ -533,17 +552,17 @@ pub async fn update_record(
     ))?;
 
     let registrar_name = get_user_name(pool.0, claims.sub).await?.unwrap_or_default();
-    let edit_remark = if let Some(ref correction_reason) = body.correction_reason {
-        format!("补正人：{}，补正说明：{}", registrar_name, correction_reason)
+    let (edit_operation, edit_remark) = if let Some(ref correction_reason) = body.correction_reason {
+        ("correct", format!("补正人：{}，补正说明：{}", registrar_name, correction_reason))
     } else {
-        format!("补正人：{}", registrar_name)
+        ("edit", "编辑免疫记录".to_string())
     };
 
     log_operation(
         pool.0,
         id.0,
         claims.sub,
-        "edit",
+        edit_operation,
         Some(&record.status),
         Some(&updated.status),
         Some(&edit_remark),
@@ -653,7 +672,11 @@ pub async fn submit_record(
     query(
         "UPDATE immunization_records SET 
             status = 'reviewing',
-            correction_count = correction_count + 1
+            correction_count = correction_count + 1,
+            auditor_id = NULL,
+            reviewer_id = NULL,
+            audited_at = NULL,
+            reviewed_at = NULL
         WHERE id = ?"
     )
     .bind(id.0)
@@ -665,13 +688,18 @@ pub async fn submit_record(
     ))?;
 
     let registrar_name = get_user_name(pool.0, claims.sub).await?.unwrap_or_default();
-    let submit_remark = format!("提交人：{}", registrar_name);
+    let is_resubmit = record.correction_count > 0;
+    let (submit_operation, submit_remark) = if is_resubmit {
+        ("resubmit", format!("重新提交人：{}", registrar_name))
+    } else {
+        ("submit", format!("提交人：{}", registrar_name))
+    };
 
     log_operation(
         pool.0,
         id.0,
         claims.sub,
-        "submit",
+        submit_operation,
         Some("pending_correction"),
         Some("reviewing"),
         Some(&submit_remark),
@@ -979,7 +1007,7 @@ pub async fn audit_record(
                 pool.0,
                 id.0,
                 claims.sub,
-                "audit",
+                "audit_pass",
                 Some("reviewing"),
                 Some("reviewing"),
                 Some(&audit_pass_remark),
@@ -991,12 +1019,11 @@ pub async fn audit_record(
                 "UPDATE immunization_records SET 
                     status = 'pending_correction',
                     correction_reason = ?,
-                    auditor_id = ?, audited_at = ?
+                    auditor_id = NULL,
+                    audited_at = NULL
                 WHERE id = ?"
             )
             .bind(body.correction_reason.as_deref())
-            .bind(claims.sub)
-            .bind(Local::now().naive_local())
             .bind(id.0)
             .execute(pool.0)
             .await
@@ -1005,12 +1032,12 @@ pub async fn audit_record(
                 StatusCode::INTERNAL_SERVER_ERROR,
             ))?;
 
-            let reject_remark = format!("退回补正原因：{}", correction_reason_str);
+            let reject_remark = format!("退回补正原因：{}，办理人：{}", correction_reason_str, auditor_name);
             log_operation(
                 pool.0,
                 id.0,
                 claims.sub,
-                "reject",
+                "audit_reject",
                 Some("reviewing"),
                 Some("pending_correction"),
                 Some(&reject_remark),
@@ -1117,7 +1144,7 @@ pub async fn review_record(
                 pool.0,
                 id.0,
                 claims.sub,
-                "review",
+                "review_pass",
                 Some("reviewing"),
                 Some("completed"),
                 Some(&review_pass_remark),
@@ -1129,12 +1156,13 @@ pub async fn review_record(
                 "UPDATE immunization_records SET 
                     status = 'pending_correction',
                     correction_reason = ?,
-                    reviewer_id = ?, reviewed_at = ?
+                    auditor_id = NULL,
+                    audited_at = NULL,
+                    reviewer_id = NULL,
+                    reviewed_at = NULL
                 WHERE id = ?"
             )
             .bind(body.correction_reason.as_deref())
-            .bind(claims.sub)
-            .bind(Local::now().naive_local())
             .bind(id.0)
             .execute(pool.0)
             .await
@@ -1143,12 +1171,12 @@ pub async fn review_record(
                 StatusCode::INTERNAL_SERVER_ERROR,
             ))?;
 
-            let reject_remark = format!("退回补正原因：{}", correction_reason_str);
+            let reject_remark = format!("退回补正原因：{}，复核人：{}", correction_reason_str, reviewer_name);
             log_operation(
                 pool.0,
                 id.0,
                 claims.sub,
-                "reject",
+                "review_reject",
                 Some("reviewing"),
                 Some("pending_correction"),
                 Some(&reject_remark),

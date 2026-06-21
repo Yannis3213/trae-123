@@ -559,7 +559,7 @@ function RecordDetailPage() {
                   ) : (
                     <div className="space-y-4">
                       <p className="text-gray-500">暂无复查信息</p>
-                      {record.is_abnormal && (
+                      {canAbnormalReview && (
                         <div className="grid grid-cols-2 gap-4">
                           <div>
                             <label className="block text-sm font-medium text-gray-700 mb-1">异常类型</label>
@@ -616,7 +616,7 @@ function RecordDetailPage() {
                       )}
                     </div>
                   )}
-                  {record.is_abnormal && !record.review && canAbnormalReview && (
+                  {canAbnormalReview && !record.review && (
                     <button
                       onClick={handleSaveReview}
                       className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"

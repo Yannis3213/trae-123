@@ -93,12 +93,7 @@ export const recordApi = {
     >('/records', { params })
     if (response.data.code === 200 && response.data.data) {
       const list = response.data.data.list.map((item: any) => ({
-        ...item.record,
-        plan_name: item.plan_name,
-        registrar_name: item.registrar_name,
-        auditor_name: item.auditor_name,
-        reviewer_name: item.reviewer_name,
-        allowed_operations: item.allowed_operations,
+        ...item,
       }))
       return { list, total: response.data.data.total }
     }
@@ -109,15 +104,11 @@ export const recordApi = {
     const response = await api.get<ApiResponse<any>>(`/records/${id}`)
     if (response.data.code === 200 && response.data.data) {
       return {
-        ...response.data.data.record,
+        ...response.data.data,
         plan: null,
         registration: response.data.data.inoculation,
         review: response.data.data.abnormal_review,
         logs: response.data.data.operation_logs,
-        allowed_operations: response.data.data.allowed_operations,
-        registrar_name: response.data.data.registrar_name,
-        auditor_name: response.data.data.auditor_name,
-        reviewer_name: response.data.data.reviewer_name,
       }
     }
     throw new Error(response.data.message || '获取记录详情失败')
