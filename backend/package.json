@@ -1,0 +1,20 @@
+{
+  "name": "consultation-backend",
+  "version": "1.0.0",
+  "description": "三甲医院医务部-历史记录追溯会诊申请单系统 - 后端服务",
+  "main": "app.js",
+  "scripts": {
+    "init-db": "node scripts/init-db.js",
+    "start": "node app.js",
+    "dev": "node app.js"
+  },
+  "dependencies": {
+    "koa": "^2.14.2",
+    "koa-router": "^12.0.0",
+    "koa-bodyparser": "^4.4.1",
+    "@koa/cors": "^4.0.0",
+    "better-sqlite3": "^9.4.3",
+    "jsonwebtoken": "^9.0.2",
+    "dayjs": "^1.11.10"
+  }
+}
