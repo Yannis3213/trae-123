@@ -59,7 +59,7 @@ rm backend/library_trace.db
 
 | 借阅记录ID | 场景 | 当前状态 | info_incomplete | 缺失字段 / 说明 |
 |---|---|---|---|---|
-| **br001** | 正常登记 | `registered` 已登记 | ❌ 齐全 | 刘小明借阅《Go语言编程》，含归还日期、无逾期 |
+| **br001** | 正常登记（信息齐全） | `registered` 已登记 | ❌ 齐全 | 归还日期=2026-05-28，逾期天数=0，7 项必填全部齐全，无需逾期费用与缴费凭证 |
 | **br002** | ⚠️ 多字段信息不齐，停在原队列 | `pending_correction` 待补正 | ✅ 不齐 | 缺 `return_date` + `overdue_fee_paid_proof`；借阅登记员已发起补正 |
 | **br003** | 核验进行中（信息齐全，含缴费凭证） | `under_review` 核验中 | ❌ 齐全 | 逾期 8 天 / ¥4.00，已提供 `缴费凭证_br003.png` |
 | **br004** | 已核验待归档（无逾期） | `reviewed` 已核验 | ❌ 齐全 | 逾期 0 天，无需缴费凭证，可切换 `archivist01` 归档 |
@@ -224,15 +224,18 @@ pending_correction ◀───────────────────(
 
 > 📌 **逾期 0 天规则豁免**：若 `overdue_days = 0`（按时归还），则 `overdue_fee` 与 `overdue_fee_paid_proof` **不强制校验**（如 br004、br005）。
 
-### 9.2 全链路拦截（5 个接口统一判定）
+### 9.2 全链路拦截（5 个接口统一判定 + 重新计算回写）
+
+> 📌 **关键机制**：办理/复核/归档/发起补正/补正 5 个接口在执行业务逻辑前，都会**调用 `db.RecalcAndWriteback(r)` 按 `return_date`、`overdue_fee_paid_proof` 等规则重新计算 `info_incomplete` / `info_missing_fields` 并回写 SQLite**，确保 DB 中的状态始终与最新口径一致，而非仅读历史标记。
 
 | 接口 | 角色 | 拦截条件 | 拦截后行为 | 返回字段 |
 |---|---|---|---|---|
 | `POST /borrow-records`（登记） | registrar | 命中规则任一缺失字段 | 状态写入 `pending_registration`，停原队列不流转 | `info_incomplete: true`, `info_missing_fields: [...]` |
-| `POST /borrow-records/correct`（补正） | registrar | 补正后仍命中缺失规则 | 状态**续停** `pending_correction` | `stay_in_queue: true` |
-| `POST /borrow-records/process`（办理） | reviewer | `record.info_incomplete = true` | HTTP 400，状态**保持不变** | `stay_in_queue: true`, `info_missing_fields: [...]` |
-| `POST /borrow-records/recheck`（复核） | archivist | `record.info_incomplete = true` | HTTP 400，状态**保持不变** | `stay_in_queue: true` |
-| `POST /borrow-records/archive`（归档） | archivist | `record.info_incomplete = true` | HTTP 400，状态**保持不变** | `stay_in_queue: true` |
+| `POST /borrow-records/request-correct`（发起补正） | registrar | 重新计算后仍命中缺失规则 | 状态写入 `pending_correction`，停原队列 | `info_missing_fields: [...]` |
+| `POST /borrow-records/correct`（补正） | registrar | 补正后重新计算仍命中缺失规则 | 状态**续停** `pending_correction` | `stay_in_queue: true` |
+| `POST /borrow-records/process`（办理） | reviewer | 重新计算后 `info_incomplete = true` | HTTP 400，状态**保持不变** | `stay_in_queue: true`, `info_missing_fields: [...]` |
+| `POST /borrow-records/recheck`（复核） | archivist | 重新计算后 `info_incomplete = true` | HTTP 400，状态**保持不变** | `stay_in_queue: true` |
+| `POST /borrow-records/archive`（归档） | archivist | 重新计算后 `info_incomplete = true` | HTTP 400，状态**保持不变** | `stay_in_queue: true` |
 
 ### 9.3 SQLite 持久化字段
 

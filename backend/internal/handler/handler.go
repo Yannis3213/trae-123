@@ -335,6 +335,7 @@ func RequestCorrect(c echo.Context) error {
 	if r.Status != model.StatusRegistered && r.Status != model.StatusPendingCorrection && r.Status != model.StatusPendingRegistration {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前借阅记录状态不允许发起补正"})
 	}
+	db.RecalcAndWriteback(r)
 	if len(req.MissingFields) == 0 {
 		req.MissingFields = db.DetectMissingFields(r)
 	}
@@ -390,6 +391,7 @@ func Correct(c echo.Context) error {
 	if r.Status != model.StatusPendingCorrection && r.Status != model.StatusPendingRegistration {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前借阅记录状态不允许补正"})
 	}
+	db.RecalcAndWriteback(r)
 	ud := req.UpdateData
 	if v, ok := ud["reader_card_no"].(string); ok && v != "" {
 		r.ReaderCardNo = v
@@ -484,10 +486,11 @@ func Process(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "借阅记录不存在"})
 	}
+	missing := db.RecalcAndWriteback(r)
 	if r.InfoIncomplete {
 		return c.JSON(http.StatusBadRequest, map[string]interface{}{
 			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能办理核验",
-			"info_missing_fields":     r.InfoMissingFields,
+			"info_missing_fields":     missing,
 			"latest_exception_reason": r.LatestExceptionReason,
 			"stay_in_queue":           true,
 		})
@@ -546,10 +549,11 @@ func Recheck(c echo.Context) error {
 	if r.Status != model.StatusPendingRecheck && r.Status != model.StatusReviewed {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前借阅记录状态不允许复核"})
 	}
+	missing := db.RecalcAndWriteback(r)
 	if r.InfoIncomplete {
 		return c.JSON(http.StatusBadRequest, map[string]interface{}{
 			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能复核",
-			"info_missing_fields":     r.InfoMissingFields,
+			"info_missing_fields":     missing,
 			"latest_exception_reason": r.LatestExceptionReason,
 			"stay_in_queue":           true,
 		})
@@ -606,10 +610,11 @@ func Archive(c echo.Context) error {
 	if r.Status != model.StatusReviewed {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前借阅记录状态不允许归档（仅已核验 reviewed 可归档）"})
 	}
+	missing := db.RecalcAndWriteback(r)
 	if r.InfoIncomplete {
 		return c.JSON(http.StatusBadRequest, map[string]interface{}{
 			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列 reviewed，不能归档",
-			"info_missing_fields":     r.InfoMissingFields,
+			"info_missing_fields":     missing,
 			"latest_exception_reason": r.LatestExceptionReason,
 			"stay_in_queue":           true,
 		})

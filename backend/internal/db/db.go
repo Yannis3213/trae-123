@@ -185,6 +185,14 @@ func DetectMissingFields(r *model.BorrowRecord) []string {
 	return missing
 }
 
+func RecalcAndWriteback(r *model.BorrowRecord) []string {
+	missing := DetectMissingFields(r)
+	missingJSON, _ := json.Marshal(missing)
+	DB.Exec(`UPDATE borrow_records SET info_incomplete = ?, info_missing_fields = ?, updated_at = ? WHERE id = ?`,
+		boolToInt(len(missing) > 0), string(missingJSON), time.Now(), r.ID)
+	return missing
+}
+
 func ptr[T any](v T) *T { return &v }
 func boolToInt(b bool) int {
 	if b {
@@ -239,9 +247,9 @@ func seedBorrowRecords() error {
 	records := []rec{
 		{
 			r: makeRecord("br001", "C2024001", "刘小明", "978711100001", "Go语言编程",
-				"2026-05-01", "2026-05-31", nil, nil, nil, "",
+				"2026-05-01", "2026-05-31", ptr("2026-05-28"), &od0, &of0, "",
 				model.StatusRegistered, ptr("u1"), ptr("王登记"), nil, nil, nil, nil,
-				"历史补录：在借中，尚未归还，不缺借阅登记核心字段", false, []string{},
+				"借阅登记信息齐全：归还日期=2026-05-28，逾期天数=0，无需逾期费用与缴费凭证", false, []string{},
 				nil, false, "", "借阅单扫描件_br001.jpg", "",
 				now.AddDate(0, 0, -10), now.AddDate(0, 0, -10)),
 			at: model.BorrowAuditTrail{
@@ -249,7 +257,7 @@ func seedBorrowRecords() error {
 				OperatorID: "u1", OperatorName: "王登记", OperatorRole: model.RoleRegistrar,
 				FromStatus: model.StatusPendingRegistration, ToStatus: model.StatusRegistered,
 				Evidence: "借阅单扫描件_br001.jpg", ExceptionReason: "",
-				Remark: "历史补录：借阅登记字段齐全；因尚在借阅中 return_date 未到时间，不纳入信息不齐判断",
+				Remark: "借阅记录登记完成：借阅登记7项必填字段齐全（含return_date=2026-05-28），逾期天数=0，无需逾期费用与缴费凭证，信息齐全可流转",
 				Timestamp: now.AddDate(0, 0, -10),
 			},
 		},
@@ -328,7 +336,7 @@ func seedBorrowRecords() error {
 		},
 		{
 			r: makeRecord("br006", "C2024001", "刘小明", "978711100001", "Go语言编程",
-				"2026-05-01", "2026-05-31", nil, nil, nil, "",
+				"2026-05-01", "2026-05-31", ptr("2026-05-28"), &od0, &of0, "",
 				model.StatusPendingRegistration, nil, nil, nil, nil, nil, nil,
 				"",
 				false, []string{},
