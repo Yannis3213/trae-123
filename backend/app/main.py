@@ -533,43 +533,61 @@ async def retry_import(request: Request):
     results = []
     success_count = 0
     failed_count = 0
+    conflict_count = 0
+    batch_delta = {}
+    now_str = datetime.now().isoformat(sep=" ", timespec="seconds")
     with transaction() as conn:
         for rid in data.record_ids:
             rec = conn.execute("SELECT * FROM import_records WHERE id = ?", (rid,)).fetchone()
             if not rec:
-                results.append({"order_no": f"REC#{rid}", "success": False, "message": "记录不存在"})
+                results.append({"order_no": f"REC#{rid}", "success": False, "message": "记录不存在", "type": "error"})
                 failed_count += 1
                 continue
             original_error = rec["error_message"] or ""
             original_status = rec["status"]
-            result_type = rec["result_type"] or "error"
+            original_result_type = rec["result_type"] or "error"
+            batch_id = rec["batch_id"]
             try:
                 payload = json.loads(rec["payload"]) if rec["payload"] else {}
             except Exception:
                 payload = {}
             order_no = payload.get("order_no") or rec["order_no"]
             title = payload.get("title")
+
             if not order_no or not title:
                 new_error = f"{original_error} → 重试失败：必填字段缺失" if original_error else "重试失败：必填字段缺失"
                 conn.execute(
-                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'failed', error_message = ?, updated_at = ? WHERE id = ?",
-                    (new_error, datetime.now().isoformat(sep=" ", timespec="seconds"), rid)
+                    """UPDATE import_records SET retry_count = retry_count + 1,
+                       status = 'failed', result_type = 'invalid', error_message = ?, updated_at = ?
+                       WHERE id = ?""",
+                    (new_error, now_str, rid)
                 )
-                results.append({"order_no": order_no, "success": False, "message": new_error})
+                results.append({"order_no": order_no, "success": False, "message": new_error, "type": "invalid"})
                 failed_count += 1
+                if batch_id not in batch_delta:
+                    batch_delta[batch_id] = {"success": 0, "failed": 0, "conflict": 0}
+                batch_delta[batch_id]["failed"] += 1
                 continue
+
             existing = conn.execute(
                 "SELECT * FROM material_orders WHERE order_no = ?", (order_no,)
             ).fetchone()
+
             if existing and data.mode == "skip_conflict":
                 new_error = f"{original_error} → 重试跳过：已跳过冲突" if original_error else "重试跳过：已跳过冲突"
                 conn.execute(
-                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'skipped', error_message = ?, updated_at = ? WHERE id = ?",
-                    (new_error, datetime.now().isoformat(sep=" ", timespec="seconds"), rid)
+                    """UPDATE import_records SET retry_count = retry_count + 1,
+                       status = 'skipped', result_type = 'conflict', error_message = ?, updated_at = ?
+                       WHERE id = ?""",
+                    (new_error, now_str, rid)
                 )
-                results.append({"order_no": order_no, "success": False, "message": new_error})
-                failed_count += 1
+                results.append({"order_no": order_no, "success": False, "message": new_error, "type": "conflict"})
+                conflict_count += 1
+                if batch_id not in batch_delta:
+                    batch_delta[batch_id] = {"success": 0, "failed": 0, "conflict": 0}
+                batch_delta[batch_id]["conflict"] += 1
                 continue
+
             try:
                 if existing:
                     conn.execute(
@@ -578,16 +596,17 @@ async def retry_import(request: Request):
                            version = version + 1, updated_at = ?
                            WHERE order_no = ?""",
                         (title, payload.get("copyright_material"), payload.get("auth_verification"),
-                         payload.get("usage_archive"),
-                         datetime.now().isoformat(sep=" ", timespec="seconds"), order_no)
+                         payload.get("usage_archive"), now_str, order_no)
                     )
                     conn.execute(
                         """INSERT INTO audit_trails
                            (order_id, order_no, action, from_status, to_status, operator, operator_role, remark)
                            VALUES (?, ?, '导入重试覆盖', ?, ?, ?, ?, ?)""",
                         (existing["id"], order_no, existing["status"], existing["status"],
-                         user["username"], user["role"], f"重试记录ID：{rid}")
+                         user["username"], user["role"],
+                         f"重试记录ID：{rid}，分支：覆盖，原结果：{original_result_type}/{original_status}→overwrite/success")
                     )
+                    new_result_type = "overwrite"
                 else:
                     cur = conn.execute(
                         """INSERT INTO material_orders
@@ -602,26 +621,50 @@ async def retry_import(request: Request):
                         """INSERT INTO audit_trails
                            (order_id, order_no, action, from_status, to_status, operator, operator_role, remark)
                            VALUES (?, ?, '导入重试创建', NULL, '草稿', ?, ?, ?)""",
-                        (cur.lastrowid, order_no, user["username"], user["role"], f"重试记录ID：{rid}")
+                        (cur.lastrowid, order_no, user["username"], user["role"],
+                         f"重试记录ID：{rid}，分支：新增，原结果：{original_result_type}/{original_status}→new/success")
                     )
+                    new_result_type = "new"
+
                 new_error = f"{original_error} → 重试成功" if original_error else "重试成功"
                 conn.execute(
-                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'success', error_message = ?, updated_at = ? WHERE id = ?",
-                    (new_error, datetime.now().isoformat(sep=" ", timespec="seconds"), rid)
+                    """UPDATE import_records SET retry_count = retry_count + 1,
+                       status = 'success', result_type = ?, error_message = ?, updated_at = ?
+                       WHERE id = ?""",
+                    (new_result_type, new_error, now_str, rid)
                 )
                 success_count += 1
-                results.append({"order_no": order_no, "success": True, "message": new_error})
+                results.append({"order_no": order_no, "success": True, "message": new_error, "type": new_result_type})
+                if batch_id not in batch_delta:
+                    batch_delta[batch_id] = {"success": 0, "failed": 0, "conflict": 0}
+                batch_delta[batch_id]["success"] += 1
             except Exception as e:
                 new_error = f"{original_error} → 重试失败：{str(e)}" if original_error else f"重试失败：{str(e)}"
                 conn.execute(
-                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'failed', error_message = ?, updated_at = ? WHERE id = ?",
-                    (new_error, datetime.now().isoformat(sep=" ", timespec="seconds"), rid)
+                    """UPDATE import_records SET retry_count = retry_count + 1,
+                       status = 'failed', result_type = 'error', error_message = ?, updated_at = ?
+                       WHERE id = ?""",
+                    (new_error, now_str, rid)
                 )
-                results.append({"order_no": order_no, "success": False, "message": new_error})
+                results.append({"order_no": order_no, "success": False, "message": new_error, "type": "error"})
                 failed_count += 1
+                if batch_id not in batch_delta:
+                    batch_delta[batch_id] = {"success": 0, "failed": 0, "conflict": 0}
+                batch_delta[batch_id]["failed"] += 1
+
+        for bid, delta in batch_delta.items():
+            conn.execute(
+                """UPDATE import_batches SET
+                   success_count = success_count + ?,
+                   failed_count = failed_count + ?,
+                   conflict_count = conflict_count + ?
+                   WHERE id = ?""",
+                (delta["success"], delta["failed"], delta["conflict"], bid)
+            )
+
     return JSONResponse({
         "total": len(data.record_ids), "success": success_count,
-        "failed": failed_count, "results": results
+        "failed": failed_count, "conflict": conflict_count, "results": results
     })
 
 

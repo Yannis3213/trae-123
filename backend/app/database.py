@@ -138,6 +138,7 @@ def init_db():
                 (8, "MO-2026-0008", "缺料待补正-农业报道素材", "农业农村部新闻图片库", None, None, "草稿", "register01", 2, "缺少授权委托书，请补正后重新提交", "register01"),
                 (9, "MO-2026-0009", "审核主管办理中-教育专题", "教育部新闻办2026", "已核验合作协议", "使用记录整理中", "待复核", "auditor01", 2, "办理中，授权核验已完善", "register01"),
                 (10, "MO-2026-010", "待复核负责人最终复核-环保专题", "生态环境部宣传中心", "已核验全部授权文件", "使用归档记录齐备", "待复核", "reviewer01", 3, "办理完成，待复核负责人最终复核归档", "register01"),
+                (11, "MO-IMPORT-RETRY-NEW", "重试新增成功样例", "重试后新增成功", None, None, "草稿", "register01", 1, None, "register01"),
             ]
             cur.executemany(
                 """INSERT INTO material_orders
@@ -178,6 +179,8 @@ def init_db():
                 (10, "MO-2026-010", "创建", None, "草稿", "register01", "登记员", "素材申请单创建"),
                 (10, "MO-2026-010", "提交复核", "草稿", "待复核", "register01", "登记员", "登记员提交审核主管复核"),
                 (10, "MO-2026-010", "办理完成", "待复核", "待复核", "auditor01", "审核主管", "办理完成，转复核负责人最终复核"),
+                (3, "MO-2026-0003", "导入重试覆盖", "已归档", "已归档", "register01", "登记员", "重试记录ID：4，分支：覆盖，原结果：conflict/failed→overwrite/success"),
+                (11, "MO-IMPORT-RETRY-NEW", "导入重试创建", None, "草稿", "register01", "登记员", "重试记录ID：7，分支：新增，原结果：error/failed→new/success"),
             ]
             cur.executemany(
                 """INSERT INTO audit_trails
@@ -187,7 +190,7 @@ def init_db():
             )
 
             demo_batches = [
-                (1, "BATCH-DEMO-001", 6, 3, 2, 2, "register01"),
+                (1, "BATCH-DEMO-001", 7, 4, 2, 2, "register01"),
             ]
             cur.executemany(
                 """INSERT INTO import_batches
@@ -212,6 +215,9 @@ def init_db():
                 (6, 1, "MO-2026-0007", 5, "failed", "conflict",
                  "冲突重试：首次导入冲突（已归档，不可覆盖）→ 第1次重试失败：状态为已归档不可覆盖", 1,
                  '{"order_no":"MO-2026-0007","title":"已归档-冲突待重试","copyright_material":"冲突重试待处理"}'),
+                (7, 1, "MO-IMPORT-RETRY-NEW", 6, "success", "new",
+                 "首次导入失败：未知异常 → 重试成功", 1,
+                 '{"order_no":"MO-IMPORT-RETRY-NEW","title":"重试新增成功样例","copyright_material":"重试后新增成功"}'),
             ]
             cur.executemany(
                 """INSERT INTO import_records

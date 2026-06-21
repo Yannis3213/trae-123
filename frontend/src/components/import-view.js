@@ -92,8 +92,10 @@ class ImportView extends LitElement {
     this.loading = true;
     try {
       const res = await api.retryImport(ids, mode);
-      alert(`重试完成：成功 ${res.success}，失败 ${res.failed}`);
-      this._loadRecords(this.selectedBatch);
+      const conflictInfo = res.conflict > 0 ? `，冲突 ${res.conflict}` : '';
+      alert(`重试完成：成功 ${res.success}，失败 ${res.failed}${conflictInfo}`);
+      this._loadBatches();
+      if (this.selectedBatch) this._loadRecords(this.selectedBatch);
     } catch (err) {
       alert('重试失败: ' + err.message);
     } finally {
@@ -117,6 +119,17 @@ class ImportView extends LitElement {
       skipped: '已跳过',
     };
     return map[status] || status;
+  }
+
+  _resultTypeLabel(type) {
+    const map = {
+      new: '新增',
+      overwrite: '覆盖',
+      conflict: '冲突',
+      invalid: '数据无效',
+      error: '异常',
+    };
+    return map[type] || type || '-';
   }
 
   createRenderRoot() { return this; }
@@ -173,7 +186,7 @@ class ImportView extends LitElement {
                 <tr>
                   <td>${r.order_no}</td>
                   <td><span class="result-tag ${r.success ? 'success' : 'skipped'}">${r.success ? '成功' : (r.type === 'conflict' ? '跳过/冲突' : '失败')}</span></td>
-                  <td><span class="result-type ${r.type || ''}">${r.type || '-'}</span></td>
+                  <td><span class="result-type ${r.type || ''}">${this._resultTypeLabel(r.type)}</span></td>
                   <td>${r.message}</td>
                 </tr>
               `)}
@@ -255,7 +268,7 @@ class ImportView extends LitElement {
                         <span class="pill" style="margin-left:6px;">已重试 ${r.retry_count} 次</span>
                       ` : ''}
                     </td>
-                    <td><span class="result-type ${r.result_type || ''}">${r.result_type || '-'}</span></td>
+                    <td><span class="result-type ${r.result_type || ''}">${this._resultTypeLabel(r.result_type)}</span></td>
                     <td>
                       ${r.retry_count > 0 ? html`
                         <span style="color:#d97706;font-weight:500;">${r.retry_count} 次</span>
