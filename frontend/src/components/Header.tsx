@@ -36,6 +36,7 @@ export default function Header({ active }: { active: string }) {
         localStorage.setItem('replenishment_user', JSON.stringify(data));
         setUser(data);
         setShowSwitch(false);
+        window.location.reload();
       }
     } catch {}
   };

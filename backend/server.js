@@ -47,11 +47,32 @@ function getUserFromHeader(req) {
   };
 }
 
-function filterByRole(orders, user) {
+function canViewAll(user) {
+  return !!(ROLE_PERMISSIONS[user.role] && ROLE_PERMISSIONS[user.role].canViewAll);
+}
+
+function canViewStore(user, storeId) {
+  if (canViewAll(user)) return true;
   const perms = ROLE_PERMISSIONS[user.role] || {};
-  if (perms.canViewAll) return orders;
-  if (perms.canViewOwnStore && user.storeId) return orders.filter((o) => o.store_id === user.storeId);
-  if (user.role === 'registrar') return orders.filter((o) => o.created_by === user.id || o.current_handler === user.id);
+  if (perms.canViewOwnStore && user.storeId) {
+    return user.storeId === storeId;
+  }
+  if (user.role === 'registrar') return true;
+  return false;
+}
+
+function filterOrdersByRole(orders, user) {
+  if (canViewAll(user)) return orders;
+  const perms = ROLE_PERMISSIONS[user.role] || {};
+  if (user.role === 'registrar') {
+    return orders.filter((o) => {
+      return o.created_by === user.id || o.current_handler === user.id ||
+        (perms.canViewOwnStore && user.storeId && o.store_id === user.storeId);
+    });
+  }
+  if (perms.canViewOwnStore && user.storeId) {
+    return orders.filter((o) => o.store_id === user.storeId);
+  }
   return [];
 }
 
@@ -65,6 +86,21 @@ function decorateOrder(o) {
   };
 }
 
+async function canAccessOrder(user, orderId) {
+  if (canViewAll(user)) return true;
+  const order = await get('SELECT store_id, created_by, current_handler FROM replenishment_orders WHERE id = ?', [orderId]);
+  if (!order) return false;
+  const perms = ROLE_PERMISSIONS[user.role] || {};
+  if (user.role === 'registrar') {
+    return order.created_by === user.id || order.current_handler === user.id ||
+      (perms.canViewOwnStore && user.storeId && order.store_id === user.storeId);
+  }
+  if (perms.canViewOwnStore && user.storeId) {
+    return order.store_id === user.storeId;
+  }
+  return false;
+}
+
 initSchema().then(() => {
   app.post('/api/auth/login', async (req, res) => {
     const { username, password } = req.body;
@@ -74,12 +110,26 @@ initSchema().then(() => {
   });
 
   app.get('/api/users', async (req, res) => {
-    const users = await all('SELECT id, name, role, store_id FROM users ORDER BY role');
-    res.json(users.map((u) => ({ ...u, roleLabel: ROLE_LABEL[u.role] })));
+    const user = getUserFromHeader(req);
+    if (!user.role) return res.status(401).json({ error: '未登录' });
+    const allUsers = await all('SELECT id, username, name, role, store_id FROM users ORDER BY role');
+    let list = allUsers;
+    if (!canViewAll(user)) {
+      list = list.map((u) => ({
+        id: u.id, name: u.name, role: u.role, store_id: u.store_id,
+        username: canViewAll(user) ? u.username : undefined,
+      }));
+    }
+    res.json(list.map((u) => ({ ...u, roleLabel: ROLE_LABEL[u.role] })));
   });
 
   app.get('/api/stores', async (req, res) => {
-    res.json(await all('SELECT * FROM stores ORDER BY code'));
+    const user = getUserFromHeader(req);
+    let list = await all('SELECT * FROM stores ORDER BY code');
+    if (!canViewAll(user) && user.storeId) {
+      list = list.filter((s) => s.id === user.storeId);
+    }
+    res.json(list);
   });
 
   app.get('/api/orders', async (req, res) => {
@@ -108,7 +158,7 @@ initSchema().then(() => {
     sql += ' ORDER BY o.created_at DESC';
 
     let orders = await all(sql, params);
-    orders = filterByRole(orders, user);
+    orders = filterOrdersByRole(orders, user);
     res.json(orders.map(decorateOrder));
   });
 
@@ -118,7 +168,7 @@ initSchema().then(() => {
       SELECT o.*, s.name as store_name
       FROM replenishment_orders o JOIN stores s ON o.store_id = s.id
     `);
-    const orders = filterByRole(allOrders, user);
+    const orders = filterOrdersByRole(allOrders, user);
 
     const pending = orders.filter((o) => o.status === 'pending_assignment').length;
     const handling = orders.filter((o) => ['handling', 'transferred'].includes(o.status)).length;
@@ -134,22 +184,28 @@ initSchema().then(() => {
       storeReplenishments[o.store_id].total_qty += o.quantity;
     }
 
-    const deliveries = await all(`
+    const accessibleOrderIds = new Set(orders.map((o) => o.id));
+    const accessibleStoreIds = new Set(orders.map((o) => o.store_id));
+
+    let deliveries = await all(`
       SELECT d.*, o.order_no, s.name as store_name
       FROM delivery_confirmations d
       JOIN replenishment_orders o ON d.order_id = o.id
       JOIN stores s ON d.store_id = s.id
       ORDER BY d.confirmed_at DESC
-      LIMIT 10
+      LIMIT 50
     `);
+    deliveries = deliveries.filter((d) => accessibleOrderIds.has(d.order_id) || canViewStore(user, d.store_id));
+    deliveries = deliveries.slice(0, 10);
 
-    const stockouts = await all(`
+    let stockouts = await all(`
       SELECT t.*, s.name as store_name
       FROM stockout_tracking t
       JOIN stores s ON t.store_id = s.id
       WHERE t.status = 'tracking'
       ORDER BY t.created_at DESC
     `);
+    stockouts = stockouts.filter((t) => accessibleStoreIds.has(t.store_id) || canViewStore(user, t.store_id));
 
     res.json({
       queue: { pending, handling, correction, archived, total: orders.length },
@@ -159,6 +215,11 @@ initSchema().then(() => {
   });
 
   app.get('/api/orders/:id', async (req, res) => {
+    const user = getUserFromHeader(req);
+    if (!(await canAccessOrder(user, req.params.id))) {
+      return res.status(403).json({ error: '跨店访问被拦截：无权限查看该门店申请' });
+    }
+
     const order = await get(`
       SELECT o.*, s.name as store_name, s.code as store_code, s.address as store_address,
              u.name as creator_name, hu.name as handler_name
@@ -206,10 +267,21 @@ initSchema().then(() => {
 
   async function validateOrderData(data, user, existing = null) {
     const errors = [];
-    if (!data.store_id) errors.push('缺少门店');
-    if (!data.product_name) errors.push('缺少产品名称');
-    if (!data.product_code) errors.push('缺少产品编码');
-    if (!data.quantity || data.quantity <= 0) errors.push('数量必须大于0');
+    if (!existing) {
+      if (!data.store_id) errors.push('缺少门店');
+      if (!data.product_name) errors.push('缺少产品名称');
+      if (!data.product_code) errors.push('缺少产品编码');
+      if (!data.quantity || data.quantity <= 0) errors.push('数量必须大于0');
+    } else {
+      if (data.quantity !== undefined && data.quantity !== null && data.quantity <= 0) errors.push('数量必须大于0');
+    }
+
+    if (existing && !canViewStore(user, existing.store_id)) {
+      errors.push('跨店操作被拦截：无权限操作该门店申请');
+    }
+    if (!existing && data.store_id && !canViewStore(user, data.store_id)) {
+      errors.push('跨店创建被拦截：无权限为该门店创建申请');
+    }
 
     if (data.order_no && existing) {
       if (data.order_no !== existing.order_no) {
@@ -279,14 +351,46 @@ initSchema().then(() => {
 
     try {
       const newVersion = order.version + 1;
+      let newStatus = order.status;
+      let newHandler = order.current_handler;
+      let newHandlerRole = order.current_handler_role;
+      let auditNote = '补正';
+      let toStatus = order.status;
+
+      if (order.status === 'correction_pending') {
+        newStatus = 'handling';
+        toStatus = 'handling';
+        const supervisor = await get(`
+          SELECT u.id, u.role FROM users u
+          JOIN replenishment_orders o ON o.id = ?
+          WHERE u.role = 'supervisor'
+          ORDER BY (CASE WHEN u.id = o.current_handler THEN 0 ELSE 1 END)
+          LIMIT 1
+        `, [order.id]);
+        if (supervisor) {
+          newHandler = supervisor.id;
+          newHandlerRole = supervisor.role;
+        }
+        auditNote = '补正-回办';
+      } else {
+        auditNote = '补正-修改';
+      }
+
       await run(`
         UPDATE replenishment_orders
         SET product_name = ?, product_code = ?, quantity = ?, unit = ?, urgency = ?,
+            status = ?, current_handler = ?, current_handler_role = ?,
             version = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-      `, [data.product_name || order.product_name, data.product_code || order.product_code,
-          data.quantity ?? order.quantity, data.unit || order.unit,
-          data.urgency || order.urgency, newVersion, order.id]);
+      `, [
+        data.product_name || order.product_name,
+        data.product_code || order.product_code,
+        data.quantity ?? order.quantity,
+        data.unit || order.unit,
+        data.urgency || order.urgency,
+        newStatus, newHandler, newHandlerRole,
+        newVersion, order.id,
+      ]);
 
       await run(`
         INSERT INTO order_versions (id, order_id, version, snapshot, changed_by, changed_by_role, change_reason)
@@ -295,10 +399,14 @@ initSchema().then(() => {
 
       await run(`
         INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
-        VALUES (?, ?, 'amend', ?, ?, ?, ?, ?, '补正')
-      `, [uuidv4(), order.id, order.status, order.status, user.id, user.role, `${user.name}补正：${data.change_reason || '修改申请信息'}`]);
+        VALUES (?, ?, 'amend', ?, ?, ?, ?, ?, ?)
+      `, [
+        uuidv4(), order.id, order.status, toStatus, user.id, user.role,
+        `${user.name}补正${order.status === 'correction_pending' ? '回办' : ''}：${data.change_reason || '修改申请信息'}`,
+        auditNote,
+      ]);
 
-      res.json({ success: true });
+      res.json({ success: true, new_status: newStatus, new_version: newVersion });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
@@ -315,13 +423,26 @@ initSchema().then(() => {
     if (!handler) return res.status(400).json({ error: '处理人不存在' });
     if (handler.role !== 'supervisor') return res.status(400).json({ error: '只能分派给补货审核主管' });
 
-    await run(`UPDATE replenishment_orders SET current_handler = ?, current_handler_role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [handler.id, handler.role, order.id]);
-    await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
-      VALUES (?, ?, 'assign', ?, 'handling', ?, ?, ?, '待分派-已分派')`,
-      [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}分派给${handler.name}：${remark || ''}`]);
+    const newVersion = order.version + 1;
 
-    res.json({ success: true });
+    await run(`
+      UPDATE replenishment_orders
+      SET status = 'handling', current_handler = ?, current_handler_role = ?,
+          version = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `, [handler.id, handler.role, newVersion, order.id]);
+
+    await run(`
+      INSERT INTO order_versions (id, order_id, version, snapshot, changed_by, changed_by_role, change_reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [uuidv4(), order.id, newVersion, JSON.stringify({ status: 'handling', current_handler: handler.id }), user.id, user.role, `分派给${handler.name}`]);
+
+    await run(`
+      INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
+      VALUES (?, ?, 'assign', ?, 'handling', ?, ?, ?, '待分派-已分派')
+    `, [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}分派给${handler.name}：${remark || ''}`]);
+
+    res.json({ success: true, new_version: newVersion, new_status: 'handling' });
   });
 
   app.post('/api/orders/:id/transfer', checkRole(['supervisor', 'reviewer']), async (req, res) => {
@@ -339,13 +460,26 @@ initSchema().then(() => {
     if (!target) return res.status(400).json({ error: '目标处理人不存在' });
     if (target.role !== 'supervisor') return res.status(400).json({ error: '只能转办给补货审核主管' });
 
-    await run(`UPDATE replenishment_orders SET status = 'transferred', current_handler = ?, current_handler_role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [target.id, target.role, order.id]);
-    await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
-      VALUES (?, ?, 'transfer', ?, 'transferred', ?, ?, ?, '已转办')`,
-      [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}转办给${target.name}：${remark || ''}`]);
+    const newVersion = order.version + 1;
 
-    res.json({ success: true });
+    await run(`
+      UPDATE replenishment_orders
+      SET status = 'transferred', current_handler = ?, current_handler_role = ?,
+          version = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `, [target.id, target.role, newVersion, order.id]);
+
+    await run(`
+      INSERT INTO order_versions (id, order_id, version, snapshot, changed_by, changed_by_role, change_reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [uuidv4(), order.id, newVersion, JSON.stringify({ status: 'transferred', current_handler: target.id }), user.id, user.role, `转办给${target.name}`]);
+
+    await run(`
+      INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
+      VALUES (?, ?, 'transfer', ?, 'transferred', ?, ?, ?, '已转办')
+    `, [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}转办给${target.name}：${remark || ''}`]);
+
+    res.json({ success: true, new_version: newVersion, new_status: 'transferred' });
   });
 
   app.post('/api/orders/:id/approve', checkRole(['supervisor']), async (req, res) => {
@@ -356,12 +490,21 @@ initSchema().then(() => {
     if (order.current_handler !== user.id) return res.status(403).json({ error: '只能办理分派给自己的申请' });
     if (!['pending_assignment', 'transferred', 'handling', 'correction_pending'].includes(order.status)) return res.status(403).json({ error: `状态「${STATUS_LABEL[order.status]}」不允许办理通过` });
 
-    await run(`UPDATE replenishment_orders SET status = 'approved', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [order.id]);
-    await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
-      VALUES (?, ?, 'approve', ?, 'approved', ?, ?, ?, '办理-已通过')`,
-      [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}审核通过：${remark || ''}`]);
+    const newVersion = order.version + 1;
 
-    res.json({ success: true });
+    await run(`UPDATE replenishment_orders SET status = 'approved', version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [newVersion, order.id]);
+
+    await run(`
+      INSERT INTO order_versions (id, order_id, version, snapshot, changed_by, changed_by_role, change_reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [uuidv4(), order.id, newVersion, JSON.stringify({ status: 'approved' }), user.id, user.role, '审核通过']);
+
+    await run(`
+      INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
+      VALUES (?, ?, 'approve', ?, 'approved', ?, ?, ?, '办理-已通过')
+    `, [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}审核通过：${remark || ''}`]);
+
+    res.json({ success: true, new_version: newVersion, new_status: 'approved' });
   });
 
   app.post('/api/orders/:id/reject', checkRole(['supervisor', 'reviewer']), async (req, res) => {
@@ -372,13 +515,26 @@ initSchema().then(() => {
     if (user.role === 'supervisor' && order.current_handler !== user.id) return res.status(403).json({ error: '只能退回分派给自己的申请' });
 
     const registrar = await get('SELECT * FROM users WHERE id = ?', [order.created_by]);
-    await run(`UPDATE replenishment_orders SET status = 'correction_pending', current_handler = ?, current_handler_role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [registrar.id, registrar.role, order.id]);
-    await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
-      VALUES (?, ?, 'reject', ?, 'correction_pending', ?, ?, ?, '补正-审核退回')`,
-      [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}退回补正：${remark || '请完善申请信息'}`]);
+    const newVersion = order.version + 1;
 
-    res.json({ success: true });
+    await run(`
+      UPDATE replenishment_orders
+      SET status = 'correction_pending', current_handler = ?, current_handler_role = ?,
+          version = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `, [registrar.id, registrar.role, newVersion, order.id]);
+
+    await run(`
+      INSERT INTO order_versions (id, order_id, version, snapshot, changed_by, changed_by_role, change_reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [uuidv4(), order.id, newVersion, JSON.stringify({ status: 'correction_pending' }), user.id, user.role, '退回补正']);
+
+    await run(`
+      INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
+      VALUES (?, ?, 'reject', ?, 'correction_pending', ?, ?, ?, '补正-审核退回')
+    `, [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}退回补正：${remark || '请完善申请信息'}`]);
+
+    res.json({ success: true, new_version: newVersion, new_status: 'correction_pending' });
   });
 
   app.post('/api/orders/:id/revisit', checkRole(['reviewer']), async (req, res) => {
@@ -388,10 +544,19 @@ initSchema().then(() => {
     if (!order) return res.status(404).json({ error: '申请不存在' });
     if (!['approved', 'handling'].includes(order.status)) return res.status(403).json({ error: `状态「${STATUS_LABEL[order.status]}」不允许回访` });
 
-    await run(`UPDATE replenishment_orders SET status = 'revisit_completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [order.id]);
-    await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
-      VALUES (?, ?, 'revisit', ?, 'revisit_completed', ?, ?, ?, '已回访')`,
-      [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}回访完成：${remark || '门店确认收货'}`]);
+    const newVersion = order.version + 1;
+
+    await run(`UPDATE replenishment_orders SET status = 'revisit_completed', version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [newVersion, order.id]);
+
+    await run(`
+      INSERT INTO order_versions (id, order_id, version, snapshot, changed_by, changed_by_role, change_reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [uuidv4(), order.id, newVersion, JSON.stringify({ status: 'revisit_completed' }), user.id, user.role, '回访确认']);
+
+    await run(`
+      INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
+      VALUES (?, ?, 'revisit', ?, 'revisit_completed', ?, ?, ?, '已回访')
+    `, [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}回访完成：${remark || '门店确认收货'}`]);
 
     if (delivery_qty) {
       await run(`INSERT INTO delivery_confirmations (id, order_id, store_id, delivered_qty, confirmed_by, remark)
@@ -403,7 +568,7 @@ initSchema().then(() => {
         [uuidv4(), order.id, order.store_id, order.product_name, order.product_code, stockout_qty, remark || '回访发现缺货']);
     }
 
-    res.json({ success: true });
+    res.json({ success: true, new_version: newVersion, new_status: 'revisit_completed' });
   });
 
   app.post('/api/orders/:id/archive', checkRole(['reviewer']), async (req, res) => {
@@ -413,12 +578,26 @@ initSchema().then(() => {
     if (!order) return res.status(404).json({ error: '申请不存在' });
     if (order.status !== 'revisit_completed') return res.status(403).json({ error: `状态「${STATUS_LABEL[order.status]}」不允许归档，仅已回访可归档` });
 
-    await run(`UPDATE replenishment_orders SET status = 'archived', current_handler = NULL, current_handler_role = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [order.id]);
-    await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
-      VALUES (?, ?, 'archive', ?, 'archived', ?, ?, ?, '归档')`,
-      [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}归档：${remark || '流程完成'}`]);
+    const newVersion = order.version + 1;
 
-    res.json({ success: true });
+    await run(`
+      UPDATE replenishment_orders
+      SET status = 'archived', current_handler = NULL, current_handler_role = NULL,
+          version = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `, [newVersion, order.id]);
+
+    await run(`
+      INSERT INTO order_versions (id, order_id, version, snapshot, changed_by, changed_by_role, change_reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [uuidv4(), order.id, newVersion, JSON.stringify({ status: 'archived' }), user.id, user.role, '归档完成']);
+
+    await run(`
+      INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
+      VALUES (?, ?, 'archive', ?, 'archived', ?, ?, ?, '归档')
+    `, [uuidv4(), order.id, order.status, user.id, user.role, `${user.name}归档：${remark || '流程完成'}`]);
+
+    res.json({ success: true, new_version: newVersion, new_status: 'archived' });
   });
 
   app.post('/api/orders/batch', async (req, res) => {
@@ -435,41 +614,46 @@ initSchema().then(() => {
         if (action === 'approve' && user.role === 'supervisor') {
           const order = await get('SELECT * FROM replenishment_orders WHERE id = ?', [id]);
           if (order && order.current_handler === user.id && ['pending_assignment', 'transferred', 'handling', 'correction_pending'].includes(order.status)) {
-            await run("UPDATE replenishment_orders SET status = 'approved', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [id]);
+            const newVersion = order.version + 1;
+            await run("UPDATE replenishment_orders SET status = 'approved', version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [newVersion, id]);
             await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
               VALUES (?, ?, 'approve', ?, 'approved', ?, ?, '批量审核通过', '办理-批量通过')`, [uuidv4(), id, order.status, user.id, user.role]);
-            results.push({ id, success: true });
+            results.push({ id, success: true, new_version: newVersion });
           } else {
-            results.push({ id, success: false, error: order ? `状态或处理人不满足批量通过条件（当前处理人：${order.current_handler}）` : '申请不存在' });
+            results.push({ id, success: false, error: order ? `状态或处理人不满足批量通过条件（当前处理人：${order.current_handler}，状态：${STATUS_LABEL[order.status]}）` : '申请不存在' });
           }
         } else if (action === 'archive' && user.role === 'reviewer') {
           const order = await get('SELECT * FROM replenishment_orders WHERE id = ?', [id]);
           if (order && order.status === 'revisit_completed') {
-            await run("UPDATE replenishment_orders SET status = 'archived', current_handler = NULL, current_handler_role = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [id]);
+            const newVersion = order.version + 1;
+            await run("UPDATE replenishment_orders SET status = 'archived', current_handler = NULL, current_handler_role = NULL, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [newVersion, id]);
             await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
               VALUES (?, ?, 'archive', ?, 'archived', ?, ?, '批量归档', '归档')`, [uuidv4(), id, order.status, user.id, user.role]);
-            results.push({ id, success: true });
+            results.push({ id, success: true, new_version: newVersion });
           } else {
-            results.push({ id, success: false, error: order ? `状态「${STATUS_LABEL[order.status]}」不能批量归档` : '申请不存在' });
+            results.push({ id, success: false, error: order ? `状态「${STATUS_LABEL[order.status]}」不能批量归档，需先回访` : '申请不存在' });
           }
         } else if (action === 'assign' && user.role === 'reviewer') {
           const order = await get('SELECT * FROM replenishment_orders WHERE id = ?', [id]);
           const handler = await get('SELECT * FROM users WHERE id = ?', [payload.handler_id]);
           if (order && order.status === 'pending_assignment' && handler && handler.role === 'supervisor') {
-            await run('UPDATE replenishment_orders SET current_handler = ?, current_handler_role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [handler.id, handler.role, id]);
+            const newVersion = order.version + 1;
+            await run(`UPDATE replenishment_orders SET status = 'handling', current_handler = ?, current_handler_role = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+              [handler.id, handler.role, newVersion, id]);
             await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
               VALUES (?, ?, 'assign', ?, 'handling', ?, ?, '批量分派', '待分派-批量分派')`, [uuidv4(), id, order.status, user.id, user.role]);
-            results.push({ id, success: true });
+            results.push({ id, success: true, new_version: newVersion });
           } else {
             results.push({ id, success: false, error: !order ? '申请不存在' : order.status !== 'pending_assignment' ? `状态「${STATUS_LABEL[order.status]}」不能分派` : '处理人无效' });
           }
         } else if (action === 'revisit' && user.role === 'reviewer') {
           const order = await get('SELECT * FROM replenishment_orders WHERE id = ?', [id]);
           if (order && ['approved', 'handling'].includes(order.status)) {
-            await run("UPDATE replenishment_orders SET status = 'revisit_completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [id]);
+            const newVersion = order.version + 1;
+            await run("UPDATE replenishment_orders SET status = 'revisit_completed', version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [newVersion, id]);
             await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
               VALUES (?, ?, 'revisit', ?, 'revisit_completed', ?, ?, '批量回访', '已回访')`, [uuidv4(), id, order.status, user.id, user.role]);
-            results.push({ id, success: true });
+            results.push({ id, success: true, new_version: newVersion });
           } else {
             results.push({ id, success: false, error: order ? `状态「${STATUS_LABEL[order.status]}」不能回访` : '申请不存在' });
           }
@@ -477,15 +661,17 @@ initSchema().then(() => {
           const order = await get('SELECT * FROM replenishment_orders WHERE id = ?', [id]);
           const target = await get('SELECT * FROM users WHERE id = ?', [payload.target_handler_id]);
           if (order && order.current_handler === user.id && ['pending_assignment', 'transferred', 'handling'].includes(order.status) && target && target.role === 'supervisor') {
-            await run("UPDATE replenishment_orders SET status = 'transferred', current_handler = ?, current_handler_role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [target.id, target.role, id]);
+            const newVersion = order.version + 1;
+            await run("UPDATE replenishment_orders SET status = 'transferred', current_handler = ?, current_handler_role = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+              [target.id, target.role, newVersion, id]);
             await run(`INSERT INTO audit_logs (id, order_id, action, from_status, to_status, operator, operator_role, remark, audit_note)
               VALUES (?, ?, 'transfer', ?, 'transferred', ?, ?, '批量转办', '已转办')`, [uuidv4(), id, order.status, user.id, user.role]);
-            results.push({ id, success: true });
+            results.push({ id, success: true, new_version: newVersion });
           } else {
             results.push({ id, success: false, error: !order ? '申请不存在' : order.current_handler !== user.id ? '非当前处理人' : !target ? '目标处理人无效' : `状态或角色不满足` });
           }
         } else {
-          results.push({ id, success: false, error: '不支持的批量动作' });
+          results.push({ id, success: false, error: '不支持的批量动作或越权' });
         }
       } catch (e) {
         results.push({ id, success: false, error: e.message });
@@ -501,22 +687,28 @@ initSchema().then(() => {
   });
 
   app.get('/api/stockouts', async (req, res) => {
-    res.json(await all(`
+    const user = getUserFromHeader(req);
+    let rows = await all(`
       SELECT t.*, s.name as store_name, s.code as store_code
       FROM stockout_tracking t JOIN stores s ON t.store_id = s.id
       ORDER BY t.created_at DESC
-    `));
+    `);
+    rows = rows.filter((r) => canViewStore(user, r.store_id));
+    res.json(rows);
   });
 
   app.get('/api/deliveries', async (req, res) => {
-    res.json(await all(`
+    const user = getUserFromHeader(req);
+    let rows = await all(`
       SELECT d.*, o.order_no, o.product_name, s.name as store_name, u.name as confirmer_name
       FROM delivery_confirmations d
       JOIN replenishment_orders o ON d.order_id = o.id
       JOIN stores s ON d.store_id = s.id
       JOIN users u ON d.confirmed_by = u.id
       ORDER BY d.confirmed_at DESC
-    `));
+    `);
+    rows = rows.filter((r) => canViewStore(user, r.store_id));
+    res.json(rows);
   });
 
   app.get('/api/status-config', (req, res) => {

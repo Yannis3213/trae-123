@@ -64,7 +64,7 @@ async function seed() {
       quantity: 30, unit: '箱', urgency: 'normal',
       status: 'correction_pending', current_handler: 'u002', current_handler_role: 'registrar',
       created_by: 'u002', created_by_role: 'registrar',
-      version: 1,
+      version: 2,
       created_at: new Date(now - 86400000 * 2).toISOString(),
     },
     {
@@ -121,11 +121,16 @@ async function seed() {
   const snapshots = [
     { id: 'v001', order_id: 'o002', version: 1, snapshot: JSON.stringify({ quantity: 80 }), changed_by: 'u001', changed_by_role: 'registrar', change_reason: '初始创建', created_at: new Date(now - 86400000 * 2).toISOString() },
     { id: 'v002', order_id: 'o002', version: 2, snapshot: JSON.stringify({ quantity: 100, remark: '增加至100箱，天气炎热' }), changed_by: 'u001', changed_by_role: 'registrar', change_reason: '数量补正', created_at: new Date(now - 86400000 * 1.5).toISOString() },
-    { id: 'v003', order_id: 'o005', version: 1, snapshot: JSON.stringify({ quantity: 60 }), changed_by: 'u001', changed_by_role: 'registrar', change_reason: '初始创建', created_at: new Date(now - 86400000 * 5).toISOString() },
-    { id: 'v004', order_id: 'o005', version: 2, snapshot: JSON.stringify({ quantity: 70 }), changed_by: 'u002', changed_by_role: 'registrar', change_reason: '门店追加10箱', created_at: new Date(now - 86400000 * 4).toISOString() },
-    { id: 'v005', order_id: 'o005', version: 3, snapshot: JSON.stringify({ quantity: 80, remark: '最终确认80箱' }), changed_by: 'u003', changed_by_role: 'supervisor', change_reason: '审核调整', created_at: new Date(now - 86400000 * 3).toISOString() },
-    { id: 'v006', order_id: 'o006', version: 1, snapshot: JSON.stringify({ quantity: 8 }), changed_by: 'u001', changed_by_role: 'registrar', change_reason: '初始创建', created_at: new Date(now - 86400000 * 7).toISOString() },
-    { id: 'v007', order_id: 'o006', version: 2, snapshot: JSON.stringify({ quantity: 10 }), changed_by: 'u001', changed_by_role: 'registrar', change_reason: '补录加量', created_at: new Date(now - 86400000 * 6).toISOString() },
+    { id: 'v003', order_id: 'o003', version: 1, snapshot: JSON.stringify({ quantity: 30, product_code: 'SKU-NOODLE-001-WRONG' }), changed_by: 'u002', changed_by_role: 'registrar', change_reason: '初始创建（编码有误）', created_at: new Date(now - 86400000 * 2).toISOString() },
+    { id: 'v004', order_id: 'o003', version: 2, snapshot: JSON.stringify({ status: 'correction_pending', reason: '产品编码异常需补正' }), changed_by: 'u003', changed_by_role: 'supervisor', change_reason: '退回补正', created_at: new Date(now - 86400000).toISOString() },
+    { id: 'v005', order_id: 'o005', version: 1, snapshot: JSON.stringify({ quantity: 60 }), changed_by: 'u001', changed_by_role: 'registrar', change_reason: '初始创建', created_at: new Date(now - 86400000 * 5).toISOString() },
+    { id: 'v006', order_id: 'o005', version: 2, snapshot: JSON.stringify({ quantity: 70 }), changed_by: 'u002', changed_by_role: 'registrar', change_reason: '门店追加10箱', created_at: new Date(now - 86400000 * 4).toISOString() },
+    { id: 'v007', order_id: 'o005', version: 3, snapshot: JSON.stringify({ quantity: 80, remark: '最终确认80箱' }), changed_by: 'u003', changed_by_role: 'supervisor', change_reason: '审核调整', created_at: new Date(now - 86400000 * 3).toISOString() },
+    { id: 'v008', order_id: 'o006', version: 1, snapshot: JSON.stringify({ quantity: 8 }), changed_by: 'u001', changed_by_role: 'registrar', change_reason: '初始创建', created_at: new Date(now - 86400000 * 7).toISOString() },
+    { id: 'v009', order_id: 'o006', version: 2, snapshot: JSON.stringify({ quantity: 10 }), changed_by: 'u001', changed_by_role: 'registrar', change_reason: '补录加量', created_at: new Date(now - 86400000 * 6).toISOString() },
+    { id: 'v010', order_id: 'o004', version: 1, snapshot: JSON.stringify({ quantity: 20 }), changed_by: 'u002', changed_by_role: 'registrar', change_reason: '初始创建', created_at: new Date(now - 86400000).toISOString() },
+    { id: 'v011', order_id: 'o001', version: 1, snapshot: JSON.stringify({ quantity: 50 }), changed_by: 'u001', changed_by_role: 'registrar', change_reason: '初始创建', created_at: new Date(now - 86400000 * 3).toISOString() },
+    { id: 'v012', order_id: 'o007', version: 1, snapshot: JSON.stringify({ quantity: 15 }), changed_by: 'u002', changed_by_role: 'registrar', change_reason: '初始创建', created_at: new Date(now - 86400000 * 0.5).toISOString() },
   ];
   for (const v of snapshots) {
     await run(`INSERT INTO order_versions (id, order_id, version, snapshot, changed_by, changed_by_role, change_reason, created_at)
