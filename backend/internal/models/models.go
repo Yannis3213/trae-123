@@ -117,11 +117,14 @@ type UpdateOrderStatusRequest struct {
 }
 
 type BatchOperationRequest struct {
-	OrderIDs        []int64                    `json:"order_ids"`
-	Orders          []BatchOperationOrderItem  `json:"orders"`
-	Action          string                     `json:"action"`
-	Remark          string                     `json:"remark"`
-	ExceptionReason string                     `json:"exception_reason"`
+	OrderIDs        []int64                   `json:"order_ids"`
+	Orders          []BatchOperationOrderItem `json:"orders"`
+	Action          string                    `json:"action"`
+	Evidence        string                    `json:"evidence"`
+	Remark          string                    `json:"remark"`
+	ExceptionReason string                    `json:"exception_reason"`
+	ReturnReason    string                    `json:"return_reason"`
+	Status          string                    `json:"status"`
 }
 
 type BatchOperationOrderItem struct {

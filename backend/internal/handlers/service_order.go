@@ -528,10 +528,6 @@ func CheckDuplicate(c *fiber.Ctx) error {
 func BatchOperation(c *fiber.Ctx) error {
 	user := middleware.GetCurrentUser(c)
 
-	if user.Role != "教务老师" {
-		return c.Status(403).JSON(fiber.Map{"error": "只有教务老师才能进行批量操作"})
-	}
-
 	var req models.BatchOperationRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "请求参数错误"})
@@ -552,6 +548,39 @@ func BatchOperation(c *fiber.Ctx) error {
 		}
 	}
 
+	allowedActions := map[string]map[string]bool{
+		"教务老师": {
+			"submit_verification": true,
+			"correct":             true,
+		},
+		"班主任": {
+			"verify_pass":     true,
+			"verify_exception": true,
+			"return":          true,
+		},
+		"校区校长": {
+			"principal_pass":      true,
+			"principal_exception": true,
+		},
+	}
+
+	roleActions, ok := allowedActions[user.Role]
+	if !ok {
+		return c.Status(403).JSON(fiber.Map{"error": "当前角色不支持批量操作"})
+	}
+	if !roleActions[req.Action] {
+		return c.Status(403).JSON(fiber.Map{
+			"error": fmt.Sprintf("%s无权执行【%s】操作", user.Role, getActionLabel(req.Action)),
+		})
+	}
+
+	if req.Action == "return" && req.ReturnReason == "" {
+		return c.Status(400).JSON(fiber.Map{"error": "批量退回必须填写退回原因"})
+	}
+	if (req.Action == "verify_exception" || req.Action == "principal_exception") && req.ExceptionReason == "" {
+		return c.Status(400).JSON(fiber.Map{"error": "批量标记异常必须填写异常原因"})
+	}
+
 	tx, err := database.DB.Begin()
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "开启事务失败"})
@@ -561,6 +590,18 @@ func BatchOperation(c *fiber.Ctx) error {
 	successCount := 0
 	failCount := 0
 	var errors []string
+
+	stageCheck := map[string]string{
+		"submit_verification": "登记",
+		"correct":             "登记",
+		"verify_pass":         "过程核验",
+		"verify_exception":    "过程核验",
+		"return":              "过程核验",
+		"principal_pass":      "复核归档",
+		"principal_exception": "复核归档",
+	}
+
+	expectedStage := stageCheck[req.Action]
 
 	for _, orderID := range orderIDs {
 		var order models.ServiceOrder
@@ -597,44 +638,141 @@ func BatchOperation(c *fiber.Ctx) error {
 			continue
 		}
 
+		if req.Action == "correct" && !order.IsReturned {
+			failCount++
+			errors = append(errors, fmt.Sprintf("服务单%s: 非退回状态，无法执行补正操作", order.OrderNo))
+			continue
+		}
+
+		if order.CurrentStage != expectedStage {
+			failCount++
+			errors = append(errors, fmt.Sprintf("服务单%s: 阶段不匹配(期望%s，实际%s)，跳过执行", order.OrderNo, expectedStage, order.CurrentStage))
+			continue
+		}
+
+		var updateErr error
+		var historyAction, newStatus, newStage, historyEvidence, historyRemark, historyException string
+
 		switch req.Action {
 		case "submit_verification":
-			if order.CurrentStage != "登记" {
-				failCount++
-				errors = append(errors, fmt.Sprintf("服务单%s: 状态不允许提交核验，当前处于%s阶段", order.OrderNo, order.CurrentStage))
-				continue
-			}
-
-			_, err = tx.Exec(
-				"UPDATE service_orders SET current_stage = '过程核验', version = version + 1, updated_at = ? WHERE id = ?",
-				time.Now(), orderID,
+			newStage = "过程核验"
+			newStatus = order.Status
+			historyAction = "批量提交核验"
+			historyEvidence = req.Evidence
+			historyRemark = req.Remark
+			_, updateErr = tx.Exec(
+				`UPDATE service_orders SET current_stage = ?, evidence = COALESCE(NULLIF(?, ''), evidence),
+				 version = version + 1, updated_at = ? WHERE id = ?`,
+				newStage, req.Evidence, time.Now(), orderID,
 			)
-			if err != nil {
-				failCount++
-				errors = append(errors, fmt.Sprintf("服务单%s: 更新失败 - %v", order.OrderNo, err))
-				continue
-			}
 
-			_, err = tx.Exec(
-				`INSERT INTO service_order_histories 
-				(order_id, action, operator_id, operator_role, status_before, status_after,
-				 stage_before, stage_after, evidence, remark, exception_reason, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				orderID, "批量提交核验", user.ID, user.Role,
-				order.Status, order.Status, "登记", "过程核验",
-				"", req.Remark, "", time.Now(),
+		case "correct":
+			newStage = "过程核验"
+			newStatus = "待确认"
+			historyAction = "批量补正后重提"
+			historyEvidence = req.Evidence
+			historyRemark = req.Remark
+			_, updateErr = tx.Exec(
+				`UPDATE service_orders SET current_stage = ?, status = ?, is_returned = 0, return_reason = '',
+				 evidence = COALESCE(NULLIF(?, ''), evidence), version = version + 1, updated_at = ? WHERE id = ?`,
+				newStage, newStatus, req.Evidence, time.Now(), orderID,
 			)
-			if err != nil {
-				failCount++
-				errors = append(errors, fmt.Sprintf("服务单%s: 历史记录失败 - %v", order.OrderNo, err))
-				continue
-			}
 
-			successCount++
-		default:
-			failCount++
-			errors = append(errors, fmt.Sprintf("服务单%d: 不支持的操作类型", orderID))
+		case "verify_pass":
+			newStage = "复核归档"
+			newStatus = order.Status
+			historyAction = "批量核验通过"
+			historyEvidence = req.Evidence
+			historyRemark = req.Remark
+			_, updateErr = tx.Exec(
+				`UPDATE service_orders SET current_stage = ?, evidence = COALESCE(NULLIF(?, ''), evidence),
+				 version = version + 1, updated_at = ? WHERE id = ?`,
+				newStage, req.Evidence, time.Now(), orderID,
+			)
+
+		case "verify_exception":
+			newStage = "过程核验"
+			newStatus = "异常"
+			historyAction = "批量标记异常"
+			historyEvidence = req.Evidence
+			historyRemark = req.Remark
+			historyException = req.ExceptionReason
+			_, updateErr = tx.Exec(
+				`UPDATE service_orders SET status = ?, current_stage = ?,
+				 evidence = COALESCE(NULLIF(?, ''), evidence),
+				 exception_reason = COALESCE(NULLIF(?, ''), exception_reason),
+				 is_missing_materials = 1,
+				 version = version + 1, updated_at = ? WHERE id = ?`,
+				newStatus, newStage, req.Evidence, req.ExceptionReason, time.Now(), orderID,
+			)
+
+		case "return":
+			newStage = "登记"
+			newStatus = "待确认"
+			historyAction = "批量退回补正"
+			historyEvidence = req.Evidence
+			historyRemark = req.Remark
+			historyException = req.ExceptionReason
+			_, updateErr = tx.Exec(
+				`UPDATE service_orders SET current_stage = ?, status = ?, is_returned = 1,
+				 return_reason = COALESCE(NULLIF(?, ''), return_reason),
+				 evidence = COALESCE(NULLIF(?, ''), evidence),
+				 exception_reason = COALESCE(NULLIF(?, ''), exception_reason),
+				 version = version + 1, updated_at = ? WHERE id = ?`,
+				newStage, newStatus, req.ReturnReason, req.Evidence, req.ExceptionReason, time.Now(), orderID,
+			)
+
+		case "principal_pass":
+			newStage = "复核归档"
+			newStatus = "已复查"
+			historyAction = "批量校长复核通过"
+			historyEvidence = req.Evidence
+			historyRemark = req.Remark
+			_, updateErr = tx.Exec(
+				`UPDATE service_orders SET status = ?, principal_reviewed = 1,
+				 evidence = COALESCE(NULLIF(?, ''), evidence),
+				 version = version + 1, updated_at = ? WHERE id = ?`,
+				newStatus, req.Evidence, time.Now(), orderID,
+			)
+
+		case "principal_exception":
+			newStage = "复核归档"
+			newStatus = "异常"
+			historyAction = "批量校长标记异常"
+			historyEvidence = req.Evidence
+			historyRemark = req.Remark
+			historyException = req.ExceptionReason
+			_, updateErr = tx.Exec(
+				`UPDATE service_orders SET status = ?, principal_reviewed = 1,
+				 evidence = COALESCE(NULLIF(?, ''), evidence),
+				 exception_reason = COALESCE(NULLIF(?, ''), exception_reason),
+				 version = version + 1, updated_at = ? WHERE id = ?`,
+				newStatus, req.Evidence, req.ExceptionReason, time.Now(), orderID,
+			)
 		}
+
+		if updateErr != nil {
+			failCount++
+			errors = append(errors, fmt.Sprintf("服务单%s: 更新失败 - %v", order.OrderNo, updateErr))
+			continue
+		}
+
+		_, historyErr := tx.Exec(
+			`INSERT INTO service_order_histories 
+			(order_id, action, operator_id, operator_role, status_before, status_after,
+			 stage_before, stage_after, evidence, remark, exception_reason, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			orderID, historyAction, user.ID, user.Role,
+			order.Status, newStatus, order.CurrentStage, newStage,
+			historyEvidence, historyRemark, historyException, time.Now(),
+		)
+		if historyErr != nil {
+			failCount++
+			errors = append(errors, fmt.Sprintf("服务单%s: 历史记录失败 - %v", order.OrderNo, historyErr))
+			continue
+		}
+
+		successCount++
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -643,10 +781,30 @@ func BatchOperation(c *fiber.Ctx) error {
 
 	return c.JSON(fiber.Map{
 		"message":       fmt.Sprintf("批量操作完成：成功%d条，失败%d条", successCount, failCount),
+		"action":        req.Action,
+		"action_label":  getActionLabel(req.Action),
+		"operator":      user.Name,
+		"operator_role": user.Role,
 		"success_count": successCount,
 		"fail_count":    failCount,
 		"errors":        errors,
 	})
+}
+
+func getActionLabel(action string) string {
+	labels := map[string]string{
+		"submit_verification": "提交核验",
+		"correct":             "补正后重提",
+		"verify_pass":         "核验通过",
+		"verify_exception":    "标记异常",
+		"return":              "退回补正",
+		"principal_pass":      "校长复核通过",
+		"principal_exception": "校长标记异常",
+	}
+	if label, ok := labels[action]; ok {
+		return label
+	}
+	return action
 }
 
 func GetOrderHistories(c *fiber.Ctx) error {

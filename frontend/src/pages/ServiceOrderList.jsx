@@ -74,23 +74,36 @@ function ServiceOrderList() {
     }
   };
 
-  const handleBatchSubmit = async (action, remark) => {
+  const handleBatchSubmit = async (formData) => {
     try {
       const selectedOrders = orders.filter(o => selectedIds.includes(o.id));
-      await serviceOrderAPI.batchOperation({
+      const res = await serviceOrderAPI.batchOperation({
         order_ids: selectedIds,
         orders: selectedOrders.map(o => ({ id: o.id, version: o.version })),
-        action,
-        remark,
+        ...formData,
       });
       setShowBatchModal(false);
       setSelectedIds([]);
       loadOrders();
+      const data = res.data;
+      let msg = data.message || '批量操作完成';
+      if (data.errors && data.errors.length > 0) {
+        msg += `\n\n【失败详情】\n${data.errors.slice(0, 5).join('\n')}`;
+        if (data.errors.length > 5) {
+          msg += `\n...还有${data.errors.length - 5}条错误`;
+        }
+      }
+      alert(msg);
     } catch (err) {
       if (err.response?.status === 409) {
         alert('并发冲突：' + (err.response.data.reason || err.response.data.error));
       } else {
-        alert(err.response?.data?.error || '批量操作失败');
+        const errors = err.response?.data?.errors;
+        let msg = err.response?.data?.error || '批量操作失败';
+        if (errors && errors.length > 0) {
+          msg += `\n\n【详情】\n${errors.slice(0, 5).join('\n')}`;
+        }
+        alert(msg);
       }
     }
   };
@@ -307,7 +320,7 @@ function ServiceOrderList() {
 
       {showBatchModal && (
         <BatchOperationModal
-          selectedCount={selectedIds.length}
+          selectedOrders={orders.filter(o => selectedIds.includes(o.id))}
           role={user?.role}
           onSubmit={handleBatchSubmit}
           onClose={() => setShowBatchModal(false)}
