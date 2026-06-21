@@ -63,7 +63,17 @@
     <div class="card-wrapper mb-20">
       <div class="flex-between" style="margin-bottom: 16px;">
         <h4 style="font-size: 16px;">状态分布</h4>
-        <el-button type="primary" link size="small" @click="resetFilter">清除筛选</el-button>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <el-tag
+            v-if="evidenceTypeFilter"
+            type="warning"
+            closable
+            @close="evidenceTypeFilter = ''"
+          >
+            证据缺口筛选：{{ evidenceTypeName }}
+          </el-tag>
+          <el-button type="primary" link size="small" @click="resetFilter">清除筛选</el-button>
+        </div>
       </div>
       <el-row :gutter="12">
         <el-col :span="4">
@@ -305,8 +315,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   List, Warning, RefreshRight, Document, Refresh
@@ -315,6 +325,7 @@ import request from '../utils/request';
 import { useUserStore } from '../stores/user';
 
 const router = useRouter();
+const route = useRoute();
 const userStore = useUserStore();
 
 const loading = ref(false);
@@ -328,6 +339,7 @@ const userHandlerName = ref('');
 const missingMaterialsCountAll = ref(0);
 
 const onlyMissingMaterials = ref(false);
+const evidenceTypeFilter = ref('');
 const returnDialogVisible = ref(false);
 const returnForm = reactive({
   returnReason: '',
@@ -346,6 +358,24 @@ const pagination = reactive({
   pageSize: 10,
   total: 0
 });
+
+const initFromRoute = () => {
+  const q = route.query;
+  if (q.status) searchForm.status = String(q.status);
+  if (q.warningLevel) searchForm.warningLevel = String(q.warningLevel);
+  if (q.keyword) searchForm.keyword = String(q.keyword);
+  if (q.missing === '1' || q.missing === true) onlyMissingMaterials.value = true;
+  if (q.evidenceType) evidenceTypeFilter.value = String(q.evidenceType);
+};
+
+const buildVersionMap = (ids) => {
+  const map = {};
+  ids.forEach(id => {
+    const row = orderList.value.find(o => o.id === id);
+    if (row) map[id] = row.version;
+  });
+  return map;
+};
 
 const canReceipt = computed(() => {
   return userHandler.value === 'registrar' || userHandler.value === 'supervisor';
@@ -389,8 +419,17 @@ const canReturnCount = computed(() => {
 });
 
 const displayList = computed(() => {
-  if (!onlyMissingMaterials.value) return orderList.value;
-  return orderList.value.filter(o => o.has_missing_materials);
+  let list = orderList.value;
+  if (onlyMissingMaterials.value) {
+    list = list.filter(o => o.has_missing_materials);
+  }
+  if (evidenceTypeFilter.value) {
+    list = list.filter(o => {
+      const ev = o.evidences?.find(e => e.evidence_type === evidenceTypeFilter.value);
+      return !ev || !ev.evidence_content;
+    });
+  }
+  return list;
 });
 
 const batchReceiptIds = computed(() => {
@@ -422,6 +461,17 @@ const batchCompleteIds = computed(() => {
     const row = orderList.value.find(o => o.id === id);
     return row && row.status === 'pending_review' && row.current_handler === userHandler.value;
   });
+});
+
+const evidenceTypeName = computed(() => {
+  const map = {
+    refund_screenshot: '退款凭证缺口',
+    refund_evidence: '退款凭证缺口',
+    warehouse_photo: '仓库核实缺口',
+    warehouse_verify: '仓库核实缺口',
+    customer_visit: '客服回访缺口'
+  };
+  return map[evidenceTypeFilter.value] || evidenceTypeFilter.value;
 });
 
 const getStatusCount = (status) => {
@@ -509,6 +559,7 @@ const resetFilter = () => {
   searchForm.warningLevel = '';
   searchForm.keyword = '';
   onlyMissingMaterials.value = false;
+  evidenceTypeFilter.value = '';
   pagination.page = 1;
   loadData();
 };
@@ -606,7 +657,9 @@ const handleBatchReceipt = async () => {
     });
 
     const res = await request.post('/orders/batch-action', {
-      ids, action: 'receipt', remark: '月底集中处理批量推进'
+      ids, action: 'receipt',
+      versionMap: buildVersionMap(ids),
+      remark: '月底集中处理批量推进'
     });
 
     let msgText = `成功推进 ${res.successCount} 条`;
@@ -648,7 +701,9 @@ const handleBatchComplete = async () => {
     });
 
     const res = await request.post('/orders/batch-action', {
-      ids, action: 'complete', remark: '月底集中处理批量归档'
+      ids, action: 'complete',
+      versionMap: buildVersionMap(ids),
+      remark: '月底集中处理批量归档'
     });
 
     ElMessage.success(`成功归档 ${res.successCount} 条，失败 ${res.failedCount} 条`);
@@ -676,6 +731,7 @@ const confirmReturn = async () => {
       const res = await request.post('/orders/batch-action', {
         ids: returnForm.targetIds,
         action: 'return',
+        versionMap: buildVersionMap(returnForm.targetIds),
         remark: returnForm.returnReason
       });
       ElMessage.success(`成功退回 ${res.successCount} 条，失败 ${res.failedCount} 条`);
@@ -692,8 +748,13 @@ const confirmReturn = async () => {
 };
 
 onMounted(() => {
+  initFromRoute();
   loadData();
 });
+
+watch(() => route.query, () => {
+  initFromRoute();
+}, { deep: true });
 </script>
 
 <style scoped>

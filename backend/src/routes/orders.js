@@ -525,11 +525,15 @@ orders.post('/:id/complete', async (c) => {
 
   const userHandler = getHandlerByRole(user.role);
   if (userHandler !== 'reviewer') {
-    return c.json({ error: '只有直播总监/复核负责人可以完成归档' }, 403);
+    return c.json({ error: '只有直播总监/复核负责人可以完成归档', type: 'permission' }, 403);
   }
 
-  if (order.status !== 'pending_review' && order.status !== 'processing') {
-    return c.json({ error: '只有待复核状态的单据才能完成归档' }, 400);
+  if (order.current_handler !== 'reviewer') {
+    return c.json({ error: `当前环节为${HANDLER_NAME_MAP[order.current_handler]}，只有复核负责人环节的单据才能归档`, type: 'permission' }, 403);
+  }
+
+  if (order.status !== 'pending_review') {
+    return c.json({ error: '只有【待复核】状态的单据才能完成归档，当前状态：' + STATUS_MAP[order.status], type: 'permission' }, 400);
   }
 
   const materials = db.prepare(
@@ -537,15 +541,19 @@ orders.post('/:id/complete', async (c) => {
   ).all(id, 'required');
   const missingMaterials = materials.filter(m => m.is_provided === 0);
 
+  const finalRemark = missingMaterials.length > 0
+    ? `【归档完成】${remark || ''} | 注意：仍有${missingMaterials.length}项必填材料缺失（${missingMaterials.map(m => m.material_name).join('、')}）`
+    : `【归档完成】${remark || '材料齐全，复核通过，完成归档'}`;
+
   const updateSql = `
     UPDATE after_sales_orders 
     SET status = 'completed', current_handler = 'archived', 
         responsible_person = ?, version = version + 1, 
-        updated_at = datetime('now')
+        audit_remark = ?, updated_at = datetime('now')
     WHERE id = ? AND version = ?
   `;
 
-  const result = db.prepare(updateSql).run(user.name, id, version);
+  const result = db.prepare(updateSql).run(user.name, finalRemark, id, version);
 
   if (result.changes === 0) {
     return c.json({ error: '版本冲突，请刷新页面后重试', type: 'version_conflict' }, 409);
@@ -555,12 +563,12 @@ orders.post('/:id/complete', async (c) => {
     INSERT INTO after_sales_audit_logs 
     (order_id, action, operator, operator_role, remark, old_status, new_status, version)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, '归档完成', user.name, user.role, remark || '', order.status, 'completed', order.version + 1);
+  `).run(id, '归档完成', user.name, user.role, finalRemark, order.status, 'completed', order.version + 1);
 
   const updatedOrder = db.prepare('SELECT * FROM after_sales_orders WHERE id = ?').get(id);
 
   const warningText = missingMaterials.length > 0
-    ? `归档完成，但仍存在${missingMaterials.length}项缺失材料`
+    ? `归档完成，但仍存在${missingMaterials.length}项缺失材料：${missingMaterials.map(m => m.material_name).join('、')}`
     : null;
 
   return c.json({
@@ -572,7 +580,7 @@ orders.post('/:id/complete', async (c) => {
 
 orders.post('/batch-action', async (c) => {
   const user = c.get('user');
-  const { ids, action, remark } = await c.req.json();
+  const { ids, action, remark, versionMap = {} } = await c.req.json();
 
   if (!ids || ids.length === 0) {
     return c.json({ error: '请选择要操作的单据' }, 400);
@@ -594,14 +602,26 @@ orders.post('/batch-action', async (c) => {
         continue;
       }
 
+      const clientVersion = versionMap[id] != null ? Number(versionMap[id]) : order.version;
+
+      if (clientVersion !== order.version) {
+        results.failed.push({
+          id,
+          order_no: order.order_no,
+          reason: `版本冲突：客户端版本v${clientVersion}与当前v${order.version}不一致，请刷新后重试`,
+          type: 'version_conflict'
+        });
+        continue;
+      }
+
       if (action === 'receipt') {
         if (order.current_handler !== userHandler) {
-          results.failed.push({ id, order_no: order.order_no, reason: `当前处理人不匹配，应为${HANDLER_NAME_MAP[order.current_handler]}` });
+          results.failed.push({ id, order_no: order.order_no, reason: `当前处理人不匹配，应为${HANDLER_NAME_MAP[order.current_handler]}`, type: 'permission' });
           continue;
         }
 
         if (order.status !== 'pending_receipt' && order.status !== 'exception_return') {
-          results.failed.push({ id, order_no: order.order_no, reason: '非待签收/异常回传状态' });
+          results.failed.push({ id, order_no: order.order_no, reason: '非待签收/异常回传状态', type: 'permission' });
           continue;
         }
 
@@ -614,15 +634,19 @@ orders.post('/batch-action', async (c) => {
         const newHandler = getNextHandler(userHandler);
         const newResponsible = RESPONSIBLE_PERSON_MAP[newHandler] || order.responsible_person;
 
+        const receiptRemark = missingMaterials.length > 0
+          ? `【${order.status === 'exception_return' ? '补正后重新推进' : '签收完成'}】${remark || ''} | 缺${missingMaterials.length}项材料：${missingMaterials.map(m => m.material_name).join('、')}`
+          : `【${order.status === 'exception_return' ? '补正后重新推进' : '签收完成'}】${remark || '材料齐全，签收完成'}`;
+
         const updateResult = db.prepare(`
           UPDATE after_sales_orders 
           SET status = ?, current_handler = ?, responsible_person = ?,
-              version = version + 1, updated_at = datetime('now')
+              version = version + 1, audit_remark = ?, updated_at = datetime('now')
           WHERE id = ? AND version = ?
-        `).run(newStatus, newHandler, newResponsible, id, order.version);
+        `).run(newStatus, newHandler, newResponsible, receiptRemark, id, clientVersion);
 
         if (updateResult.changes === 0) {
-          results.failed.push({ id, order_no: order.order_no, reason: '版本冲突，已被他人修改' });
+          results.failed.push({ id, order_no: order.order_no, reason: '并发冲突：已被他人修改，请刷新后重试', type: 'version_conflict' });
           continue;
         }
 
@@ -631,68 +655,98 @@ orders.post('/batch-action', async (c) => {
           INSERT INTO after_sales_audit_logs 
           (order_id, action, operator, operator_role, remark, old_status, new_status, version)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, actionName, user.name, user.role, remark || '', order.status, newStatus, order.version + 1);
+        `).run(id, actionName, user.name, user.role, receiptRemark, order.status, newStatus, order.version + 1);
 
         if (missingMaterials.length > 0) {
           results.warnings.push({
             id, order_no: order.order_no,
-            warning: `缺${missingMaterials.length}项材料：${missingMaterials.map(m => m.material_name).join('、')}`
+            warning: `缺${missingMaterials.length}项材料：${missingMaterials.map(m => m.material_name).join('、')}${missingMaterials[0]?.missing_reason ? '（' + missingMaterials[0].missing_reason + '）' : ''}`
           });
         }
         results.success.push(id);
 
       } else if (action === 'return') {
         if (!canReturnToPrev(user.role, order.current_handler, order.status)) {
-          results.failed.push({ id, order_no: order.order_no, reason: '当前状态/权限不支持退回' });
+          results.failed.push({ id, order_no: order.order_no, reason: '当前状态/权限不支持退回', type: 'permission' });
           continue;
         }
 
         const prevHandler = getPrevHandler(order.current_handler, user.role);
         const prevResponsible = RESPONSIBLE_PERSON_MAP[prevHandler] || order.responsible_person;
+        const fullReason = `【异常回传】${remark || '退回前一环节补正材料'}`;
 
-        db.prepare(`
+        const updateResult = db.prepare(`
           UPDATE after_sales_orders 
           SET status = 'exception_return', current_handler = ?, responsible_person = ?,
               version = version + 1, audit_remark = ?, updated_at = datetime('now')
-          WHERE id = ?
-        `).run(prevHandler, prevResponsible, remark || '', id);
+          WHERE id = ? AND version = ?
+        `).run(prevHandler, prevResponsible, fullReason, id, clientVersion);
+
+        if (updateResult.changes === 0) {
+          results.failed.push({ id, order_no: order.order_no, reason: '并发冲突：已被他人修改，请刷新后重试', type: 'version_conflict' });
+          continue;
+        }
 
         db.prepare(`
           INSERT INTO after_sales_audit_logs 
           (order_id, action, operator, operator_role, remark, old_status, new_status, version)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, '批量异常回传', user.name, user.role, remark || '', order.status, 'exception_return', order.version + 1);
+        `).run(id, '批量异常回传', user.name, user.role, fullReason, order.status, 'exception_return', order.version + 1);
 
         results.success.push(id);
 
       } else if (action === 'complete') {
         if (userHandler !== 'reviewer') {
-          results.failed.push({ id, reason: '只有总监/复核负责人可批量归档' });
+          results.failed.push({ id, reason: '只有总监/复核负责人可批量归档', type: 'permission' });
+          continue;
+        }
+        if (order.current_handler !== 'reviewer') {
+          results.failed.push({ id, order_no: order.order_no, reason: `当前处理人是${HANDLER_NAME_MAP[order.current_handler]}，不在复核环节`, type: 'permission' });
           continue;
         }
         if (order.status !== 'pending_review') {
-          results.failed.push({ id, order_no: order.order_no, reason: '非待复核状态' });
+          results.failed.push({ id, order_no: order.order_no, reason: `非待复核状态（当前：${STATUS_MAP[order.status]}）`, type: 'permission' });
           continue;
         }
 
-        db.prepare(`
+        const materials = db.prepare(
+          'SELECT * FROM after_sales_materials WHERE order_id = ? AND material_type = ?'
+        ).all(id, 'required');
+        const missingMaterials = materials.filter(m => m.is_provided === 0);
+
+        const finalRemark = missingMaterials.length > 0
+          ? `【批量归档完成】${remark || ''} | 注意：仍有${missingMaterials.length}项必填材料缺失（${missingMaterials.map(m => m.material_name).join('、')}）`
+          : `【批量归档完成】${remark || '材料齐全，复核通过，完成归档'}`;
+
+        const updateResult = db.prepare(`
           UPDATE after_sales_orders 
           SET status = 'completed', current_handler = 'archived', 
               responsible_person = ?, version = version + 1, 
-              updated_at = datetime('now')
+              audit_remark = ?, updated_at = datetime('now')
           WHERE id = ? AND version = ?
-        `).run(user.name, id, order.version);
+        `).run(user.name, finalRemark, id, clientVersion);
+
+        if (updateResult.changes === 0) {
+          results.failed.push({ id, order_no: order.order_no, reason: '并发冲突：已被他人修改，请刷新后重试', type: 'version_conflict' });
+          continue;
+        }
 
         db.prepare(`
           INSERT INTO after_sales_audit_logs 
           (order_id, action, operator, operator_role, remark, old_status, new_status, version)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, '批量归档完成', user.name, user.role, remark || '', order.status, 'completed', order.version + 1);
+        `).run(id, '批量归档完成', user.name, user.role, finalRemark, order.status, 'completed', order.version + 1);
 
+        if (missingMaterials.length > 0) {
+          results.warnings.push({
+            id, order_no: order.order_no,
+            warning: `归档完成，但仍缺${missingMaterials.length}项材料`
+          });
+        }
         results.success.push(id);
       }
     } catch (error) {
-      results.failed.push({ id, reason: error.message });
+      results.failed.push({ id, reason: error.message, type: 'error' });
     }
   }
 
