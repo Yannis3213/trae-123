@@ -1,0 +1,4 @@
+litestar[standard]>=2.9.0
+sqlalchemy>=2.0.0
+advocate>=1.0.0
+python-multipart>=0.0.9
