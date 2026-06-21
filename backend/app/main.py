@@ -17,7 +17,8 @@ from .schemas import (
 from .auth import (
     AuthMiddleware, validate_role_action, row_to_dict, rows_to_dict_list,
     get_handler_by_status, ROLE_HANDLERS, ALL_STATUSES,
-    list_visible_statuses, list_available_actions, can_edit
+    list_visible_statuses, list_available_actions, can_edit,
+    USERNAME_TO_ROLE
 )
 
 init_db()
@@ -79,8 +80,8 @@ async def list_orders(request: Request):
         rows = conn.execute(sql, params).fetchall()
         data = rows_to_dict_list(rows)
         for item in data:
-            item["can_edit"] = can_edit(user["role"], item["status"])
-            item["available_actions"] = list_available_actions(user["role"], item["status"])
+            item["can_edit"] = can_edit(user["role"], item["status"], item.get("current_handler"))
+            item["available_actions"] = list_available_actions(user["role"], item["status"], item.get("current_handler"))
         return JSONResponse({
             "list": data,
             "role": user["role"],
@@ -110,8 +111,8 @@ async def get_order(request: Request):
         ).fetchall()
         result = row_to_dict(row)
         result["audit_trails"] = rows_to_dict_list(trails)
-        result["can_edit"] = can_edit(user["role"], row["status"])
-        result["available_actions"] = list_available_actions(user["role"], row["status"])
+        result["can_edit"] = can_edit(user["role"], row["status"], row["current_handler"])
+        result["available_actions"] = list_available_actions(user["role"], row["status"], row["current_handler"])
         return JSONResponse(result)
     finally:
         conn.close()
@@ -163,8 +164,9 @@ def _apply_update(conn, order_id, data: MaterialOrderUpdate, user, action_name):
     visible = list_visible_statuses(user["role"])
     if row["status"] not in visible:
         return None, f"当前角色「{user['role']}」无权修改状态为「{row['status']}」的申请单", 403
-    if not can_edit(user["role"], row["status"]):
-        return None, f"当前角色「{user['role']}」对状态为「{row['status']}」的申请单无编辑权限", 403
+    if not can_edit(user["role"], row["status"], row["current_handler"]):
+        handler_role = USERNAME_TO_ROLE.get(row["current_handler"], row["current_handler"]) if row["current_handler"] else "未指定"
+        return None, f"当前角色「{user['role']}」对由「{handler_role}」处理中的申请单无编辑权限", 403
     fields = {}
     if data.title is not None:
         fields["title"] = data.title
@@ -207,8 +209,8 @@ async def update_order(request: Request):
     try:
         result = conn2.execute("SELECT * FROM material_orders WHERE id = ?", (order_id,)).fetchone()
         d = row_to_dict(result)
-        d["can_edit"] = can_edit(user["role"], d["status"])
-        d["available_actions"] = list_available_actions(user["role"], d["status"])
+        d["can_edit"] = can_edit(user["role"], d["status"], d["current_handler"])
+        d["available_actions"] = list_available_actions(user["role"], d["status"], d["current_handler"])
         return JSONResponse(d)
     finally:
         conn2.close()
@@ -233,10 +235,13 @@ async def process_action(request: Request):
                 {"detail": f"当前角色「{user['role']}」无权处理状态为「{row['status']}」的申请单"},
                 status_code=403
             )
-        ok, next_status, action_name, next_handler = validate_role_action(user["role"], row["status"], action)
+        ok, next_status, action_name, next_handler = validate_role_action(
+            user["role"], row["status"], action, row["current_handler"]
+        )
         if not ok:
+            error_msg = next_handler or f"当前用户({user['role']})无法对状态为「{row['status']}」的申请单执行「{action}」"
             return JSONResponse(
-                {"detail": f"当前用户({user['role']})无法对状态为「{row['status']}」的申请单执行「{action}」"},
+                {"detail": error_msg},
                 status_code=400
             )
         fields = {}
@@ -268,8 +273,8 @@ async def process_action(request: Request):
     try:
         result = conn2.execute("SELECT * FROM material_orders WHERE id = ?", (order_id,)).fetchone()
         d = row_to_dict(result)
-        d["can_edit"] = can_edit(user["role"], d["status"])
-        d["available_actions"] = list_available_actions(user["role"], d["status"])
+        d["can_edit"] = can_edit(user["role"], d["status"], d["current_handler"])
+        d["available_actions"] = list_available_actions(user["role"], d["status"], d["current_handler"])
         return JSONResponse(d)
     finally:
         conn2.close()
@@ -301,13 +306,16 @@ async def batch_action(request: Request):
                     "message": f"角色「{user['role']}」无权处理状态为「{row['status']}」的申请单"
                 })
                 continue
-            ok, next_status, action_name, next_handler = validate_role_action(user["role"], row["status"], data.action)
+            ok, next_status, action_name, next_handler = validate_role_action(
+                user["role"], row["status"], data.action, row["current_handler"]
+            )
             if not ok:
                 failed += 1
+                error_msg = next_handler or f"状态「{row['status']}」不支持操作「{data.action}」"
                 results.append({
                     "id": oid, "order_no": row["order_no"],
                     "success": False,
-                    "message": f"状态「{row['status']}」不支持操作「{data.action}」"
+                    "message": error_msg
                 })
                 continue
             conn.execute(
@@ -374,11 +382,11 @@ async def import_orders(request: Request):
                 failed_count += 1
                 conn.execute(
                     """INSERT INTO import_records
-                       (batch_id, order_no, row_index, status, result_type, error_message, payload)
-                       VALUES (?, ?, ?, 'failed', 'invalid', '必填字段缺失', ?)""",
+                       (batch_id, order_no, row_index, status, result_type, error_message, payload, retry_count)
+                       VALUES (?, ?, ?, 'failed', 'invalid', '必填字段缺失：缺少title', ?, 0)""",
                     (batch_id, order_no or f"ROW{idx}", idx, json.dumps(item, ensure_ascii=False))
                 )
-                results.append({"order_no": order_no or f"ROW{idx}", "success": False, "message": "必填字段缺失"})
+                results.append({"order_no": order_no or f"ROW{idx}", "success": False, "message": "必填字段缺失", "type": "invalid"})
                 continue
             existing = conn.execute(
                 "SELECT * FROM material_orders WHERE order_no = ?", (order_no,)
@@ -388,21 +396,21 @@ async def import_orders(request: Request):
                     conflict_count += 1
                     conn.execute(
                         """INSERT INTO import_records
-                           (batch_id, order_no, row_index, status, result_type, error_message, payload)
-                           VALUES (?, ?, ?, 'failed', 'conflict', '申请单号已存在', ?)""",
+                           (batch_id, order_no, row_index, status, result_type, error_message, payload, retry_count)
+                           VALUES (?, ?, ?, 'failed', 'conflict', '申请单号已存在（冲突）', ?, 0)""",
                         (batch_id, order_no, idx, json.dumps(item, ensure_ascii=False))
                     )
-                    results.append({"order_no": order_no, "success": False, "message": "申请单号已存在", "type": "conflict"})
+                    results.append({"order_no": order_no, "success": False, "message": "申请单号已存在（冲突）", "type": "conflict"})
                     continue
                 elif mode == "skip_conflict":
                     conflict_count += 1
                     conn.execute(
                         """INSERT INTO import_records
-                           (batch_id, order_no, row_index, status, result_type, error_message, payload)
-                           VALUES (?, ?, ?, 'skipped', 'conflict', '已跳过冲突', ?)""",
+                           (batch_id, order_no, row_index, status, result_type, error_message, payload, retry_count)
+                           VALUES (?, ?, ?, 'skipped', 'conflict', '已跳过冲突（单号已存在）', ?, 0)""",
                         (batch_id, order_no, idx, json.dumps(item, ensure_ascii=False))
                     )
-                    results.append({"order_no": order_no, "success": False, "message": "已跳过冲突", "type": "conflict"})
+                    results.append({"order_no": order_no, "success": False, "message": "已跳过冲突（单号已存在）", "type": "conflict"})
                     continue
                 elif mode == "overwrite":
                     try:
@@ -424,8 +432,8 @@ async def import_orders(request: Request):
                         )
                         conn.execute(
                             """INSERT INTO import_records
-                               (batch_id, order_no, row_index, status, result_type, error_message, payload)
-                               VALUES (?, ?, ?, 'success', 'overwrite', NULL, ?)""",
+                               (batch_id, order_no, row_index, status, result_type, error_message, payload, retry_count)
+                               VALUES (?, ?, ?, 'success', 'overwrite', NULL, ?, 0)""",
                             (batch_id, order_no, idx, json.dumps(item, ensure_ascii=False))
                         )
                         success_count += 1
@@ -434,11 +442,11 @@ async def import_orders(request: Request):
                         failed_count += 1
                         conn.execute(
                             """INSERT INTO import_records
-                               (batch_id, order_no, row_index, status, result_type, error_message, payload)
-                               VALUES (?, ?, ?, 'failed', 'error', ?, ?)""",
+                               (batch_id, order_no, row_index, status, result_type, error_message, payload, retry_count)
+                               VALUES (?, ?, ?, 'failed', 'error', ?, ?, 0)""",
                             (batch_id, order_no, idx, str(e), json.dumps(item, ensure_ascii=False))
                         )
-                        results.append({"order_no": order_no, "success": False, "message": str(e)})
+                        results.append({"order_no": order_no, "success": False, "message": str(e), "type": "error"})
                     continue
             try:
                 cur = conn.execute(
@@ -459,8 +467,8 @@ async def import_orders(request: Request):
                 )
                 conn.execute(
                     """INSERT INTO import_records
-                       (batch_id, order_no, row_index, status, result_type, error_message, payload)
-                       VALUES (?, ?, ?, 'success', 'new', NULL, ?)""",
+                       (batch_id, order_no, row_index, status, result_type, error_message, payload, retry_count)
+                       VALUES (?, ?, ?, 'success', 'new', NULL, ?, 0)""",
                     (batch_id, order_no, idx, json.dumps(item, ensure_ascii=False))
                 )
                 success_count += 1
@@ -469,11 +477,11 @@ async def import_orders(request: Request):
                 failed_count += 1
                 conn.execute(
                     """INSERT INTO import_records
-                       (batch_id, order_no, row_index, status, result_type, error_message, payload)
-                       VALUES (?, ?, ?, 'failed', 'error', ?, ?)""",
+                       (batch_id, order_no, row_index, status, result_type, error_message, payload, retry_count)
+                       VALUES (?, ?, ?, 'failed', 'error', ?, ?, 0)""",
                     (batch_id, order_no, idx, str(e), json.dumps(item, ensure_ascii=False))
                 )
-                results.append({"order_no": order_no, "success": False, "message": str(e)})
+                results.append({"order_no": order_no, "success": False, "message": str(e), "type": "error"})
         conn.execute(
             "UPDATE import_batches SET success_count = ?, failed_count = ?, conflict_count = ? WHERE id = ?",
             (success_count, failed_count, conflict_count, batch_id)
@@ -532,6 +540,9 @@ async def retry_import(request: Request):
                 results.append({"order_no": f"REC#{rid}", "success": False, "message": "记录不存在"})
                 failed_count += 1
                 continue
+            original_error = rec["error_message"] or ""
+            original_status = rec["status"]
+            result_type = rec["result_type"] or "error"
             try:
                 payload = json.loads(rec["payload"]) if rec["payload"] else {}
             except Exception:
@@ -539,22 +550,24 @@ async def retry_import(request: Request):
             order_no = payload.get("order_no") or rec["order_no"]
             title = payload.get("title")
             if not order_no or not title:
+                new_error = f"{original_error} → 重试失败：必填字段缺失" if original_error else "重试失败：必填字段缺失"
                 conn.execute(
-                    "UPDATE import_records SET retry_count = retry_count + 1, error_message = '必填字段缺失', updated_at = ? WHERE id = ?",
-                    (datetime.now().isoformat(sep=" ", timespec="seconds"), rid)
+                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'failed', error_message = ?, updated_at = ? WHERE id = ?",
+                    (new_error, datetime.now().isoformat(sep=" ", timespec="seconds"), rid)
                 )
-                results.append({"order_no": order_no, "success": False, "message": "必填字段缺失"})
+                results.append({"order_no": order_no, "success": False, "message": new_error})
                 failed_count += 1
                 continue
             existing = conn.execute(
                 "SELECT * FROM material_orders WHERE order_no = ?", (order_no,)
             ).fetchone()
             if existing and data.mode == "skip_conflict":
+                new_error = f"{original_error} → 重试跳过：已跳过冲突" if original_error else "重试跳过：已跳过冲突"
                 conn.execute(
-                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'skipped', error_message = '已跳过冲突' WHERE id = ?",
-                    (rid,)
+                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'skipped', error_message = ?, updated_at = ? WHERE id = ?",
+                    (new_error, datetime.now().isoformat(sep=" ", timespec="seconds"), rid)
                 )
-                results.append({"order_no": order_no, "success": False, "message": "已跳过冲突"})
+                results.append({"order_no": order_no, "success": False, "message": new_error})
                 failed_count += 1
                 continue
             try:
@@ -591,18 +604,20 @@ async def retry_import(request: Request):
                            VALUES (?, ?, '导入重试创建', NULL, '草稿', ?, ?, ?)""",
                         (cur.lastrowid, order_no, user["username"], user["role"], f"重试记录ID：{rid}")
                     )
+                new_error = f"{original_error} → 重试成功" if original_error else "重试成功"
                 conn.execute(
-                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'success', error_message = NULL WHERE id = ?",
-                    (rid,)
+                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'success', error_message = ?, updated_at = ? WHERE id = ?",
+                    (new_error, datetime.now().isoformat(sep=" ", timespec="seconds"), rid)
                 )
                 success_count += 1
-                results.append({"order_no": order_no, "success": True, "message": "重试成功"})
+                results.append({"order_no": order_no, "success": True, "message": new_error})
             except Exception as e:
+                new_error = f"{original_error} → 重试失败：{str(e)}" if original_error else f"重试失败：{str(e)}"
                 conn.execute(
-                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'failed', error_message = ? WHERE id = ?",
-                    (str(e), rid)
+                    "UPDATE import_records SET retry_count = retry_count + 1, status = 'failed', error_message = ?, updated_at = ? WHERE id = ?",
+                    (new_error, datetime.now().isoformat(sep=" ", timespec="seconds"), rid)
                 )
-                results.append({"order_no": order_no, "success": False, "message": str(e)})
+                results.append({"order_no": order_no, "success": False, "message": new_error})
                 failed_count += 1
     return JSONResponse({
         "total": len(data.record_ids), "success": success_count,
