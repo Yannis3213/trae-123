@@ -1,0 +1,7 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import AuditIsland from '../islands/AuditIsland.tsx';
+---
+<AppLayout title="审计轨迹" current="audit">
+  <AuditIsland client:load />
+</AppLayout>

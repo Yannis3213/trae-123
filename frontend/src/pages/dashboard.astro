@@ -1,0 +1,7 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import DashboardIsland from '../islands/DashboardIsland.tsx';
+---
+<AppLayout title="工作台" current="dashboard">
+  <DashboardIsland client:load />
+</AppLayout>

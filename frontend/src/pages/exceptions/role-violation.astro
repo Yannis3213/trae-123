@@ -1,0 +1,34 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+const codeBlock = `<code>/orders/订单ID</code>`;
+---
+<AppLayout title="异常演示：越权" current="">
+  <div class="card">
+    <h3 class="card-title">异常入口演示 · 越权 (UNAUTHORIZED)</h3>
+    <div class="banner warn">
+      <div>
+        <strong>场景1：质检主管替客服经理归档</strong><br />
+        三段流程是 <code>登记(CS_AGENT) → 核验(QC_SUPERVISOR) → 归档(CS_MANAGER)</code>。<br />
+        当订单处于 <code>stage=ARCHIVE</code> 时，只有 <code>CS_MANAGER</code> 能推进到「已同步」。<br />
+        若 <code>QC_SUPERVISOR</code> 尝试推进，后端返回 <code>403 Forbidden</code>：
+        <code>岗位【QC_SUPERVISOR】无权在【复核归档】环节推进状态</code>
+      </div>
+    </div>
+    <div class="banner error" style="margin-top: 12px;">
+      <div>
+        <strong>场景2：客服坐席跳处理环节</strong><br />
+        <code>CS_AGENT</code> 只能在 <code>REGISTER</code> 环节操作。若试图操作其他环节，同样被拦截。
+      </div>
+    </div>
+
+    <p style="margin-top: 16px;"><strong>复现步骤：</strong></p>
+    <ol>
+      <li>先用 <code>manager_zhao</code> 登录，选一个「审核通过(AUDIT_PASSED)」状态的单，记住 ID</li>
+      <li>退出登录 → 使用 <code>qc_liu</code>（质检主管）登录</li>
+      <li>直接访问该单详情页，路径为 <code set:html={codeBlock}></code></li>
+      <li>点击「推进至 已同步（客服经理归档）」，即触发越权拦截</li>
+    </ol>
+
+    <a href="/dashboard"><button class="primary" style="margin-top: 8px;">返回工作台 →</button></a>
+  </div>
+</AppLayout>

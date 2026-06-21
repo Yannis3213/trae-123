@@ -1,0 +1,43 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+const codeBlock = `POST /orders/batch-advance
+{
+  "success": 3,
+  "failed": 1,
+  "results": [
+    { "id": "A...", "success": true,  "status": "AUDIT_PASSED" },
+    { "id": "B...", "success": true,  "status": "AUDIT_PASSED" },
+    { "id": "C...", "success": false, "reason": "OLD_VERSION",
+      "message": "旧版本冲突：该修订单已被修改，请刷新后重试（OLD_VERSION）" },
+    { "id": "D...", "success": true,  "status": "SYNCED" }
+  ]
+}`;
+---
+<AppLayout title="异常演示：旧版本冲突" current="">
+  <div class="card">
+    <h3 class="card-title">异常入口演示 · 旧版本 (OLD_VERSION · 乐观锁冲突)</h3>
+    <div class="banner warn">
+      <div>
+        <strong>原理：</strong>知识修订单表使用 <code>@VersionColumn</code>（版本号）做乐观锁。<br />
+        推进/更新接口接收 <code>version</code> 字段，若与数据库当前版本不一致，返回 <code>409 Conflict</code>：
+        <code>旧版本冲突：该修订单已被修改，请刷新后重试（OLD_VERSION）</code>
+      </div>
+    </div>
+
+    <p style="margin-top: 16px;"><strong>复现步骤：</strong></p>
+    <ol>
+      <li>使用任意账号登录，打开一条知识修订单详情页（比如 <code>2026-K-06001</code>）</li>
+      <li>在详情页找到「编辑信息」，准备修改但先 <strong>不提交</strong></li>
+      <li>另外打开一个浏览器窗口（或在列表页打开另一个标签），修改同一条修订单的字段（比如修改下一处理人）并提交（此时 version 自增）</li>
+      <li>回到第一个窗口，直接提交编辑 —— 因为携带的是旧 version，即触发旧版本冲突</li>
+    </ol>
+    <p><strong>批量场景：</strong>批量推进时若某条的 version 过期，则在 <code>results[]</code> 中单独标记 <code>reason=OLD_VERSION</code>，其余正常处理。</p>
+
+    <a href="/dashboard"><button class="primary" style="margin-top: 8px;">返回工作台 →</button></a>
+  </div>
+
+  <div class="card">
+    <h4 class="card-title">批量推进结果示例</h4>
+    <pre set:html={codeBlock} style="background:#0f172a;color:#e2e8f0;padding:14px;border-radius:8px;overflow:auto;font-size:12px;white-space:pre;"></pre>
+  </div>
+</AppLayout>

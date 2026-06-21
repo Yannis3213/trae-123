@@ -1,0 +1,26 @@
+---
+import '../styles/global.css';
+import HeaderIsland from '../islands/HeaderIsland.tsx';
+import ToastIsland from '../islands/ToastIsland.tsx';
+
+interface Props {
+  title?: string;
+  current?: string;
+}
+const { title = '客服呼叫中心', current = '' } = Astro.props;
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{title}</title>
+  </head>
+  <body>
+    <HeaderIsland client:load current={current} />
+    <div class="container">
+      <slot />
+    </div>
+    <ToastIsland client:load />
+  </body>
+</html>

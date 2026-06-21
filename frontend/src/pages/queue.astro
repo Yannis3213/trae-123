@@ -1,0 +1,7 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import QueueIsland from '../islands/QueueIsland.tsx';
+---
+<AppLayout title="月底队列" current="queue">
+  <QueueIsland client:load />
+</AppLayout>

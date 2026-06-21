@@ -1,0 +1,9 @@
+---
+import AuthLayout from '../layouts/AuthLayout.astro';
+import LoginIsland from '../islands/LoginIsland.tsx';
+import ToastIsland from '../islands/ToastIsland.tsx';
+---
+<AuthLayout>
+  <LoginIsland client:load />
+  <ToastIsland client:load />
+</AuthLayout>

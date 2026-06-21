@@ -1,0 +1,28 @@
+{
+  "name": "krc-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Knowledge Revision Center Frontend - Astro + React Islands",
+  "scripts": {
+    "dev": "astro dev --port 8004 --host 0.0.0.0",
+    "start": "astro dev --port 8004",
+    "build": "astro build",
+    "preview": "astro preview --port 8004",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "@astrojs/react": "^3.0.10",
+    "@types/react": "^18.2.48",
+    "@types/react-dom": "^18.2.18",
+    "astro": "^4.2.0",
+    "dayjs": "^1.11.10",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "swr": "^2.2.4",
+    "zustand": "^4.5.0"
+  },
+  "devDependencies": {
+    "@astrojs/node": "^8.3.4",
+    "typescript": "^5.3.3"
+  }
+}

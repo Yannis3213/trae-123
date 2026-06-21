@@ -1,0 +1,7 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import OrdersListIsland from '../../islands/OrdersListIsland.tsx';
+---
+<AppLayout title="知识修订单列表" current="orders">
+  <OrdersListIsland client:load />
+</AppLayout>

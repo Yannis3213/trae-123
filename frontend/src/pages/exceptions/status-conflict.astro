@@ -1,0 +1,33 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+---
+<AppLayout title="异常演示：状态冲突" current="">
+  <div class="card">
+    <h3 class="card-title">异常入口演示 · 状态冲突 (STATUS_CONFLICT)</h3>
+    <div class="banner warn">
+      <div>
+        <strong>场景：</strong>知识修订单已推进到下一状态（如已从「待审核」变成「审核通过」），<br />
+        但本地仍使用旧状态或越权推进（比如在「登记」阶段让质检主管来操作），<br />
+        则会被拦截为 <code>STATUS_CONFLICT</code>：<code>无权在【登记】环节推进状态</code>
+      </div>
+    </div>
+
+    <p style="margin-top: 16px;"><strong>复现步骤：</strong></p>
+    <ol>
+      <li>使用 <code>agent_zhang</code>（客服坐席）登录</li>
+      <li>在详情页对一条 <code>stage=REGISTER, status=PENDING_AUDIT</code> 的修订单执行一次「推进到审核通过」（注意：坐席理论上是登记角色；而核验环节属于 QC_SUPERVISOR；若系统允许，你需要再找一条已处于 VERIFY 阶段的单）</li>
+      <li>或使用 <code>qc_liu</code>（质检主管）打开一条已完成 <code>SYNCED</code> 的单，<strong>尝试再次推进</strong>，此时状态已不允许继续推进</li>
+      <li>批量推进时，若某条已被他人先行推进（阶段和角色不匹配），则返回失败项：<code>reason=STATUS_CONFLICT</code></li>
+    </ol>
+
+    <div class="banner info" style="margin-top: 16px;">
+      <div>
+        <strong>三段状态严格映射：</strong><br />
+        <code>待审核（REGISTER / CS_AGENT / QC_SUPERVISOR 核验后进入）→ 审核通过（VERIFY / QC_SUPERVISOR 进入后到 ARCHIVE / CS_MANAGER）→ 已同步</code><br />
+        任何跳步、角色错配、已完成的再次推进，都会被识别为 STATUS_CONFLICT。
+      </div>
+    </div>
+
+    <a href="/dashboard"><button class="primary" style="margin-top: 14px;">返回工作台 →</button></a>
+  </div>
+</AppLayout>

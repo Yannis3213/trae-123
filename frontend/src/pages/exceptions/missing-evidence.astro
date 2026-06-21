@@ -1,0 +1,45 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+const codeBlock = `POST http://localhost:3004/orders/<order_id>/advance
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "version": 1,
+  "note": "我想直接推进但没带证据"
+}
+
+→ 400 OK
+{
+  "statusCode": 400,
+  "message": "缺少证据，推进前请先补充证据（MISSING_EVIDENCE）",
+  "error": "Bad Request"
+}`;
+---
+<AppLayout title="异常演示：缺证据" current="">
+  <div class="card">
+    <h3 class="card-title">异常入口演示 · 缺证据 (MISSING_EVIDENCE)</h3>
+    <div class="banner warn">
+      <div>
+        <strong>现象：</strong>修订单在推进到下一环节前，<code>hasEvidence=false</code> 且没有上传证据文件时，后端返回 <code>400 BadRequest</code>：
+        <br /><code>缺少证据，推进前请先补充证据（MISSING_EVIDENCE）</code>
+      </div>
+    </div>
+    <p><strong>复现步骤：</strong></p>
+    <ol>
+      <li>用 <code>agent_zhang</code>（客服坐席）登录</li>
+      <li>进入「知识修订单列表」→ 新建登记一个修订单，<strong>不</strong>附证据</li>
+      <li>找到该单，点击详情 → 点击「提交并推进」按钮（此时证据缺失）</li>
+      <li>即可看到缺证据异常提示</li>
+      <li>或通过 <code>POST /orders/:id/advance</code> 直接调用，不传 <code>evidences</code>，订单 <code>hasEvidence=false</code> 时必现</li>
+    </ol>
+    <div style="margin-top: 14px;">
+      <a href="/dashboard"><button class="primary">返回工作台 →</button></a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h4 class="card-title">接口示例</h4>
+    <pre set:html={codeBlock.replace(/</g, '&lt;')} style="background:#0f172a;color:#e2e8f0;padding:14px;border-radius:8px;overflow:auto;font-size:12px;white-space:pre;"></pre>
+  </div>
+</AppLayout>
