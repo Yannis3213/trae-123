@@ -34,12 +34,26 @@ export function useAuth() {
     return data;
   };
 
+  const switchRole = async (targetUserId: string) => {
+    if (!user) throw new Error('未登录');
+    const r = await fetch('/api/auth/switch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders(user) },
+      body: JSON.stringify({ targetUserId }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || '切换失败');
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    setUser(data);
+    return data;
+  };
+
   const logout = () => {
     localStorage.removeItem(STORAGE_KEY);
     setUser(null);
   };
 
-  return { user, login, logout, setUser };
+  return { user, login, switchRole, logout, setUser };
 }
 
 export function authHeaders(user: User | null): Record<string, string> {

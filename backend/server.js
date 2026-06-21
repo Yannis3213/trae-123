@@ -109,18 +109,27 @@ initSchema().then(() => {
     res.json({ id: user.id, username: user.username, name: user.name, role: user.role, roleLabel: ROLE_LABEL[user.role], storeId: user.store_id });
   });
 
+  app.post('/api/auth/switch', async (req, res) => {
+    const currentUser = getUserFromHeader(req);
+    if (!currentUser.id || !currentUser.role) return res.status(401).json({ error: '未登录，无法切换角色' });
+    const { targetUserId } = req.body;
+    if (!targetUserId) return res.status(400).json({ error: '缺少目标用户ID' });
+    const target = await get('SELECT * FROM users WHERE id = ?', [targetUserId]);
+    if (!target) return res.status(404).json({ error: '目标用户不存在' });
+    res.json({ id: target.id, username: target.username, name: target.name, role: target.role, roleLabel: ROLE_LABEL[target.role], storeId: target.store_id });
+  });
+
   app.get('/api/users', async (req, res) => {
     const user = getUserFromHeader(req);
     if (!user.role) return res.status(401).json({ error: '未登录' });
     const allUsers = await all('SELECT id, username, name, role, store_id FROM users ORDER BY role');
-    let list = allUsers;
-    if (!canViewAll(user)) {
-      list = list.map((u) => ({
-        id: u.id, name: u.name, role: u.role, store_id: u.store_id,
-        username: canViewAll(user) ? u.username : undefined,
-      }));
-    }
-    res.json(list.map((u) => ({ ...u, roleLabel: ROLE_LABEL[u.role] })));
+    const viewAll = canViewAll(user);
+    const list = allUsers.map((u) => {
+      const base = { id: u.id, name: u.name, role: u.role, store_id: u.store_id, roleLabel: ROLE_LABEL[u.role] };
+      if (viewAll) base.username = u.username;
+      return base;
+    });
+    res.json(list);
   });
 
   app.get('/api/stores', async (req, res) => {

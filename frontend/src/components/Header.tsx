@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import type { User } from './utils.tsx';
 import { useAuth, authHeaders } from './utils.tsx';
 
 export default function Header({ active }: { active: string }) {
-  const { user, logout, setUser, login } = useAuth();
+  const { user, logout, switchRole } = useAuth();
   const [users, setUsers] = useState<Array<{ id: string; name: string; role: string; roleLabel: string; store_id: string | null }>>([]);
   const [showSwitch, setShowSwitch] = useState(false);
+  const [switchError, setSwitchError] = useState('');
 
   const navs = [
     { key: 'home', label: '首页队列', href: '/' },
@@ -24,21 +24,15 @@ export default function Header({ active }: { active: string }) {
     setShowSwitch(true);
   };
 
-  const switchTo = async (u: any) => {
+  const doSwitch = async (u: any) => {
+    setSwitchError('');
     try {
-      const r = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: u.username, password: '123456' }),
-      });
-      const data = await r.json();
-      if (r.ok) {
-        localStorage.setItem('replenishment_user', JSON.stringify(data));
-        setUser(data);
-        setShowSwitch(false);
-        window.location.reload();
-      }
-    } catch {}
+      await switchRole(u.id);
+      setShowSwitch(false);
+      window.location.reload();
+    } catch (e: any) {
+      setSwitchError(e.message || '切换失败');
+    }
   };
 
   if (!user) return null;
@@ -68,7 +62,8 @@ export default function Header({ active }: { active: string }) {
         <div className="modal-mask" onClick={() => setShowSwitch(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3>切换演示角色</h3>
-            <p style={{ fontSize: 13, color: '#8c8c8c', marginBottom: 14 }}>用于模拟不同岗位查看系统效果（演示环境自动使用密码 123456）</p>
+            <p style={{ fontSize: 13, color: '#8c8c8c', marginBottom: 14 }}>用于模拟不同岗位查看系统效果</p>
+            {switchError && <div className="error-box">{switchError}</div>}
             <table>
               <thead>
                 <tr>
@@ -85,7 +80,7 @@ export default function Header({ active }: { active: string }) {
                     <td><span className={`tag ${u.role === 'reviewer' ? 'tag-revisit' : u.role === 'supervisor' ? 'tag-handling' : u.role === 'registrar' ? 'tag-pending' : 'tag-archived'}`}>{u.roleLabel}</span></td>
                     <td>{u.store_id || '-总部'}</td>
                     <td>
-                      <button className="btn btn-primary btn-sm" onClick={() => switchTo(u)}>切换</button>
+                      <button className="btn btn-primary btn-sm" onClick={() => doSwitch(u)}>切换</button>
                     </td>
                   </tr>
                 ))}
