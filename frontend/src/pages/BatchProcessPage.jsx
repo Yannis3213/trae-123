@@ -12,7 +12,8 @@ import { ordersApi, statisticsApi } from '../services/api.js';
 import { useAuthStore } from '../store/auth.js';
 import {
   OrderStatus, OrderStatusLabels, OrderStatusColors, ProcessAction,
-  ExceptionType, ExceptionTypeLabels, UserRole,
+  ExceptionType, ExceptionTypeLabels, ExceptionTypeColors, UserRole,
+  renderExamTag, renderLensTag, renderPickupTag,
 } from '../types/index.js';
 import dayjs from 'dayjs';
 
@@ -145,33 +146,19 @@ export default function BatchProcessPage() {
       title: '验光档案',
       dataIndex: 'exam_record',
       width: 100,
-      render: (v) => v
-        ? <Tag color="green">已完善</Tag>
-        : <Tag color="red">缺失</Tag>,
+      render: (v) => { const t = renderExamTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
       title: '镜片订购',
       dataIndex: 'lens_order',
       width: 100,
-      render: (v, r) => {
-        if (!v) return <Tag color="red">缺失</Tag>;
-        try {
-          const lens = typeof v === 'string' ? JSON.parse(v) : v;
-          const deadline = dayjs(lens.order_deadline);
-          if (deadline.isBefore(dayjs())) {
-            return <Tag color="red">已超时</Tag>;
-          }
-          return <Tag color="green">已完善</Tag>;
-        } catch {
-          return <Tag color="green">已完善</Tag>;
-        }
-      },
+      render: (v) => { const t = renderLensTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
       title: '取镜通知',
       dataIndex: 'pickup_notification',
       width: 100,
-      render: (v) => v ? <Tag color="green">已填</Tag> : <Tag color="orange">未填</Tag>,
+      render: (v) => { const t = renderPickupTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     { title: '创建人', dataIndex: 'created_by_name', width: 90 },
     {
@@ -424,13 +411,7 @@ export default function BatchProcessPage() {
                               {order?.patient_name && ` · ${order.patient_name}`}
                             </span>
                           </span>
-                          <Tag color={
-                            f.exception_type === ExceptionType.MISSING_EVIDENCE ? 'orange'
-                              : f.exception_type === ExceptionType.PERMISSION_DENIED ? 'red'
-                                : f.exception_type === ExceptionType.VERSION_CONFLICT ? 'purple'
-                                  : f.exception_type === ExceptionType.STATUS_CONFLICT ? 'blue'
-                                    : 'default'
-                          }>
+                          <Tag color={ExceptionTypeColors[f.exception_type] || 'default'}>
                             {ExceptionTypeLabels[f.exception_type] || f.exception_type}
                           </Tag>
                         </div>

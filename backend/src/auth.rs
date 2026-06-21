@@ -1,7 +1,8 @@
 use crate::models::{User, UserRole, LoginRequest, LoginResponse, UserInfo};
 use crate::db::DbPool;
-use rocket::{Request, State, Outcome};
+use rocket::Request;
 use rocket::http::Status;
+use rocket::outcome::Outcome;
 use rocket::request::{self, FromRequest};
 use serde::{Deserialize, Serialize};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};

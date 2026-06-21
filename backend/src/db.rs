@@ -6,9 +6,6 @@ use bcrypt::{hash, DEFAULT_COST};
 
 pub type DbPool = Arc<Pool<SqliteConnectionManager>>;
 
-#[rocket_sync_db_pools::database("clinic_db")]
-pub struct DbConn;
-
 pub fn init_pool() -> DbPool {
     let manager = SqliteConnectionManager::file("clinic_orders.db");
     let pool = Pool::new(manager).expect("Failed to create connection pool");
@@ -199,6 +196,8 @@ fn seed_demo_orders(conn: &Connection) -> Result<(), Box<dyn std::error::Error>>
     }
 
     let now = chrono::Utc::now();
+    let ts = |offset_hours: i64| (now + chrono::Duration::hours(offset_hours)).to_rfc3339();
+    let ts_dt = |offset_hours: i64| now + chrono::Duration::hours(offset_hours);
 
     let exam1 = serde_json::to_string(&crate::models::EyeExamRecord {
         left_sphere: -2.5, left_cylinder: -0.5, left_axis: 90,
@@ -219,67 +218,198 @@ fn seed_demo_orders(conn: &Connection) -> Result<(), Box<dyn std::error::Error>>
         right_lens_material: "树脂1.56".to_string(),
         frame_model: "FR-A1001".to_string(),
         frame_color: "黑色".to_string(),
-        order_deadline: now + chrono::Duration::days(3),
-        ordered_at: Some(now),
+        order_deadline: ts_dt(72),
+        ordered_at: Some(ts_dt(0)),
         supplier_name: "阳光眼镜供应商".to_string(),
     }).unwrap();
+
+    let lens2 = serde_json::to_string(&crate::models::LensOrderInfo {
+        left_lens_type: "散光定制".to_string(),
+        right_lens_type: "散光定制".to_string(),
+        left_lens_material: "树脂1.67".to_string(),
+        right_lens_material: "树脂1.67".to_string(),
+        frame_model: "FR-B2002".to_string(),
+        frame_color: "银色".to_string(),
+        order_deadline: ts_dt(120),
+        ordered_at: Some(ts_dt(-6)),
+        supplier_name: "精益光学定制".to_string(),
+    }).unwrap();
+
+    let pickup1 = serde_json::to_string(&crate::models::PickupNotification {
+        notified_at: Some(ts_dt(-12)),
+        notification_method: "电话+短信".to_string(),
+        notification_evidence: "通话录音记录编号 CALL-20250602-001，短信回执已送达".to_string(),
+        picked_up_at: Some(ts_dt(-2)),
+        recipient_name: Some("周小华".to_string()),
+        recipient_id: Some("110101198505055678".to_string()),
+    }).unwrap();
+
+    let pickup2 = serde_json::to_string(&crate::models::PickupNotification {
+        notified_at: Some(ts_dt(-36)),
+        notification_method: "短信".to_string(),
+        notification_evidence: "短信系统记录 MSG-20250601-088，患者确认回复".to_string(),
+        picked_up_at: None,
+        recipient_name: None,
+        recipient_id: None,
+    }).unwrap();
+
+    let exam_atts_1 = serde_json::to_string(&vec![
+        crate::models::AttachmentRef {
+            id: "att_exam_001".to_string(),
+            file_name: "验光单-赵小明.pdf".to_string(),
+            file_type: "application/pdf".to_string(),
+            uploaded_at: ts_dt(0),
+            uploaded_by: "user_opt_001".to_string(),
+        },
+    ]).unwrap();
+
+    let lens_atts_1 = serde_json::to_string(&vec![
+        crate::models::AttachmentRef {
+            id: "att_lens_001".to_string(),
+            file_name: "镜片订购确认单.pdf".to_string(),
+            file_type: "application/pdf".to_string(),
+            uploaded_at: ts_dt(1),
+            uploaded_by: "user_opt_001".to_string(),
+        },
+    ]).unwrap();
 
     let orders = vec![
         (
             "order_001", "ORD202506010001", "赵小明", "13800138001", Some("110101199001011234"),
-            Some(&exam1), "[]", Some(&lens1), "[]", None,
-            "pending_correction", "user_opt_001", "张明",
+            Some(&exam1), exam_atts_1.as_str(), Some(&lens1), lens_atts_1.as_str(), None,
+            "pending_correction", "user_opt_001", "张明", 2,
+            Some("第一次验光瞳距测量有误，已重新测量；镜片订购确认单已补充上传"),
         ),
         (
             "order_002", "ORD202506010002", "孙小红", "13900139002", None,
-            Some(&exam2), "[]", None, "[]", None,
-            "under_review", "user_opt_002", "李芳",
+            Some(&exam2), "[]", Some(&lens2), "[]", None,
+            "under_review", "user_opt_002", "李芳", 1, None,
         ),
         (
             "order_003", "ORD202506010003", "周小华", "13700137003", Some("110101198505055678"),
-            Some(&exam1), "[]", Some(&lens1), "[]", None,
-            "completed", "user_opt_001", "张明",
+            Some(&exam1), "[]", Some(&lens1), "[]", Some(&pickup1),
+            "completed", "user_opt_001", "张明", 4, None,
         ),
         (
             "order_004", "ORD202506010004", "吴小军", "13600136004", None,
             None, "[]", None, "[]", None,
-            "pending_correction", "user_opt_002", "李芳",
+            "pending_correction", "user_opt_002", "李芳", 1,
+            Some("缺少验光档案和镜片订购信息，请尽快补全"),
         ),
         (
             "order_005", "ORD202506010005", "郑小丽", "13500135005", Some("110101199212123456"),
-            Some(&exam2), "[]", Some(&lens1), "[]", None,
-            "under_review", "user_opt_001", "张明",
+            Some(&exam2), "[]", Some(&lens2), "[]", Some(&pickup2),
+            "under_review", "user_opt_001", "张明", 3, None,
         ),
     ];
 
     for (id, order_no, patient_name, patient_phone, patient_id_card,
          exam_record, exam_atts, lens_order, lens_atts, pickup_notification,
-         status, created_by, created_by_name) in orders {
+         status, created_by, created_by_name, version, correction_notes) in orders {
 
-        let pickup = pickup_notification.map(|p: &str| p.to_string());
+        let pickup = pickup_notification.cloned();
         conn.execute(
             "INSERT INTO glasses_orders (
                 id, order_no, patient_name, patient_phone, patient_id_card,
                 exam_record, exam_evidence_attachments, lens_order, lens_order_evidence_attachments,
-                pickup_notification, status, created_by, created_by_name, created_at, version
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)",
+                pickup_notification, status, created_by, created_by_name, created_at, updated_by, updated_at, version, correction_notes
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 id, order_no, patient_name, patient_phone, patient_id_card,
                 exam_record, exam_atts, lens_order, lens_atts,
-                pickup, status, created_by, created_by_name, now.to_rfc3339()
+                pickup, status, created_by, created_by_name, ts(-72),
+                if version > 1 { Some(created_by.to_string()) } else { None as Option<String> },
+                if version > 1 { Some(ts(-24)) } else { None as Option<String> },
+                version, correction_notes
             ],
         )?;
+    }
 
-        let rec_id = format!("proc_{}", id);
+    let proc_records = vec![
+        ("proc_001_create", "order_001", "user_opt_001", "张明", "create", "", "pending_correction", "创建配镜订单：赵小明", ts(-72)),
+        ("proc_001_correct", "order_001", "user_opt_001", "张明", "correct", "pending_correction", "pending_correction", "补正：重新测量瞳距，上传验光单和镜片订购确认单", ts(-24)),
+        ("proc_002_create", "order_002", "user_opt_002", "李芳", "create", "", "pending_correction", "创建配镜订单：孙小红（散光定制）", ts(-60)),
+        ("proc_002_submit", "order_002", "user_opt_002", "李芳", "submit_for_review", "pending_correction", "under_review", "提交复核，验光档案和镜片订购信息已齐全", ts(-48)),
+        ("proc_003_create", "order_003", "user_opt_001", "张明", "create", "", "pending_correction", "创建配镜订单：周小华", ts(-168)),
+        ("proc_003_submit", "order_003", "user_opt_001", "张明", "submit_for_review", "pending_correction", "under_review", "提交复核", ts(-144)),
+        ("proc_003_approve", "order_003", "user_eye_001", "王医生", "approve", "under_review", "under_review", "医生通过：验光数据正常，镜片订购时限符合要求", ts(-120)),
+        ("proc_003_complete", "order_003", "user_ops_001", "刘主管", "complete", "under_review", "completed", "办结：患者已取镜，电话+短信通知，签收回执齐全", ts(-2)),
+        ("proc_004_create", "order_004", "user_opt_002", "李芳", "create", "", "pending_correction", "创建配镜订单：吴小军（信息不全待补正）", ts(-36)),
+        ("proc_005_create", "order_005", "user_opt_001", "张明", "create", "", "pending_correction", "创建配镜订单：郑小丽", ts(-96)),
+        ("proc_005_correct", "order_005", "user_opt_001", "张明", "correct", "pending_correction", "pending_correction", "补正：补充取镜通知信息（已短信通知）", ts(-60)),
+        ("proc_005_submit", "order_005", "user_opt_001", "张明", "submit_for_review", "pending_correction", "under_review", "提交复核", ts(-36)),
+        ("proc_005_sendback", "order_005", "user_eye_002", "陈医生", "send_back_for_correction", "under_review", "pending_correction", "退回补正：散光轴位标注不清晰，请补充验光原始记录", ts(-30)),
+        ("proc_005_resubmit", "order_005", "user_opt_001", "张明", "submit_for_review", "pending_correction", "under_review", "重新提交：已补充验光原始记录和轴位说明", ts(-12)),
+    ];
+
+    for (id, oid, uid, uname, action, prev, new, notes, t) in proc_records {
         conn.execute(
-            "INSERT INTO processing_records (
-                id, order_id, processed_by, processed_by_name, action,
-                previous_status, new_status, notes, processed_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                rec_id, id, created_by, created_by_name, "create",
-                "", status, "创建配镜订单", now.to_rfc3339()
-            ],
+            "INSERT INTO processing_records (id, order_id, processed_by, processed_by_name, action, previous_status, new_status, notes, processed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![id, oid, uid, uname, action, prev, new, notes, t],
+        )?;
+    }
+
+    let attachments = vec![
+        ("att_exam_001", "order_001", "验光单-赵小明.pdf", "application/pdf", 204800, ts(-70), "user_opt_001", "exam_evidence"),
+        ("att_lens_001", "order_001", "镜片订购确认单.pdf", "application/pdf", 156000, ts(-24), "user_opt_001", "lens_order_evidence"),
+        ("att_exam_002", "order_002", "验光原始记录-孙小红.jpg", "image/jpeg", 512000, ts(-60), "user_opt_002", "exam_evidence"),
+        ("att_lens_002", "order_002", "散光定制镜片合同.pdf", "application/pdf", 307200, ts(-50), "user_opt_002", "lens_order_evidence"),
+        ("att_exam_003", "order_003", "验光单-周小华.pdf", "application/pdf", 198000, ts(-168), "user_opt_001", "exam_evidence"),
+        ("att_pickup_003", "order_003", "取镜签收回执.jpg", "image/jpeg", 420000, ts(-2), "user_ops_001", "pickup_evidence"),
+        ("att_exam_005_v1", "order_005", "验光单-郑小丽-v1.jpg", "image/jpeg", 380000, ts(-96), "user_opt_001", "exam_evidence"),
+        ("att_exam_005_v2", "order_005", "验光原始记录-轴位说明.pdf", "application/pdf", 256000, ts(-12), "user_opt_001", "exam_evidence"),
+    ];
+
+    for (id, oid, fname, ftype, fsize, t, uid, cat) in attachments {
+        conn.execute(
+            "INSERT INTO attachments (id, order_id, file_name, file_type, file_data, file_size, uploaded_at, uploaded_by, category) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![id, oid, fname, ftype, None as Option<Vec<u8>>, fsize, t, uid, cat],
+        )?;
+    }
+
+    let exceptions = vec![
+        ("exc_001_missing", "order_004", "missing_evidence", "缺少验光档案记录，无法提交复核", "submit_for_review", "user_opt_002", ts(-30)),
+        ("exc_001_permission", "order_002", "permission_denied", "验光师无权执行「通过处理」操作，该操作仅限眼科医生", "approve", "user_opt_001", ts(-40)),
+        ("exc_001_version", "order_005", "version_conflict", "版本冲突：期望版本2，当前版本3（验光师已补充了取镜通知信息）", "correct_order", "user_opt_002", ts(-36)),
+        ("exc_001_status", "order_003", "status_conflict", "当前订单状态为办结，不允许执行退回补正操作", "send_back_for_correction", "user_eye_002", ts(-1)),
+        ("exc_001_deadline", "order_002", "deadline_exceeded", "镜片订购已超过时限（截止：2025-06-06），请先确认供应商是否能按期交货", "approve", "user_eye_001", ts(-10)),
+    ];
+
+    for (id, oid, etype, reason, op, oper, t) in exceptions {
+        conn.execute(
+            "INSERT INTO exception_records (id, order_id, exception_type, reason, operation, operator, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, oid, etype, reason, op, oper, t],
+        )?;
+    }
+
+    let audit_notes = vec![
+        ("audit_001", "order_001", "user_eye_001", "王医生", "请确认瞳距是否已重新测量，旧数据 60mm 与新数据 62mm 有差异，建议以最新验光单为准。", ts(-20)),
+        ("audit_002", "order_001", "user_opt_001", "张明", "已确认，使用最新一次验光的瞳距 62mm，验光单已重新上传。", ts(-18)),
+        ("audit_003", "order_005", "user_eye_002", "陈医生", "散光轴位 45°/135° 需要查看原始验光仪打印记录，目前描述不够清晰。", ts(-30)),
+        ("audit_004", "order_005", "user_opt_001", "张明", "已补充验光仪原始记录PDF，轴位数据准确，是定制镜片的特殊要求。", ts(-12)),
+        ("audit_005", "order_003", "user_ops_001", "刘主管", "此订单流程完整，所有证据齐全，已办结归档。", ts(-2)),
+    ];
+
+    for (id, oid, uid, uname, content, t) in audit_notes {
+        conn.execute(
+            "INSERT INTO audit_notes (id, order_id, author, author_name, content, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, oid, uid, uname, content, t],
+        )?;
+    }
+
+    let notifications = vec![
+        ("notif_001", "user_eye_001", Some("order_002"), "新配镜订单待处理", "配镜订单 ORD202506010002 已提交，请眼科医生处理", 0, ts(-48)),
+        ("notif_002", "user_eye_002", Some("order_002"), "新配镜订单待处理", "配镜订单 ORD202506010002 已提交，请眼科医生处理", 0, ts(-48)),
+        ("notif_003", "user_eye_001", Some("order_005"), "新配镜订单待处理", "配镜订单 ORD202506010005 已重新提交，请眼科医生处理", 0, ts(-12)),
+        ("notif_004", "user_eye_002", Some("order_005"), "新配镜订单待处理", "配镜订单 ORD202506010005 已重新提交，请眼科医生处理", 1, ts(-12)),
+        ("notif_005", "user_opt_001", Some("order_005"), "配镜订单需补正", "配镜订单 ORD202506010005 已退回，请验光师补正：散光轴位标注不清晰", 1, ts(-30)),
+        ("notif_006", "user_ops_001", Some("order_003"), "配镜订单已办结", "配镜订单 ORD202506010003 已办结归档", 1, ts(-2)),
+    ];
+
+    for (id, uid, oid, title, content, read, t) in notifications {
+        conn.execute(
+            "INSERT INTO notifications (id, user_id, order_id, title, content, is_read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, uid, oid, title, content, read, t],
         )?;
     }
 

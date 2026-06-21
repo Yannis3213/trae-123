@@ -15,7 +15,8 @@ import { ordersApi, attachmentApi } from '../services/api.js';
 import { useAuthStore } from '../store/auth.js';
 import {
   OrderStatus, OrderStatusLabels, OrderStatusColors, ProcessAction,
-  ExceptionType, ExceptionTypeLabels, UserRole,
+  ExceptionType, ExceptionTypeLabels, ExceptionTypeColors, UserRole,
+  renderExamTag, renderLensTag, renderPickupTag,
 } from '../types/index.js';
 import dayjs from 'dayjs';
 
@@ -304,11 +305,14 @@ export default function OrderDetailPage() {
             title={<span><EyeOutlined style={{ color: '#1677ff', marginRight: 8 }} />验光档案</span>}
             style={{ marginBottom: 20 }}
             extra={
-              order.exam_record
-                ? <Tag color="green">已完善</Tag>
-                : <Tooltip title="请验光师补全验光档案信息">
-                    <Tag color="orange">待补充</Tag>
-                  </Tooltip>
+              (() => {
+                const t = renderExamTag(order.exam_record);
+                return t.color === 'green'
+                  ? <Tag color="green">已完善</Tag>
+                  : <Tooltip title="请验光师补全验光档案信息">
+                      <Tag color={t.color}>{t.text}</Tag>
+                    </Tooltip>;
+              })()
             }
           >
             {order.exam_record ? (
@@ -370,9 +374,10 @@ export default function OrderDetailPage() {
             title={<span><ShoppingCartOutlined style={{ color: '#52c41a', marginRight: 8 }} />镜片订购</span>}
             style={{ marginBottom: 20 }}
             extra={
-              order.lens_order
-                ? <Tag color="green">已完善</Tag>
-                : <Tag color="orange">待补充</Tag>
+              (() => {
+                const t = renderLensTag(order.lens_order);
+                return <Tag color={t.color}>{t.text}</Tag>;
+              })()
             }
           >
             {order.lens_order ? (
@@ -404,9 +409,10 @@ export default function OrderDetailPage() {
           <Card
             title={<span><BellOutlined style={{ color: '#fa8c16', marginRight: 8 }} />取镜通知</span>}
             extra={
-              order.pickup_notification
-                ? <Tag color="green">已通知</Tag>
-                : <Tag color="default">未发起</Tag>
+              (() => {
+                const t = renderPickupTag(order.pickup_notification);
+                return <Tag color={t.color}>{t.text}</Tag>;
+              })()
             }
           >
             {order.pickup_notification ? (
@@ -535,7 +541,9 @@ export default function OrderDetailPage() {
               {exceptions.map((e) => (
                 <div key={e.id} className="exception-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                    <Badge status="warning" text={<strong style={{ color: '#cf1322' }}>{ExceptionTypeLabels[e.exception_type] || e.exception_type}</strong>} />
+                    <Tag color={ExceptionTypeColors[e.exception_type] || 'default'} style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>
+                      {ExceptionTypeLabels[e.exception_type] || e.exception_type}
+                    </Tag>
                     <span style={{ fontSize: 12, color: '#8c8c8c' }}>{dayjs(e.created_at).format('YYYY-MM-DD HH:mm')}</span>
                   </div>
                   <div style={{ fontSize: 13, color: '#595959', lineHeight: 1.6 }}>

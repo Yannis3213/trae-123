@@ -3,7 +3,7 @@ import { Tabs, Table, Tag, Button, Input, Space, Select, Badge, Empty } from 'an
 import { PlusOutlined, SearchOutlined, ReloadOutlined, FilterOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ordersApi, statisticsApi } from '../services/api.js';
-import { OrderStatus, OrderStatusLabels, OrderStatusColors, UserRole } from '../types/index.js';
+import { OrderStatus, OrderStatusLabels, OrderStatusColors, UserRole, renderExamTag, renderLensTag, renderPickupTag } from '../types/index.js';
 import { useAuthStore } from '../store/auth.js';
 import dayjs from 'dayjs';
 
@@ -101,19 +101,19 @@ export default function OrdersListPage() {
       title: '验光档案',
       dataIndex: 'exam_record',
       width: 100,
-      render: (v) => v ? <Tag color="green">已完善</Tag> : <Tag color="orange">待补充</Tag>,
+      render: (v) => { const t = renderExamTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
       title: '镜片订购',
       dataIndex: 'lens_order',
       width: 100,
-      render: (v) => v ? <Tag color="green">已完善</Tag> : <Tag color="orange">待补充</Tag>,
+      render: (v) => { const t = renderLensTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
       title: '取镜通知',
       dataIndex: 'pickup_notification',
       width: 100,
-      render: (v) => v ? <Tag color="green">已通知</Tag> : <Tag color="default">未发起</Tag>,
+      render: (v) => { const t = renderPickupTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     { title: '创建人', dataIndex: 'created_by_name', width: 90 },
     {
@@ -138,7 +138,7 @@ export default function OrdersListPage() {
           <Button type="link" size="small" onClick={() => navigate(`/orders/${r.id}`)}>
             详情
           </Button>
-          {r.status === OrderStatus.PENDING_CORRECTION && user?.role === UserRole.OPTOMETRIST && (
+          {(r.status === OrderStatus.PENDING_CORRECTION || r.status === OrderStatus.REJECTED) && user?.role === UserRole.OPTOMETRIST && (
             <Button type="link" size="small" onClick={() => navigate(`/orders/${r.id}`)}>
               补正
             </Button>

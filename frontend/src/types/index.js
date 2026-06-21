@@ -1,3 +1,5 @@
+import dayjs from 'dayjs';
+
 export const UserRole = {
   OPTOMETRIST: 'optometrist',
   OPHTHALMOLOGIST: 'ophthalmologist',
@@ -66,3 +68,42 @@ export const ExceptionTypeLabels = {
   [ExceptionType.OVERWRITE_ATTEMPT]: '覆盖写入',
   [ExceptionType.DEADLINE_EXCEEDED]: '超时',
 };
+
+export const ExceptionTypeColors = {
+  [ExceptionType.MISSING_EVIDENCE]: 'orange',
+  [ExceptionType.PERMISSION_DENIED]: 'red',
+  [ExceptionType.VERSION_CONFLICT]: 'purple',
+  [ExceptionType.STATUS_CONFLICT]: 'blue',
+  [ExceptionType.DUPLICATE_RECORD]: 'orange',
+  [ExceptionType.OVERWRITE_ATTEMPT]: 'red',
+  [ExceptionType.DEADLINE_EXCEEDED]: 'red',
+};
+
+export const getExceptionTypeColor = (type) => ExceptionTypeColors[type] || 'default';
+export const getExceptionTypeLabel = (type) => ExceptionTypeLabels[type] || type;
+
+export const ModuleStatus = {
+  COMPLETE: 'complete',
+  INCOMPLETE: 'incomplete',
+  OVERDUE: 'overdue',
+  NOT_STARTED: 'not_started',
+};
+
+export const renderExamTag = (exam) => exam
+  ? { color: 'green', text: '已完善' }
+  : { color: 'orange', text: '待补充' };
+
+export const renderLensTag = (lens) => {
+  if (!lens) return { color: 'red', text: '缺失' };
+  try {
+    const l = typeof lens === 'string' ? JSON.parse(lens) : lens;
+    if (l.order_deadline && dayjs(l.order_deadline).isBefore(dayjs())) {
+      return { color: 'red', text: '已超时' };
+    }
+  } catch (_) {}
+  return { color: 'green', text: '已完善' };
+};
+
+export const renderPickupTag = (pickup) => pickup
+  ? { color: 'green', text: '已通知' }
+  : { color: 'default', text: '未发起' };
