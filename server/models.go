@@ -113,6 +113,17 @@ type BatchAdvanceRequest struct {
 	TargetStatus string `json:"target_status" binding:"required"`
 }
 
+type BatchAdvanceItem struct {
+	FormNo        string `json:"form_no" binding:"required"`
+	TargetStatus  string `json:"target_status" binding:"required"`
+	EvidenceIDs   string `json:"evidence_ids"`
+	ClientVersion string `json:"client_version"`
+}
+
+type BatchAdvanceRequestV2 struct {
+	Items []BatchAdvanceItem `json:"items" binding:"required"`
+}
+
 type EvidenceUploadRequest struct {
 	FileName string `json:"file_name" binding:"required"`
 	FilePath string `json:"file_path" binding:"required"`

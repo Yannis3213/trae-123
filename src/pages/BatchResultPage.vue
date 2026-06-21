@@ -1,96 +1,287 @@
 <template>
-  <div class="p-6">
-    <div v-if="batchData" class="space-y-6">
-      <div class="bg-white rounded-lg shadow-sm p-6">
-        <div class="flex items-center justify-between mb-4">
-          <h2 class="text-lg font-bold text-primary">批量导入结果</h2>
-          <el-button @click="$router.back()">返回</el-button>
+  <div class="min-h-screen p-6" style="background: #F5F6FA;">
+    <div v-if="batchData" class="space-y-6 max-w-[1400px] mx-auto">
+      <el-breadcrumb separator="/" class="mb-2">
+        <el-breadcrumb-item :to="{ path: '/batch' }">批量管理</el-breadcrumb-item>
+        <el-breadcrumb-item>批次详情</el-breadcrumb-item>
+      </el-breadcrumb>
+
+      <div class="rounded-xl shadow-sm p-6 border" style="background: #fff; border-color: #E5E7EB;">
+        <div class="flex items-center justify-between mb-5">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-lg flex items-center justify-center" style="background: #1B2A4A;">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+            </div>
+            <div>
+              <h2 class="text-xl font-bold" style="color: #1B2A4A;">批量导入结果</h2>
+              <p class="text-sm text-gray-500 mt-0.5">批次号：{{ batchData.batch_no }}</p>
+            </div>
+          </div>
+          <el-button @click="$router.back()" style="color: #1B2A4A; border-color: #1B2A4A;">返回</el-button>
         </div>
 
-        <el-descriptions :column="3" border>
-          <el-descriptions-item label="批次号">{{ batchData.batch_no }}</el-descriptions-item>
-          <el-descriptions-item label="总数">{{ batchData.total }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag :type="batchData.status === 'completed' ? 'success' : 'warning'" size="small">
-              {{ batchData.status === 'completed' ? '已完成' : '导入中' }}
-            </el-tag>
+        <el-descriptions :column="5" border size="default">
+          <el-descriptions-item label="批次号">
+            <span class="font-semibold" style="color: #1B2A4A;">{{ batchData.batch_no }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="总数">
+            <span class="font-bold text-lg">{{ batchData.total }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="成功数">
-            <span class="text-green-600 font-bold">{{ batchData.success_count }}</span>
+            <span class="font-bold text-lg" style="color: #10B981;">{{ batchData.success_count }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="失败数">
-            <span class="text-red-500 font-bold">{{ batchData.fail_count }}</span>
+            <span class="font-bold text-lg" style="color: #EF4444;">{{ batchData.fail_count }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="导入时间">{{ batchData.created_at }}</el-descriptions-item>
+          <el-descriptions-item label="导入时间">
+            <span class="text-gray-600">{{ batchData.created_at }}</span>
+          </el-descriptions-item>
         </el-descriptions>
-
-        <div class="mt-4 flex gap-3 items-center">
-          <el-select v-model="advanceTarget" placeholder="选择推进目标" style="width: 200px">
-            <el-option label="推进到待补正" value="pending_rectify" />
-            <el-option label="推进到待办理" value="pending_process" />
-            <el-option label="推进到待复核" value="pending_review" />
-            <el-option label="推进到已归档" value="archived" />
-          </el-select>
-          <el-button type="primary" :loading="advancing" :disabled="!advanceTarget" @click="handleAdvance">
-            批量推进
-          </el-button>
-        </div>
       </div>
 
-      <div v-if="advanceResult" class="bg-white rounded-lg shadow-sm p-6">
-        <h3 class="text-base font-bold text-primary mb-4">推进结果</h3>
-        <div class="grid grid-cols-2 gap-4 mb-4">
-          <div class="bg-green-50 rounded-lg p-4 text-center">
-            <div class="text-2xl font-bold text-green-600">{{ advanceResult.advanced_count }}</div>
-            <div class="text-sm text-gray-500 mt-1">推进成功</div>
+      <div class="rounded-xl shadow-sm p-6 border" style="background: #fff; border-color: #E5E7EB;">
+        <div class="flex items-center justify-between mb-5">
+          <div class="flex items-center gap-3">
+            <div class="w-8 h-8 rounded-md flex items-center justify-center" style="background: #E8913A15;">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" style="color: #E8913A;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+            </div>
+            <h3 class="text-base font-bold" style="color: #1B2A4A;">批量推进表单</h3>
+            <el-tag type="info" effect="plain" size="small">仅显示成功导入的表单</el-tag>
           </div>
-          <div class="bg-red-50 rounded-lg p-4 text-center">
-            <div class="text-2xl font-bold text-red-500">{{ advanceResult.fail_count }}</div>
-            <div class="text-sm text-gray-500 mt-1">推进失败</div>
+          <el-button
+            type="primary"
+            :loading="advancing"
+            :disabled="!hasSelectedTarget"
+            size="default"
+            style="background: #E8913A; border-color: #E8913A;"
+            @click="handleAdvance"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 inline-block mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+            </svg>
+            执行批量推进
+          </el-button>
+        </div>
+
+        <el-table
+          :data="advanceEditableItems"
+          stripe
+          border
+          size="default"
+          style="width: 100%"
+          :row-class-name="advanceRowClassName"
+        >
+          <el-table-column type="index" label="#" width="50" align="center" />
+          <el-table-column prop="form_no" label="表单编号" width="150" fixed="left">
+            <template #default="{ row }">
+              <span class="font-mono font-semibold" style="color: #1B2A4A;">{{ row.form_no }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="title" label="标题" min-width="220" show-overflow-tooltip />
+          <el-table-column label="当前状态" width="120" align="center">
+            <template #default="{ row }">
+              <StatusTag v-if="row.status" :status="row.status" size="small" effect="light" />
+              <span v-else class="text-gray-400">-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="目标状态" width="150" align="center">
+            <template #default="{ row, $index }">
+              <el-select
+                v-model="advanceForm[$index].target_status"
+                placeholder="请选择"
+                size="small"
+                style="width: 100%;"
+                :disabled="row.status === 'archived'"
+              >
+                <el-option
+                  v-for="opt in STATUS_OPTIONS"
+                  :key="opt.value"
+                  :label="opt.label"
+                  :value="opt.value"
+                  :disabled="opt.value === row.status"
+                />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="证据编号" min-width="180">
+            <template #default="{ $index }">
+              <el-input
+                v-model="advanceForm[$index].evidence_ids"
+                placeholder="多个用逗号分隔"
+                size="small"
+                clearable
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="客户端版本" width="140">
+            <template #default="{ $index }">
+              <el-input
+                v-model="advanceForm[$index].client_version"
+                placeholder="例如: 1"
+                size="small"
+                clearable
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="校验建议" width="130" align="center" fixed="right">
+            <template #default="{ row, $index }">
+              <div v-if="row.status === 'archived'" class="flex items-center justify-center gap-1">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                <span class="text-xs text-gray-400">已归档</span>
+              </div>
+              <div v-else-if="advanceForm[$index].target_status" class="flex items-center justify-center gap-1">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" style="color: #10B981;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <span class="text-xs" style="color: #10B981;">已配置</span>
+              </div>
+              <div v-else class="flex items-center justify-center gap-1">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" style="color: #E8913A;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+                <span class="text-xs" style="color: #E8913A;">请选择目标</span>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-if="advanceResult" class="rounded-xl shadow-sm p-6 border" style="background: #fff; border-color: #E5E7EB;">
+        <div class="flex items-center gap-3 mb-5">
+          <div class="w-8 h-8 rounded-md flex items-center justify-center" style="background: #10B98120;">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" style="color: #10B981;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+            </svg>
+          </div>
+          <h3 class="text-base font-bold" style="color: #1B2A4A;">推进结果</h3>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4 mb-5">
+          <div class="rounded-xl p-5 text-center border" style="background: linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 100%); border-color: #A7F3D0;">
+            <div class="text-4xl font-extrabold mb-1" style="color: #059669;">{{ advanceResult.advanced_count }}</div>
+            <div class="text-sm font-medium" style="color: #047857;">推进成功</div>
+          </div>
+          <div class="rounded-xl p-5 text-center border" style="background: linear-gradient(135deg, #FEF2F2 0%, #FECACA 100%); border-color: #FCA5A5;">
+            <div class="text-4xl font-extrabold mb-1" style="color: #DC2626;">{{ advanceResult.fail_count }}</div>
+            <div class="text-sm font-medium" style="color: #B91C1C;">推进失败</div>
           </div>
         </div>
+
         <div v-if="advanceResult.results && advanceResult.results.length">
-          <el-table :data="advanceResult.results" stripe border size="small">
-            <el-table-column prop="form_no" label="编号" width="160" />
-            <el-table-column prop="result" label="结果" width="80" align="center">
+          <el-table
+            :data="advanceResult.results"
+            border
+            size="default"
+            style="width: 100%"
+            :row-class-name="resultRowClassName"
+          >
+            <el-table-column type="index" label="#" width="50" align="center" />
+            <el-table-column prop="form_no" label="表单编号" width="150">
               <template #default="{ row }">
-                <el-tag :type="row.result === 'success' ? 'success' : 'danger'" size="small">
+                <span class="font-mono font-semibold" style="color: #1B2A4A;">{{ row.form_no }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="结果" width="100" align="center">
+              <template #default="{ row }">
+                <el-tag
+                  :type="row.result === 'success' ? 'success' : 'danger'"
+                  size="small"
+                  effect="dark"
+                  round
+                >
                   {{ row.result === 'success' ? '成功' : '失败' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="fail_reason" label="失败原因" width="120" align="center">
+            <el-table-column label="状态变更" width="220" align="center">
               <template #default="{ row }">
-                <span v-if="row.fail_reason">{{ FAIL_REASON_LABELS[row.fail_reason as keyof typeof FAIL_REASON_LABELS] || row.fail_reason }}</span>
+                <div class="flex items-center justify-center gap-2">
+                  <StatusTag v-if="row.from_status" :status="row.from_status" size="small" effect="plain" />
+                  <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3" />
+                  </svg>
+                  <StatusTag v-if="row.to_status" :status="row.to_status" size="small" effect="light" />
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="失败原因" width="120" align="center">
+              <template #default="{ row }">
+                <span v-if="row.fail_reason" class="font-medium" style="color: #DC2626;">
+                  {{ FAIL_REASON_LABELS[row.fail_reason as keyof typeof FAIL_REASON_LABELS] || row.fail_reason }}
+                </span>
                 <span v-else class="text-gray-300">-</span>
               </template>
             </el-table-column>
-            <el-table-column prop="fail_detail" label="失败详情" min-width="200" show-overflow-tooltip />
+            <el-table-column label="冲突类型" width="120" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.conflict_type === 'version_conflict'" type="warning" size="small" effect="light">版本冲突</el-tag>
+                <el-tag v-else-if="row.conflict_type === 'status_conflict'" type="danger" size="small" effect="light">状态冲突</el-tag>
+                <span v-else class="text-gray-300">-</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="client_version" label="客户端版本" width="110" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.client_version" type="info" size="small" effect="plain">v{{ row.client_version }}</el-tag>
+                <span v-else class="text-gray-300">-</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="fail_detail" label="失败详情" min-width="200" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="row.fail_detail" style="color: #DC2626;">{{ row.fail_detail }}</span>
+                <span v-else class="text-gray-300">-</span>
+              </template>
+            </el-table-column>
           </el-table>
         </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow-sm p-6">
-        <h3 class="text-base font-bold text-primary mb-4">导入明细</h3>
-        <el-table :data="batchData.items" stripe border>
-          <el-table-column prop="form_no" label="编号" width="160" />
-          <el-table-column prop="title" label="标题" min-width="200" show-overflow-tooltip />
-          <el-table-column prop="result" label="结果" width="100" align="center">
+      <div class="rounded-xl shadow-sm p-6 border" style="background: #fff; border-color: #E5E7EB;">
+        <div class="flex items-center gap-3 mb-5">
+          <div class="w-8 h-8 rounded-md flex items-center justify-center" style="background: #1B2A4A15;">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" style="color: #1B2A4A;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+            </svg>
+          </div>
+          <h3 class="text-base font-bold" style="color: #1B2A4A;">导入明细</h3>
+        </div>
+
+        <el-table :data="batchData.items" stripe border size="default" style="width: 100%">
+          <el-table-column type="index" label="#" width="50" align="center" />
+          <el-table-column prop="form_no" label="表单编号" width="150">
             <template #default="{ row }">
-              <el-tag :type="row.result === 'success' ? 'success' : 'danger'" size="small">
+              <span class="font-mono font-semibold" style="color: #1B2A4A;">{{ row.form_no }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="title" label="标题" min-width="220" show-overflow-tooltip />
+          <el-table-column label="结果" width="100" align="center">
+            <template #default="{ row }">
+              <el-tag
+                :type="row.result === 'success' ? 'success' : 'danger'"
+                size="small"
+                effect="dark"
+                round
+              >
                 {{ row.result === 'success' ? '成功' : '失败' }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="fail_reason" label="失败原因" width="120" align="center">
+          <el-table-column label="失败原因" width="120" align="center">
             <template #default="{ row }">
-              <span v-if="row.fail_reason">{{ FAIL_REASON_LABELS[row.fail_reason as keyof typeof FAIL_REASON_LABELS] }}</span>
+              <span v-if="row.fail_reason" class="font-medium" style="color: #DC2626;">
+                {{ FAIL_REASON_LABELS[row.fail_reason as keyof typeof FAIL_REASON_LABELS] }}
+              </span>
               <span v-else class="text-gray-300">-</span>
             </template>
           </el-table-column>
           <el-table-column prop="fail_detail" label="失败详情" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
-              <span v-if="row.fail_detail" class="text-red-500">{{ row.fail_detail }}</span>
+              <span v-if="row.fail_detail" style="color: #DC2626;">{{ row.fail_detail }}</span>
               <span v-else class="text-gray-300">-</span>
             </template>
           </el-table-column>
@@ -99,43 +290,142 @@
     </div>
 
     <div v-else class="flex items-center justify-center py-20">
-      <el-spin size="large" />
+      <el-spin size="large" style="color: #1B2A4A;" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, reactive, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getBatchImportDetail, batchAdvance } from '@/api/batch'
-import type { BatchImport, BatchImportItem } from '@/types'
-import { FAIL_REASON_LABELS } from '@/types'
+import { getConfirmationForms } from '@/api/confirmation'
+import StatusTag from '@/components/StatusTag.vue'
+import type {
+  BatchImport,
+  BatchImportItem,
+  FormStatus,
+  BatchAdvanceItemInput,
+  BatchAdvanceResultItem,
+} from '@/types'
+import { FAIL_REASON_LABELS, STATUS_OPTIONS } from '@/types'
+
+interface AdvanceFormRow {
+  target_status: FormStatus | ''
+  evidence_ids: string
+  client_version: string
+}
+
+interface BatchImportItemWithStatus extends BatchImportItem {
+  status?: FormStatus
+}
 
 const route = useRoute()
-const batchData = ref<(BatchImport & { items: BatchImportItem[] }) | null>(null)
+const batchData = ref<(BatchImport & { items: BatchImportItemWithStatus[] }) | null>(null)
 const advancing = ref(false)
-const advanceTarget = ref('')
-const advanceResult = ref<any>(null)
+const advanceResult = ref<{
+  batch_id: number
+  batch_no: string
+  advanced_count: number
+  fail_count: number
+  results: BatchAdvanceResultItem[]
+} | null>(null)
+const advanceForm = reactive<AdvanceFormRow[]>([])
+
+const advanceEditableItems = computed(() => {
+  if (!batchData.value) return []
+  return batchData.value.items.filter((i) => i.result === 'success')
+})
+
+const hasSelectedTarget = computed(() => {
+  return advanceForm.some((f) => f.target_status !== '')
+})
+
+function initAdvanceForm() {
+  advanceForm.length = 0
+  const items = advanceEditableItems.value
+  for (let i = 0; i < items.length; i++) {
+    advanceForm.push({
+      target_status: '',
+      evidence_ids: '',
+      client_version: '',
+    })
+  }
+}
+
+function advanceRowClassName() {
+  return ''
+}
+
+function resultRowClassName({ row }: { row: BatchAdvanceResultItem }) {
+  if (row.result === 'success') return 'row-success'
+  if (row.result === 'fail') return 'row-fail'
+  return ''
+}
+
+async function fetchStatusForForms(formNos: string[]): Promise<Record<string, FormStatus>> {
+  if (!formNos.length) return {}
+  const statusMap: Record<string, FormStatus> = {}
+  try {
+    const { data } = await getConfirmationForms({ page: 1, page_size: 500 })
+    for (const form of data.items) {
+      if (formNos.includes(form.form_no)) {
+        statusMap[form.form_no] = form.status
+      }
+    }
+  } catch (e) {
+    // ignore
+  }
+  return statusMap
+}
 
 async function fetchDetail() {
   const batchId = Number(route.params.batchId)
   try {
     const { data } = await getBatchImportDetail(batchId)
-    batchData.value = data
+    const successItems = data.items.filter((i) => i.result === 'success')
+    const formNos = successItems.map((i) => i.form_no)
+    const statusMap = await fetchStatusForForms(formNos)
+    const itemsWithStatus: BatchImportItemWithStatus[] = data.items.map((item) => ({
+      ...item,
+      status: statusMap[item.form_no],
+    }))
+    batchData.value = { ...data, items: itemsWithStatus }
+    initAdvanceForm()
   } catch {
     ElMessage.error('获取批次详情失败')
   }
 }
 
 async function handleAdvance() {
-  if (!advanceTarget.value) return
+  if (!hasSelectedTarget.value) {
+    ElMessage.warning('请至少为一个表单选择目标状态')
+    return
+  }
+  const items = advanceEditableItems.value
+  const payload: BatchAdvanceItemInput[] = []
+  for (let i = 0; i < items.length; i++) {
+    const form = advanceForm[i]
+    if (form.target_status) {
+      payload.push({
+        form_no: items[i].form_no,
+        target_status: form.target_status,
+        evidence_ids: form.evidence_ids,
+        client_version: form.client_version,
+      })
+    }
+  }
+  if (!payload.length) {
+    ElMessage.warning('没有可推进的表单')
+    return
+  }
   const batchId = Number(route.params.batchId)
   advancing.value = true
   try {
-    const { data } = await batchAdvance(batchId, advanceTarget.value)
+    const { data } = await batchAdvance(batchId, payload)
     advanceResult.value = data
-    ElMessage.success('批量推进完成')
+    ElMessage.success(`批量推进完成：成功 ${data.advanced_count} 项，失败 ${data.fail_count} 项`)
     await fetchDetail()
   } catch {
     ElMessage.error('批量推进失败')
@@ -148,3 +438,34 @@ onMounted(() => {
   fetchDetail()
 })
 </script>
+
+<style scoped>
+:deep(.el-table .row-success) {
+  --el-table-tr-bg-color: #F0FDF4 !important;
+}
+:deep(.el-table .row-success:hover > td) {
+  background-color: #DCFCE7 !important;
+}
+:deep(.el-table .row-fail) {
+  --el-table-tr-bg-color: #FEF2F2 !important;
+}
+:deep(.el-table .row-fail:hover > td) {
+  background-color: #FEE2E2 !important;
+}
+:deep(.el-descriptions__label) {
+  width: 110px;
+  font-weight: 600;
+  color: #374151;
+}
+:deep(.el-descriptions__body .el-descriptions__table .el-descriptions__cell) {
+  padding: 14px 16px;
+}
+:deep(.el-table th.el-table__cell) {
+  background-color: #F9FAFB !important;
+  color: #374151;
+  font-weight: 600;
+}
+:deep(.el-button--primary:hover) {
+  filter: brightness(1.08);
+}
+</style>

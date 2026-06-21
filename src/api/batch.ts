@@ -1,5 +1,5 @@
 import api from './index'
-import type { BatchImport, BatchImportItem } from '@/types'
+import type { BatchImport, BatchImportItem, BatchAdvanceItemInput, BatchAdvanceResultItem } from '@/types'
 
 export interface BatchImportItemInput {
   form_no: string
@@ -18,6 +18,12 @@ export function getBatchImportDetail(batchId: number) {
   return api.get<BatchImport & { items: BatchImportItem[] }>(`/batch-imports/${batchId}`)
 }
 
-export function batchAdvance(batchId: number, targetStatus: string) {
-  return api.post(`/batch-imports/${batchId}/advance`, { target_status: targetStatus })
+export function batchAdvance(batchId: number, items: BatchAdvanceItemInput[]) {
+  return api.post<{
+    batch_id: number
+    batch_no: string
+    advanced_count: number
+    fail_count: number
+    results: BatchAdvanceResultItem[]
+  }>(`/batch-imports/${batchId}/advance`, { items })
 }

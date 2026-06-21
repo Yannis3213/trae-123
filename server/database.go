@@ -213,6 +213,78 @@ func seed() error {
 		}
 	}
 
+	// BI-2026-002 批量推进演示批次
+	batchForms := []ConfirmationForm{
+		{FormNo: "CF-2026-A1", Title: "批量推进样例-缺证据", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-A2", Title: "批量推进样例-越权", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-A3", Title: "批量推进样例-旧版本", Version: 3, Status: "pending_rectify", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-A4", Title: "批量推进样例-状态冲突", Version: 1, Status: "archived", CreatedBy: "reviewer", CurrentHandler: "reviewer"},
+		{FormNo: "CF-2026-A5", Title: "批量推进样例-成功1", Version: 1, Status: "draft", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-A6", Title: "批量推进样例-成功2", Version: 1, Status: "pending_rectify", CreatedBy: "registrar", CurrentHandler: "registrar"},
+		{FormNo: "CF-2026-A7", Title: "批量推进样例-成功3", Version: 1, Status: "pending_process", CreatedBy: "registrar", CurrentHandler: "supervisor"},
+		{FormNo: "CF-2026-A8", Title: "批量推进样例-成功4", Version: 1, Status: "pending_review", CreatedBy: "supervisor", CurrentHandler: "reviewer"},
+	}
+
+	for _, f := range batchForms {
+		_, err := tx.Exec(
+			"INSERT INTO confirmation_forms (form_no, title, version, status, conflict_type, conflict_reason, created_by, current_handler) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			f.FormNo, f.Title, f.Version, f.Status, f.ConflictType, f.ConflictReason, f.CreatedBy, f.CurrentHandler,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to seed batch form %s: %w", f.FormNo, err)
+		}
+	}
+
+	_, err = tx.Exec(
+		"INSERT INTO batch_imports (batch_no, total, success_count, fail_count, status) VALUES (?, ?, ?, ?, ?)",
+		"BI-2026-002", 8, 8, 0, "completed",
+	)
+	if err != nil {
+		return fmt.Errorf("failed to seed batch import BI-2026-002: %w", err)
+	}
+
+	batchImportItems := []BatchImportItem{
+		{BatchID: 2, FormNo: "CF-2026-A1", Title: "批量推进样例-缺证据", Result: "success"},
+		{BatchID: 2, FormNo: "CF-2026-A2", Title: "批量推进样例-越权", Result: "success"},
+		{BatchID: 2, FormNo: "CF-2026-A3", Title: "批量推进样例-旧版本", Result: "success"},
+		{BatchID: 2, FormNo: "CF-2026-A4", Title: "批量推进样例-状态冲突", Result: "success"},
+		{BatchID: 2, FormNo: "CF-2026-A5", Title: "批量推进样例-成功1", Result: "success"},
+		{BatchID: 2, FormNo: "CF-2026-A6", Title: "批量推进样例-成功2", Result: "success"},
+		{BatchID: 2, FormNo: "CF-2026-A7", Title: "批量推进样例-成功3", Result: "success"},
+		{BatchID: 2, FormNo: "CF-2026-A8", Title: "批量推进样例-成功4", Result: "success"},
+	}
+
+	for _, item := range batchImportItems {
+		_, err := tx.Exec(
+			"INSERT INTO batch_import_items (batch_id, form_no, title, result, fail_reason, fail_detail) VALUES (?, ?, ?, ?, ?, ?)",
+			item.BatchID, item.FormNo, item.Title, item.Result, item.FailReason, item.FailDetail,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to seed batch import item %s: %w", item.FormNo, err)
+		}
+	}
+
+	batchAdvanceTrails := []AuditTrail{
+		{FormID: 9, FormNo: "CF-2026-A1", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "draft", ToStatus: "draft", EvidenceIDs: "", ExceptionReason: "missing_evidence: 推进到pending_process需要上传支撑证据"},
+		{FormID: 10, FormNo: "CF-2026-A2", Action: "batch_advance", Operator: "supervisor", OperatorRole: "supervisor", FromStatus: "draft", ToStatus: "draft", EvidenceIDs: "1,2", ExceptionReason: "unauthorized: 当前角色supervisor无权推进到pending_process，需registrar角色"},
+		{FormID: 11, FormNo: "CF-2026-A3", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "pending_rectify", ToStatus: "pending_rectify", EvidenceIDs: "3", ExceptionReason: "old_version: 客户端版本v1低于服务端版本v3"},
+		{FormID: 12, FormNo: "CF-2026-A4", Action: "batch_advance", Operator: "reviewer", OperatorRole: "reviewer", FromStatus: "archived", ToStatus: "archived", EvidenceIDs: "4", ExceptionReason: "status_conflict: 已归档表单无法变更状态"},
+		{FormID: 13, FormNo: "CF-2026-A5", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "draft", ToStatus: "pending_process", EvidenceIDs: "5"},
+		{FormID: 14, FormNo: "CF-2026-A6", Action: "batch_advance", Operator: "registrar", OperatorRole: "registrar", FromStatus: "pending_rectify", ToStatus: "pending_process", EvidenceIDs: "6"},
+		{FormID: 15, FormNo: "CF-2026-A7", Action: "batch_advance", Operator: "supervisor", OperatorRole: "supervisor", FromStatus: "pending_process", ToStatus: "pending_review", EvidenceIDs: "7"},
+		{FormID: 16, FormNo: "CF-2026-A8", Action: "batch_advance", Operator: "reviewer", OperatorRole: "reviewer", FromStatus: "pending_review", ToStatus: "archived", EvidenceIDs: "8"},
+	}
+
+	for _, t := range batchAdvanceTrails {
+		_, err := tx.Exec(
+			"INSERT INTO audit_trails (form_id, form_no, action, operator, operator_role, from_status, to_status, evidence_ids, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			t.FormID, t.FormNo, t.Action, t.Operator, t.OperatorRole, t.FromStatus, t.ToStatus, t.EvidenceIDs, t.ExceptionReason,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to seed batch advance audit trail %s: %w", t.FormNo, err)
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit seed data: %w", err)
 	}

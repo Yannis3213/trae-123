@@ -788,197 +788,192 @@ func GetBatchImport(c *gin.Context) {
 }
 
 func AdvanceBatch(c *gin.Context) {
-	batchID := c.Param("batchId")
 	username := c.GetString("username")
 	role := c.GetString("role")
 
-	var req BatchAdvanceRequest
+	var req BatchAdvanceRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "target_status required"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "items required"})
 		return
-	}
-
-	var b BatchImport
-	err := DB.QueryRow(
-		"SELECT id, batch_no, total, success_count, fail_count, status FROM batch_imports WHERE id = ?",
-		batchID,
-	).Scan(&b.ID, &b.BatchNo, &b.Total, &b.SuccessCount, &b.FailCount, &b.Status)
-
-	if err == sql.ErrNoRows {
-		c.JSON(http.StatusNotFound, gin.H{"error": "batch import not found"})
-		return
-	}
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	rows, err := DB.Query(
-		"SELECT id, form_no, title FROM batch_import_items WHERE batch_id = ? AND result = 'success'",
-		batchID,
-	)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	defer rows.Close()
-
-	type advanceItem struct {
-		ID     int
-		FormNo string
-		Title  string
-	}
-	var successItems []advanceItem
-	for rows.Next() {
-		var ai advanceItem
-		rows.Scan(&ai.ID, &ai.FormNo, &ai.Title)
-		successItems = append(successItems, ai)
 	}
 
 	var advancedCount, failCount int
 	var results []gin.H
 
-	for _, item := range successItems {
-		var f ConfirmationForm
+	for _, item := range req.Items {
+		var form ConfirmationForm
 		err := DB.QueryRow(
-			"SELECT id, form_no, status, version FROM confirmation_forms WHERE form_no = ?",
+			"SELECT id, form_no, status, version, current_handler FROM confirmation_forms WHERE form_no = ?",
 			item.FormNo,
-		).Scan(&f.ID, &f.FormNo, &f.Status, &f.Version)
+		).Scan(&form.ID, &form.FormNo, &form.Status, &form.Version, &form.CurrentHandler)
 
+		itemResult := gin.H{
+			"form_no":         item.FormNo,
+			"from_status":     form.Status,
+			"to_status":       "",
+			"conflict_type":   "",
+			"conflict_reason": "",
+			"evidence_ids":    item.EvidenceIDs,
+			"client_version":  item.ClientVersion,
+		}
+
+		if err == sql.ErrNoRows {
+			failCount++
+			itemResult["result"] = "fail"
+			itemResult["fail_reason"] = "status_conflict"
+			itemResult["fail_detail"] = "表单不存在"
+			results = append(results, itemResult)
+			continue
+		}
 		if err != nil {
 			failCount++
-			results = append(results, gin.H{
-				"form_no":     item.FormNo,
-				"result":      "fail",
-				"fail_reason": "status_conflict",
-				"fail_detail": "form not found",
-			})
+			itemResult["result"] = "fail"
+			itemResult["fail_reason"] = "status_conflict"
+			itemResult["fail_detail"] = fmt.Sprintf("查询错误: %v", err)
+			results = append(results, itemResult)
 			continue
 		}
 
-		var newStatus string
-		var newHandler string
-		canAdvance := true
-		var advanceFailReason string
-		var advanceFailDetail string
+		var failReason string
+		var failDetail string
 
-		switch req.TargetStatus {
-		case "pending_rectify":
+		// 检查a: 越权 unauthorized
+		switch item.TargetStatus {
+		case "pending_rectify", "pending_process":
 			if role != "registrar" {
-				canAdvance = false
-				advanceFailReason = "unauthorized"
-				advanceFailDetail = "当前角色无权执行补正"
-			} else {
-				newStatus = "pending_rectify"
-				newHandler = "registrar"
-			}
-		case "pending_process":
-			if role != "registrar" {
-				canAdvance = false
-				advanceFailReason = "unauthorized"
-				advanceFailDetail = "当前角色无权推进到办理"
-			} else if f.Status != "pending_rectify" && f.Status != "rectifying" && f.Status != "draft" {
-				canAdvance = false
-				advanceFailReason = "status_conflict"
-				advanceFailDetail = fmt.Sprintf("当前状态%s无法推进到pending_process", f.Status)
-			} else {
-				newStatus = "pending_process"
-				newHandler = "supervisor"
+				failReason = "unauthorized"
+				failDetail = fmt.Sprintf("当前角色%s无权推进到%s，需registrar角色", role, item.TargetStatus)
 			}
 		case "pending_review":
 			if role != "supervisor" {
-				canAdvance = false
-				advanceFailReason = "unauthorized"
-				advanceFailDetail = "当前角色无权推进到复核"
-			} else if f.Status != "pending_process" && f.Status != "processing" {
-				canAdvance = false
-				advanceFailReason = "status_conflict"
-				advanceFailDetail = fmt.Sprintf("当前状态%s无法推进到pending_review", f.Status)
-			} else {
-				newStatus = "pending_review"
-				newHandler = "reviewer"
+				failReason = "unauthorized"
+				failDetail = fmt.Sprintf("当前角色%s无权推进到pending_review，需supervisor角色", role)
 			}
 		case "archived":
 			if role != "reviewer" {
-				canAdvance = false
-				advanceFailReason = "unauthorized"
-				advanceFailDetail = "当前角色无权归档"
-			} else if f.Status != "pending_review" && f.Status != "reviewing" {
-				canAdvance = false
-				advanceFailReason = "status_conflict"
-				advanceFailDetail = fmt.Sprintf("当前状态%s无法推进到archived", f.Status)
-			} else {
-				newStatus = "archived"
-				newHandler = "reviewer"
+				failReason = "unauthorized"
+				failDetail = fmt.Sprintf("当前角色%s无权归档，需reviewer角色", role)
 			}
 		default:
-			canAdvance = false
-			advanceFailReason = "status_conflict"
-			advanceFailDetail = fmt.Sprintf("不支持的目标状态: %s", req.TargetStatus)
+			failReason = "status_conflict"
+			failDetail = fmt.Sprintf("不支持的目标状态: %s", item.TargetStatus)
 		}
 
-		if !canAdvance {
+		// 检查b: 缺证据 missing_evidence
+		if failReason == "" {
+			needsEvidence := map[string]bool{
+				"pending_process": true,
+				"pending_review":  true,
+				"archived":        true,
+			}
+			if needsEvidence[item.TargetStatus] && strings.TrimSpace(item.EvidenceIDs) == "" {
+				failReason = "missing_evidence"
+				failDetail = fmt.Sprintf("推进到%s需要上传支撑证据", item.TargetStatus)
+			}
+		}
+
+		// 检查c: 旧版本 old_version
+		if failReason == "" && strings.TrimSpace(item.ClientVersion) != "" {
+			clientVer, parseErr := strconv.Atoi(item.ClientVersion)
+			if parseErr == nil {
+				if clientVer < form.Version {
+					failReason = "old_version"
+					failDetail = fmt.Sprintf("客户端版本v%d低于服务端版本v%d", clientVer, form.Version)
+				}
+			}
+		}
+
+		// 检查d: 状态冲突 status_conflict
+		if failReason == "" {
+			if form.Status == "archived" {
+				failReason = "status_conflict"
+				failDetail = "已归档表单无法变更状态"
+			} else {
+				allowedTransitions := map[string]map[string]bool{
+					"draft":           {"pending_rectify": true, "pending_process": true},
+					"pending_rectify": {"pending_rectify": true, "pending_process": true},
+					"rectifying":      {"pending_rectify": true, "pending_process": true},
+					"rejected":        {"pending_rectify": true, "pending_process": true},
+					"pending_process": {"pending_review": true, "pending_rectify": true},
+					"processing":      {"pending_review": true, "pending_rectify": true},
+					"pending_review":  {"archived": true, "pending_process": true},
+					"reviewing":       {"archived": true, "pending_process": true},
+				}
+				if allowed, ok := allowedTransitions[form.Status]; !ok || !allowed[item.TargetStatus] {
+					failReason = "status_conflict"
+					failDetail = fmt.Sprintf("当前状态%s无法推进到%s", form.Status, item.TargetStatus)
+				}
+			}
+		}
+
+		if failReason != "" {
 			failCount++
-			results = append(results, gin.H{
-				"form_no":     item.FormNo,
-				"result":      "fail",
-				"fail_reason": advanceFailReason,
-				"fail_detail": advanceFailDetail,
-			})
+			itemResult["result"] = "fail"
+			itemResult["fail_reason"] = failReason
+			itemResult["fail_detail"] = failDetail
+			writeAuditTrail(form.ID, form.FormNo, "batch_advance", username, role, form.Status, form.Status, item.EvidenceIDs, failReason+": "+failDetail)
+			results = append(results, itemResult)
 			continue
+		}
+
+		// 所有检查通过，执行更新
+		var nextHandler string
+		switch item.TargetStatus {
+		case "pending_rectify":
+			nextHandler = "registrar"
+		case "pending_process":
+			nextHandler = "supervisor"
+		case "pending_review":
+			nextHandler = "reviewer"
+		case "archived":
+			nextHandler = "reviewer"
 		}
 
 		var conflictType string
 		var conflictReason string
 
-		if f.Version > 0 && req.TargetStatus == "archived" {
-			var latestVersion int
-			DB.QueryRow("SELECT MAX(version) FROM confirmation_forms WHERE form_no = ?", f.FormNo).Scan(&latestVersion)
-			if latestVersion > f.Version {
+		// 检测版本冲突
+		if strings.TrimSpace(item.ClientVersion) != "" {
+			clientVer, parseErr := strconv.Atoi(item.ClientVersion)
+			if parseErr == nil && clientVer > 0 && clientVer != form.Version {
 				conflictType = "version_conflict"
-				conflictReason = fmt.Sprintf("服务端版本已更新至v%d", latestVersion)
-				DB.Exec(
-					"UPDATE confirmation_forms SET conflict_type = ?, conflict_reason = ? WHERE id = ?",
-					conflictType, conflictReason, f.ID,
-				)
+				conflictReason = fmt.Sprintf("客户端版本v%d，服务端版本v%d", clientVer, form.Version)
 			}
 		}
 
-		fromStatus := f.Status
+		// 更新表单
 		_, err = DB.Exec(
-			"UPDATE confirmation_forms SET status = ?, current_handler = ?, updated_at = ? WHERE id = ?",
-			newStatus, newHandler, time.Now().Format(time.RFC3339), f.ID,
+			"UPDATE confirmation_forms SET status = ?, current_handler = ?, conflict_type = ?, updated_at = ? WHERE id = ?",
+			item.TargetStatus, nextHandler, conflictType, time.Now().Format(time.RFC3339), form.ID,
 		)
 		if err != nil {
 			failCount++
-			results = append(results, gin.H{
-				"form_no":     item.FormNo,
-				"result":      "fail",
-				"fail_reason": "status_conflict",
-				"fail_detail": err.Error(),
-			})
+			itemResult["result"] = "fail"
+			itemResult["fail_reason"] = "status_conflict"
+			itemResult["fail_detail"] = fmt.Sprintf("更新失败: %v", err)
+			results = append(results, itemResult)
 			continue
 		}
 
-		writeAuditTrail(f.ID, f.FormNo, "batch_advance", username, role, fromStatus, newStatus, "", conflictReason)
-		advancedCount++
-
-		resultEntry := gin.H{
-			"form_no":        item.FormNo,
-			"result":         "success",
-			"from_status":    fromStatus,
-			"to_status":      newStatus,
-			"conflict_type":  conflictType,
-			"conflict_reason": conflictReason,
+		// 写审计轨迹
+		auditException := conflictReason
+		if auditException != "" {
+			auditException = "version_conflict: " + auditException
 		}
-		results = append(results, resultEntry)
+		writeAuditTrail(form.ID, form.FormNo, "batch_advance", username, role, form.Status, item.TargetStatus, item.EvidenceIDs, auditException)
+
+		advancedCount++
+		itemResult["result"] = "success"
+		itemResult["to_status"] = item.TargetStatus
+		itemResult["conflict_type"] = conflictType
+		itemResult["conflict_reason"] = conflictReason
+		results = append(results, itemResult)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"batch_id":       b.ID,
-		"batch_no":       b.BatchNo,
 		"advanced_count": advancedCount,
 		"fail_count":     failCount,
+		"total":          len(req.Items),
 		"results":        results,
 	})
 }

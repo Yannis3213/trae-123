@@ -74,6 +74,26 @@ export interface BatchImportItem {
   fail_detail: string
 }
 
+export interface BatchAdvanceItemInput {
+  form_no: string
+  target_status: FormStatus
+  evidence_ids: string
+  client_version: string
+}
+
+export interface BatchAdvanceResultItem {
+  form_no: string
+  result: 'success' | 'fail'
+  fail_reason?: 'missing_evidence' | 'unauthorized' | 'old_version' | 'status_conflict'
+  fail_detail?: string
+  from_status?: FormStatus
+  to_status?: FormStatus
+  conflict_type?: '' | 'version_conflict' | 'status_conflict'
+  conflict_reason?: string
+  evidence_ids?: string
+  client_version?: string
+}
+
 export interface FormEvidence {
   id: number
   form_id: number
@@ -144,3 +164,15 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   batch_import: '批量导入',
   batch_advance: '批量推进',
 }
+
+export const STATUS_OPTIONS: { value: FormStatus; label: string }[] = [
+  { value: 'draft', label: '草稿' },
+  { value: 'pending_rectify', label: '待补正' },
+  { value: 'rectifying', label: '补正中' },
+  { value: 'pending_process', label: '待办理' },
+  { value: 'processing', label: '办理中' },
+  { value: 'pending_review', label: '待复核' },
+  { value: 'reviewing', label: '复核中' },
+  { value: 'archived', label: '已归档' },
+  { value: 'rejected', label: '已退回' },
+]
