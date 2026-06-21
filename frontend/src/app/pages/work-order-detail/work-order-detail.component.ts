@@ -184,8 +184,22 @@ import {
           </div>
 
           <ng-template #readOnlyInfo>
-            <div class="detail-section">
-              <h3 class="section-title">🚗 车辆信息</h3>
+            <div class="phase-section" [class.phase-active]="phase === 'appointment'" *ngIf="phase === 'appointment' || phase === 'all'">
+                <div class="phase-header">
+                <div class="phase-title">
+                  <span class="phase-icon">📅</span>
+                  <span class="phase-name">第一段：预约进厂</span>
+                  <span class="phase-badge" [class]="'status-' + getStatusKey(workOrder.status)">
+                    {{ isAdvisor ? '可编辑' : '已登记' }}
+                  </span>
+                </div>
+                <div class="phase-actions" *ngIf="isAdvisor && workOrder.status === WorkOrderStatus.DRAFT">
+                  <button class="btn btn-sm btn-outline" (click)="setPhase('appointment-edit')">
+                    ✏️ 编辑
+                  </button>
+                </div>
+              </div>
+            <div class="phase-body">
               <div class="info-grid">
                 <div class="info-item">
                   <span class="info-label">车牌号</span>
@@ -208,80 +222,66 @@ import {
                   <span class="info-value">{{ workOrder.mileage || '-' }} km</span>
                 </div>
                 <div class="info-item">
+                  <span class="info-label">预约时间</span>
+                  <span class="info-value">{{ workOrder.appointment_time ? formatDateTime(workOrder.appointment_time) : '-' }}</span>
+                </div>
+                <div class="info-item">
+                  <span class="info-label">实际到店</span>
+                  <span class="info-value">{{ workOrder.actual_arrival_time ? formatDateTime(workOrder.actual_arrival_time) : '-' }}</span>
+                </div>
+                <div class="info-item">
                   <span class="info-label">截止时间</span>
                   <span class="info-value" [class.overdue]="isOverdue">{{ formatDateTime(workOrder.deadline) }}</span>
                 </div>
                 <div class="info-item">
-                  <span class="info-label">创建人</span>
+                  <span class="info-label">服务顾问</span>
                   <span class="info-value">{{ workOrder.created_by?.full_name || '-' }}</span>
                 </div>
                 <div class="info-item">
-                  <span class="info-label">责任人</span>
+                  <span class="info-label">维修技师</span>
                   <span class="info-value">{{ workOrder.assigned_to?.full_name || '-' }}</span>
                 </div>
               </div>
-            </div>
-
-            <div class="detail-section">
-              <h3 class="section-title">📅 时间线</h3>
-              <div class="timeline">
-                <div class="timeline-item" *ngIf="workOrder.appointment_time">
-                  <span class="timeline-icon">📅</span>
-                  <div class="timeline-content">
-                    <div class="timeline-title">预约进厂</div>
-                    <div class="timeline-time">{{ formatDateTime(workOrder.appointment_time) }}</div>
-                  </div>
-                </div>
-                <div class="timeline-item" *ngIf="workOrder.actual_arrival_time">
-                  <span class="timeline-icon">🚙</span>
-                  <div class="timeline-content">
-                    <div class="timeline-title">实际到店</div>
-                    <div class="timeline-time">{{ formatDateTime(workOrder.actual_arrival_time) }}</div>
-                  </div>
-                </div>
-                <div class="timeline-item" *ngIf="workOrder.assigned_time">
-                  <span class="timeline-icon">👷</span>
-                  <div class="timeline-content">
-                    <div class="timeline-title">工单派修</div>
-                    <div class="timeline-time">{{ formatDateTime(workOrder.assigned_time) }}</div>
-                  </div>
-                </div>
-                <div class="timeline-item" *ngIf="workOrder.repair_start_time">
-                  <span class="timeline-icon">🔧</span>
-                  <div class="timeline-content">
-                    <div class="timeline-title">维修开始</div>
-                    <div class="timeline-time">{{ formatDateTime(workOrder.repair_start_time) }}</div>
-                  </div>
-                </div>
-                <div class="timeline-item" *ngIf="workOrder.repair_end_time">
-                  <span class="timeline-icon">✅</span>
-                  <div class="timeline-content">
-                    <div class="timeline-title">维修完成</div>
-                    <div class="timeline-time">{{ formatDateTime(workOrder.repair_end_time) }}</div>
-                  </div>
-                </div>
-                <div class="timeline-item" *ngIf="workOrder.delivery_time">
-                  <span class="timeline-icon">🚗</span>
-                  <div class="timeline-content">
-                    <div class="timeline-title">车辆交付</div>
-                    <div class="timeline-time">{{ formatDateTime(workOrder.delivery_time) }}</div>
-                  </div>
-                </div>
-                <div class="timeline-item" *ngIf="workOrder.follow_up_time">
-                  <span class="timeline-icon">📞</span>
-                  <div class="timeline-content">
-                    <div class="timeline-title">交车回访</div>
-                    <div class="timeline-time">{{ formatDateTime(workOrder.follow_up_time) }}</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="detail-section">
-              <h3 class="section-title">🔍 故障与维修</h3>
               <div class="detail-group">
                 <div class="detail-label">故障描述</div>
                 <div class="detail-content">{{ workOrder.fault_description || '-' }}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="phase-section" [class.phase-active]="phase === 'repair'" *ngIf="phase === 'repair' || phase === 'all'">
+            <div class="phase-header">
+              <div class="phase-title">
+                <span class="phase-icon">🔧</span>
+                <span class="phase-name">第二段：工单派修</span>
+                <span class="phase-badge" [class]="phaseRepairStatus">
+                  {{ phaseRepairStatus }}
+                </span>
+              </div>
+              <div class="phase-actions" *ngIf="isTechnician && workOrder.status === WorkOrderStatus.DRAFT && workOrder.assigned_to_id === currentUserId">
+                <button class="btn btn-sm btn-primary" (click)="setPhase('repair-edit')">
+                  ✏️ 核验编辑
+                </button>
+              </div>
+            </div>
+            <div class="phase-body">
+              <div class="info-grid">
+                <div class="info-item">
+                  <span class="info-label">派工时间</span>
+                  <span class="info-value">{{ workOrder.assigned_time ? formatDateTime(workOrder.assigned_time) : '-' }}</span>
+                </div>
+                <div class="info-item">
+                  <span class="info-label">维修开始</span>
+                  <span class="info-value">{{ workOrder.repair_start_time ? formatDateTime(workOrder.repair_start_time) : '-' }}</span>
+                </div>
+                <div class="info-item">
+                  <span class="info-label">维修结束</span>
+                  <span class="info-value">{{ workOrder.repair_end_time ? formatDateTime(workOrder.repair_end_time) : '-' }}</span>
+                </div>
+                <div class="info-item">
+                  <span class="info-label">工时</span>
+                  <span class="info-value">{{ workOrder.labor_hours ? workOrder.labor_hours + ' 小时' : '-' }}</span>
+                </div>
               </div>
               <div class="detail-group" *ngIf="workOrder.repair_content">
                 <div class="detail-label">维修内容</div>
@@ -291,18 +291,46 @@ import {
                 <div class="detail-label">使用配件</div>
                 <div class="detail-content">{{ workOrder.parts_used }}</div>
               </div>
-              <div class="detail-group" *ngIf="workOrder.labor_hours > 0">
-                <div class="detail-label">工时</div>
-                <div class="detail-content">{{ workOrder.labor_hours }} 小时</div>
-              </div>
               <div class="detail-group" *ngIf="workOrder.evidence">
                 <div class="detail-label">维修证据</div>
                 <div class="detail-content evidence">{{ workOrder.evidence }}</div>
               </div>
+              <div class="detail-group" *ngIf="!workOrder.repair_content">
+                <div class="detail-label">维修状态</div>
+                <div class="detail-content pending">暂未填写维修内容</div>
+              </div>
             </div>
+          </div>
 
-            <div class="detail-section" *ngIf="workOrder.review_comment || workOrder.follow_up_result">
-              <h3 class="section-title">📋 复核与回访</h3>
+          <div class="phase-section" [class.phase-active]="phase === 'delivery'" *ngIf="phase === 'delivery' || phase === 'all'">
+            <div class="phase-header">
+              <div class="phase-title">
+                <span class="phase-icon">📋</span>
+                <span class="phase-name">第三段：交车回访</span>
+                <span class="phase-badge" [class]="phaseDeliveryStatus">
+                  {{ phaseDeliveryStatus }}
+                </span>
+              </div>
+              <div class="phase-actions" *ngIf="isManager && workOrder.status === WorkOrderStatus.PENDING_REVIEW">
+                <button class="btn btn-sm btn-success" (click)="openReviewModal(true)">
+                  ✅ 复核通过
+                </button>
+                <button class="btn btn-sm btn-danger" (click)="openReviewModal(false)">
+                  ❌ 退回补正
+                </button>
+              </div>
+            </div>
+            <div class="phase-body">
+              <div class="info-grid">
+                <div class="info-item">
+                  <span class="info-label">车辆交付</span>
+                  <span class="info-value">{{ workOrder.delivery_time ? formatDateTime(workOrder.delivery_time) : '-' }}</span>
+                </div>
+                <div class="info-item">
+                  <span class="info-label">回访时间</span>
+                  <span class="info-value">{{ workOrder.follow_up_time ? formatDateTime(workOrder.follow_up_time) : '-' }}</span>
+                </div>
+              </div>
               <div class="detail-group" *ngIf="workOrder.review_comment">
                 <div class="detail-label">复核意见</div>
                 <div class="detail-content">{{ workOrder.review_comment }}</div>
@@ -311,8 +339,24 @@ import {
                 <div class="detail-label">回访结果</div>
                 <div class="detail-content">{{ workOrder.follow_up_result }}</div>
               </div>
+              <div class="detail-group" *ngIf="!workOrder.review_comment && !workOrder.follow_up_result">
+                <div class="detail-label">归档状态</div>
+                <div class="detail-content pending">待售后经理复核归档</div>
+              </div>
             </div>
-          </ng-template>
+          </div>
+
+          <div *ngIf="isReturnedForCorrection" class="correction-banner">
+            <span class="correction-icon">⚠️</span>
+            <div class="correction-content">
+              <strong>退回补正提示</strong>
+              <p>{{ workOrder.abnormal_reason }}</p>
+            </div>
+            <button class="btn btn-warning" (click)="startCorrection()" *ngIf="canCorrect">
+              📝 补正后提交
+            </button>
+          </div>
+        </ng-template>
         </div>
 
         <div class="detail-side">
@@ -610,6 +654,25 @@ import {
     .toast-success { background: #10b981; }
     .toast-error { background: #ef4444; }
     @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+    .phase-section { background: white; border-radius: 12px; margin-bottom: 16px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); transition: box-shadow 0.2s, border-color 0.2s; border: 2px solid transparent; }
+    .phase-section.phase-active { border-color: #3b82f6; box-shadow: 0 4px 12px rgba(59,130,246,0.2); }
+    .phase-header { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%); border-bottom: 1px solid #e2e8f0; }
+    .phase-title { display: flex; align-items: center; gap: 10px; }
+    .phase-icon { font-size: 20px; }
+    .phase-name { font-size: 16px; font-weight: 600; color: #1e293b; }
+    .phase-badge { padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 500; background: #e2e8f0; color: #475569; }
+    .phase-badge.status-草稿 { background: #dbeafe; color: #1d4ed8; }
+    .phase-badge.status-待复核 { background: #fef3c7; color: #92400e; }
+    .phase-badge.status-已归档 { background: #dcfce7; color: #15803d; }
+    .phase-actions { display: flex; gap: 8px; }
+    .phase-body { padding: 20px; }
+    .correction-banner { display: flex; align-items: center; gap: 16px; padding: 16px 20px; background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); border-radius: 12px; margin-bottom: 16px; }
+    .correction-icon { font-size: 24px; }
+    .correction-content { flex: 1; }
+    .correction-content strong { display: block; color: #92400e; font-size: 14px; margin-bottom: 4px; }
+    .correction-content p { margin: 0; color: #78350f; font-size: 13px; }
+    .pending { color: #94a3b8; font-style: italic; }
+    .evidence { background: #f8fafc; padding: 12px; border-radius: 6px; border-left: 3px solid #3b82f6; }
   `]
 })
 export class WorkOrderDetailComponent implements OnInit {
@@ -653,6 +716,45 @@ export class WorkOrderDetailComponent implements OnInit {
 
   toastMessage = '';
   toastType: 'success' | 'error' = 'success';
+
+  phase: 'all' | 'appointment' | 'appointment-edit' | 'repair' | 'repair-edit' | 'delivery' | 'delivery-edit' = 'all';
+
+  get currentUserId() {
+    return this.authService.currentUser?.id;
+  }
+
+  get phaseRepairStatus(): string {
+    if (!this.workOrder) return '待派修';
+    if (this.workOrder.repair_end_time) return '已完成';
+    if (this.workOrder.repair_start_time) return '维修中';
+    if (this.workOrder.assigned_time) return '已派修';
+    return '待派修';
+  }
+
+  get phaseDeliveryStatus(): string {
+    if (!this.workOrder) return '待办理';
+    if (this.workOrder.status === WorkOrderStatus.ARCHIVED) return '已归档';
+    if (this.workOrder.status === WorkOrderStatus.PENDING_REVIEW) return '待复核';
+    if (this.workOrder.abnormal_type === AbnormalType.RETURN_FOR_CORRECTION) return '退回补正';
+    return '待办理';
+  }
+
+  get isReturnedForCorrection(): boolean {
+    if (!this.workOrder) return false;
+    return this.workOrder.abnormal_type === AbnormalType.RETURN_FOR_CORRECTION;
+  }
+
+  get canCorrect(): boolean {
+    if (!this.workOrder) return false;
+    if (this.workOrder.status !== WorkOrderStatus.DRAFT) return false;
+    if (this.isReturnedForCorrection && this.isTechnician && this.workOrder.assigned_to_id === this.currentUserId) {
+      return true;
+    }
+    if (this.isReturnedForCorrection && this.isAdvisor && this.workOrder.created_by_id === this.currentUserId) {
+      return true;
+    }
+    return false;
+  }
 
   get isAdvisor() {
     return this.authService.currentUser?.role === Role.SERVICE_ADVISOR;
@@ -802,6 +904,22 @@ export class WorkOrderDetailComponent implements OnInit {
   cancelEdit() {
     this.isEditing = false;
     this.editForm = {};
+    if (this.phase.includes('-edit')) {
+      this.phase = this.phase.replace('-edit', '') as any;
+    }
+  }
+
+  setPhase(phase: string) {
+    this.phase = phase as any;
+    if (phase.includes('-edit')) {
+      this.startEdit();
+    }
+  }
+
+  startCorrection() {
+    this.startEdit();
+    this.phase = 'all';
+    this.showToast('请补充完善相关信息后提交复核', 'success');
   }
 
   onAbnormalTypeChange() {

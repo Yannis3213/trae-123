@@ -59,6 +59,11 @@ def seed_data(db: Session):
 
     now = datetime.utcnow()
 
+    db.query(WorkOrder).delete()
+    db.query(OperationLog).delete()
+    db.query(Appeal).delete()
+    db.commit()
+
     work_orders = [
         WorkOrder(
             order_no=f"WO{202601001}",
@@ -152,6 +157,31 @@ def seed_data(db: Session):
             created_by_id=advisor.id,
             assigned_to_id=tech2.id,
             assigned_time=now - timedelta(hours=6)
+        ),
+        WorkOrder(
+            order_no=f"WO{202601005}",
+            status=WorkOrderStatus.DRAFT,
+            priority=PriorityEnum.HIGH,
+            abnormal_type=AbnormalType.STATUS_CONFLICT,
+            abnormal_reason="系统状态异常，已提交复核但状态仍为草稿，存在状态冲突",
+            plate_number="京E33333",
+            vehicle_model="奥迪A6L 2024款",
+            customer_name="吴总",
+            customer_phone="13800138005",
+            mileage=18000,
+            appointment_time=now - timedelta(days=3),
+            actual_arrival_time=now - timedelta(days=2),
+            assigned_time=now - timedelta(days=2),
+            repair_start_time=now - timedelta(days=1, hours=2),
+            repair_end_time=now - timedelta(hours=10),
+            deadline=now - timedelta(hours=2),
+            fault_description="仪表盘故障灯亮，发动机动力下降",
+            repair_content="诊断故障灯，更换氧传感器",
+            parts_used="氧传感器x1,密封垫x1",
+            labor_hours=4,
+            evidence="已拍摄故障码照片和更换零件照片",
+            created_by_id=advisor.id,
+            assigned_to_id=tech1.id
         )
     ]
     db.add_all(work_orders)
@@ -224,6 +254,33 @@ def seed_data(db: Session):
             details="售后经理审核发现维修内容不完整，退回补正"
         ))
 
+    wo5 = db.query(WorkOrder).filter(WorkOrder.order_no == f"WO{202601005}").first()
+    if wo5:
+        db.add(OperationLog(
+            work_order_id=wo5.id,
+            user_id=tech1.id,
+            action="开始维修",
+            old_status=WorkOrderStatus.DRAFT.value,
+            new_status=WorkOrderStatus.DRAFT.value,
+            details="技师开始故障诊断和维修"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo5.id,
+            user_id=tech1.id,
+            action="完成维修",
+            old_status=WorkOrderStatus.DRAFT.value,
+            new_status=WorkOrderStatus.DRAFT.value,
+            details="技师完成维修，但系统状态未正常更新，出现状态冲突"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo5.id,
+            user_id=tech1.id,
+            action="提交申诉",
+            old_status=None,
+            new_status=None,
+            details="技师提交状态冲突申诉，请求恢复正常流转"
+        ))
+
     appeals = [
         Appeal(
             work_order_id=wo3.id,
@@ -245,9 +302,48 @@ def seed_data(db: Session):
             handler_comment="请补充具体的故障码P0xxx以及检测报告",
             created_at=now - timedelta(hours=3),
             updated_at=now - timedelta(hours=1)
+        ),
+        Appeal(
+            work_order_id=wo5.id,
+            user_id=tech1.id,
+            status=AppealStatus.RESUBMITTED,
+            appeal_type=AbnormalType.STATUS_CONFLICT,
+            reason="维修完成后提交复核，但工单状态仍停留在草稿，存在状态冲突",
+            handler_comment="已受理，正在核实状态冲突原因，请补充维修完成证据",
+            correction_content="已补充维修完成照片、检测报告和零件更换记录，确认维修已完成",
+            created_at=now - timedelta(days=1, hours=2),
+            updated_at=now - timedelta(hours=5)
         )
     ]
     db.add_all(appeals)
+    db.flush()
+
+    appeal5 = db.query(Appeal).filter(Appeal.work_order_id == wo5.id).first()
+    if appeal5:
+        db.add(OperationLog(
+            work_order_id=wo5.id,
+            user_id=manager.id,
+            action="受理申诉",
+            old_status="提交",
+            new_status="受理",
+            details="售后经理受理状态冲突申诉，正在核实"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo5.id,
+            user_id=manager.id,
+            action="驳回申诉",
+            old_status="受理",
+            new_status="驳回补正",
+            details="售后经理驳回申诉，要求补充维修完成证据"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo5.id,
+            user_id=tech1.id,
+            action="再次提交",
+            old_status="驳回补正",
+            new_status="再次提交",
+            details="技师补充维修证据后再次提交申诉"
+        ))
 
     db.commit()
     print("数据库seed完成！")
@@ -256,7 +352,7 @@ def seed_data(db: Session):
     print("  维修技师: tech / tech123")
     print("  维修技师: tech2 / tech2123")
     print("  售后经理: manager / manager123")
-    print(f"已创建4条演示工单，覆盖四种状态和异常类型")
+    print(f"已创建5条演示工单，覆盖五种状态和异常类型")
 
 
 if __name__ == "__main__":
