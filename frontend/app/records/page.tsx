@@ -1,0 +1,384 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import type { HarvestRecord, RoleType } from "@/lib/types";
+import {
+  formatDate,
+  todayString,
+  addDays,
+  deadlineClass,
+  STATUS_CLASSES,
+  groupDeadlines,
+  GROUP_LABELS,
+  DeadlineGroup,
+} from "@/lib/utils";
+import StatisticsPanel from "@/components/StatisticsPanel";
+
+const FILTER_KEY = "harvest_list_filter";
+
+export default function RecordsListPage() {
+  const { user, users, effectiveRole } = useAuth();
+  const [records, setRecords] = useState<HarvestRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [toast, setToast] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<"success" | "error">("success");
+
+  const initialFilter = useMemo(() => {
+    if (typeof window === "undefined") return {};
+    const raw = localStorage.getItem(FILTER_KEY);
+    if (raw) {
+      try {
+        return JSON.parse(raw) as Record<string, any>;
+      } catch {}
+    }
+    return { role: "" };
+  }, []);
+
+  const [filter, setFilter] = useState<{
+    responsible?: string;
+    priority?: string;
+    deadline_from?: string;
+    deadline_to?: string;
+    status?: string;
+    keyword?: string;
+    role?: string;
+  }>(initialFilter);
+
+  useEffect(() => {
+    localStorage.setItem(FILTER_KEY, JSON.stringify(filter));
+  }, [filter]);
+
+  const loadRecords = async () => {
+    setLoading(true);
+    try {
+      const data = await api.listRecords({
+        ...filter,
+        responsible: filter.responsible
+          ? parseInt(filter.responsible, 10) || undefined
+          : undefined,
+      });
+      setRecords(data);
+    } catch (e: any) {
+      setErr(e.message || "加载失败");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadRecords();
+    const t = setInterval(loadRecords, 60000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const showToast = (msg: string, type: "success" | "error" = "success") => {
+    setToast(msg);
+    setToastType(type);
+    setTimeout(() => setToast(null), 2400);
+  };
+
+  const handleSearch = () => loadRecords();
+
+  const handleReset = () => {
+    setFilter({});
+    localStorage.removeItem(FILTER_KEY);
+    setTimeout(loadRecords, 0);
+  };
+
+  const toggleSelect = (id: number) => {
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (selected.size === records.length && records.length > 0) {
+      setSelected(new Set());
+    } else {
+      setSelected(new Set(records.map((r) => r.id)));
+    }
+  };
+
+  const bulkAction = async (action: string) => {
+    if (selected.size === 0) {
+      showToast("请先选择采收记录", "error");
+      return;
+    }
+    if (!user) return;
+    try {
+      const result = await api.bulkProcess({
+        ids: Array.from(selected),
+        action,
+        role: effectiveRole,
+        operator_id: user.id,
+      });
+      const success = result.filter((r) => r.success).length;
+      showToast(`批量处理完成，成功 ${success}/${result.length} 单`, "success");
+      setSelected(new Set());
+      loadRecords();
+    } catch (e: any) {
+      showToast(e.message || "批量操作失败", "error");
+    }
+  };
+
+  const groups = useMemo(() => groupDeadlines(records), [records]);
+
+  const responsibleUsers = users.filter(
+    (u) => u.role !== "合作社主任" || true
+  );
+
+  const bulkButtons: { role: RoleType; action: string; label: string; cls: string }[] = [
+    { role: "田间管理员", action: "submit", label: "批量提交至农技员", cls: "primary" },
+    { role: "农技员", action: "handle", label: "批量处理并提交主任", cls: "primary" },
+    { role: "合作社主任", action: "confirm", label: "批量确认签收完成", cls: "primary" },
+  ];
+
+  const allowedBulk = bulkButtons.filter((b) => b.role === effectiveRole);
+
+  return (
+    <div>
+      <StatisticsPanel />
+
+      <div className="card">
+        <h3>🔍 采收记录筛选</h3>
+        <div className="filter-bar">
+          <label>
+            责任人
+            <select
+              value={filter.responsible || ""}
+              onChange={(e) => setFilter({ ...filter, responsible: e.target.value })}
+            >
+              <option value="">全部</option>
+              {responsibleUsers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.full_name}（{u.role}）
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            优先级
+            <select
+              value={filter.priority || ""}
+              onChange={(e) => setFilter({ ...filter, priority: e.target.value })}
+            >
+              <option value="">全部</option>
+              <option value="高">高</option>
+              <option value="中">中</option>
+              <option value="低">低</option>
+            </select>
+          </label>
+          <label>
+            截止起
+            <input
+              type="date"
+              value={filter.deadline_from || ""}
+              onChange={(e) => setFilter({ ...filter, deadline_from: e.target.value })}
+            />
+          </label>
+          <label>
+            截止止
+            <input
+              type="date"
+              value={filter.deadline_to || ""}
+              onChange={(e) => setFilter({ ...filter, deadline_to: e.target.value })}
+            />
+          </label>
+          <label>
+            状态
+            <select
+              value={filter.status || ""}
+              onChange={(e) => setFilter({ ...filter, status: e.target.value })}
+            >
+              <option value="">全部</option>
+              <option value="待签收">待签收</option>
+              <option value="异常回传">异常回传</option>
+              <option value="签收完成">签收完成</option>
+            </select>
+          </label>
+          <label>
+            办理角色
+            <select
+              value={filter.role || ""}
+              onChange={(e) => setFilter({ ...filter, role: e.target.value })}
+            >
+              <option value="">全部</option>
+              <option value="田间管理员">田间管理员</option>
+              <option value="农技员">农技员</option>
+              <option value="合作社主任">合作社主任</option>
+            </select>
+          </label>
+          <label style={{ flex: "1 1 200px" }}>
+            关键字（标题/编号/作物/田块）
+            <input
+              type="text"
+              placeholder="例如：小麦 / HS202506..."
+              value={filter.keyword || ""}
+              onChange={(e) => setFilter({ ...filter, keyword: e.target.value })}
+            />
+          </label>
+          <button className="ghost" onClick={handleReset}>
+            重置
+          </button>
+          <button onClick={handleSearch}>🔎 搜索</button>
+        </div>
+      </div>
+
+      {selected.size > 0 && (
+        <div className="bulk-bar">
+          <span>已选 {selected.size} 条单据</span>
+          {allowedBulk.length === 0 ? (
+            <span style={{ color: "var(--gray-500)", fontWeight: 400, fontSize: 12 }}>
+              当前身份不支持批量操作
+            </span>
+          ) : (
+            allowedBulk.map((b) => (
+              <button key={b.action} className={`btn ${b.cls}`} onClick={() => bulkAction(b.action)}>
+                {b.label}
+              </button>
+            ))
+          )}
+          <button className="btn default" onClick={() => setSelected(new Set())}>
+            取消选择
+          </button>
+        </div>
+      )}
+
+      {err && <div style={{ color: "var(--danger)", padding: 10 }}>❌ {err}</div>}
+      {loading && <div style={{ padding: 20, color: "var(--gray-500)" }}>加载中…</div>}
+
+      {!loading && !err && (
+        <>
+          {(Object.keys(groups) as DeadlineGroup[]).map((gk) => {
+            const list = groups[gk];
+            if (list.length === 0 && gk !== "normal") {
+              if (gk === "overdue" && groups.upcoming.length === 0 && groups.done.length === 0) {
+              } else {
+                return (
+                  <div key={gk} style={{ display: "none" }} />
+                );
+              }
+            }
+            return (
+              <div key={gk}>
+                <div className="group-title">
+                  <span>
+                    <span className={`dot ${gk}`} />
+                    {GROUP_LABELS[gk]}
+                    <span style={{ marginLeft: 6, color: "var(--gray-400)" }}>
+                      共 {list.length} 单
+                    </span>
+                  </span>
+                </div>
+                {list.length === 0 ? (
+                  <div className="record-table">
+                    <div className="empty">暂无该分组的采收记录</div>
+                  </div>
+                ) : (
+                  <div className="record-table">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th style={{ width: 36 }}>
+                            <input
+                              type="checkbox"
+                              className="checkbox"
+                              checked={list.every((r) => selected.has(r.id))}
+                              onChange={() => {
+                                const curIds = new Set(list.map((r) => r.id));
+                                const allSelected = list.every((r) => selected.has(r.id));
+                                setSelected((s) => {
+                                  const n = new Set(s);
+                                  if (allSelected) {
+                                    curIds.forEach((i) => n.delete(i));
+                                  } else {
+                                    curIds.forEach((i) => n.add(i));
+                                  }
+                                  return n;
+                                });
+                              }}
+                            />
+                          </th>
+                          <th>单据编号</th>
+                          <th>标题</th>
+                          <th>作物</th>
+                          <th>田块</th>
+                          <th>责任人</th>
+                          <th>当前办理</th>
+                          <th>优先级</th>
+                          <th>截止时间</th>
+                          <th>状态</th>
+                          <th>操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {list.map((r) => (
+                          <tr key={r.id}>
+                            <td>
+                              <input
+                                type="checkbox"
+                                className="checkbox"
+                                checked={selected.has(r.id)}
+                                onChange={() => toggleSelect(r.id)}
+                              />
+                            </td>
+                            <td>
+                              <Link
+                                href={`/records/${r.id}`}
+                                style={{ color: "var(--primary)", fontWeight: 600 }}
+                              >
+                                {r.record_no}
+                              </Link>
+                            </td>
+                            <td>{r.title}</td>
+                            <td>{r.crop_type}</td>
+                            <td>{r.field_name}</td>
+                            <td>
+                              {r.field_manager_user
+                                ? r.field_manager_user.full_name
+                                : "-"}
+                            </td>
+                            <td style={{ color: "var(--primary-dark)", fontWeight: 500 }}>
+                              {r.current_role}
+                            </td>
+                            <td>
+                              <span className={`priority-tag ${r.priority}`}>{r.priority}</span>
+                            </td>
+                            <td className={deadlineClass(r.deadline, r.status)}>
+                              {formatDate(r.deadline)}
+                            </td>
+                            <td>
+                              <span className={`badge ${STATUS_CLASSES[r.status] || ""}`}>
+                                {r.status}
+                              </span>
+                            </td>
+                            <td>
+                              <Link href={`/records/${r.id}`} className="btn link">
+                                查看 / 办理
+                              </Link>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
+
+      {toast && <div className={`toast ${toastType}`}>{toast}</div>}
+    </div>
+  );
+}
