@@ -130,8 +130,9 @@ export const api = {
     operator_id: number;
     evidence_urls?: string[];
     notes?: string;
+    resolution?: string;
   }) =>
-    request<{ id: number; success: boolean; message?: string }[]>(
+    request<any[]>(
       "/harvest/bulk-process",
       {
         method: "POST",

@@ -31,6 +31,8 @@ export default function RecordsListPage() {
   const [statKey, setStatKey] = useState(0);
   const [bulkResult, setBulkResult] = useState<any[] | null>(null);
   const [bulkResultAction, setBulkResultAction] = useState<string>("");
+  const [bulkResolution, setBulkResolution] = useState<string>("");
+  const [bulkEvidence, setBulkEvidence] = useState<string>("");
 
   const initialFilter = useMemo(() => {
     if (typeof window === "undefined") return {};
@@ -118,18 +120,43 @@ export default function RecordsListPage() {
       return;
     }
     if (!user) return;
+
+    if (selectedMixType) {
+      showToast("普通单据和异常回传单请分开批量办理", "error");
+      return;
+    }
+
+    let evidence_urls: string[] | undefined;
+    if (bulkEvidence.trim()) {
+      evidence_urls = bulkEvidence
+        .split(/[,，\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+
+    if (selectedAllException) {
+      if (!bulkResolution.trim() && !evidence_urls?.length) {
+        showToast("异常回传单批量补正重提必须填写补正说明或提供证据链接", "error");
+        return;
+      }
+    }
+
     try {
       const result = await api.bulkProcess({
         ids: Array.from(selected),
         action,
         role: effectiveRole,
         operator_id: user.id,
+        evidence_urls,
+        resolution: bulkResolution.trim() || undefined,
       });
       const success = result.filter((r: any) => r.success).length;
       const failed = result.length - success;
       setBulkResult(result);
       setBulkResultAction(label);
       setSelected(new Set());
+      setBulkResolution("");
+      setBulkEvidence("");
       loadRecords();
       setStatKey((k) => k + 1);
       if (failed === 0) {
@@ -160,6 +187,8 @@ export default function RecordsListPage() {
   const selectedStats = useMemo(() => {
     let ok = 0;
     let fail = 0;
+    let okNormal = 0;
+    let okException = 0;
     const reasons: Record<string, number> = {};
     for (const r of records) {
       if (!selected.has(r.id)) continue;
@@ -167,20 +196,28 @@ export default function RecordsListPage() {
         fail++;
         continue;
       }
-      const { can, reason } = canBulkProcess(r, effectiveRole, primaryAction.action);
-      if (can) ok++;
-      else {
+      const { can, reason, type } = canBulkProcess(r, effectiveRole, primaryAction.action);
+      if (can) {
+        ok++;
+        if (type === "exception") okException++;
+        else okNormal++;
+      } else {
         fail++;
         reasons[reason] = (reasons[reason] || 0) + 1;
       }
     }
-    return { ok, fail, reasons };
+    return { ok, fail, okNormal, okException, reasons };
   }, [records, selected, effectiveRole, primaryAction]);
+
+  const selectedMixType = selectedStats.okNormal > 0 && selectedStats.okException > 0;
+  const selectedAllException = selectedStats.okException > 0 && selectedStats.okNormal === 0;
 
   const getRowClass = (r: HarvestRecord): string => {
     if (!primaryAction) return "";
-    const { can } = canBulkProcess(r, effectiveRole, primaryAction.action);
-    return can ? "" : "row-disabled";
+    const { can, type } = canBulkProcess(r, effectiveRole, primaryAction.action);
+    if (!can) return "row-disabled";
+    if (type === "exception") return "row-exception";
+    return "";
   };
 
   return (
@@ -277,10 +314,43 @@ export default function RecordsListPage() {
           <div className="bulk-bar-info">
             <span>已选 <strong>{selected.size}</strong> 条单据</span>
             {primaryAction && (
-              <span className="bulk-stats">
+              <div className="bulk-stats">
                 <span className="bulk-ok">✅ 可办 {selectedStats.ok} 单</span>
+                {selectedStats.okNormal > 0 && (
+                  <span className="bulk-ok-sub">（普通 {selectedStats.okNormal}）</span>
+                )}
+                {selectedStats.okException > 0 && (
+                  <span className="bulk-exception">（异常回传 {selectedStats.okException}）</span>
+                )}
                 <span className="bulk-fail">⛔ 不可办 {selectedStats.fail} 单</span>
-              </span>
+              </div>
+            )}
+            {selectedMixType && (
+              <div className="bulk-warning">
+                ⚠ 普通单据和异常回传单请分开批量办理（异常单需填写补正说明/证据）
+              </div>
+            )}
+            {selectedAllException && (
+              <div className="bulk-exception-inputs">
+                <label>
+                  <span style={{ color: "var(--danger)" }}>*</span> 补正说明：
+                  <textarea
+                    value={bulkResolution}
+                    onChange={(e) => setBulkResolution(e.target.value)}
+                    placeholder="请描述针对异常的补正处理结果"
+                    rows={2}
+                  />
+                </label>
+                <label>
+                  证据链接（多链接用逗号分隔）：
+                  <input
+                    type="text"
+                    value={bulkEvidence}
+                    onChange={(e) => setBulkEvidence(e.target.value)}
+                    placeholder="https://example.com/photo1.jpg, https://..."
+                  />
+                </label>
+              </div>
             )}
           </div>
           <div className="bulk-bar-actions">
@@ -293,14 +363,18 @@ export default function RecordsListPage() {
                 <button
                   key={b.action}
                   className={`btn ${b.cls}`}
-                  disabled={selectedStats.ok === 0}
+                  disabled={selectedStats.ok === 0 || selectedMixType}
                   onClick={() => bulkAction(b.action, b.label)}
                 >
-                  {b.label}
+                  {selectedAllException ? "批量补正并重新提交" : b.label}
                 </button>
               ))
             )}
-            <button className="btn default" onClick={() => setSelected(new Set())}>
+            <button className="btn default" onClick={() => {
+              setSelected(new Set());
+              setBulkResolution("");
+              setBulkEvidence("");
+            }}>
               取消选择
             </button>
           </div>
@@ -418,6 +492,19 @@ export default function RecordsListPage() {
                               <span className={`badge ${STATUS_CLASSES[r.status] || ""}`}>
                                 {r.status}
                               </span>
+                              {r.status === "异常回传" && (
+                                <span
+                                  className="badge mini"
+                                  style={{
+                                    marginLeft: 6,
+                                    background: "#fff5f5",
+                                    color: "#c53030",
+                                    border: "1px solid #fed7d7",
+                                  }}
+                                >
+                                  需补正
+                                </span>
+                              )}
                             </td>
                             <td>
                               <Link href={`/records/${r.id}`} className="btn link">

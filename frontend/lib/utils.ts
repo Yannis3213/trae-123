@@ -106,30 +106,36 @@ export function canBulkProcess(
   record: { status: string; current_role: string },
   role: RoleType,
   action: string
-): { can: boolean; reason: string } {
+): { can: boolean; reason: string; type: "normal" | "exception" | "disabled" } {
   if (record.status === "签收完成") {
-    return { can: false, reason: "单据已签收完成，不可重复办理" };
+    return { can: false, reason: "单据已签收完成，不可重复办理", type: "disabled" };
   }
   if (record.current_role !== role) {
-    return { can: false, reason: `当前办理角色为「${record.current_role}」` };
+    return { can: false, reason: `当前办理角色为「${record.current_role}」`, type: "disabled" };
+  }
+  if (record.status === "异常回传") {
+    if (role === "田间管理员" && action === "submit") {
+      return { can: true, reason: "异常回传单需提供补正证据或说明后重提", type: "exception" };
+    }
+    return { can: false, reason: `异常回传单仅原田间管理员可补正重提`, type: "exception" };
   }
   if (role === "田间管理员" && action === "submit") {
-    if (record.status === "待签收" || record.status === "异常回传") {
-      return { can: true, reason: "可提交" };
+    if (record.status === "待签收") {
+      return { can: true, reason: "可提交", type: "normal" };
     }
-    return { can: false, reason: `状态「${record.status}」不支持提交` };
+    return { can: false, reason: `状态「${record.status}」不支持提交`, type: "disabled" };
   }
   if (role === "农技员" && action === "handle") {
     if (record.status === "待签收") {
-      return { can: true, reason: "可处理" };
+      return { can: true, reason: "可处理", type: "normal" };
     }
-    return { can: false, reason: `状态「${record.status}」不支持处理` };
+    return { can: false, reason: `状态「${record.status}」不支持处理`, type: "disabled" };
   }
   if (role === "合作社主任" && action === "confirm") {
     if (record.status === "待签收") {
-      return { can: true, reason: "可确认" };
+      return { can: true, reason: "可确认", type: "normal" };
     }
-    return { can: false, reason: `状态「${record.status}」不支持确认` };
+    return { can: false, reason: `状态「${record.status}」不支持确认`, type: "disabled" };
   }
-  return { can: false, reason: "不支持的批量操作" };
+  return { can: false, reason: "不支持的批量操作", type: "disabled" };
 }

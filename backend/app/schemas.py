@@ -172,6 +172,7 @@ class BulkProcessRequest(BaseModel):
     operator_id: int
     evidence_urls: Optional[list[str]] = None
     notes: Optional[str] = None
+    resolution: Optional[str] = None
 
 
 class FilterParams(BaseModel):

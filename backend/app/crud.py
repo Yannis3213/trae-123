@@ -477,10 +477,71 @@ def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
         prev_status = record.status
         prev_role = record.current_role
 
-        if data.evidence_urls:
-            record.evidence_urls = list(set((record.evidence_urls or []) + data.evidence_urls))
+        is_exception_reassign = (
+            role == "田间管理员"
+            and action == "submit"
+            and record.status == "异常回传"
+        )
 
-        if role == "田间管理员" and action == "submit":
+        if is_exception_reassign:
+            if record.field_manager != operator.id:
+                results.append({
+                    **detail,
+                    "success": False,
+                    "reason": "只有原田间管理员可以对异常回传单补正重提",
+                    "after_status": record.status,
+                    "after_role": record.current_role,
+                })
+                continue
+            if not (data.evidence_urls or data.resolution or data.notes):
+                results.append({
+                    **detail,
+                    "success": False,
+                    "reason": "异常回传单补正重提必须提供补正证据、处理说明或备注",
+                    "after_status": record.status,
+                    "after_role": record.current_role,
+                })
+                continue
+
+            if data.evidence_urls:
+                record.evidence_urls = list(set((record.evidence_urls or []) + data.evidence_urls))
+
+            record.status = "待签收"
+            record.current_role = "农技员"
+            record.appointment_booked = True
+            action_text = "批量补正后重新提交至农技员（异常已解决）"
+
+            unresolved_exceptions = (
+                db.query(models.ExceptionLog)
+                .filter(
+                    models.ExceptionLog.harvest_record_id == record.id,
+                    models.ExceptionLog.resolved.is_(False),
+                )
+                .all()
+            )
+            resolution_text = data.resolution or data.notes or "批量补正后已重新提交"
+            for exc in unresolved_exceptions:
+                exc.resolved = True
+                exc.resolved_by = op_name
+                exc.resolved_at = datetime.utcnow()
+                exc.resolution = resolution_text
+                if data.evidence_urls:
+                    exc.evidence_urls = list(set((exc.evidence_urls or []) + data.evidence_urls))
+
+            reason_summary = "；".join([e.reason for e in unresolved_exceptions]) or "-"
+            desc = (
+                f"批量操作：异常回传单 {record.record_no} "
+                f"由异常回传（田间管理员） → 待签收（农技员）\n"
+                f"异常原因：{reason_summary}\n"
+                f"处理结果：{resolution_text}"
+            )
+            if data.notes:
+                desc = f"{desc}\n备注：{data.notes}"
+            exception_count = len(unresolved_exceptions)
+
+        elif role == "田间管理员" and action == "submit":
+            if data.evidence_urls:
+                record.evidence_urls = list(set((record.evidence_urls or []) + data.evidence_urls))
             record.current_role = "农技员"
             record.status = "待签收"
             record.appointment_booked = True
@@ -488,6 +549,8 @@ def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
             desc = f"批量操作：将{record.record_no} 由{prev_status}（{prev_role}） → 待签收（农技员）"
 
         elif role == "农技员" and action == "handle":
+            if data.evidence_urls:
+                record.evidence_urls = list(set((record.evidence_urls or []) + data.evidence_urls))
             record.agri_tech = operator.id
             record.appointment_verified = True
             record.warehousing_completed = True
@@ -497,6 +560,8 @@ def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
             desc = f"批量操作：将{record.record_no} 由{prev_status}（{prev_role}） → 待签收（合作社主任）"
 
         elif role == "合作社主任" and action == "confirm":
+            if data.evidence_urls:
+                record.evidence_urls = list(set((record.evidence_urls or []) + data.evidence_urls))
             record.director = operator.id
             record.warehousing_verified = True
             record.handover_completed = True
@@ -515,7 +580,7 @@ def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
             })
             continue
 
-        if data.notes:
+        if data.notes and not is_exception_reassign:
             desc = f"{desc}\n备注：{data.notes}"
 
         db.add(models.OperationLog(
@@ -528,13 +593,16 @@ def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
             evidence_urls=data.evidence_urls or [],
         ))
 
-        results.append({
+        result_item = {
             **detail,
             "success": True,
             "reason": "办理成功",
             "after_status": record.status,
             "after_role": record.current_role,
-        })
+        }
+        if is_exception_reassign:
+            result_item["exception_resolved_count"] = exception_count
+        results.append(result_item)
 
     db.commit()
     return results
