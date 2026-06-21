@@ -1,0 +1,34 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Login from '../components/Login.tsx';
+import Header from '../components/Header.tsx';
+import DeliveriesView from '../components/DeliveriesView.tsx';
+---
+<Layout>
+  <div class="layout">
+    <Header active="deliveries" />
+    <Login client:load />
+    <div id="app-root" style="display:none">
+      <div class="container">
+        <div class="page-title">配送确认<span class="page-title-sub">门店配送确认历史</span></div>
+        <DeliveriesView client:load />
+      </div>
+    </div>
+  </div>
+  <script is:inline>
+    (function() {
+      const raw = localStorage.getItem('replenishment_user');
+      if (raw) {
+        try {
+          const u = JSON.parse(raw);
+          if (u && u.id) {
+            const login = document.querySelector('.login-page');
+            if (login) login.style.display = 'none';
+            const root = document.getElementById('app-root');
+            if (root) root.style.display = 'block';
+          }
+        } catch(e) {}
+      }
+    })();
+  </script>
+</Layout>

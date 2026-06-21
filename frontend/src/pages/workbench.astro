@@ -1,0 +1,46 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Login from '../components/Login.tsx';
+import Header from '../components/Header.tsx';
+import OrderList from '../components/OrderList.tsx';
+---
+<Layout>
+  <div class="layout">
+    <Header active="workbench" />
+    <Login client:load />
+    <div id="app-root" style="display:none">
+      <div class="container">
+        <div class="page-title">
+          补货申请工作台
+          <span class="page-title-sub">含角色切换、列表筛选、详情处理、批量操作（失败逐条定位）</span>
+        </div>
+        <div class="card" style="margin-bottom:12px; background: linear-gradient(135deg, #f6ffed 0%, #e6f7ff 100%);">
+          <div style="display:flex; gap:20px; flex-wrap:wrap; font-size:13px; color:#595959;">
+            <div>👥 <strong>三类岗位协作：</strong></div>
+            <div>📝 <strong>补货登记员</strong>：创建/补正申请</div>
+            <div>⚙️ <strong>补货审核主管</strong>：办理、转办、退回补正</div>
+            <div>🔍 <strong>连锁复核负责人</strong>：分派、回访、归档</div>
+            <div>👁️ <strong>营运督导/店长</strong>：仅查看，不能跳环节</div>
+          </div>
+        </div>
+        <OrderList client:load showToolbar={true} />
+      </div>
+    </div>
+  </div>
+  <script is:inline>
+    (function() {
+      const raw = localStorage.getItem('replenishment_user');
+      if (raw) {
+        try {
+          const u = JSON.parse(raw);
+          if (u && u.id) {
+            const login = document.querySelector('.login-page');
+            if (login) login.style.display = 'none';
+            const root = document.getElementById('app-root');
+            if (root) root.style.display = 'block';
+          }
+        } catch(e) {}
+      }
+    })();
+  </script>
+</Layout>
