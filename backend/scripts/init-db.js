@@ -479,8 +479,13 @@ async function main() {
       );
       insertLog.run(
         formId, 5, '孙主任', 'medical_director',
-        '复核归档', '医务部主任复核通过，申请单归档完成',
-        'verified', 'passed'
+        '医务部主任接单', '医务部主任接单，开始复核归档',
+        'verified', 'accepted'
+      );
+      insertLog.run(
+        formId, 5, '孙主任', 'medical_director',
+        '验收通过，复核归档完成', '医务部主任复核通过，申请单归档完成',
+        'accepted', 'passed'
       );
     }
     if (f.form_no === 'HZ202606009') {

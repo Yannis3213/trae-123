@@ -313,7 +313,6 @@ function getAvailableActions(user, form) {
   if (user.role === 'medical_director') {
     if (form.status === 'verified') {
       actions.push({ key: 'accept', label: '接单', next_status: 'accepted', next_status_text: '已接单' });
-      actions.push({ key: 'archive_pass', label: '验收通过·复核归档', next_status: 'passed', next_status_text: '验收通过' });
     }
     if (form.status === 'accepted' && form.current_handler === 'medical_director') {
       actions.push({ key: 'archive_pass', label: '验收通过·复核归档', next_status: 'passed', next_status_text: '验收通过' });
