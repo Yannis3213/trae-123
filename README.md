@@ -31,7 +31,7 @@
 - 自动创建内容（`backend/internal/db/db.go`）：
   - 4 张表：`users`、`borrow_records`、`borrow_audit_trails`、`borrow_evidences`
   - 3 个演示账号
-  - 6 条**借阅记录种子数据**（覆盖全部状态 + 1 条重复补录被拦截样例）及对应审计轨迹
+  - 7 条**借阅记录种子数据**（覆盖全部状态 + 1 条重复补录被拦截 + 1 条单字段缺失部分补正样例）及对应审计轨迹
 - **如需重建初始化数据**：删除 `backend/library_trace.db` 后重启后端即可。
 
 ```bash
@@ -55,16 +55,17 @@ rm backend/library_trace.db
 
 ## 四、历史补录异常样例（内置种子数据）
 
-系统已预置 **br001 ~ br006** 共 6 条借阅记录，覆盖所有场景：
+系统已预置 **br001 ~ br007** 共 7 条借阅记录，覆盖所有场景：
 
-| 借阅记录ID | 场景 | 当前状态 | 说明 |
-|---|---|---|---|
-| **br001** | 正常登记 | `registered` 已登记 | 刘小明借阅《Go语言编程》，资料齐全 |
-| **br002** | ⚠️ **逾期处理信息不齐，停在原队列** | `pending_correction` 待补正 | 缺少 `return_date`、`overdue_fee_paid_proof`；借阅登记员已发起补正 |
-| **br003** | 核验进行中 | `under_review` 核验中 | 借阅审核主管李审核正在办理 |
-| **br004** | 已核验待归档 | `reviewed` 已核验 | 可切换 `archivist01` 身份进行归档 |
-| **br005** | ✅ 全流程完成 | `archived` 已归档 | 已走完 登记→核验→归档 全链路 |
-| **br006** | 🛑 **重复补录被追溯拦截** | `pending_registration`（被拦截） | 与 br001 的 **读者证号 C2024001 + ISBN 978711100001 + 借阅日期 2026-05-01** 三要素完全一致，触发拦截，保留审计轨迹 |
+| 借阅记录ID | 场景 | 当前状态 | info_incomplete | 缺失字段 / 说明 |
+|---|---|---|---|---|
+| **br001** | 正常登记 | `registered` 已登记 | ❌ 齐全 | 刘小明借阅《Go语言编程》，含归还日期、无逾期 |
+| **br002** | ⚠️ 多字段信息不齐，停在原队列 | `pending_correction` 待补正 | ✅ 不齐 | 缺 `return_date` + `overdue_fee_paid_proof`；借阅登记员已发起补正 |
+| **br003** | 核验进行中（信息齐全，含缴费凭证） | `under_review` 核验中 | ❌ 齐全 | 逾期 8 天 / ¥4.00，已提供 `缴费凭证_br003.png` |
+| **br004** | 已核验待归档（无逾期） | `reviewed` 已核验 | ❌ 齐全 | 逾期 0 天，无需缴费凭证，可切换 `archivist01` 归档 |
+| **br005** | ✅ 全流程完成 | `archived` 已归档 | ❌ 齐全 | 已走完 登记→核验→归档 全链路 |
+| **br006** | 🛑 重复补录被追溯拦截 | `pending_registration`（被拦截） | ❌ 齐全 | 与 br001 的 **读者证号 C2024001 + ISBN 978711100001 + 借阅日期 2026-05-01** 三要素完全一致，触发拦截 |
+| **br007** | ⚠️ 单字段信息不齐（部分补正样例） | `pending_correction` 待补正 | ✅ 不齐 | 缺 `overdue_fee_paid_proof` 单字段；逾期 5 天 / ¥2.50，其他字段已齐，补完凭证即可流转 |
 
 ---
 
@@ -199,3 +200,70 @@ pending_correction ◀───────────────────(
 ```
 
 > 🚩 任何流转节点若**借阅登记 / 逾期处理信息不齐**，操作均被**驳回**并提示：借阅记录停在原队列，不可进入下一步。
+
+---
+
+## 九、信息不齐闭环规则详解（借阅登记 / 逾期处理）
+
+### 9.1 统一校验规则（前后端共用同一份逻辑）
+
+后端唯一入口：`db.DetectMissingFields(r)`（`backend/internal/db/db.go`）
+前端实时校验：`detectMissingFields(data)`（`frontend/lib/api.js`）
+
+| 类别 | 字段 | 校验条件 | 对应示例 |
+|---|---|---|---|
+| 借阅基础（必填 7 项） | `reader_card_no` 读者证号 | 非空 | br001 ✅ |
+| | `reader_name` 读者姓名 | 非空 | |
+| | `book_isbn` 图书ISBN | 非空 | |
+| | `book_title` 图书题名 | 非空 | |
+| | `borrow_date` 借阅日期 | 非空 | |
+| | `due_date` 应还日期 | 非空 | |
+| | `return_date` 实际归还日期 | 非空 | br002 缺此项 → 停原队列 |
+| 逾期闭环（逾期 > 0 天时追加 2 项） | `overdue_fee` 逾期费用金额 | `overdue_days > 0` 时必填且 > 0 | br007 不缺此项 |
+| | `overdue_fee_paid_proof` 逾期费用缴纳凭证 | `overdue_days > 0` 时必填 | br002 / br007 缺此项 → 停原队列 |
+
+> 📌 **逾期 0 天规则豁免**：若 `overdue_days = 0`（按时归还），则 `overdue_fee` 与 `overdue_fee_paid_proof` **不强制校验**（如 br004、br005）。
+
+### 9.2 全链路拦截（5 个接口统一判定）
+
+| 接口 | 角色 | 拦截条件 | 拦截后行为 | 返回字段 |
+|---|---|---|---|---|
+| `POST /borrow-records`（登记） | registrar | 命中规则任一缺失字段 | 状态写入 `pending_registration`，停原队列不流转 | `info_incomplete: true`, `info_missing_fields: [...]` |
+| `POST /borrow-records/correct`（补正） | registrar | 补正后仍命中缺失规则 | 状态**续停** `pending_correction` | `stay_in_queue: true` |
+| `POST /borrow-records/process`（办理） | reviewer | `record.info_incomplete = true` | HTTP 400，状态**保持不变** | `stay_in_queue: true`, `info_missing_fields: [...]` |
+| `POST /borrow-records/recheck`（复核） | archivist | `record.info_incomplete = true` | HTTP 400，状态**保持不变** | `stay_in_queue: true` |
+| `POST /borrow-records/archive`（归档） | archivist | `record.info_incomplete = true` | HTTP 400，状态**保持不变** | `stay_in_queue: true` |
+
+### 9.3 SQLite 持久化字段
+
+`borrow_records` 表新增闭环字段：
+
+| 列名 | 类型 | 说明 | 同步位置 |
+|---|---|---|---|
+| `overdue_fee_paid_proof` | TEXT NULL | 逾期费用缴纳凭证（文件名/收据号） | 登记 / 补正表单 |
+| `info_incomplete` | INTEGER DEFAULT 0 | 1=信息不齐（停原队列），0=齐全 | 列表 / 详情 / 统计 / 追溯 |
+| `info_missing_fields` | TEXT NULL | JSON 数组，缺失字段英文键 | 列表 / 详情 / 追溯（前端 FIELD_LABEL 映射中文） |
+| `latest_evidence` | TEXT NULL | 最新操作证据（与最后一条审计轨迹同步） | 列表 / 详情 / 追溯 |
+| `latest_exception_reason` | TEXT NULL | 最新异常原因（与最后一条审计轨迹同步） | 列表 / 详情 / 追溯 |
+| `is_duplicate_blocked` | INTEGER DEFAULT 0 | 1=三要素重复被追溯拦截 | 列表 / 详情 / 追溯 |
+| `block_reason` | TEXT NULL | 重复拦截完整说明 | 详情 / 追溯 |
+| `historical_record_id` | TEXT NULL | 被重复覆盖的历史记录 ID | 详情 / 追溯 |
+
+### 9.4 前端表单实时提示
+
+- **登记表单（CreateModal）**：边输入边实时计算缺失项，高亮缺失输入框 + 顶部「仍缺 N 项 → 停原队列」提示；按钮文案动态显示「缺 N 项·停原队列」/「信息齐全·可流转」。
+- **补正表单（ActionModal correct 模式）**：同样实时校验 + 高亮 + 提示；补完后仍缺 N 项则按钮显示「仍缺 N 项·停原队列」。
+- **发起补正（ActionModal request_correct 模式）**：9 个字段可选勾选，已选数量实时显示。
+- **办理 / 复核 / 归档**：若 `record.info_incomplete = true`，操作区按钮前置「信息不齐·无法办理 / 归档（停在原队列）」disabled 灰色按钮，并明确写出缺失字段中文。
+
+### 9.5 同一份状态展示口径（5 个视图同步）
+
+| 视图 | 展示内容 | 数据来源 |
+|---|---|---|
+| 借阅记录列表（`borrow-records/page.jsx`） | 状态徽章 + info_incomplete 列：缺失字段中文 + 最新证据 + 最新异常原因 + 逾期凭证 | `/borrow-records` 接口返回 borrow_records 主表 |
+| 借阅记录详情（`[id]/page.jsx`） | 基础信息 16 列（含最新证据/异常/拦截原因）+ 信息不齐显眼提示（border-2 + 缺失字段中文标签）+ 证据/异常双栏展示 | `/borrow-records/:id` 接口 |
+| 统计卡片（列表页顶部） | 「信息不齐（共）」「重复补录被拦截」2 张卡 | `/borrow-stats` 接口 |
+| 历史追溯（`trace/page.jsx`） | 关联借阅记录表格新增：借阅/归还 / 信息是否齐全 / 重复拦截原因 / 最新证据与异常 | `/borrow-trace` 接口 |
+| 审计轨迹时间线（详情 / 追溯） | 每条轨迹状态 from→to + 证据 + 异常原因 + 备注三栏并列展示 | `/borrow-records/:id/audit-trails` 与 borrow-trace 返回 |
+
+> ✅ 以上 5 个视图均使用 borrow_records 主表与 borrow_audit_trails 审计表的同一份字段，无额外派生口径。

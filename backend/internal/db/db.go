@@ -13,6 +13,8 @@ import (
 
 var DB *sql.DB
 
+const REQUIRED_FIELDS_COUNT = 6
+
 func InitDB(dbPath string) error {
 	var err error
 	DB, err = sql.Open("sqlite3", dbPath+"?_journal=WAL&_foreign_keys=on")
@@ -23,11 +25,13 @@ func InitDB(dbPath string) error {
 	if err = createTables(); err != nil {
 		return err
 	}
+	if err = migrateColumns(); err != nil {
+		log.Printf("migration (non-fatal): %v", err)
+	}
 
 	if err = seedUsers(); err != nil {
 		return err
 	}
-
 	if err = seedBorrowRecords(); err != nil {
 		return err
 	}
@@ -47,16 +51,17 @@ func createTables() error {
 		)`,
 		`CREATE TABLE IF NOT EXISTS borrow_records (
 			id TEXT PRIMARY KEY,
-			reader_card_no TEXT NOT NULL,
-			reader_name TEXT NOT NULL,
-			book_isbn TEXT NOT NULL,
-			book_title TEXT NOT NULL,
-			borrow_date TEXT NOT NULL,
-			due_date TEXT NOT NULL,
+			reader_card_no TEXT NOT NULL DEFAULT '',
+			reader_name TEXT NOT NULL DEFAULT '',
+			book_isbn TEXT NOT NULL DEFAULT '',
+			book_title TEXT NOT NULL DEFAULT '',
+			borrow_date TEXT NOT NULL DEFAULT '',
+			due_date TEXT NOT NULL DEFAULT '',
 			return_date TEXT,
 			overdue_days INTEGER,
 			overdue_fee REAL,
-			status TEXT NOT NULL,
+			overdue_fee_paid_proof TEXT DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'pending_registration',
 			registrar_id TEXT,
 			registrar_name TEXT,
 			reviewer_id TEXT,
@@ -66,6 +71,8 @@ func createTables() error {
 			remark TEXT DEFAULT '',
 			info_incomplete INTEGER DEFAULT 0,
 			info_missing_fields TEXT DEFAULT '[]',
+			latest_evidence TEXT DEFAULT '',
+			latest_exception_reason TEXT DEFAULT '',
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
 			historical_record_id TEXT,
@@ -99,12 +106,28 @@ func createTables() error {
 			FOREIGN KEY(audit_trail_id) REFERENCES borrow_audit_trails(id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_borrow_status ON borrow_records(status)`,
+		`CREATE INDEX IF NOT EXISTS idx_borrow_info_inc ON borrow_records(info_incomplete)`,
 		`CREATE INDEX IF NOT EXISTS idx_audit_record ON borrow_audit_trails(borrow_record_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_borrow_dup ON borrow_records(reader_card_no, book_isbn, borrow_date)`,
 	}
 	for _, s := range stmts {
 		if _, err := DB.Exec(s); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func migrateColumns() error {
+	addCols := []struct {
+		table, col, def string
+	}{
+		{"borrow_records", "overdue_fee_paid_proof", "TEXT DEFAULT ''"},
+		{"borrow_records", "latest_evidence", "TEXT DEFAULT ''"},
+		{"borrow_records", "latest_exception_reason", "TEXT DEFAULT ''"},
+	}
+	for _, c := range addCols {
+		DB.Exec("ALTER TABLE " + c.table + " ADD COLUMN " + c.col + " " + c.def)
 	}
 	return nil
 }
@@ -125,158 +148,41 @@ func seedUsers() error {
 	return nil
 }
 
-func seedBorrowRecords() error {
-	var count int
-	DB.QueryRow("SELECT COUNT(*) FROM borrow_records").Scan(&count)
-	if count > 0 {
-		return nil
+func DetectMissingFields(r *model.BorrowRecord) []string {
+	missing := []string{}
+	if r.ReaderCardNo == "" {
+		missing = append(missing, "reader_card_no")
 	}
-	now := time.Now()
-	records := []struct {
-		r  model.BorrowRecord
-		at model.BorrowAuditTrail
-	}{
-		{
-			r: model.BorrowRecord{
-				ID: "br001", ReaderCardNo: "C2024001", ReaderName: "刘小明", BookISBN: "978711100001",
-				BookTitle: "Go语言编程", BorrowDate: "2026-05-01", DueDate: "2026-05-31",
-				Status: model.StatusRegistered, RegistrarID: ptr("u1"), RegistrarName: ptr("王登记"),
-				InfoIncomplete: false, InfoMissingFields: []string{},
-				CreatedAt: now.AddDate(0, 0, -10), UpdatedAt: now.AddDate(0, 0, -10),
-			},
-			at: model.BorrowAuditTrail{
-				ID: "at001", BorrowRecordID: "br001", ActionType: model.ActionRegister,
-				OperatorID: "u1", OperatorName: "王登记", OperatorRole: model.RoleRegistrar,
-				FromStatus: model.StatusPendingRegistration, ToStatus: model.StatusRegistered,
-				Evidence: "借阅单扫描件_br001.jpg", ExceptionReason: "", Remark: "历史补录，资料齐全",
-				Timestamp: now.AddDate(0, 0, -10),
-			},
-		},
-		{
-			r: model.BorrowRecord{
-				ID: "br002", ReaderCardNo: "C2024002", ReaderName: "赵小红", BookISBN: "978711100002",
-				BookTitle: "分布式系统原理", BorrowDate: "2026-04-15", DueDate: "2026-05-15",
-				OverdueDays: ptr(30), OverdueFee: ptr(15.0),
-				Status: model.StatusPendingCorrection, RegistrarID: ptr("u1"), RegistrarName: ptr("王登记"),
-				InfoIncomplete: true, InfoMissingFields: []string{"return_date", "overdue_fee_paid_proof"},
-				Remark: "逾期处理信息不齐，停在原队列等待补正",
-				CreatedAt: now.AddDate(0, 0, -8), UpdatedAt: now.AddDate(0, 0, -5),
-			},
-			at: model.BorrowAuditTrail{
-				ID: "at002", BorrowRecordID: "br002", ActionType: model.ActionRequestCorrect,
-				OperatorID: "u1", OperatorName: "王登记", OperatorRole: model.RoleRegistrar,
-				FromStatus: model.StatusRegistered, ToStatus: model.StatusPendingCorrection,
-				Evidence: "逾期清单_2026Q2.xlsx", ExceptionReason: "借阅登记、逾期处理信息不齐",
-				Remark: "缺少归还日期、逾期费用缴纳凭证，按规则停在原队列不流转",
-				Timestamp: now.AddDate(0, 0, -5),
-			},
-		},
-		{
-			r: model.BorrowRecord{
-				ID: "br003", ReaderCardNo: "C2024003", ReaderName: "孙小强", BookISBN: "978711100003",
-				BookTitle: "数据库系统概念", BorrowDate: "2026-03-10", DueDate: "2026-04-10",
-				ReturnDate: ptr("2026-04-18"), OverdueDays: ptr(8), OverdueFee: ptr(4.0),
-				Status: model.StatusUnderReview, RegistrarID: ptr("u1"), RegistrarName: ptr("王登记"),
-				ReviewerID: ptr("u2"), ReviewerName: ptr("李审核"),
-				InfoIncomplete: false, InfoMissingFields: []string{},
-				CreatedAt: now.AddDate(0, 0, -15), UpdatedAt: now.AddDate(0, 0, -3),
-			},
-			at: model.BorrowAuditTrail{
-				ID: "at003", BorrowRecordID: "br003", ActionType: model.ActionProcess,
-				OperatorID: "u2", OperatorName: "李审核", OperatorRole: model.RoleReviewer,
-				FromStatus: model.StatusRegistered, ToStatus: model.StatusUnderReview,
-				Evidence: "逾期缴费凭证_br003.png", ExceptionReason: "",
-				Remark: "借阅审核主管开始办理核验", Timestamp: now.AddDate(0, 0, -3),
-			},
-		},
-		{
-			r: model.BorrowRecord{
-				ID: "br004", ReaderCardNo: "C2024004", ReaderName: "周小美", BookISBN: "978711100004",
-				BookTitle: "微服务架构设计", BorrowDate: "2026-02-20", DueDate: "2026-03-20",
-				ReturnDate: ptr("2026-03-20"), OverdueDays: ptr(0), OverdueFee: ptr(0),
-				Status: model.StatusReviewed, RegistrarID: ptr("u1"), RegistrarName: ptr("王登记"),
-				ReviewerID: ptr("u2"), ReviewerName: ptr("李审核"),
-				InfoIncomplete: false, InfoMissingFields: []string{},
-				CreatedAt: now.AddDate(0, 0, -20), UpdatedAt: now.AddDate(0, 0, -2),
-			},
-			at: model.BorrowAuditTrail{
-				ID: "at004", BorrowRecordID: "br004", ActionType: model.ActionProcess,
-				OperatorID: "u2", OperatorName: "李审核", OperatorRole: model.RoleReviewer,
-				FromStatus: model.StatusUnderReview, ToStatus: model.StatusReviewed,
-				Evidence: "归还确认单_br004.jpg", ExceptionReason: "",
-				Remark: "核验通过，已办理完毕", Timestamp: now.AddDate(0, 0, -2),
-			},
-		},
-		{
-			r: model.BorrowRecord{
-				ID: "br005", ReaderCardNo: "C2024005", ReaderName: "吴小伟", BookISBN: "978711100005",
-				BookTitle: "算法导论", BorrowDate: "2026-01-10", DueDate: "2026-02-10",
-				ReturnDate: ptr("2026-02-09"), OverdueDays: ptr(0), OverdueFee: ptr(0),
-				Status: model.StatusArchived, RegistrarID: ptr("u1"), RegistrarName: ptr("王登记"),
-				ReviewerID: ptr("u2"), ReviewerName: ptr("李审核"),
-				ArchivistID: ptr("u3"), ArchivistName: ptr("张复核"),
-				InfoIncomplete: false, InfoMissingFields: []string{},
-				CreatedAt: now.AddDate(0, 0, -30), UpdatedAt: now.AddDate(0, 0, -1),
-			},
-			at: model.BorrowAuditTrail{
-				ID: "at005", BorrowRecordID: "br005", ActionType: model.ActionArchive,
-				OperatorID: "u3", OperatorName: "张复核", OperatorRole: model.RoleArchivist,
-				FromStatus: model.StatusReviewed, ToStatus: model.StatusArchived,
-				Evidence: "归档清单_202606_第5册.pdf", ExceptionReason: "",
-				Remark: "图书馆复核负责人完成归档", Timestamp: now.AddDate(0, 0, -1),
-			},
-		},
-		{
-			r: model.BorrowRecord{
-				ID: "br006", ReaderCardNo: "C2024001", ReaderName: "刘小明", BookISBN: "978711100001",
-				BookTitle: "Go语言编程", BorrowDate: "2026-05-01", DueDate: "2026-05-31",
-				Status: model.StatusPendingRegistration,
-				InfoIncomplete: false, InfoMissingFields: []string{},
-				HistoricalRecordID: ptr("br001"), IsDuplicateBlocked: true,
-				BlockReason: "检测到重复补录：读者证号C2024001 + ISBN978711100001 + 借阅日期2026-05-01 已存在（ID: br001），按历史追溯规则拦截，防止覆盖写入",
-				CreatedAt: now.AddDate(0, 0, -4), UpdatedAt: now.AddDate(0, 0, -4),
-			},
-			at: model.BorrowAuditTrail{
-				ID: "at006", BorrowRecordID: "br006", ActionType: model.ActionReject,
-				OperatorID: "u1", OperatorName: "王登记", OperatorRole: model.RoleRegistrar,
-				FromStatus: model.StatusPendingRegistration, ToStatus: model.StatusPendingRegistration,
-				Evidence: "查重报告_br006.txt", ExceptionReason: "重复补录拦截",
-				Remark: "与历史记录 br001 的借阅三要素完全一致，追溯入口返回拦截原因",
-				Timestamp: now.AddDate(0, 0, -4),
-			},
-		},
+	if r.ReaderName == "" {
+		missing = append(missing, "reader_name")
 	}
-	for _, item := range records {
-		missingFields, _ := json.Marshal(item.r.InfoMissingFields)
-		_, err := DB.Exec(`INSERT INTO borrow_records (
-			id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date, return_date,
-			overdue_days, overdue_fee, status, registrar_id, registrar_name, reviewer_id, reviewer_name,
-			archivist_id, archivist_name, remark, info_incomplete, info_missing_fields, created_at, updated_at,
-			historical_record_id, is_duplicate_blocked, block_reason
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			item.r.ID, item.r.ReaderCardNo, item.r.ReaderName, item.r.BookISBN, item.r.BookTitle,
-			item.r.BorrowDate, item.r.DueDate, item.r.ReturnDate, item.r.OverdueDays, item.r.OverdueFee,
-			item.r.Status, item.r.RegistrarID, item.r.RegistrarName, item.r.ReviewerID, item.r.ReviewerName,
-			item.r.ArchivistID, item.r.ArchivistName, item.r.Remark,
-			boolToInt(item.r.InfoIncomplete), string(missingFields),
-			item.r.CreatedAt, item.r.UpdatedAt, item.r.HistoricalRecordID,
-			boolToInt(item.r.IsDuplicateBlocked), item.r.BlockReason)
-		if err != nil {
-			log.Printf("seed br err: %v", err)
-			return err
+	if r.BookISBN == "" {
+		missing = append(missing, "book_isbn")
+	}
+	if r.BookTitle == "" {
+		missing = append(missing, "book_title")
+	}
+	if r.BorrowDate == "" {
+		missing = append(missing, "borrow_date")
+	}
+	if r.DueDate == "" {
+		missing = append(missing, "due_date")
+	}
+	if r.ReturnDate == nil || *r.ReturnDate == "" {
+		missing = append(missing, "return_date")
+	}
+	hasOverdue := r.OverdueDays != nil && *r.OverdueDays > 0
+	if hasOverdue {
+		if r.OverdueFee == nil {
+			missing = append(missing, "overdue_fee")
 		}
-		_, err = DB.Exec(`INSERT INTO borrow_audit_trails (
-			id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
-			from_status, to_status, evidence, exception_reason, remark, timestamp
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			item.at.ID, item.at.BorrowRecordID, item.at.ActionType, item.at.OperatorID,
-			item.at.OperatorName, item.at.OperatorRole, item.at.FromStatus, item.at.ToStatus,
-			item.at.Evidence, item.at.ExceptionReason, item.at.Remark, item.at.Timestamp)
-		if err != nil {
-			return err
+		if r.OverdueFeePaidProof == "" {
+			missing = append(missing, "overdue_fee_paid_proof")
 		}
 	}
-	return nil
+	r.InfoMissingFields = missing
+	r.InfoIncomplete = len(missing) > 0
+	return missing
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -288,6 +194,217 @@ func boolToInt(b bool) int {
 }
 func intToBool(i int) bool { return i != 0 }
 
+func seedBorrowRecords() error {
+	var count int
+	DB.QueryRow("SELECT COUNT(*) FROM borrow_records").Scan(&count)
+	if count > 0 {
+		return nil
+	}
+	now := time.Now()
+
+	type rec struct {
+		r  model.BorrowRecord
+		at model.BorrowAuditTrail
+	}
+	od8 := 8
+	of4 := 4.0
+	od0 := 0
+	of0 := 0.0
+	od30 := 30
+	of15 := 15.0
+	od5 := 5
+	of25 := 2.5
+
+	makeRecord := func(id, card, name, isbn, title, bdate, ddate string,
+		rdate *string, od *int, of *float64, paidProof string,
+		status model.BorrowRecordStatus, regID, regName *string,
+		revID, revName *string, arcID, arcName *string,
+		remark string, incomplete bool, missing []string,
+		histID *string, dupBlocked bool, blockReason string,
+		latestEv, latestEx string, created, updated time.Time) model.BorrowRecord {
+		return model.BorrowRecord{
+			ID: id, ReaderCardNo: card, ReaderName: name, BookISBN: isbn, BookTitle: title,
+			BorrowDate: bdate, DueDate: ddate, ReturnDate: rdate, OverdueDays: od, OverdueFee: of,
+			OverdueFeePaidProof: paidProof, Status: status,
+			RegistrarID: regID, RegistrarName: regName,
+			ReviewerID: revID, ReviewerName: revName,
+			ArchivistID: arcID, ArchivistName: arcName,
+			Remark: remark, InfoIncomplete: incomplete, InfoMissingFields: missing,
+			HistoricalRecordID: histID, IsDuplicateBlocked: dupBlocked, BlockReason: blockReason,
+			LatestEvidence: latestEv, LatestExceptionReason: latestEx,
+			CreatedAt: created, UpdatedAt: updated,
+		}
+	}
+
+	records := []rec{
+		{
+			r: makeRecord("br001", "C2024001", "刘小明", "978711100001", "Go语言编程",
+				"2026-05-01", "2026-05-31", nil, nil, nil, "",
+				model.StatusRegistered, ptr("u1"), ptr("王登记"), nil, nil, nil, nil,
+				"历史补录：在借中，尚未归还，不缺借阅登记核心字段", false, []string{},
+				nil, false, "", "借阅单扫描件_br001.jpg", "",
+				now.AddDate(0, 0, -10), now.AddDate(0, 0, -10)),
+			at: model.BorrowAuditTrail{
+				ID: "at001", BorrowRecordID: "br001", ActionType: model.ActionRegister,
+				OperatorID: "u1", OperatorName: "王登记", OperatorRole: model.RoleRegistrar,
+				FromStatus: model.StatusPendingRegistration, ToStatus: model.StatusRegistered,
+				Evidence: "借阅单扫描件_br001.jpg", ExceptionReason: "",
+				Remark: "历史补录：借阅登记字段齐全；因尚在借阅中 return_date 未到时间，不纳入信息不齐判断",
+				Timestamp: now.AddDate(0, 0, -10),
+			},
+		},
+		{
+			r: makeRecord("br002", "C2024002", "赵小红", "978711100002", "分布式系统原理",
+				"2026-04-15", "2026-05-15", nil, &od30, &of15, "",
+				model.StatusPendingCorrection, ptr("u1"), ptr("王登记"), nil, nil, nil, nil,
+				"借阅登记、逾期处理信息不齐（缺归还日期、逾期费用缴纳凭证），停在原队列 pending_correction",
+				true, []string{"return_date", "overdue_fee_paid_proof"},
+				nil, false, "",
+				"逾期清单_2026Q2.xlsx", "借阅登记、逾期处理信息不齐：return_date, overdue_fee_paid_proof",
+				now.AddDate(0, 0, -8), now.AddDate(0, 0, -5)),
+			at: model.BorrowAuditTrail{
+				ID: "at002", BorrowRecordID: "br002", ActionType: model.ActionRequestCorrect,
+				OperatorID: "u1", OperatorName: "王登记", OperatorRole: model.RoleRegistrar,
+				FromStatus: model.StatusRegistered, ToStatus: model.StatusPendingCorrection,
+				Evidence: "逾期清单_2026Q2.xlsx",
+				ExceptionReason: "借阅登记、逾期处理信息不齐：缺 return_date（归还日期）、overdue_fee_paid_proof（逾期费用缴纳凭证）",
+				Remark: "逾期天数>0，但无归还日期、逾期费用缴纳凭证；按规则借阅记录停在原队列 pending_correction，不进入核验/归档流程",
+				Timestamp: now.AddDate(0, 0, -5),
+			},
+		},
+		{
+			r: makeRecord("br003", "C2024003", "孙小强", "978711100003", "数据库系统概念",
+				"2026-03-10", "2026-04-10", ptr("2026-04-18"), &od8, &of4, "缴费凭条_支付号P20260418009.jpg",
+				model.StatusUnderReview, ptr("u1"), ptr("王登记"), ptr("u2"), ptr("李审核"), nil, nil,
+				"借阅登记、逾期处理信息齐全，借阅审核主管办理核验中",
+				false, []string{},
+				nil, false, "",
+				"逾期缴费凭证_br003.png", "",
+				now.AddDate(0, 0, -15), now.AddDate(0, 0, -3)),
+			at: model.BorrowAuditTrail{
+				ID: "at003", BorrowRecordID: "br003", ActionType: model.ActionProcess,
+				OperatorID: "u2", OperatorName: "李审核", OperatorRole: model.RoleReviewer,
+				FromStatus: model.StatusRegistered, ToStatus: model.StatusUnderReview,
+				Evidence: "逾期缴费凭证_br003.png", ExceptionReason: "",
+				Remark: "借阅审核主管开始办理核验；借阅登记与逾期处理信息（归还日期、逾期天数、逾期费用、缴费凭证）齐全",
+				Timestamp: now.AddDate(0, 0, -3),
+			},
+		},
+		{
+			r: makeRecord("br004", "C2024004", "周小美", "978711100004", "微服务架构设计",
+				"2026-02-20", "2026-03-20", ptr("2026-03-20"), &od0, &of0, "",
+				model.StatusReviewed, ptr("u1"), ptr("王登记"), ptr("u2"), ptr("李审核"), nil, nil,
+				"借阅登记、逾期处理信息齐全，已核验完成，等待图书馆复核负责人归档",
+				false, []string{},
+				nil, false, "",
+				"归还确认单_br004.jpg", "",
+				now.AddDate(0, 0, -20), now.AddDate(0, 0, -2)),
+			at: model.BorrowAuditTrail{
+				ID: "at004", BorrowRecordID: "br004", ActionType: model.ActionProcess,
+				OperatorID: "u2", OperatorName: "李审核", OperatorRole: model.RoleReviewer,
+				FromStatus: model.StatusUnderReview, ToStatus: model.StatusReviewed,
+				Evidence: "归还确认单_br004.jpg", ExceptionReason: "",
+				Remark: "借阅审核主管办理核验通过；逾期天数=0，无需逾期费用凭证",
+				Timestamp: now.AddDate(0, 0, -2),
+			},
+		},
+		{
+			r: makeRecord("br005", "C2024005", "吴小伟", "978711100005", "算法导论",
+				"2026-01-10", "2026-02-10", ptr("2026-02-09"), &od0, &of0, "",
+				model.StatusArchived, ptr("u1"), ptr("王登记"), ptr("u2"), ptr("李审核"), ptr("u3"), ptr("张复核"),
+				"借阅登记、逾期处理信息齐全，图书馆复核负责人完成归档（全链路完成）",
+				false, []string{},
+				nil, false, "",
+				"归档清单_202606_第5册.pdf", "",
+				now.AddDate(0, 0, -30), now.AddDate(0, 0, -1)),
+			at: model.BorrowAuditTrail{
+				ID: "at005", BorrowRecordID: "br005", ActionType: model.ActionArchive,
+				OperatorID: "u3", OperatorName: "张复核", OperatorRole: model.RoleArchivist,
+				FromStatus: model.StatusReviewed, ToStatus: model.StatusArchived,
+				Evidence: "归档清单_202606_第5册.pdf", ExceptionReason: "",
+				Remark: "图书馆复核负责人归档：借阅登记信息齐全，归还日期=2026-02-09，逾期天数=0，无需逾期费用凭证",
+				Timestamp: now.AddDate(0, 0, -1),
+			},
+		},
+		{
+			r: makeRecord("br006", "C2024001", "刘小明", "978711100001", "Go语言编程",
+				"2026-05-01", "2026-05-31", nil, nil, nil, "",
+				model.StatusPendingRegistration, nil, nil, nil, nil, nil, nil,
+				"",
+				false, []string{},
+				ptr("br001"), true,
+				"检测到重复补录：读者证号C2024001 + ISBN978711100001 + 借阅日期2026-05-01 已存在（ID: br001），按历史追溯规则拦截，防止覆盖写入。借阅记录停在原队列 pending_registration，不进入任何后续流程。",
+				"查重报告_br006.txt", "重复补录拦截",
+				now.AddDate(0, 0, -4), now.AddDate(0, 0, -4)),
+			at: model.BorrowAuditTrail{
+				ID: "at006", BorrowRecordID: "br006", ActionType: model.ActionReject,
+				OperatorID: "u1", OperatorName: "王登记", OperatorRole: model.RoleRegistrar,
+				FromStatus: model.StatusPendingRegistration, ToStatus: model.StatusPendingRegistration,
+				Evidence: "查重报告_br006.txt", ExceptionReason: "重复补录拦截：读者证号+ISBN+借阅日期三要素与 br001 完全一致",
+				Remark: "历史追溯规则命中，借阅记录停在原队列 pending_registration，保留拦截原因供追溯，不覆盖 br001",
+				Timestamp: now.AddDate(0, 0, -4),
+			},
+		},
+		{
+			r: makeRecord("br007", "C2024006", "郑小琳", "978711100006", "机器学习实战",
+				"2026-03-01", "2026-03-31", ptr("2026-04-25"), &od5, &of25, "",
+				model.StatusPendingCorrection, ptr("u1"), ptr("王登记"), nil, nil, nil, nil,
+				"部分补正：归还日期已填写，逾期费用已填写，仍缺逾期费用缴纳凭证 → 停在原队列 pending_correction",
+				true, []string{"overdue_fee_paid_proof"},
+				nil, false, "",
+				"部分补正说明_br007.txt", "仍缺 overdue_fee_paid_proof",
+				now.AddDate(0, 0, -12), now.AddDate(0, 0, -6)),
+			at: model.BorrowAuditTrail{
+				ID: "at007", BorrowRecordID: "br007", ActionType: model.ActionCorrect,
+				OperatorID: "u1", OperatorName: "王登记", OperatorRole: model.RoleRegistrar,
+				FromStatus: model.StatusPendingCorrection, ToStatus: model.StatusPendingCorrection,
+				Evidence: "部分补正说明_br007.txt",
+				ExceptionReason: "仍缺：overdue_fee_paid_proof（逾期费用缴纳凭证）",
+				Remark: "借阅登记员部分补正：已补归还日期、逾期天数、逾期费用；但逾期费用缴纳凭证未提供，信息仍不齐 → 借阅记录继续停在原队列 pending_correction",
+				Timestamp: now.AddDate(0, 0, -6),
+			},
+		},
+	}
+
+	for _, item := range records {
+		missingFields, _ := json.Marshal(item.r.InfoMissingFields)
+		_, err := DB.Exec(`INSERT INTO borrow_records (
+			id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date, return_date,
+			overdue_days, overdue_fee, overdue_fee_paid_proof, status,
+			registrar_id, registrar_name, reviewer_id, reviewer_name,
+			archivist_id, archivist_name, remark, info_incomplete, info_missing_fields,
+			latest_evidence, latest_exception_reason, created_at, updated_at,
+			historical_record_id, is_duplicate_blocked, block_reason
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			item.r.ID, item.r.ReaderCardNo, item.r.ReaderName, item.r.BookISBN, item.r.BookTitle,
+			item.r.BorrowDate, item.r.DueDate, item.r.ReturnDate,
+			item.r.OverdueDays, item.r.OverdueFee, item.r.OverdueFeePaidProof, item.r.Status,
+			item.r.RegistrarID, item.r.RegistrarName, item.r.ReviewerID, item.r.ReviewerName,
+			item.r.ArchivistID, item.r.ArchivistName, item.r.Remark,
+			boolToInt(item.r.InfoIncomplete), string(missingFields),
+			item.r.LatestEvidence, item.r.LatestExceptionReason,
+			item.r.CreatedAt, item.r.UpdatedAt,
+			item.r.HistoricalRecordID, boolToInt(item.r.IsDuplicateBlocked), item.r.BlockReason)
+		if err != nil {
+			log.Printf("seed br %s err: %v", item.r.ID, err)
+			return err
+		}
+		_, err = DB.Exec(`INSERT INTO borrow_audit_trails (
+			id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
+			from_status, to_status, evidence, exception_reason, remark, timestamp
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			item.at.ID, item.at.BorrowRecordID, item.at.ActionType, item.at.OperatorID,
+			item.at.OperatorName, item.at.OperatorRole, item.at.FromStatus, item.at.ToStatus,
+			item.at.Evidence, item.at.ExceptionReason, item.at.Remark, item.at.Timestamp)
+		if err != nil {
+			log.Printf("seed at %s err: %v", item.at.ID, err)
+			return err
+		}
+	}
+	log.Printf("seeded %d borrow_records", len(records))
+	return nil
+}
+
 func ScanBorrowRecord(rows *sql.Rows) (model.BorrowRecord, error) {
 	var r model.BorrowRecord
 	var returnDate, registrarID, registrarName, reviewerID, reviewerName sql.NullString
@@ -296,11 +413,14 @@ func ScanBorrowRecord(rows *sql.Rows) (model.BorrowRecord, error) {
 	var overdueFee sql.NullFloat64
 	var missingFieldsJSON string
 	var infoIncomplete, isDupBlocked int
+	var overdueFeePaidProof, latestEvidence, latestExceptionReason sql.NullString
 	err := rows.Scan(
 		&r.ID, &r.ReaderCardNo, &r.ReaderName, &r.BookISBN, &r.BookTitle,
 		&r.BorrowDate, &r.DueDate, &returnDate, &overdueDays, &overdueFee,
+		&overdueFeePaidProof,
 		&r.Status, &registrarID, &registrarName, &reviewerID, &reviewerName,
 		&archivistID, &archivistName, &r.Remark, &infoIncomplete, &missingFieldsJSON,
+		&latestEvidence, &latestExceptionReason,
 		&r.CreatedAt, &r.UpdatedAt, &historicalRecordID, &isDupBlocked, &r.BlockReason,
 	)
 	if err != nil {
@@ -315,6 +435,15 @@ func ScanBorrowRecord(rows *sql.Rows) (model.BorrowRecord, error) {
 	}
 	if overdueFee.Valid {
 		r.OverdueFee = &overdueFee.Float64
+	}
+	if overdueFeePaidProof.Valid {
+		r.OverdueFeePaidProof = overdueFeePaidProof.String
+	}
+	if latestEvidence.Valid {
+		r.LatestEvidence = latestEvidence.String
+	}
+	if latestExceptionReason.Valid {
+		r.LatestExceptionReason = latestExceptionReason.String
 	}
 	if registrarID.Valid {
 		r.RegistrarID = &registrarID.String

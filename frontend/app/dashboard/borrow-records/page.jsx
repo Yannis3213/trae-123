@@ -3,14 +3,15 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { api, auth, STATUS_LABEL, STATUS_COLOR, ROLE_LABEL } from '@/lib/api';
+import { api, auth, STATUS_LABEL, STATUS_COLOR, ROLE_LABEL, FIELD_LABEL, detectMissingFields } from '@/lib/api';
 import ActionModal from '@/components/ActionModal';
 
 function CreateModal({ open, onClose, onSuccess }) {
   const [form, setForm] = useState({
     reader_card_no: '', reader_name: '', book_isbn: '', book_title: '',
     borrow_date: '', due_date: '', return_date: '',
-    overdue_days: '', overdue_fee: '', remark: '',
+    overdue_days: '', overdue_fee: '', overdue_fee_paid_proof: '',
+    evidence: '', exception_reason: '', remark: '',
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -18,13 +19,21 @@ function CreateModal({ open, onClose, onSuccess }) {
 
   useEffect(() => {
     if (open) {
-      setForm({ reader_card_no: '', reader_name: '', book_isbn: '', book_title: '',
-        borrow_date: '', due_date: '', return_date: '', overdue_days: '', overdue_fee: '', remark: '' });
+      setForm({
+        reader_card_no: '', reader_name: '', book_isbn: '', book_title: '',
+        borrow_date: '', due_date: '', return_date: '',
+        overdue_days: '', overdue_fee: '', overdue_fee_paid_proof: '',
+        evidence: '', exception_reason: '', remark: '',
+      });
       setError(''); setResult(null);
     }
   }, [open]);
 
   if (!open) return null;
+
+  const missing = detectMissingFields(form);
+  const missingSet = new Set(missing);
+  const isMissing = (k) => missingSet.has(k);
 
   const submit = async () => {
     setError(''); setLoading(true); setResult(null);
@@ -35,6 +44,10 @@ function CreateModal({ open, onClose, onSuccess }) {
       if (payload.overdue_fee === '') delete payload.overdue_fee;
       else payload.overdue_fee = Number(payload.overdue_fee);
       if (payload.return_date === '') delete payload.return_date;
+      if (payload.overdue_fee_paid_proof === '') delete payload.overdue_fee_paid_proof;
+      if (payload.evidence === '') delete payload.evidence;
+      if (payload.exception_reason === '') delete payload.exception_reason;
+      if (payload.remark === '') delete payload.remark;
       const res = await api.createRecord(payload);
       setResult(res);
       if (!res.intercepted) {
@@ -48,10 +61,15 @@ function CreateModal({ open, onClose, onSuccess }) {
   };
 
   const closeAndRefresh = () => { onSuccess && onSuccess(); onClose(); };
+  const upd = (k, v) => setForm(prev => ({ ...prev, [k]: v }));
+
+  const fieldClass = (k) => `input ${isMissing(k) ? 'border-amber-400 bg-amber-50/60 focus:border-amber-500 focus:ring-amber-200' : ''}`;
+  const labelClass = (k) => `label ${isMissing(k) ? 'text-amber-700 font-semibold' : ''}`;
+  const reqMark = (k) => isMissing(k) ? <span className="ml-1 text-amber-600 font-bold">⚠缺</span> : <span className="ml-1 text-rose-500">*</span>;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{ maxWidth: 760 }} onClick={e => e.stopPropagation()}>
+      <div className="modal" style={{ maxWidth: 880 }} onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h3 className="font-bold text-slate-800">借阅记录登记（借阅登记员）</h3>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">×</button>
@@ -68,27 +86,51 @@ function CreateModal({ open, onClose, onSuccess }) {
           )}
           {result && !result.intercepted && (
             <div className="mb-4 p-3 rounded-lg border border-green-400 bg-green-50 text-sm text-green-800">
-              ✅ 借阅记录登记成功（ID: <code className="bg-green-100 px-1 rounded">{result.borrow_record_id}</code>，状态: <strong>{result.status}</strong>）
+              ✅ 借阅记录登记成功（ID: <code className="bg-green-100 px-1 rounded">{result.borrow_record_id}</code>，状态: <strong>{result.status}</strong>
+              {result.info_incomplete && <span className="ml-2 text-amber-700">· 信息不齐，已停在原队列 pending_registration</span>}）
+            </div>
+          )}
+
+          {missing.length > 0 && (
+            <div className="mb-4 p-3 rounded-lg border-2 border-amber-400 bg-amber-50">
+              <div className="text-sm font-bold text-amber-800 mb-1.5">⚠️ 仍缺 {missing.length} 项 → 登记后借阅记录将停在原队列（pending_registration），不进入下一流程</div>
+              <div className="flex flex-wrap gap-1.5">
+                {missing.map(k => (
+                  <span key={k} className="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800 border border-amber-300 font-semibold">
+                    缺：{FIELD_LABEL[k] || k}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {missing.length === 0 && (
+            <div className="mb-4 p-3 rounded-lg border-2 border-green-400 bg-green-50 text-sm text-green-800 font-semibold">
+              ✅ 信息齐全，登记后状态将流转为 registered（已登记）
             </div>
           )}
 
           <div className="field-grid">
-            <div><label className="label">读者证号 *</label><input className="input" placeholder="如 C2024001" value={form.reader_card_no} onChange={e => setForm({ ...form, reader_card_no: e.target.value })} /></div>
-            <div><label className="label">读者姓名 *</label><input className="input" placeholder="如 刘小明" value={form.reader_name} onChange={e => setForm({ ...form, reader_name: e.target.value })} /></div>
-            <div><label className="label">图书ISBN *</label><input className="input" placeholder="如 978711100001" value={form.book_isbn} onChange={e => setForm({ ...form, book_isbn: e.target.value })} /></div>
-            <div><label className="label">图书题名 *</label><input className="input" placeholder="如 Go语言编程" value={form.book_title} onChange={e => setForm({ ...form, book_title: e.target.value })} /></div>
-            <div><label className="label">借阅日期 *</label><input type="date" className="input" value={form.borrow_date} onChange={e => setForm({ ...form, borrow_date: e.target.value })} /></div>
-            <div><label className="label">应还日期 *</label><input type="date" className="input" value={form.due_date} onChange={e => setForm({ ...form, due_date: e.target.value })} /></div>
-            <div><label className="label">实际归还日期</label><input type="date" className="input" value={form.return_date} onChange={e => setForm({ ...form, return_date: e.target.value })} /></div>
-            <div><label className="label">逾期天数</label><input type="number" className="input" placeholder="如 8" value={form.overdue_days} onChange={e => setForm({ ...form, overdue_days: e.target.value })} /></div>
-            <div className="full"><label className="label">逾期费用（元）</label><input type="number" step="0.01" className="input" placeholder="如 4.00" value={form.overdue_fee} onChange={e => setForm({ ...form, overdue_fee: e.target.value })} /></div>
-            <div className="full"><label className="label">备注</label><textarea className="textarea" value={form.remark} onChange={e => setForm({ ...form, remark: e.target.value })} /></div>
+            <div><label className={labelClass('reader_card_no')}>读者证号{reqMark('reader_card_no')}</label><input className={fieldClass('reader_card_no')} placeholder="如 C2024001" value={form.reader_card_no} onChange={e => upd('reader_card_no', e.target.value)} /></div>
+            <div><label className={labelClass('reader_name')}>读者姓名{reqMark('reader_name')}</label><input className={fieldClass('reader_name')} placeholder="如 刘小明" value={form.reader_name} onChange={e => upd('reader_name', e.target.value)} /></div>
+            <div><label className={labelClass('book_isbn')}>图书ISBN{reqMark('book_isbn')}</label><input className={fieldClass('book_isbn')} placeholder="如 978711100001" value={form.book_isbn} onChange={e => upd('book_isbn', e.target.value)} /></div>
+            <div><label className={labelClass('book_title')}>图书题名{reqMark('book_title')}</label><input className={fieldClass('book_title')} placeholder="如 Go语言编程" value={form.book_title} onChange={e => upd('book_title', e.target.value)} /></div>
+            <div><label className={labelClass('borrow_date')}>借阅日期{reqMark('borrow_date')}</label><input type="date" className={fieldClass('borrow_date')} value={form.borrow_date} onChange={e => upd('borrow_date', e.target.value)} /></div>
+            <div><label className={labelClass('due_date')}>应还日期{reqMark('due_date')}</label><input type="date" className={fieldClass('due_date')} value={form.due_date} onChange={e => upd('due_date', e.target.value)} /></div>
+            <div><label className={labelClass('return_date')}>实际归还日期{reqMark('return_date')}</label><input type="date" className={fieldClass('return_date')} value={form.return_date} onChange={e => upd('return_date', e.target.value)} /></div>
+            <div><label className="label">逾期天数</label><input type="number" className="input" placeholder="如 8（>0 时需填逾期费用与缴费凭证）" value={form.overdue_days} onChange={e => upd('overdue_days', e.target.value)} /></div>
+            <div><label className={labelClass('overdue_fee')}>逾期费用（元）{Number(form.overdue_days) > 0 ? reqMark('overdue_fee') : ''}</label><input type="number" step="0.01" className={fieldClass('overdue_fee')} placeholder="如 4.00" value={form.overdue_fee} onChange={e => upd('overdue_fee', e.target.value)} /></div>
+            <div><label className={labelClass('overdue_fee_paid_proof')}>逾期缴费凭证{Number(form.overdue_days) > 0 ? reqMark('overdue_fee_paid_proof') : ''}</label><input className={fieldClass('overdue_fee_paid_proof')} placeholder="如：缴费凭证_br007.png / 收据号 S202606001" value={form.overdue_fee_paid_proof} onChange={e => upd('overdue_fee_paid_proof', e.target.value)} /></div>
+            <div className="full"><label className="label">证据（文件名/说明，同步写入审计轨迹）</label><input className="input" placeholder="如：归还确认单.jpg / 借阅登记扫描件.pdf" value={form.evidence} onChange={e => upd('evidence', e.target.value)} /></div>
+            <div className="full"><label className="label">异常原因（可选）</label><textarea className="textarea" placeholder="若无异常请留空" value={form.exception_reason} onChange={e => upd('exception_reason', e.target.value)} /></div>
+            <div className="full"><label className="label">备注</label><textarea className="textarea" value={form.remark} onChange={e => upd('remark', e.target.value)} /></div>
           </div>
 
           <div className="mt-4 bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-700 space-y-1">
-            <div>📌 登记规则：</div>
+            <div>📌 登记规则（与后端统一）：</div>
+            <div>• 必填 7 项：读者证号/姓名、ISBN/题名、借阅日期、应还日期、<strong>实际归还日期</strong></div>
+            <div>• 逾期天数 > 0 时，额外必填：<strong>逾期费用金额</strong>、<strong>逾期费用缴纳凭证</strong></div>
             <div>• 信息齐全 → 状态：registered（已登记）</div>
-            <div>• 借阅登记/逾期处理信息不齐 → 状态：pending_registration（停在原队列，不流转）</div>
+            <div>• 信息不齐 → 状态：pending_registration（停在原队列，不流转）</div>
             <div>• 读者证号+ISBN+借阅日期 三要素重复 → 触发历史追溯拦截（不覆盖写入，留审计轨迹）</div>
           </div>
         </div>
@@ -99,7 +141,7 @@ function CreateModal({ open, onClose, onSuccess }) {
             <>
               <button onClick={onClose} className="btn btn-secondary" disabled={loading}>取消</button>
               <button onClick={submit} className="btn btn-primary" disabled={loading}>
-                {loading ? '登记中...' : '提交登记（写入审计轨迹）'}
+                {loading ? '登记中...' : `提交登记（${missing.length > 0 ? `缺${missing.length}项·停原队列` : '信息齐全·可流转'}，写入审计轨迹）`}
               </button>
             </>
           )}
@@ -304,6 +346,14 @@ export default function BorrowRecordsPage() {
                             {r.overdue_days} 天
                           </div>
                           <div className="text-slate-500">¥ {r.overdue_fee ?? 0}</div>
+                          {r.overdue_fee_paid_proof && (
+                            <div className="text-[10px] text-emerald-700 mt-0.5" title={`缴费凭证：${r.overdue_fee_paid_proof}`}>
+                              ✓ 凭证：<span className="truncate inline-block max-w-[90px] align-bottom">{r.overdue_fee_paid_proof}</span>
+                            </div>
+                          )}
+                          {r.overdue_days > 0 && !r.overdue_fee_paid_proof && (
+                            <div className="text-[10px] text-amber-600 mt-0.5">⚠ 缺缴费凭证</div>
+                          )}
                         </div>
                       ) : <span className="text-xs text-slate-400">—</span>}
                     </td>
@@ -317,12 +367,34 @@ export default function BorrowRecordsPage() {
                       {r.info_incomplete ? (
                         <div>
                           <div className="text-xs text-amber-700 font-semibold">不齐</div>
-                          <div className="text-[10px] text-amber-600 mt-0.5 max-w-[150px] truncate" title={(r.info_missing_fields || []).join(', ')}>
-                            缺: {(r.info_missing_fields || []).join(', ') || '逾期处理信息'}
+                          <div className="text-[10px] text-amber-600 mt-0.5 max-w-[150px] truncate" title={(r.info_missing_fields || []).map(k => FIELD_LABEL[k] || k).join(', ')}>
+                            缺: {(r.info_missing_fields || []).map(k => FIELD_LABEL[k] || k).join(', ') || '逾期处理信息'}
                           </div>
+                          {r.latest_exception_reason && (
+                            <div className="text-[10px] text-rose-600 mt-0.5 max-w-[150px] truncate" title={`异常原因：${r.latest_exception_reason}`}>
+                              异常：{r.latest_exception_reason}
+                            </div>
+                          )}
+                          {r.latest_evidence && (
+                            <div className="text-[10px] text-blue-600 mt-0.5 max-w-[150px] truncate" title={`证据：${r.latest_evidence}`}>
+                              证据：{r.latest_evidence}
+                            </div>
+                          )}
                         </div>
                       ) : (
-                        <div className="text-xs text-green-700 font-semibold">✓ 齐全</div>
+                        <div>
+                          <div className="text-xs text-green-700 font-semibold">✓ 齐全</div>
+                          {r.latest_evidence && (
+                            <div className="text-[10px] text-blue-600 mt-0.5 max-w-[150px] truncate" title={`最新证据：${r.latest_evidence}`}>
+                              证据：{r.latest_evidence}
+                            </div>
+                          )}
+                          {r.latest_exception_reason && (
+                            <div className="text-[10px] text-rose-600 mt-0.5 max-w-[150px] truncate" title={`历史异常：${r.latest_exception_reason}`}>
+                              曾异常：{r.latest_exception_reason}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td>

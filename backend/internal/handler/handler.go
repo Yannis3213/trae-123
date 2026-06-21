@@ -16,6 +16,13 @@ import (
 	"library-trace/internal/model"
 )
 
+const RECORD_SELECT = `SELECT id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date,
+	return_date, overdue_days, overdue_fee, overdue_fee_paid_proof, status,
+	registrar_id, registrar_name, reviewer_id, reviewer_name,
+	archivist_id, archivist_name, remark, info_incomplete, info_missing_fields,
+	latest_evidence, latest_exception_reason,
+	created_at, updated_at, historical_record_id, is_duplicate_blocked, block_reason FROM borrow_records`
+
 func Login(c echo.Context) error {
 	var req struct {
 		Username string `json:"username"`
@@ -48,17 +55,14 @@ func Me(c echo.Context) error {
 }
 
 func checkDuplicate(readerCardNo, bookISBN, borrowDate, excludeID string) (bool, string, *model.BorrowRecord) {
-	rows, _ := db.DB.Query(`SELECT id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date,
-		return_date, overdue_days, overdue_fee, status, registrar_id, registrar_name, reviewer_id, reviewer_name,
-		archivist_id, archivist_name, remark, info_incomplete, info_missing_fields, created_at, updated_at,
-		historical_record_id, is_duplicate_blocked, block_reason FROM borrow_records
-		WHERE reader_card_no = ? AND book_isbn = ? AND borrow_date = ?`, readerCardNo, bookISBN, borrowDate)
+	rows, _ := db.DB.Query(RECORD_SELECT+` WHERE reader_card_no = ? AND book_isbn = ? AND borrow_date = ?`,
+		readerCardNo, bookISBN, borrowDate)
 	defer rows.Close()
 	for rows.Next() {
 		r, err := db.ScanBorrowRecord(rows)
 		if err == nil && r.ID != excludeID && !r.IsDuplicateBlocked {
-			reason := "检测到重复补录：读者证号" + readerCardNo + " + ISBN" + bookISBN + " + 借阅日期" + borrowDate +
-				" 已存在（ID: " + r.ID + "），按历史追溯规则拦截，防止覆盖写入"
+			reason := "检测到重复补录/覆盖写入：读者证号" + readerCardNo + " + ISBN" + bookISBN + " + 借阅日期" + borrowDate +
+				" 已存在（借阅记录ID: " + r.ID + "），按历史追溯规则拦截，防止覆盖写入。借阅记录停在原队列 pending_registration。"
 			return true, reason, &r
 		}
 	}
@@ -69,19 +73,16 @@ func ListBorrowRecords(c echo.Context) error {
 	claims := middleware.GetClaims(c)
 	status := c.QueryParam("status")
 	keyword := c.QueryParam("keyword")
-	query := `SELECT id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date,
-		return_date, overdue_days, overdue_fee, status, registrar_id, registrar_name, reviewer_id, reviewer_name,
-		archivist_id, archivist_name, remark, info_incomplete, info_missing_fields, created_at, updated_at,
-		historical_record_id, is_duplicate_blocked, block_reason FROM borrow_records WHERE 1=1`
+	query := RECORD_SELECT + " WHERE 1=1"
 	args := []interface{}{}
 	if status != "" && status != "all" {
 		query += " AND status = ?"
 		args = append(args, status)
 	}
 	if keyword != "" {
-		query += " AND (reader_card_no LIKE ? OR reader_name LIKE ? OR book_isbn LIKE ? OR book_title LIKE ? OR id LIKE ?)"
+		query += " AND (reader_card_no LIKE ? OR reader_name LIKE ? OR book_isbn LIKE ? OR book_title LIKE ? OR id LIKE ? OR remark LIKE ?)"
 		kw := "%" + keyword + "%"
-		for i := 0; i < 5; i++ {
+		for i := 0; i < 6; i++ {
 			args = append(args, kw)
 		}
 	}
@@ -106,10 +107,7 @@ func ListBorrowRecords(c echo.Context) error {
 
 func GetBorrowRecord(c echo.Context) error {
 	id := c.Param("id")
-	rows, err := db.DB.Query(`SELECT id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date,
-		return_date, overdue_days, overdue_fee, status, registrar_id, registrar_name, reviewer_id, reviewer_name,
-		archivist_id, archivist_name, remark, info_incomplete, info_missing_fields, created_at, updated_at,
-		historical_record_id, is_duplicate_blocked, block_reason FROM borrow_records WHERE id = ?`, id)
+	rows, err := db.DB.Query(RECORD_SELECT+` WHERE id = ?`, id)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
@@ -124,15 +122,64 @@ func GetBorrowRecord(c echo.Context) error {
 	return c.JSON(http.StatusNotFound, map[string]string{"error": "借阅记录不存在"})
 }
 
+func parseOverdue(v interface{}) *int {
+	switch x := v.(type) {
+	case float64:
+		d := int(x)
+		return &d
+	case int:
+		return &x
+	}
+	return nil
+}
+func parseFee(v interface{}) *float64 {
+	switch x := v.(type) {
+	case float64:
+		return &x
+	}
+	return nil
+}
+
 func CreateBorrowRecord(c echo.Context) error {
 	claims := middleware.GetClaims(c)
-	var req model.BorrowRecord
-	if err := c.Bind(&req); err != nil {
+	var raw struct {
+		ReaderCardNo        string      `json:"reader_card_no"`
+		ReaderName          string      `json:"reader_name"`
+		BookISBN            string      `json:"book_isbn"`
+		BookTitle           string      `json:"book_title"`
+		BorrowDate          string      `json:"borrow_date"`
+		DueDate             string      `json:"due_date"`
+		ReturnDate          interface{} `json:"return_date"`
+		OverdueDays         interface{} `json:"overdue_days"`
+		OverdueFee          interface{} `json:"overdue_fee"`
+		OverdueFeePaidProof string      `json:"overdue_fee_paid_proof"`
+		Remark              string      `json:"remark"`
+		Evidence            string      `json:"evidence"`
+		ExceptionReason     string      `json:"exception_reason"`
+	}
+	if err := c.Bind(&raw); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 	}
-	dup, reason, _ := checkDuplicate(req.ReaderCardNo, req.BookISBN, req.BorrowDate, "")
+	r := &model.BorrowRecord{
+		ReaderCardNo:        raw.ReaderCardNo,
+		ReaderName:          raw.ReaderName,
+		BookISBN:            raw.BookISBN,
+		BookTitle:           raw.BookTitle,
+		BorrowDate:          raw.BorrowDate,
+		DueDate:             raw.DueDate,
+		OverdueFeePaidProof: raw.OverdueFeePaidProof,
+		Remark:              raw.Remark,
+	}
+	if s, ok := raw.ReturnDate.(string); ok && s != "" {
+		r.ReturnDate = &s
+	}
+	r.OverdueDays = parseOverdue(raw.OverdueDays)
+	r.OverdueFee = parseFee(raw.OverdueFee)
+
+	dup, reason, _ := checkDuplicate(r.ReaderCardNo, r.BookISBN, r.BorrowDate, "")
 	now := time.Now()
 	id := "br" + uuid.New().String()[:8]
+
 	status := model.StatusPendingRegistration
 	isBlocked := false
 	blockReason := ""
@@ -141,27 +188,46 @@ func CreateBorrowRecord(c echo.Context) error {
 		isBlocked = true
 		blockReason = reason
 		q := `SELECT id FROM borrow_records WHERE reader_card_no = ? AND book_isbn = ? AND borrow_date = ? AND is_duplicate_blocked = 0 LIMIT 1`
-		db.DB.QueryRow(q, req.ReaderCardNo, req.BookISBN, req.BorrowDate).Scan(&historicalID)
+		db.DB.QueryRow(q, r.ReaderCardNo, r.BookISBN, r.BorrowDate).Scan(&historicalID)
 	} else {
-		missing := detectMissingFields(&req)
+		missing := db.DetectMissingFields(r)
 		if len(missing) == 0 {
 			status = model.StatusRegistered
 		} else {
 			status = model.StatusPendingRegistration
 		}
 	}
-	missingFields, _ := json.Marshal(req.InfoMissingFields)
+	missingFields, _ := json.Marshal(r.InfoMissingFields)
 	registrarID := claims.UserID
 	registrarName := claims.Name
+
+	latestEvidence := raw.Evidence
+	latestException := raw.ExceptionReason
+	if isBlocked {
+		if latestEvidence == "" {
+			latestEvidence = "查重报告_" + id + ".txt"
+		}
+		latestException = "重复补录/覆盖写入拦截"
+	} else if len(r.InfoMissingFields) > 0 {
+		if latestException == "" {
+			latestException = "借阅登记/逾期处理信息不齐：" + strings.Join(r.InfoMissingFields, ",")
+		}
+	}
+
 	_, err := db.DB.Exec(`INSERT INTO borrow_records (
 		id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date, return_date,
-		overdue_days, overdue_fee, status, registrar_id, registrar_name, reviewer_id, reviewer_name,
-		archivist_id, archivist_name, remark, info_incomplete, info_missing_fields, created_at, updated_at,
+		overdue_days, overdue_fee, overdue_fee_paid_proof, status,
+		registrar_id, registrar_name, reviewer_id, reviewer_name,
+		archivist_id, archivist_name, remark, info_incomplete, info_missing_fields,
+		latest_evidence, latest_exception_reason, created_at, updated_at,
 		historical_record_id, is_duplicate_blocked, block_reason
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, req.ReaderCardNo, req.ReaderName, req.BookISBN, req.BookTitle, req.BorrowDate, req.DueDate,
-		req.ReturnDate, req.OverdueDays, req.OverdueFee, status, registrarID, registrarName,
-		req.Remark, 0, string(missingFields), now, now, ifEmpty(historicalID),
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, r.ReaderCardNo, r.ReaderName, r.BookISBN, r.BookTitle, r.BorrowDate, r.DueDate,
+		r.ReturnDate, r.OverdueDays, r.OverdueFee, r.OverdueFeePaidProof, status,
+		registrarID, registrarName, r.Remark,
+		boolToInt(len(r.InfoMissingFields) > 0), string(missingFields),
+		latestEvidence, latestException,
+		now, now, ifEmpty(historicalID),
 		boolToInt(isBlocked), blockReason)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -170,21 +236,22 @@ func CreateBorrowRecord(c echo.Context) error {
 	action := model.ActionRegister
 	fromStatus := model.StatusPendingRegistration
 	toStatus := status
-	evidence := ""
-	exceptionReason := ""
-	remark := ""
+	evidence := latestEvidence
+	exceptionReason := latestException
+	remark := r.Remark
 	if isBlocked {
 		action = model.ActionReject
 		toStatus = model.StatusPendingRegistration
-		evidence = "查重报告_" + id + ".txt"
-		exceptionReason = "重复补录拦截"
 		remark = blockReason
 	} else {
-		if len(req.InfoMissingFields) > 0 {
-			remark = "信息不齐，停在原队列 pending_registration，等待补正"
-			exceptionReason = "信息缺失: " + strings.Join(req.InfoMissingFields, ",")
+		if len(r.InfoMissingFields) > 0 {
+			if remark == "" {
+				remark = "借阅登记、逾期处理信息不齐，借阅记录停在原队列 pending_registration，等待补正"
+			}
 		} else {
-			remark = "借阅记录登记完成，资料齐全"
+			if remark == "" {
+				remark = "借阅记录登记完成，借阅登记与逾期处理信息齐全，可进入下一流程"
+			}
 		}
 	}
 	_, err = db.DB.Exec(`INSERT INTO borrow_audit_trails (
@@ -197,8 +264,12 @@ func CreateBorrowRecord(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 	result := map[string]interface{}{
-		"borrow_record_id": id,
-		"status":           toStatus,
+		"borrow_record_id":        id,
+		"status":                  toStatus,
+		"info_incomplete":         len(r.InfoMissingFields) > 0,
+		"info_missing_fields":     r.InfoMissingFields,
+		"latest_evidence":         latestEvidence,
+		"latest_exception_reason": latestException,
 	}
 	if isBlocked {
 		result["intercepted"] = true
@@ -208,36 +279,6 @@ func CreateBorrowRecord(c echo.Context) error {
 		result["intercepted"] = false
 	}
 	return c.JSON(http.StatusCreated, result)
-}
-
-func detectMissingFields(r *model.BorrowRecord) []string {
-	missing := []string{}
-	if r.ReaderCardNo == "" {
-		missing = append(missing, "reader_card_no")
-	}
-	if r.ReaderName == "" {
-		missing = append(missing, "reader_name")
-	}
-	if r.BookISBN == "" {
-		missing = append(missing, "book_isbn")
-	}
-	if r.BookTitle == "" {
-		missing = append(missing, "book_title")
-	}
-	if r.BorrowDate == "" {
-		missing = append(missing, "borrow_date")
-	}
-	if r.DueDate == "" {
-		missing = append(missing, "due_date")
-	}
-	if r.OverdueDays != nil && *r.OverdueDays > 0 {
-		if r.OverdueFee == nil {
-			missing = append(missing, "overdue_fee")
-		}
-	}
-	r.InfoMissingFields = missing
-	r.InfoIncomplete = len(missing) > 0
-	return missing
 }
 
 func ifEmpty(s string) *string {
@@ -266,10 +307,7 @@ func writeAudit(tx *sql.Tx, borrowID string, action model.ActionType, claims *au
 }
 
 func getRecordByID(id string) (*model.BorrowRecord, error) {
-	rows, err := db.DB.Query(`SELECT id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date,
-		return_date, overdue_days, overdue_fee, status, registrar_id, registrar_name, reviewer_id, reviewer_name,
-		archivist_id, archivist_name, remark, info_incomplete, info_missing_fields, created_at, updated_at,
-		historical_record_id, is_duplicate_blocked, block_reason FROM borrow_records WHERE id = ?`, id)
+	rows, err := db.DB.Query(RECORD_SELECT+` WHERE id = ?`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -294,14 +332,14 @@ func RequestCorrect(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "借阅记录不存在"})
 	}
-	if r.Status != model.StatusRegistered && r.Status != model.StatusPendingCorrection {
+	if r.Status != model.StatusRegistered && r.Status != model.StatusPendingCorrection && r.Status != model.StatusPendingRegistration {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前借阅记录状态不允许发起补正"})
 	}
 	if len(req.MissingFields) == 0 {
-		req.MissingFields = r.InfoMissingFields
+		req.MissingFields = db.DetectMissingFields(r)
 	}
 	if len(req.MissingFields) == 0 {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请指定需要补正的缺失字段"})
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "借阅登记与逾期处理信息齐全，无需发起补正"})
 	}
 	tx, _ := db.DB.Begin()
 	fromStatus := r.Status
@@ -309,26 +347,33 @@ func RequestCorrect(c echo.Context) error {
 	missingJSON, _ := json.Marshal(req.MissingFields)
 	remark := req.Remark
 	if remark == "" {
-		remark = "借阅登记、逾期处理信息不齐，停在原队列 pending_correction 等待补正，不流转"
+		remark = "借阅登记、逾期处理信息不齐，借阅记录停在原队列 pending_correction，等待补正，不进入核验/归档流程"
 	}
 	exReason := req.ExceptionReason
 	if exReason == "" {
-		exReason = "信息不齐: " + strings.Join(req.MissingFields, ",")
+		exReason = "借阅登记/逾期处理信息不齐：" + strings.Join(req.MissingFields, ",")
+	}
+	evidence := req.Evidence
+	if evidence == "" {
+		evidence = "发起补正申请单_" + r.ID + ".pdf"
 	}
 	_, err = tx.Exec(`UPDATE borrow_records SET status = ?, info_incomplete = 1, info_missing_fields = ?,
-		remark = ?, updated_at = ? WHERE id = ?`,
-		toStatus, string(missingJSON), remark, time.Now(), r.ID)
+		remark = ?, latest_evidence = ?, latest_exception_reason = ?, updated_at = ? WHERE id = ?`,
+		toStatus, string(missingJSON), remark, evidence, exReason, time.Now(), r.ID)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	writeAudit(tx, r.ID, model.ActionRequestCorrect, claims, fromStatus, toStatus,
-		req.Evidence, exReason, remark)
+	writeAudit(tx, r.ID, model.ActionRequestCorrect, claims, fromStatus, toStatus, evidence, exReason, remark)
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"borrow_record_id": r.ID,
-		"status":           toStatus,
-		"info_missing_fields": req.MissingFields,
+		"borrow_record_id":        r.ID,
+		"status":                  toStatus,
+		"info_incomplete":         true,
+		"info_missing_fields":     req.MissingFields,
+		"latest_evidence":         evidence,
+		"latest_exception_reason": exReason,
+		"stay_in_queue":           true,
 	})
 }
 
@@ -367,51 +412,65 @@ func Correct(c echo.Context) error {
 	if v, ok := ud["return_date"].(string); ok && v != "" {
 		r.ReturnDate = &v
 	}
-	if v, ok := ud["overdue_days"].(float64); ok {
-		d := int(v)
-		r.OverdueDays = &d
+	if v, ok := ud["overdue_days"]; ok {
+		r.OverdueDays = parseOverdue(v)
 	}
-	if v, ok := ud["overdue_fee"].(float64); ok {
-		r.OverdueFee = &v
+	if v, ok := ud["overdue_fee"]; ok {
+		r.OverdueFee = parseFee(v)
+	}
+	if v, ok := ud["overdue_fee_paid_proof"].(string); ok {
+		r.OverdueFeePaidProof = v
 	}
 	if v, ok := ud["remark"].(string); ok {
 		r.Remark = v
 	}
 	fromStatus := r.Status
+	missing := db.DetectMissingFields(r)
 	toStatus := model.StatusRegistered
-	missing := detectMissingFields(r)
 	if len(missing) > 0 {
 		toStatus = model.StatusPendingCorrection
 	}
 	tx, _ := db.DB.Begin()
 	missingJSON, _ := json.Marshal(missing)
-	_, err = tx.Exec(`UPDATE borrow_records SET 
+	remark := req.Remark
+	if remark == "" {
+		if len(missing) == 0 {
+			remark = "补正完成：借阅登记与逾期处理信息齐全，借阅记录恢复正常流转"
+		} else {
+			remark = "部分补正：仍有缺失（" + strings.Join(missing, ",") + "），借阅记录继续停在原队列 pending_correction"
+		}
+	}
+	exReason := req.ExceptionReason
+	if exReason == "" && len(missing) > 0 {
+		exReason = "仍缺：" + strings.Join(missing, ",")
+	}
+	evidence := req.Evidence
+	if evidence == "" {
+		evidence = "补正材料_" + r.ID + ".zip"
+	}
+	_, err = tx.Exec(`UPDATE borrow_records SET
 		reader_card_no = ?, reader_name = ?, book_isbn = ?, book_title = ?, borrow_date = ?, due_date = ?,
-		return_date = ?, overdue_days = ?, overdue_fee = ?, status = ?, info_incomplete = ?, info_missing_fields = ?,
-		remark = ?, updated_at = ? WHERE id = ?`,
+		return_date = ?, overdue_days = ?, overdue_fee = ?, overdue_fee_paid_proof = ?,
+		status = ?, info_incomplete = ?, info_missing_fields = ?,
+		remark = ?, latest_evidence = ?, latest_exception_reason = ?, updated_at = ? WHERE id = ?`,
 		r.ReaderCardNo, r.ReaderName, r.BookISBN, r.BookTitle, r.BorrowDate, r.DueDate,
-		r.ReturnDate, r.OverdueDays, r.OverdueFee, toStatus, boolToInt(len(missing) > 0), string(missingJSON),
-		r.Remark, time.Now(), r.ID)
+		r.ReturnDate, r.OverdueDays, r.OverdueFee, r.OverdueFeePaidProof,
+		toStatus, boolToInt(len(missing) > 0), string(missingJSON),
+		remark, evidence, exReason, time.Now(), r.ID)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	remark := req.Remark
-	if remark == "" {
-		if len(missing) == 0 {
-			remark = "补正完成，信息齐全，借阅记录恢复正常流转"
-		} else {
-			remark = "部分补正，仍有缺失，借阅记录继续停在原队列 pending_correction"
-		}
-	}
-	writeAudit(tx, r.ID, model.ActionCorrect, claims, fromStatus, toStatus,
-		req.Evidence, req.ExceptionReason, remark)
+	writeAudit(tx, r.ID, model.ActionCorrect, claims, fromStatus, toStatus, evidence, exReason, remark)
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"borrow_record_id": r.ID,
-		"status":           toStatus,
-		"info_missing_fields": missing,
-		"info_incomplete": len(missing) > 0,
+		"borrow_record_id":        r.ID,
+		"status":                  toStatus,
+		"info_missing_fields":     missing,
+		"info_incomplete":         len(missing) > 0,
+		"latest_evidence":         evidence,
+		"latest_exception_reason": exReason,
+		"stay_in_queue":           len(missing) > 0,
 	})
 }
 
@@ -426,9 +485,11 @@ func Process(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "借阅记录不存在"})
 	}
 	if r.InfoIncomplete {
-		return c.JSON(http.StatusBadRequest, map[string]string{
-			"error": "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能办理核验",
-			"info_missing_fields": r.InfoMissingFields,
+		return c.JSON(http.StatusBadRequest, map[string]interface{}{
+			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能办理核验",
+			"info_missing_fields":     r.InfoMissingFields,
+			"latest_exception_reason": r.LatestExceptionReason,
+			"stay_in_queue":           true,
 		})
 	}
 	if r.Status != model.StatusRegistered && r.Status != model.StatusUnderReview {
@@ -437,31 +498,38 @@ func Process(c echo.Context) error {
 	fromStatus := r.Status
 	toStatus := model.StatusReviewed
 	remark := req.Remark
-	if remark == "" {
-		remark = "借阅审核主管办理核验完成"
-	}
 	if req.ExceptionReason != "" {
 		toStatus = model.StatusPendingRecheck
-		if remark == "借阅审核主管办理核验完成" {
-			remark = "核验发现异常，提交图书馆复核负责人处理"
+		if remark == "" {
+			remark = "办理核验发现异常，提交图书馆复核负责人处理，借阅记录停在原队列 pending_recheck"
 		}
+	} else {
+		if remark == "" {
+			remark = "借阅审核主管办理核验通过，借阅登记与逾期处理信息齐全"
+		}
+	}
+	evidence := req.Evidence
+	if evidence == "" {
+		evidence = "核验单_" + r.ID + ".pdf"
 	}
 	tx, _ := db.DB.Begin()
 	reviewerID := claims.UserID
 	reviewerName := claims.Name
 	_, err = tx.Exec(`UPDATE borrow_records SET status = ?, reviewer_id = ?, reviewer_name = ?,
-		remark = ?, updated_at = ? WHERE id = ?`,
-		toStatus, reviewerID, reviewerName, remark, time.Now(), r.ID)
+		remark = ?, latest_evidence = ?, latest_exception_reason = ?, updated_at = ? WHERE id = ?`,
+		toStatus, reviewerID, reviewerName, remark, evidence, req.ExceptionReason, time.Now(), r.ID)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	writeAudit(tx, r.ID, model.ActionProcess, claims, fromStatus, toStatus,
-		req.Evidence, req.ExceptionReason, remark)
+	writeAudit(tx, r.ID, model.ActionProcess, claims, fromStatus, toStatus, evidence, req.ExceptionReason, remark)
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"borrow_record_id": r.ID,
-		"status":           toStatus,
+		"borrow_record_id":        r.ID,
+		"status":                  toStatus,
+		"latest_evidence":         evidence,
+		"latest_exception_reason": req.ExceptionReason,
+		"stay_in_queue":           toStatus == model.StatusPendingRecheck,
 	})
 }
 
@@ -478,6 +546,14 @@ func Recheck(c echo.Context) error {
 	if r.Status != model.StatusPendingRecheck && r.Status != model.StatusReviewed {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前借阅记录状态不允许复核"})
 	}
+	if r.InfoIncomplete {
+		return c.JSON(http.StatusBadRequest, map[string]interface{}{
+			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能复核",
+			"info_missing_fields":     r.InfoMissingFields,
+			"latest_exception_reason": r.LatestExceptionReason,
+			"stay_in_queue":           true,
+		})
+	}
 	fromStatus := r.Status
 	toStatus := model.StatusRejected
 	action := model.ActionReject
@@ -490,25 +566,30 @@ func Recheck(c echo.Context) error {
 		}
 	} else {
 		if remark == "" {
-			remark = "图书馆复核负责人复核不通过，借阅记录被退回"
+			remark = "图书馆复核负责人复核不通过，借阅记录退回"
 		}
+	}
+	evidence := req.Evidence
+	if evidence == "" {
+		evidence = "复核意见书_" + r.ID + ".pdf"
 	}
 	tx, _ := db.DB.Begin()
 	archivistID := claims.UserID
 	archivistName := claims.Name
 	_, err = tx.Exec(`UPDATE borrow_records SET status = ?, archivist_id = ?, archivist_name = ?,
-		remark = ?, updated_at = ? WHERE id = ?`,
-		toStatus, archivistID, archivistName, remark, time.Now(), r.ID)
+		remark = ?, latest_evidence = ?, latest_exception_reason = ?, updated_at = ? WHERE id = ?`,
+		toStatus, archivistID, archivistName, remark, evidence, req.ExceptionReason, time.Now(), r.ID)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	writeAudit(tx, r.ID, action, claims, fromStatus, toStatus,
-		req.Evidence, req.ExceptionReason, remark)
+	writeAudit(tx, r.ID, action, claims, fromStatus, toStatus, evidence, req.ExceptionReason, remark)
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"borrow_record_id": r.ID,
-		"status":           toStatus,
+		"borrow_record_id":        r.ID,
+		"status":                  toStatus,
+		"latest_evidence":         evidence,
+		"latest_exception_reason": req.ExceptionReason,
 	})
 }
 
@@ -523,36 +604,43 @@ func Archive(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "借阅记录不存在"})
 	}
 	if r.Status != model.StatusReviewed {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前借阅记录状态不允许归档"})
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前借阅记录状态不允许归档（仅已核验 reviewed 可归档）"})
 	}
 	if r.InfoIncomplete {
-		return c.JSON(http.StatusBadRequest, map[string]string{
-			"error": "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能归档",
-			"info_missing_fields": r.InfoMissingFields,
+		return c.JSON(http.StatusBadRequest, map[string]interface{}{
+			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列 reviewed，不能归档",
+			"info_missing_fields":     r.InfoMissingFields,
+			"latest_exception_reason": r.LatestExceptionReason,
+			"stay_in_queue":           true,
 		})
 	}
 	fromStatus := r.Status
 	toStatus := model.StatusArchived
+	remark := req.Remark
+	if remark == "" {
+		remark = "图书馆复核负责人归档完成；借阅登记与逾期处理信息齐全"
+	}
+	evidence := req.Evidence
+	if evidence == "" {
+		evidence = "归档清单_" + r.ID + ".pdf"
+	}
 	tx, _ := db.DB.Begin()
 	archivistID := claims.UserID
 	archivistName := claims.Name
-	remark := req.Remark
-	if remark == "" {
-		remark = "图书馆复核负责人完成归档"
-	}
 	_, err = tx.Exec(`UPDATE borrow_records SET status = ?, archivist_id = ?, archivist_name = ?,
-		remark = ?, updated_at = ? WHERE id = ?`,
-		toStatus, archivistID, archivistName, remark, time.Now(), r.ID)
+		remark = ?, latest_evidence = ?, latest_exception_reason = ?, updated_at = ? WHERE id = ?`,
+		toStatus, archivistID, archivistName, remark, evidence, req.ExceptionReason, time.Now(), r.ID)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	writeAudit(tx, r.ID, model.ActionArchive, claims, fromStatus, toStatus,
-		req.Evidence, req.ExceptionReason, remark)
+	writeAudit(tx, r.ID, model.ActionArchive, claims, fromStatus, toStatus, evidence, req.ExceptionReason, remark)
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"borrow_record_id": r.ID,
-		"status":           toStatus,
+		"borrow_record_id":        r.ID,
+		"status":                  toStatus,
+		"latest_evidence":         evidence,
+		"latest_exception_reason": req.ExceptionReason,
 	})
 }
 
@@ -623,30 +711,21 @@ func TraceHistory(c echo.Context) error {
 	recordID := c.QueryParam("borrow_record_id")
 	result := map[string]interface{}{}
 	result["trace_criteria"] = map[string]interface{}{
-		"reader_card_no": readerCardNo,
-		"book_isbn":      bookISBN,
-		"borrow_date":    borrowDate,
 		"borrow_record_id": recordID,
+		"reader_card_no":   readerCardNo,
+		"book_isbn":        bookISBN,
+		"borrow_date":      borrowDate,
 	}
 	var query string
 	var args []interface{}
 	if recordID != "" {
-		query = `SELECT id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date,
-			return_date, overdue_days, overdue_fee, status, registrar_id, registrar_name, reviewer_id, reviewer_name,
-			archivist_id, archivist_name, remark, info_incomplete, info_missing_fields, created_at, updated_at,
-			historical_record_id, is_duplicate_blocked, block_reason FROM borrow_records
-			WHERE id = ? OR historical_record_id = ?`
+		query = RECORD_SELECT + ` WHERE id = ? OR historical_record_id = ? ORDER BY created_at ASC`
 		args = []interface{}{recordID, recordID}
 	} else if readerCardNo != "" && bookISBN != "" && borrowDate != "" {
-		query = `SELECT id, reader_card_no, reader_name, book_isbn, book_title, borrow_date, due_date,
-			return_date, overdue_days, overdue_fee, status, registrar_id, registrar_name, reviewer_id, reviewer_name,
-			archivist_id, archivist_name, remark, info_incomplete, info_missing_fields, created_at, updated_at,
-			historical_record_id, is_duplicate_blocked, block_reason FROM borrow_records
-			WHERE reader_card_no = ? AND book_isbn = ? AND borrow_date = ?
-			ORDER BY created_at ASC`
+		query = RECORD_SELECT + ` WHERE reader_card_no = ? AND book_isbn = ? AND borrow_date = ? ORDER BY created_at ASC`
 		args = []interface{}{readerCardNo, bookISBN, borrowDate}
 	} else {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "追溯入口需要借阅记录ID 或 读者证号+ISBN+借阅日期 三要素"})
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "追溯入口需要借阅记录ID，或 读者证号+ISBN+借阅日期 三要素"})
 	}
 	rows, err := db.DB.Query(query, args...)
 	if err != nil {
@@ -655,6 +734,7 @@ func TraceHistory(c echo.Context) error {
 	defer rows.Close()
 	records := []model.BorrowRecord{}
 	blocked := []map[string]interface{}{}
+	interceptReasons := []string{}
 	var validRecord *model.BorrowRecord
 	for rows.Next() {
 		r, err := db.ScanBorrowRecord(rows)
@@ -662,10 +742,20 @@ func TraceHistory(c echo.Context) error {
 			records = append(records, r)
 			if r.IsDuplicateBlocked {
 				blocked = append(blocked, map[string]interface{}{
-					"borrow_record_id":          r.ID,
-					"block_reason":              r.BlockReason,
+					"borrow_record_id":           r.ID,
+					"block_reason":               r.BlockReason,
 					"historical_borrow_record_id": r.HistoricalRecordID,
+					"info_incomplete":            r.InfoIncomplete,
+					"info_missing_fields":        r.InfoMissingFields,
+					"latest_evidence":            r.LatestEvidence,
+					"latest_exception_reason":    r.LatestExceptionReason,
 				})
+				if r.BlockReason != "" {
+					interceptReasons = append(interceptReasons, r.BlockReason)
+				}
+				if r.LatestExceptionReason != "" {
+					interceptReasons = append(interceptReasons, "审计异常："+r.LatestExceptionReason)
+				}
 			} else {
 				validRecord = &r
 			}
@@ -675,16 +765,20 @@ func TraceHistory(c echo.Context) error {
 	if len(blocked) > 0 {
 		result["duplicate_intercepted"] = true
 		result["intercept_details"] = blocked
-		interceptReasons := []string{}
-		for _, b := range blocked {
-			interceptReasons = append(interceptReasons, b["block_reason"].(string))
-		}
 		result["intercept_reasons"] = interceptReasons
 	} else {
 		result["duplicate_intercepted"] = false
 	}
 	if validRecord != nil {
 		result["valid_borrow_record"] = validRecord
+		result["valid_borrow_record_info"] = map[string]interface{}{
+			"info_incomplete":            validRecord.InfoIncomplete,
+			"info_missing_fields":        validRecord.InfoMissingFields,
+			"latest_evidence":            validRecord.LatestEvidence,
+			"latest_exception_reason":    validRecord.LatestExceptionReason,
+			"is_duplicate_blocked":       validRecord.IsDuplicateBlocked,
+			"block_reason":               validRecord.BlockReason,
+		}
 		atRows, _ := db.DB.Query(`SELECT id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
 			from_status, to_status, evidence, exception_reason, remark, timestamp
 			FROM borrow_audit_trails WHERE borrow_record_id = ? ORDER BY timestamp ASC`, validRecord.ID)
@@ -707,6 +801,9 @@ func TraceHistory(c echo.Context) error {
 				"action":                at.ActionType,
 				"operator_name":         at.OperatorName,
 				"operator_role":         at.OperatorRole,
+				"evidence":              at.Evidence,
+				"exception_reason":      at.ExceptionReason,
+				"remark":                at.Remark,
 				"timestamp":             at.Timestamp,
 			})
 		}

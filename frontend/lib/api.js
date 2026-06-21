@@ -122,3 +122,40 @@ export const ROLE_LABEL = {
   reviewer: '借阅审核主管',
   archivist: '图书馆复核负责人',
 };
+
+export const FIELD_LABEL = {
+  reader_card_no: '读者证号',
+  reader_name: '读者姓名',
+  book_isbn: '图书ISBN',
+  book_title: '图书题名',
+  borrow_date: '借阅日期',
+  due_date: '应还日期',
+  return_date: '实际归还日期',
+  overdue_days: '逾期天数',
+  overdue_fee: '逾期费用（元）',
+  overdue_fee_paid_proof: '逾期费用缴纳凭证',
+  evidence: '证据',
+  exception_reason: '异常原因',
+  remark: '备注',
+};
+
+export function detectMissingFields(data = {}) {
+  const missing = [];
+  const requiredBase = ['reader_card_no', 'reader_name', 'book_isbn', 'book_title', 'borrow_date', 'due_date', 'return_date'];
+  requiredBase.forEach(k => {
+    const v = data[k];
+    if (v === undefined || v === null || v === '') missing.push(k);
+  });
+  const overdueDays = Number(data.overdue_days);
+  if (overdueDays > 0) {
+    const fee = data.overdue_fee;
+    if (fee === undefined || fee === null || fee === '' || Number(fee) <= 0) {
+      missing.push('overdue_fee');
+    }
+    const proof = data.overdue_fee_paid_proof;
+    if (proof === undefined || proof === null || proof === '') {
+      missing.push('overdue_fee_paid_proof');
+    }
+  }
+  return missing;
+}

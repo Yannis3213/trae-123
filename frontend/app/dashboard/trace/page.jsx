@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { api, auth, STATUS_LABEL, STATUS_COLOR, ACTION_LABEL, ROLE_LABEL } from '@/lib/api';
+import { api, auth, STATUS_LABEL, STATUS_COLOR, ACTION_LABEL, ROLE_LABEL, FIELD_LABEL } from '@/lib/api';
 
 export default function TracePage() {
   const router = useRouter();
@@ -178,13 +178,13 @@ export default function TracePage() {
 
           {result.borrow_records && (
             <div className="card p-5">
-              <div className="text-sm font-bold text-slate-800 mb-3">② 关联借阅记录列表（按创建时间升序）</div>
+              <div className="text-sm font-bold text-slate-800 mb-3">② 关联借阅记录列表（按创建时间升序 · 同一主线对象）</div>
               <div className="overflow-x-auto">
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>借阅记录ID</th><th>读者</th><th>图书</th><th>借阅日期</th>
-                      <th>状态</th><th>是否被拦截</th><th>操作</th>
+                      <th>借阅记录ID</th><th>读者</th><th>图书</th><th>借阅/归还</th>
+                      <th>状态</th><th>信息是否齐全</th><th>是否被拦截</th><th>最新证据/异常</th><th>操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -197,9 +197,35 @@ export default function TracePage() {
                         </td>
                         <td className="text-xs">{r.reader_name}<span className="text-slate-400 ml-1">({r.reader_card_no})</span></td>
                         <td className="text-xs">{r.book_title}<div className="text-slate-400 text-[10px]">{r.book_isbn}</div></td>
-                        <td className="text-xs">{r.borrow_date}</td>
+                        <td className="text-xs">
+                          <div>借: {r.borrow_date}</div>
+                          <div className="text-slate-500">还: {r.return_date || '—'}</div>
+                          {r.overdue_days > 0 && <div className="text-red-600">逾期{r.overdue_days}天/¥{r.overdue_fee}</div>}
+                        </td>
                         <td><span className={`badge ${STATUS_COLOR[r.status]}`}>{STATUS_LABEL[r.status] || r.status}</span></td>
-                        <td className="text-xs">{r.is_duplicate_blocked ? <span className="text-rose-600 font-semibold">是</span> : <span className="text-emerald-600 font-semibold">否（有效）</span>}</td>
+                        <td className="text-xs">
+                          {r.info_incomplete ? (
+                            <div>
+                              <div className="text-amber-700 font-semibold">❌ 不齐（停原队列）</div>
+                              <div className="text-[10px] text-amber-600 mt-0.5 max-w-[140px]" title={(r.info_missing_fields || []).map(k => FIELD_LABEL[k] || k).join(', ')}>
+                                缺: {(r.info_missing_fields || []).map(k => FIELD_LABEL[k] || k).join(',')}
+                              </div>
+                            </div>
+                          ) : <span className="text-emerald-600 font-semibold">✓ 齐全</span>}
+                        </td>
+                        <td className="text-xs">
+                          {r.is_duplicate_blocked ? (
+                            <div>
+                              <span className="text-rose-600 font-semibold">是</span>
+                              {r.block_reason && <div className="text-[10px] text-rose-500 mt-0.5 max-w-[140px]" title={r.block_reason}>{r.block_reason}</div>}
+                            </div>
+                          ) : <span className="text-emerald-600 font-semibold">否（有效）</span>}
+                        </td>
+                        <td className="text-xs max-w-[180px]">
+                          {r.latest_evidence && <div className="text-blue-700" title={`证据：${r.latest_evidence}`}>📎 {r.latest_evidence}</div>}
+                          {r.latest_exception_reason && <div className="text-rose-700 mt-0.5" title={`异常：${r.latest_exception_reason}`}>⚠ {r.latest_exception_reason}</div>}
+                          {!r.latest_evidence && !r.latest_exception_reason && <span className="text-slate-400">—</span>}
+                        </td>
                         <td><Link href={`/dashboard/borrow-records/${r.id}`} className="text-xs text-blue-600 underline font-medium">查看详情</Link></td>
                       </tr>
                     ))}

@@ -1,18 +1,18 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api, ACTION_LABEL } from '@/lib/api';
+import { api, ACTION_LABEL, FIELD_LABEL, detectMissingFields } from '@/lib/api';
 
 const ALL_MISSING_FIELDS = [
-  { key: 'reader_card_no', label: '读者证号' },
-  { key: 'reader_name', label: '读者姓名' },
-  { key: 'book_isbn', label: '图书ISBN' },
-  { key: 'book_title', label: '图书题名' },
-  { key: 'borrow_date', label: '借阅日期' },
-  { key: 'due_date', label: '应还日期' },
-  { key: 'return_date', label: '实际归还日期' },
-  { key: 'overdue_fee', label: '逾期费用金额' },
-  { key: 'overdue_fee_paid_proof', label: '逾期费用缴纳凭证' },
+  { key: 'reader_card_no', label: FIELD_LABEL.reader_card_no },
+  { key: 'reader_name', label: FIELD_LABEL.reader_name },
+  { key: 'book_isbn', label: FIELD_LABEL.book_isbn },
+  { key: 'book_title', label: FIELD_LABEL.book_title },
+  { key: 'borrow_date', label: FIELD_LABEL.borrow_date },
+  { key: 'due_date', label: FIELD_LABEL.due_date },
+  { key: 'return_date', label: FIELD_LABEL.return_date },
+  { key: 'overdue_fee', label: FIELD_LABEL.overdue_fee },
+  { key: 'overdue_fee_paid_proof', label: FIELD_LABEL.overdue_fee_paid_proof },
 ];
 
 export default function ActionModal({ open, onClose, mode, record, onSuccess }) {
@@ -39,6 +39,7 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
           return_date: record.return_date || '',
           overdue_days: record.overdue_days ?? '',
           overdue_fee: record.overdue_fee ?? '',
+          overdue_fee_paid_proof: record.overdue_fee_paid_proof || '',
         },
       });
       setStep(1);
@@ -47,6 +48,10 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
   }, [open, record, mode]);
 
   if (!open) return null;
+
+  const stillMissing = mode === 'correct' ? detectMissingFields(form.updateData) : [];
+  const stillMissingSet = new Set(stillMissing);
+  const isMissingNow = (k) => stillMissingSet.has(k);
 
   const titles = {
     request_correct: '发起补正（借阅登记/逾期处理信息不齐 → 停在原队列）',
@@ -75,8 +80,15 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
         payload.missing_fields = form.missingFields;
         await api.requestCorrect(payload);
       } else if (mode === 'correct') {
-        payload.update_data = form.updateData;
-        payload.missing_fields = form.missingFields;
+        const ud = { ...form.updateData };
+        if (ud.overdue_days === '') delete ud.overdue_days;
+        else ud.overdue_days = Number(ud.overdue_days);
+        if (ud.overdue_fee === '') delete ud.overdue_fee;
+        else ud.overdue_fee = Number(ud.overdue_fee);
+        if (ud.return_date === '') delete ud.return_date;
+        if (ud.overdue_fee_paid_proof === '') delete ud.overdue_fee_paid_proof;
+        payload.update_data = ud;
+        payload.missing_fields = stillMissing.length > 0 ? stillMissing : form.missingFields;
         await api.correct(payload);
       } else if (mode === 'process') {
         await api.process(payload);
@@ -107,9 +119,13 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
     ...prev, updateData: { ...prev.updateData, [k]: v },
   }));
 
+  const fieldClass = (k) => `input ${isMissingNow(k) ? 'border-amber-400 bg-amber-50/60 focus:border-amber-500 focus:ring-amber-200' : ''}`;
+  const labelClass = (k) => `label ${isMissingNow(k) ? 'text-amber-700 font-semibold' : ''}`;
+  const reqMark = (k) => isMissingNow(k) ? <span className="ml-1 text-amber-600 font-bold">⚠缺</span> : null;
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" style={{ maxWidth: 820 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3 className="font-bold text-slate-800">{titles[mode] || ACTION_LABEL[mode]}</h3>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">×</button>
@@ -132,6 +148,12 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
                   <div><span className="text-slate-500">当前状态：</span><span className="font-semibold">{record.status}</span></div>
                   <div><span className="text-slate-500">读者：</span>{record.reader_name}（{record.reader_card_no}）</div>
                   <div><span className="text-slate-500">图书：</span>{record.book_title}</div>
+                  {record.info_incomplete && (
+                    <div className="col-span-2 mt-1 p-2 rounded bg-amber-50 border border-amber-200 text-amber-700">
+                      <span className="font-semibold">⚠ 信息不齐（停在原队列）</span>
+                      <span className="ml-2">缺失字段：{(record.info_missing_fields || []).map(k => FIELD_LABEL[k] || k).join('、')}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -146,32 +168,60 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
                       </label>
                     ))}
                   </div>
-                  <p className="text-xs text-amber-600 mt-2">勾选后，借阅记录将停在原队列（pending_correction），不进入下一流程。</p>
+                  <p className="text-xs text-amber-600 mt-2">
+                    勾选后，借阅记录将停在原队列（pending_correction），不进入下一流程。
+                    {form.missingFields.length > 0 && <span className="ml-1 font-semibold">已选 {form.missingFields.length} 项。</span>}
+                  </p>
                 </div>
               )}
 
               {mode === 'correct' && (
-                <div className="field-grid">
-                  <div><label className="label">读者证号</label><input className="input" value={form.updateData.reader_card_no} onChange={e => upd('reader_card_no', e.target.value)} /></div>
-                  <div><label className="label">读者姓名</label><input className="input" value={form.updateData.reader_name} onChange={e => upd('reader_name', e.target.value)} /></div>
-                  <div><label className="label">图书ISBN</label><input className="input" value={form.updateData.book_isbn} onChange={e => upd('book_isbn', e.target.value)} /></div>
-                  <div><label className="label">图书题名</label><input className="input" value={form.updateData.book_title} onChange={e => upd('book_title', e.target.value)} /></div>
-                  <div><label className="label">借阅日期</label><input type="date" className="input" value={form.updateData.borrow_date} onChange={e => upd('borrow_date', e.target.value)} /></div>
-                  <div><label className="label">应还日期</label><input type="date" className="input" value={form.updateData.due_date} onChange={e => upd('due_date', e.target.value)} /></div>
-                  <div><label className="label">实际归还日期</label><input type="date" className="input" value={form.updateData.return_date} onChange={e => upd('return_date', e.target.value)} /></div>
-                  <div><label className="label">逾期天数</label><input type="number" className="input" value={form.updateData.overdue_days} onChange={e => upd('overdue_days', e.target.value === '' ? '' : Number(e.target.value))} /></div>
-                  <div className="full"><label className="label">逾期费用（元）</label><input type="number" step="0.01" className="input" value={form.updateData.overdue_fee} onChange={e => upd('overdue_fee', e.target.value === '' ? '' : Number(e.target.value))} /></div>
-                </div>
+                <>
+                  {stillMissing.length > 0 && (
+                    <div className="p-3 rounded-lg border-2 border-amber-400 bg-amber-50">
+                      <div className="text-sm font-bold text-amber-800 mb-1.5">⚠️ 仍缺 {stillMissing.length} 项 → 提交补正后借阅记录继续停在原队列（pending_correction）</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {stillMissing.map(k => (
+                          <span key={k} className="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800 border border-amber-300 font-semibold">
+                            缺：{FIELD_LABEL[k] || k}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {stillMissing.length === 0 && (
+                    <div className="p-3 rounded-lg border-2 border-green-400 bg-green-50 text-sm text-green-800 font-semibold">
+                      ✅ 信息齐全，补正后借阅记录将可流转至下一状态
+                    </div>
+                  )}
+                  <div className="field-grid">
+                    <div><label className={labelClass('reader_card_no')}>读者证号{reqMark('reader_card_no')}</label><input className={fieldClass('reader_card_no')} value={form.updateData.reader_card_no} onChange={e => upd('reader_card_no', e.target.value)} /></div>
+                    <div><label className={labelClass('reader_name')}>读者姓名{reqMark('reader_name')}</label><input className={fieldClass('reader_name')} value={form.updateData.reader_name} onChange={e => upd('reader_name', e.target.value)} /></div>
+                    <div><label className={labelClass('book_isbn')}>图书ISBN{reqMark('book_isbn')}</label><input className={fieldClass('book_isbn')} value={form.updateData.book_isbn} onChange={e => upd('book_isbn', e.target.value)} /></div>
+                    <div><label className={labelClass('book_title')}>图书题名{reqMark('book_title')}</label><input className={fieldClass('book_title')} value={form.updateData.book_title} onChange={e => upd('book_title', e.target.value)} /></div>
+                    <div><label className={labelClass('borrow_date')}>借阅日期{reqMark('borrow_date')}</label><input type="date" className={fieldClass('borrow_date')} value={form.updateData.borrow_date} onChange={e => upd('borrow_date', e.target.value)} /></div>
+                    <div><label className={labelClass('due_date')}>应还日期{reqMark('due_date')}</label><input type="date" className={fieldClass('due_date')} value={form.updateData.due_date} onChange={e => upd('due_date', e.target.value)} /></div>
+                    <div><label className={labelClass('return_date')}>实际归还日期{reqMark('return_date')}</label><input type="date" className={fieldClass('return_date')} value={form.updateData.return_date} onChange={e => upd('return_date', e.target.value)} /></div>
+                    <div><label className="label">逾期天数</label><input type="number" className="input" placeholder=">0 时需填逾期费用与缴费凭证" value={form.updateData.overdue_days} onChange={e => upd('overdue_days', e.target.value === '' ? '' : Number(e.target.value))} /></div>
+                    <div><label className={labelClass('overdue_fee')}>逾期费用（元）{Number(form.updateData.overdue_days) > 0 ? reqMark('overdue_fee') : ''}</label><input type="number" step="0.01" className={fieldClass('overdue_fee')} value={form.updateData.overdue_fee} onChange={e => upd('overdue_fee', e.target.value === '' ? '' : Number(e.target.value))} /></div>
+                    <div><label className={labelClass('overdue_fee_paid_proof')}>逾期缴费凭证{Number(form.updateData.overdue_days) > 0 ? reqMark('overdue_fee_paid_proof') : ''}</label><input className={fieldClass('overdue_fee_paid_proof')} placeholder="如：缴费凭证_br007.png / 收据号 S202606001" value={form.updateData.overdue_fee_paid_proof} onChange={e => upd('overdue_fee_paid_proof', e.target.value)} /></div>
+                  </div>
+                </>
               )}
 
               {(mode === 'process' || mode === 'recheck' || mode === 'archive') && (
                 <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3">
                   <p className="text-xs text-indigo-700">
                     <strong>下一步状态流转：</strong>
-                    {mode === 'process' && ' registered/under_review → reviewed；填写异常原因则 → pending_recheck（需复核）'}
-                    {mode === 'recheck' && ' 不填异常原因：复核通过 → reviewed；填异常原因：退回 → rejected'}
+                    {mode === 'process' && ' registered/under_review → reviewed；填写异常原因则 → pending_recheck（需复核）；若借阅登记/逾期处理信息不齐，将拒绝办理（停在原队列）'}
+                    {mode === 'recheck' && ' 不填异常原因：复核通过 → reviewed；填异常原因：退回 → rejected；若信息不齐，将拒绝复核（停在原队列）'}
                     {mode === 'archive' && ' reviewed → archived；若借阅登记/逾期处理信息不齐，会拒绝归档（停在原队列）'}
                   </p>
+                  {record.info_incomplete && (
+                    <p className="text-xs text-rose-700 mt-2 font-semibold">
+                      ⚠️ 当前借阅记录信息不齐（缺失：{(record.info_missing_fields || []).map(k => FIELD_LABEL[k] || k).join('、')}），按规则将被拦截并停在原队列。
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -180,7 +230,7 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
           {step === 2 && (
             <div className="space-y-4">
               <div>
-                <label className="label">证据（文件名/说明，同步写入审计轨迹）</label>
+                <label className="label">证据（文件名/说明，同步写入审计轨迹与 borrow_records.latest_evidence）</label>
                 <input className="input" placeholder="如：逾期缴费凭证_br003.png / 归还确认单.jpg / 归档清单_202606.pdf"
                   value={form.evidence} onChange={e => setForm({ ...form, evidence: e.target.value })} />
               </div>
@@ -190,7 +240,7 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
                     ({mode === 'process' ? '填写则进入待复核，留空=正常办理' : mode === 'recheck' ? '填写=退回，留空=复核通过' : '可选'})
                   </span>
                 </label>
-                <textarea className="textarea" placeholder="若无异常请留空"
+                <textarea className="textarea" placeholder="若无异常请留空；同步写入 borrow_records.latest_exception_reason"
                   value={form.exceptionReason} onChange={e => setForm({ ...form, exceptionReason: e.target.value })} />
               </div>
               <div>
@@ -199,10 +249,12 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
                   value={form.remark} onChange={e => setForm({ ...form, remark: e.target.value })} />
               </div>
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-600 space-y-1">
-                <div>📌 提交后同步：</div>
+                <div>📌 提交后同步（唯一口径）：</div>
                 <div>• 借阅记录.status 回写（唯一状态口径）</div>
+                <div>• borrow_records.info_incomplete / info_missing_fields 回写</div>
+                <div>• borrow_records.latest_evidence / latest_exception_reason 持久化</div>
                 <div>• 审计轨迹新增 from_status → to_status，可完整追溯</div>
-                <div>• 列表、详情、统计使用同一份借阅记录状态</div>
+                <div>• 列表、详情、统计、追溯使用同一份借阅记录状态</div>
               </div>
             </div>
           )}
@@ -215,7 +267,7 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
             <>
               <button className="btn btn-secondary" onClick={() => setStep(1)} disabled={loading}>← 上一步</button>
               <button className="btn btn-success" onClick={submit} disabled={loading}>
-                {loading ? '提交中...' : '确认提交（写入审计轨迹）'}
+                {loading ? '提交中...' : `确认提交（${mode === 'correct' && stillMissing.length > 0 ? `仍缺${stillMissing.length}项·停原队列` : '写入审计轨迹'}）`}
               </button>
             </>
           )}

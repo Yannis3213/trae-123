@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
-import { api, auth, STATUS_LABEL, STATUS_COLOR, ACTION_LABEL, ROLE_LABEL } from '@/lib/api';
+import { api, auth, STATUS_LABEL, STATUS_COLOR, ACTION_LABEL, ROLE_LABEL, FIELD_LABEL } from '@/lib/api';
 import ActionModal from '@/components/ActionModal';
 
 function InfoField({ label, value, isMissing }) {
@@ -219,16 +219,37 @@ export default function BorrowRecordDetailPage() {
           <InfoField label="实际归还日期" value={record.return_date} isMissing={fieldMissing('return_date')} />
           <InfoField label="逾期天数" value={record.overdue_days} />
           <InfoField label="逾期费用(元)" value={record.overdue_fee} isMissing={fieldMissing('overdue_fee')} />
+          <InfoField label="逾期缴费凭证" value={record.overdue_fee_paid_proof} isMissing={fieldMissing('overdue_fee_paid_proof')} />
           <InfoField label="信息是否齐全" value={record.info_incomplete ? '❌ 不齐' : '✅ 齐全'} />
+          <InfoField label="最新证据" value={record.latest_evidence} />
+          <InfoField label="最新异常原因" value={record.latest_exception_reason} />
+          <InfoField label="重复拦截原因" value={record.block_reason} />
         </div>
         {record.info_incomplete && (
-          <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200">
-            <div className="text-xs font-semibold text-amber-700 mb-1">借阅记录缺失字段清单（停在原队列不流转）</div>
+          <div className="mb-4 p-3 rounded-lg bg-amber-50 border-2 border-amber-300">
+            <div className="text-xs font-bold text-amber-800 mb-1.5">⚠️ 借阅登记/逾期处理信息不齐，借阅记录停在原队列不流转</div>
+            <div className="text-xs text-amber-700 mb-1.5">缺失字段清单（共 {(record.info_missing_fields || []).length} 项）：</div>
             <div className="flex flex-wrap gap-1.5">
               {(record.info_missing_fields || []).map(f => (
-                <span key={f} className="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800 border border-amber-300">{f}</span>
+                <span key={f} className="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800 border border-amber-300 font-semibold">缺：{FIELD_LABEL[f] || f}</span>
               ))}
             </div>
+          </div>
+        )}
+        {(record.latest_evidence || record.latest_exception_reason) && (
+          <div className="mb-4 grid grid-cols-2 gap-3">
+            {record.latest_evidence && (
+              <div className="p-3 rounded-lg bg-blue-50 border border-blue-200">
+                <div className="text-xs font-semibold text-blue-700 mb-1">📎 最新证据（latest_evidence）</div>
+                <div className="text-sm text-blue-800 break-all">{record.latest_evidence}</div>
+              </div>
+            )}
+            {record.latest_exception_reason && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200">
+                <div className="text-xs font-semibold text-rose-700 mb-1">⚠️ 最新异常原因（latest_exception_reason）</div>
+                <div className="text-sm text-rose-800">{record.latest_exception_reason}</div>
+              </div>
+            )}
           </div>
         )}
         <div className="grid grid-cols-3 gap-3 text-xs">
