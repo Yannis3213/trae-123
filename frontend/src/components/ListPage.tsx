@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   request,
   STATUS_LABELS,
@@ -9,6 +9,13 @@ import {
   BUSINESS_LINE_COLORS,
   ROLE_LABELS
 } from '../utils/api';
+
+interface AvailableAction {
+  key: string;
+  label: string;
+  next_status: string;
+  next_status_text: string;
+}
 
 interface FormItem {
   id: number;
@@ -25,9 +32,13 @@ interface FormItem {
   business_line_text: string;
   deadline: string;
   requester_name: string;
+  current_handler: string;
+  current_handler_name: string;
   exception_reason: string;
   evidence_files: string[];
   created_at: string;
+  available_actions: AvailableAction[];
+  can_quick_action: boolean;
 }
 
 interface StatsData {
@@ -36,9 +47,12 @@ interface StatsData {
   accepted: number;
   verified: number;
   passed: number;
+  rejected: number;
   emergency: number;
   urgent: number;
+  exception_count: number;
   byBusinessLine: { key: string; label: string; count: number }[];
+  queue_label: string;
 }
 
 interface ListPageProps {
@@ -51,11 +65,15 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
   const [list, setList] = useState<FormItem[]>([]);
   const [stats, setStats] = useState<StatsData | null>(null);
   const [total, setTotal] = useState(0);
+  const [queueLabel, setQueueLabel] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
   const [loading, setLoading] = useState(false);
   const [departments, setDepartments] = useState<{ id: number; name: string }[]>([]);
   const [handlers, setHandlers] = useState<{ name: string }[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [batchResult, setBatchResult] = useState<any>(null);
+  const [toast, setToast] = useState<string>('');
 
   const [filters, setFilters] = useState({
     status: '',
@@ -88,6 +106,11 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
     exception_reason: ''
   });
 
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3000);
+  };
+
   const fetchData = async () => {
     setLoading(true);
     try {
@@ -100,6 +123,14 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
       const data = await request<any>(`/api/consultation/list?${query.toString()}`);
       setList(data.list);
       setTotal(data.total);
+      setQueueLabel(data.queue_label);
+      setSelectedIds(prev => {
+        const next = new Set<number>();
+        data.list.forEach((item: FormItem) => {
+          if (prev.has(item.id)) next.add(item.id);
+        });
+        return next;
+      });
     } finally {
       setLoading(false);
     }
@@ -125,9 +156,15 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
     fetchOptions();
   }, [page, filters]);
 
+  const refreshAll = () => {
+    fetchData();
+    fetchStats();
+  };
+
   const handleFilterChange = (key: string, value: string) => {
     setFilters(prev => ({ ...prev, [key]: value }));
     setPage(1);
+    setSelectedIds(new Set());
   };
 
   const resetFilters = () => {
@@ -141,6 +178,21 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
       keyword: ''
     });
     setPage(1);
+    setSelectedIds(new Set());
+  };
+
+  const handleQuickAction = async (form: FormItem, action: AvailableAction) => {
+    if (!confirm(`确定对【${form.form_no}】执行「${action.label}」操作吗？`)) return;
+    try {
+      await request(`/api/consultation/status/${form.id}`, {
+        method: 'POST',
+        body: { action: action.key, remark: `快捷操作：${action.label}` }
+      });
+      showToast(`【${form.form_no}】${action.label} 成功`);
+      refreshAll();
+    } catch (err: any) {
+      alert(err.message);
+    }
   };
 
   const handleCreate = async () => {
@@ -161,8 +213,60 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
         deadline: '', chief_complaint: '', present_illness: '', past_history: '', examination: '',
         diagnosis: '', consultation_purpose: '', exception_reason: ''
       });
-      fetchData();
-      fetchStats();
+      refreshAll();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === list.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(list.map(i => i.id)));
+    }
+  };
+
+  const selectedItems = useMemo(
+    () => list.filter(i => selectedIds.has(i.id)),
+    [list, selectedIds]
+  );
+
+  const availableBatchActions = useMemo(() => {
+    if (selectedItems.length === 0) return [] as AvailableAction[];
+    const firstKeys = new Set(selectedItems[0].available_actions.map(a => a.key));
+    selectedItems.slice(1).forEach(item => {
+      const keys = new Set(item.available_actions.map(a => a.key));
+      [...firstKeys].forEach(k => {
+        if (!keys.has(k)) firstKeys.delete(k);
+      });
+    });
+    return selectedItems[0].available_actions.filter(a => firstKeys.has(a.key));
+  }, [selectedItems]);
+
+  const handleBatchAction = async (action: AvailableAction) => {
+    if (!confirm(`确定对选中的 ${selectedItems.length} 张单据批量执行「${action.label}」吗？`)) return;
+    try {
+      const data = await request('/api/consultation/batch-status', {
+        method: 'POST',
+        body: {
+          ids: Array.from(selectedIds),
+          action: action.key,
+          remark: `批量操作：${action.label}`
+        }
+      });
+      setBatchResult(data);
+      setSelectedIds(new Set());
+      refreshAll();
     } catch (err: any) {
       alert(err.message);
     }
@@ -172,7 +276,6 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
 
   return (
     <div style={styles.page}>
-      {/* Header */}
       <header style={styles.header}>
         <div style={styles.headerLeft}>
           <span style={styles.logo}>🏥</span>
@@ -180,6 +283,13 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
             <div style={styles.systemTitle}>三甲医院医务部</div>
             <div style={styles.systemSub}>历史记录追溯会诊申请单系统</div>
           </div>
+          {queueLabel && (
+            <div style={styles.queueBadge}>
+              <span style={styles.queueIcon}>📂</span>
+              当前队列：<b>{queueLabel}</b>
+              <span style={styles.queueRole}>（{ROLE_LABELS[user.role]}）</span>
+            </div>
+          )}
         </div>
         <div style={styles.headerRight}>
           <div style={styles.userInfo}>
@@ -194,21 +304,18 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
       </header>
 
       <div style={styles.body}>
-        {/* Stats Cards */}
-        <div style={styles.statsRow}>
-          {stats && (
-            <>
-              <StatCard label="申请单总数" value={stats.total} color="#0066cc" icon="📋" />
-              <StatCard label="待接单" value={stats.pending} color="#ff9500" icon="⏳" />
-              <StatCard label="处理中" value={stats.accepted} color="#007aff" icon="🔄" />
-              <StatCard label="核验通过" value={stats.verified} color="#34c759" icon="✅" />
-              <StatCard label="已归档" value={stats.passed} color="#5856d6" icon="📦" />
-              <StatCard label="急会诊" value={stats.emergency} color="#ff3b30" icon="🚨" />
-            </>
-          )}
-        </div>
+        {stats && (
+          <div style={styles.statsRow}>
+            <StatCard label="队列总数" value={stats.total} color="#0066cc" icon="📋" sub={stats.queue_label} />
+            <StatCard label="待接单" value={stats.pending} color="#ff9500" icon="⏳" />
+            <StatCard label="已接单" value={stats.accepted} color="#007aff" icon="🔄" />
+            <StatCard label="核验通过" value={stats.verified} color="#34c759" icon="✅" />
+            <StatCard label="已归档" value={stats.passed} color="#5856d6" icon="📦" />
+            <StatCard label="急会诊" value={stats.emergency} color="#ff3b30" icon="🚨" />
+            <StatCard label="异常标记" value={stats.exception_count} color="#af52de" icon="⚠️" />
+          </div>
+        )}
 
-        {/* Business Line Bar */}
         {stats && (
           <div style={styles.businessLineBar}>
             <div style={styles.businessLineTitle}>业务线进度：</div>
@@ -225,7 +332,6 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
           </div>
         )}
 
-        {/* Filters */}
         <div style={styles.filterCard}>
           <div style={styles.filterRow}>
             <div style={styles.filterItem}>
@@ -319,22 +425,65 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
           </div>
         </div>
 
-        {/* Table */}
+        {/* Batch Action Bar */}
+        {selectedIds.size > 0 && (
+          <div style={styles.batchBar}>
+            <div style={styles.batchBarLeft}>
+              <span style={styles.batchCount}>已选 {selectedIds.size} 张单据</span>
+              {availableBatchActions.length > 0 ? (
+                <>
+                  <span style={styles.batchSep}>批量操作：</span>
+                  {availableBatchActions.map(a => (
+                    <button
+                      key={a.key}
+                      onClick={() => handleBatchAction(a)}
+                      style={{
+                        ...styles.batchActionBtn,
+                        background:
+                          a.key === 'verify_pass' ? '#34c759' :
+                          a.key === 'archive_pass' ? '#5856d6' : '#007aff',
+                        color: '#fff'
+                      }}
+                    >
+                      {a.label}（{selectedItems.length}）
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <span style={styles.batchTip}>所选单据无可执行的统一批量操作（状态不同）</span>
+              )}
+            </div>
+            <button onClick={() => setSelectedIds(new Set())} style={styles.cancelSelectBtn}>
+              取消选择
+            </button>
+          </div>
+        )}
+
         <div style={styles.tableCard}>
           <div style={styles.tableHeader}>
-            <span style={styles.tableTitle}>会诊申请单列表</span>
+            <div style={styles.tableHeaderLeft}>
+              <input
+                type="checkbox"
+                checked={list.length > 0 && selectedIds.size === list.length}
+                onChange={toggleSelectAll}
+                style={styles.selectAllCheckbox}
+              />
+              <span style={styles.tableTitle}>会诊申请单列表</span>
+            </div>
             <span style={styles.tableCount}>共 {total} 条记录</span>
           </div>
           <table style={styles.table}>
             <thead>
               <tr style={styles.tableHeadRow}>
+                <th style={{ ...styles.th, width: '42px', padding: '8px 12px' }}>
+                </th>
                 <th style={styles.th}>单据号</th>
                 <th style={styles.th}>患者信息</th>
                 <th style={styles.th}>会诊信息</th>
                 <th style={styles.th}>优先级</th>
                 <th style={styles.th}>业务线</th>
                 <th style={styles.th}>状态</th>
-                <th style={styles.th}>责任人</th>
+                <th style={styles.th}>责任人/处理人</th>
                 <th style={styles.th}>截止时间</th>
                 <th style={styles.th}>异常/证据</th>
                 <th style={styles.th}>操作</th>
@@ -342,12 +491,24 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={10} style={styles.loadingCell}>加载中...</td></tr>
+                <tr><td colSpan={11} style={styles.loadingCell}>加载中...</td></tr>
               ) : list.length === 0 ? (
-                <tr><td colSpan={10} style={styles.emptyCell}>暂无数据</td></tr>
+                <tr><td colSpan={11} style={styles.emptyCell}>当前队列为空</td></tr>
               ) : (
                 list.map(item => (
-                  <tr key={item.id} style={styles.tableRow}>
+                  <tr key={item.id} style={{
+                    ...styles.tableRow,
+                    ...(selectedIds.has(item.id) ? styles.tableRowSelected : {}),
+                    ...(item.exception_reason ? styles.tableRowException : {})
+                  }}>
+                    <td style={{ padding: '12px 12px' }}>
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(item.id)}
+                        onChange={() => toggleSelect(item.id)}
+                        style={styles.rowCheckbox}
+                      />
+                    </td>
                     <td style={styles.td}>
                       <div style={styles.formNo}>{item.form_no}</div>
                       <div style={styles.subText}>{item.created_at?.substring(0, 16)}</div>
@@ -387,14 +548,30 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
                         background: STATUS_COLORS[item.status]
                       }}>{item.status_text || STATUS_LABELS[item.status]}</span>
                     </td>
-                    <td style={styles.td}>{item.requester_name}</td>
                     <td style={styles.td}>
-                      <div style={item.deadline && new Date(item.deadline) < new Date() ? styles.overdue : ''}>
+                      <div style={{ fontSize: '13px' }}>申请：{item.requester_name}</div>
+                      {item.current_handler_name && (
+                        <div style={styles.subText}>处理：{item.current_handler_name}</div>
+                      )}
+                    </td>
+                    <td style={styles.td}>
+                      <div style={{
+                        fontSize: '13px',
+                        color:
+                          !item.deadline ? '#999' :
+                          new Date(item.deadline) < new Date() ? '#ff3b30' : '#333',
+                        fontWeight: new Date(item.deadline) < new Date() ? 500 : 400
+                      }}>
                         {item.deadline ? item.deadline.substring(0, 16) : '-'}
                       </div>
                     </td>
                     <td style={styles.td}>
-                      {item.exception_reason && <div style={styles.exceptionTag}>异常</div>}
+                      {item.exception_reason && (
+                        <div style={{
+                          ...styles.exceptionTag,
+                          title: item.exception_reason
+                        }}>异常</div>
+                      )}
                       {item.evidence_files && item.evidence_files.length > 0 && (
                         <div style={styles.evidenceTag}>证据 {item.evidence_files.length}</div>
                       )}
@@ -403,7 +580,24 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
                       )}
                     </td>
                     <td style={styles.td}>
-                      <button onClick={() => onViewDetail(item.id)} style={styles.viewBtn}>查看详情</button>
+                      <div style={styles.opsCell}>
+                        <button onClick={() => onViewDetail(item.id)} style={styles.viewBtn}>查看详情</button>
+                        {item.available_actions?.map(a => (
+                          <button
+                            key={a.key}
+                            onClick={() => handleQuickAction(item, a)}
+                            style={{
+                              ...styles.quickBtn,
+                              background:
+                                a.key === 'verify_pass' ? '#34c759' :
+                                a.key === 'archive_pass' ? '#5856d6' : '#007aff',
+                              color: '#fff'
+                            }}
+                          >
+                            {a.label}
+                          </button>
+                        ))}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -411,22 +605,23 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
             </tbody>
           </table>
 
-          {/* Pagination */}
           <div style={styles.pagination}>
             <button
-              onClick={() => setPage(p => Math.max(1, p - 1))}
+              onClick={() => { setPage(p => Math.max(1, p - 1)); setSelectedIds(new Set()); }}
               disabled={page === 1}
               style={styles.pageBtn}
             >上一页</button>
             <span style={styles.pageInfo}>第 {page} / {totalPages || 1} 页</span>
             <button
-              onClick={() => setPage(p => Math.min(totalPages || 1, p + 1))}
+              onClick={() => { setPage(p => Math.min(totalPages || 1, p + 1)); setSelectedIds(new Set()); }}
               disabled={page >= totalPages}
               style={styles.pageBtn}
             >下一页</button>
           </div>
         </div>
       </div>
+
+      {toast && <div style={styles.toast}>{toast}</div>}
 
       {/* Create Modal */}
       {showCreate && (
@@ -511,17 +706,73 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
           </div>
         </div>
       )}
+
+      {/* Batch Result Modal */}
+      {batchResult && (
+        <div style={styles.modalOverlay} onClick={() => setBatchResult(null)}>
+          <div style={{ ...styles.modalContent, maxWidth: '720px' }} onClick={e => e.stopPropagation()}>
+            <div style={styles.modalHeader}>
+              <span>批量操作结果（{batchResult.total} 张单据）</span>
+              <button onClick={() => setBatchResult(null)} style={styles.modalClose}>×</button>
+            </div>
+            <div style={styles.modalBody}>
+              <div style={styles.batchSummary}>
+                <div style={{ ...styles.batchSummaryItem, color: '#34c759' }}>
+                  ✅ 成功：<b>{batchResult.success_count}</b>
+                </div>
+                <div style={{ ...styles.batchSummaryItem, color: '#ff3b30' }}>
+                  ❌ 失败：<b>{batchResult.failed_count}</b>
+                </div>
+              </div>
+
+              {batchResult.success.length > 0 && (
+                <>
+                  <div style={styles.batchSubTitle}>成功明细（回到单据粒度）</div>
+                  <div style={styles.batchList}>
+                    {batchResult.success.map((s: any) => (
+                      <div key={s.id} style={styles.batchSuccessItem}>
+                        <span style={styles.batchFormNo}>{s.form_no}</span>
+                        <span style={styles.batchStatusArrow}>
+                          {s.from_status_text} → <b style={{ color: STATUS_COLORS[s.to_status] }}>{s.to_status_text}</b>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {batchResult.failed.length > 0 && (
+                <>
+                  <div style={styles.batchSubTitle}>失败明细</div>
+                  <div style={styles.batchList}>
+                    {batchResult.failed.map((f: any, idx: number) => (
+                      <div key={idx} style={styles.batchFailedItem}>
+                        <span style={styles.batchFormNo}>{f.form_no || `ID:${f.id}`}</span>
+                        <span style={styles.batchFailReason}>{f.reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+            <div style={styles.modalFooter}>
+              <button onClick={() => setBatchResult(null)} style={styles.confirmBtn}>知道了</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function StatCard({ label, value, color, icon }: { label: string; value: number; color: string; icon: string }) {
+function StatCard({ label, value, color, icon, sub }: { label: string; value: number; color: string; icon: string; sub?: string }) {
   return (
     <div style={{ ...styles.statCard, borderLeftColor: color }}>
       <div style={styles.statIcon}>{icon}</div>
-      <div>
+      <div style={{ flex: 1 }}>
         <div style={styles.statValue}>{value}</div>
         <div style={styles.statLabel}>{label}</div>
+        {sub && <div style={styles.statSub}>{sub}</div>}
       </div>
     </div>
   );
@@ -548,12 +799,19 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
     padding: '14px 28px', background: '#fff',
     boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
-    position: 'sticky', top: 0, zIndex: 100
+    position: 'sticky', top: 0, zIndex: 100,
+    flexWrap: 'wrap', gap: '12px'
   },
-  headerLeft: { display: 'flex', alignItems: 'center', gap: '14px' },
+  headerLeft: { display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' },
   logo: { fontSize: '36px' },
   systemTitle: { fontSize: '18px', fontWeight: 600, color: '#1a1a1a' },
   systemSub: { fontSize: '12px', color: '#888' },
+  queueBadge: {
+    marginLeft: '10px', padding: '6px 14px', background: 'linear-gradient(90deg, #e6f0ff, #fff4e6)',
+    border: '1px solid #b3d8ff', borderRadius: '20px', fontSize: '13px', color: '#0066cc'
+  },
+  queueIcon: { marginRight: '4px' },
+  queueRole: { color: '#888', fontWeight: 400, marginLeft: '4px', fontSize: '12px' },
   headerRight: { display: 'flex', alignItems: 'center', gap: '20px' },
   userInfo: { display: 'flex', alignItems: 'center', gap: '10px' },
   userAvatar: {
@@ -568,20 +826,22 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '8px 18px', border: '1px solid #dcdfe6',
     borderRadius: '6px', background: '#fff', fontSize: '13px', cursor: 'pointer'
   },
-  body: { padding: '20px 28px', maxWidth: '1600px', margin: '0 auto' },
-  statsRow: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px', marginBottom: '18px' },
+  body: { padding: '20px 28px', maxWidth: '1700px', margin: '0 auto' },
+  statsRow: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', marginBottom: '18px' },
   statCard: {
-    display: 'flex', alignItems: 'center', gap: '14px',
+    display: 'flex', alignItems: 'flex-start', gap: '14px',
     padding: '18px', background: '#fff', borderRadius: '10px',
     borderLeft: '4px solid', boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
   },
   statIcon: { fontSize: '32px' },
   statValue: { fontSize: '26px', fontWeight: 700, color: '#1a1a1a', lineHeight: 1.2 },
   statLabel: { fontSize: '12px', color: '#888', marginTop: '2px' },
+  statSub: { fontSize: '11px', color: '#0066cc', marginTop: '4px' },
   businessLineBar: {
     display: 'flex', alignItems: 'center', gap: '16px',
     padding: '12px 18px', background: '#fff', borderRadius: '10px',
-    marginBottom: '18px', boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
+    marginBottom: '18px', boxShadow: '0 1px 4px rgba(0,0,0,0.04)',
+    flexWrap: 'wrap'
   },
   businessLineTitle: { fontSize: '13px', color: '#666', fontWeight: 500 },
   businessLineGroups: { display: 'flex', gap: '24px', flexWrap: 'wrap' },
@@ -590,7 +850,7 @@ const styles: Record<string, React.CSSProperties> = {
   businessLineCount: { fontSize: '13px', color: '#333', fontWeight: 500 },
   filterCard: {
     background: '#fff', borderRadius: '10px', padding: '18px',
-    marginBottom: '18px', boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
+    marginBottom: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
   },
   filterRow: { display: 'flex', gap: '14px', marginBottom: '12px', alignItems: 'flex-end', flexWrap: 'wrap' },
   filterItem: { display: 'flex', flexDirection: 'column', gap: '4px' },
@@ -611,11 +871,31 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '8px 18px', border: 'none',
     borderRadius: '6px', background: '#0066cc', color: '#fff', fontSize: '13px', cursor: 'pointer'
   },
+  batchBar: {
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+    padding: '12px 18px', background: 'linear-gradient(90deg, #fff4e6, #e6f0ff)',
+    borderRadius: '10px', marginBottom: '12px',
+    border: '1px solid #ffd591', flexWrap: 'wrap', gap: '10px'
+  },
+  batchBarLeft: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
+  batchCount: { fontSize: '14px', fontWeight: 600, color: '#0066cc' },
+  batchSep: { fontSize: '13px', color: '#666' },
+  batchActionBtn: {
+    padding: '7px 16px', border: 'none',
+    borderRadius: '6px', fontSize: '13px', fontWeight: 500, cursor: 'pointer'
+  },
+  batchTip: { fontSize: '12px', color: '#999' },
+  cancelSelectBtn: {
+    padding: '6px 14px', border: '1px solid #dcdfe6',
+    borderRadius: '6px', background: '#fff', fontSize: '12px', cursor: 'pointer'
+  },
   tableCard: { background: '#fff', borderRadius: '10px', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' },
   tableHeader: {
     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    padding: '16px 20px', borderBottom: '1px solid #f0f0f0'
+    padding: '14px 20px', borderBottom: '1px solid #f0f0f0'
   },
+  tableHeaderLeft: { display: 'flex', alignItems: 'center', gap: '10px' },
+  selectAllCheckbox: { width: '16px', height: '16px', cursor: 'pointer' },
   tableTitle: { fontSize: '15px', fontWeight: 600 },
   tableCount: { fontSize: '13px', color: '#888' },
   table: { width: '100%', borderCollapse: 'collapse' },
@@ -624,12 +904,17 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '12px 14px', textAlign: 'left', fontSize: '12px',
     color: '#666', fontWeight: 500, borderBottom: '1px solid #f0f0f0'
   },
-  tableRow: { borderBottom: '1px solid #f5f5f5', transition: 'background 0.15s' },
+  tableRow: {
+    borderBottom: '1px solid #f5f5f5',
+    transition: 'background 0.15s'
+  },
+  tableRowSelected: { background: '#fffbe6 !important' },
+  tableRowException: { background: '#fff7f7' },
+  rowCheckbox: { width: '15px', height: '15px', cursor: 'pointer' },
   td: { padding: '14px', fontSize: '13px', color: '#333', verticalAlign: 'middle' },
   formNo: { fontFamily: 'monospace', fontSize: '13px', color: '#0066cc', fontWeight: 500 },
   patientName: { fontWeight: 500 },
   subText: { fontSize: '12px', color: '#999', marginTop: '2px' },
-  overdue: { color: '#ff3b30', fontWeight: 500 },
   exceptionTag: {
     display: 'inline-block', padding: '2px 8px', background: '#fef0f0',
     color: '#f56c6c', borderRadius: '4px', fontSize: '11px', marginRight: '4px'
@@ -638,9 +923,14 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'inline-block', padding: '2px 8px', background: '#ecf5ff',
     color: '#0066cc', borderRadius: '4px', fontSize: '11px'
   },
+  opsCell: { display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-start' },
   viewBtn: {
     padding: '6px 14px', background: '#ecf5ff', color: '#0066cc',
     border: 'none', borderRadius: '4px', fontSize: '12px', cursor: 'pointer'
+  },
+  quickBtn: {
+    padding: '6px 14px', border: 'none',
+    borderRadius: '4px', fontSize: '12px', fontWeight: 500, cursor: 'pointer'
   },
   loadingCell: { padding: '40px', textAlign: 'center', color: '#999' },
   emptyCell: { padding: '40px', textAlign: 'center', color: '#999' },
@@ -679,7 +969,10 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '8px 20px', border: 'none',
     borderRadius: '6px', background: '#0066cc', color: '#fff', fontSize: '13px', cursor: 'pointer'
   },
-  formSectionTitle: { fontSize: '14px', fontWeight: 600, color: '#1a1a1a', margin: '16px 0 12px', paddingBottom: '8px', borderBottom: '2px solid #0066cc', display: 'inline-block' },
+  formSectionTitle: {
+    fontSize: '14px', fontWeight: 600, color: '#1a1a1a', margin: '16px 0 12px',
+    paddingBottom: '8px', borderBottom: '2px solid #0066cc', display: 'inline-block'
+  },
   formGrid2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' },
   formGrid3: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '14px' },
   formField: { marginBottom: '12px' },
@@ -687,5 +980,34 @@ const styles: Record<string, React.CSSProperties> = {
   formInput: {
     width: '100%', padding: '8px 12px', border: '1px solid #dcdfe6',
     borderRadius: '6px', fontSize: '13px', outline: 'none'
-  }
+  },
+  toast: {
+    position: 'fixed', top: '80px', left: '50%', transform: 'translateX(-50%)',
+    background: 'rgba(52, 199, 89, 0.95)', color: '#fff',
+    padding: '10px 24px', borderRadius: '20px',
+    boxShadow: '0 4px 12px rgba(0,0,0,0.15)', zIndex: 2000,
+    fontSize: '14px', fontWeight: 500
+  },
+  batchSummary: {
+    display: 'flex', gap: '30px', padding: '14px 18px',
+    background: '#fafbfc', borderRadius: '8px', marginBottom: '16px'
+  },
+  batchSummaryItem: { fontSize: '15px' },
+  batchSubTitle: { fontSize: '13px', fontWeight: 600, color: '#1a1a1a', margin: '12px 0 8px' },
+  batchList: {
+    display: 'flex', flexDirection: 'column', gap: '6px',
+    maxHeight: '260px', overflowY: 'auto',
+    border: '1px solid #ebeef5', borderRadius: '6px', padding: '8px'
+  },
+  batchSuccessItem: {
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+    padding: '8px 12px', background: '#f0f9eb', borderRadius: '4px'
+  },
+  batchFailedItem: {
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+    padding: '8px 12px', background: '#fef0f0', borderRadius: '4px'
+  },
+  batchFormNo: { fontFamily: 'monospace', fontSize: '13px', fontWeight: 500, color: '#333' },
+  batchStatusArrow: { fontSize: '12px', color: '#666' },
+  batchFailReason: { fontSize: '12px', color: '#f56c6c' }
 };

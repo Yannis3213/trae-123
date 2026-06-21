@@ -10,6 +10,13 @@ import {
   ROLE_LABELS
 } from '../utils/api';
 
+interface AvailableAction {
+  key: string;
+  label: string;
+  next_status: string;
+  next_status_text: string;
+}
+
 interface SupplementaryRecord {
   id: number;
   form_id: number;
@@ -70,12 +77,14 @@ interface FormDetail {
   business_line: string;
   business_line_text: string;
   current_handler: string;
+  current_handler_name: string;
   exception_reason: string;
   evidence_files: string[];
   created_at: string;
   updated_at: string;
   supplementary_records: SupplementaryRecord[];
   operation_logs: OperationLog[];
+  available_actions: AvailableAction[];
 }
 
 interface DetailPageProps {
@@ -103,6 +112,12 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
   const [editMode, setEditMode] = useState(false);
   const [editData, setEditData] = useState<Record<string, string>>({});
   const [remark, setRemark] = useState('');
+  const [toast, setToast] = useState('');
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3000);
+  };
 
   const fetchDetail = async () => {
     setLoading(true);
@@ -132,17 +147,35 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
     return form?.supplementary_records.find(r => r.field_name === fieldName);
   };
 
+  const canEdit = (): boolean => {
+    if (!form) return false;
+    if (form.status === 'passed') return false;
+    if (form.status === 'rejected') return false;
+    if (user.role === 'dept_secretary') return false;
+    if (user.role === 'qc_doctor') {
+      return form.status === 'pending' || form.status === 'accepted';
+    }
+    if (user.role === 'medical_director') {
+      return form.status === 'verified' || form.status === 'accepted';
+    }
+    return false;
+  };
+
   const handleEdit = () => {
+    if (!canEdit()) {
+      alert('当前角色或状态下不允许编辑：已归档/已驳回/科室秘书身份不可补录');
+      return;
+    }
     setEditMode(true);
   };
 
   const handleSaveEdit = async () => {
     try {
-      await request(`/api/consultation/edit/${formId}`, {
+      const res = await request(`/api/consultation/edit/${formId}`, {
         method: 'POST',
         body: editData
       });
-      alert('保存成功');
+      showToast(`保存成功，共更新 ${res.changed_count || 0} 个字段`);
       setEditMode(false);
       fetchDetail();
     } catch (err: any) {
@@ -150,65 +183,57 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
     }
   };
 
-  const handleStatusAction = async (action: string) => {
-    const confirmText = action === 'accept' ? '确定接单？'
-      : action === 'verify_pass' ? '确定核验通过，提交医务部主任复核？'
-      : action === 'archive_pass' ? '确定复核通过并归档？'
-      : action === 'reject' ? '确定驳回？'
-      : '';
-    if (!confirmText) return;
+  const handleStatusAction = async (action: AvailableAction) => {
+    const confirmText = `确定对【${form?.form_no}】执行「${action.label}」操作吗？\n\n状态将从「${form?.status_text}」变为「${action.next_status_text}」`;
     if (!confirm(confirmText)) return;
     try {
       await request(`/api/consultation/status/${formId}`, {
         method: 'POST',
-        body: { action, remark }
+        body: { action: action.key, remark }
       });
       setRemark('');
-      alert('操作成功');
+      showToast(`操作成功：${action.label}`);
       fetchDetail();
     } catch (err: any) {
       alert(err.message);
     }
   };
 
-  const getAvailableActions = () => {
-    if (!form) return [];
-    const actions: { key: string; label: string; style: React.CSSProperties }[] = [];
-    if (form.status === 'pending') {
-      if (user.role === 'qc_doctor') {
-        actions.push({ key: 'accept', label: '接单', style: { background: '#007aff', color: '#fff' } });
-      }
+  const getHandlerDisplay = () => {
+    if (!form) return null;
+    if (form.status === 'passed') {
+      return { label: '归档人', value: form.current_handler_name || '系统', color: '#5856d6' };
     }
-    if (form.status === 'accepted') {
-      if (user.role === 'qc_doctor') {
-        actions.push({ key: 'verify_pass', label: '核验通过', style: { background: '#34c759', color: '#fff' } });
-      }
+    if (form.current_handler_name) {
+      return {
+        label: '当前处理人',
+        value: `${form.current_handler_name}（${ROLE_LABELS[form.current_handler] || form.current_handler}）`,
+        color: '#007aff'
+      };
     }
-    if (form.status === 'verified') {
-      if (user.role === 'medical_director') {
-        actions.push({ key: 'accept', label: '接单', style: { background: '#007aff', color: '#fff' } });
-        actions.push({ key: 'archive_pass', label: '验收通过，复核归档', style: { background: '#5856d6', color: '#fff' } });
-      }
+    if (form.current_handler) {
+      return {
+        label: '等待角色',
+        value: ROLE_LABELS[form.current_handler] || form.current_handler,
+        color: '#ff9500'
+      };
     }
-    return actions;
-  };
-
-  const canEdit = () => {
-    if (!form) return false;
-    if (form.status === 'passed') return false;
-    if (user.role === 'qc_doctor') return form.status === 'pending' || form.status === 'accepted';
-    if (user.role === 'medical_director') return form.status === 'verified';
-    return false;
+    return { label: '流程状态', value: '流程已完成', color: '#34c759' };
   };
 
   if (loading) {
     return <div style={{ padding: '40px', textAlign: 'center' }}>加载中...</div>;
   }
   if (!form) {
-    return <div style={{ padding: '40px', textAlign: 'center' }}>单据不存在</div>;
+    return (
+      <div style={{ padding: '40px', textAlign: 'center' }}>
+        <p>无权访问该单据或单据不存在</p>
+        <button onClick={onBack} style={{ marginTop: '20px', padding: '8px 20px' }}>返回列表</button>
+      </div>
+    );
   }
 
-  const actions = getAvailableActions();
+  const handlerInfo = getHandlerDisplay();
 
   return (
     <div style={styles.page}>
@@ -232,6 +257,15 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
           <span style={{ ...styles.priorityBadge, background: PRIORITY_COLORS[form.priority] }}>
             {form.priority_text || PRIORITY_LABELS[form.priority]}
           </span>
+          {handlerInfo && (
+            <span style={{
+              ...styles.handlerBadge,
+              borderLeft: `3px solid ${handlerInfo.color}`
+            }} title={handlerInfo.label}>
+              <b style={{ color: handlerInfo.color }}>{handlerInfo.label}：</b>
+              {handlerInfo.value}
+            </span>
+          )}
         </div>
       </header>
 
@@ -239,49 +273,79 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
         {/* Business Line Process */}
         <div style={styles.processBar}>
           {[
-            { key: 'registration', label: '会诊申请单登记' },
-            { key: 'verification', label: '过程核验' },
-            { key: 'archiving', label: '复核归档' }
+            { key: 'registration', label: '会诊申请单登记', targetStatus: ['pending', 'accepted'] },
+            { key: 'verification', label: '过程核验', targetStatus: ['accepted', 'verified'] },
+            { key: 'archiving', label: '复核归档', targetStatus: ['verified', 'passed'] }
           ].map((line, idx) => {
             const isActive = form.business_line === line.key;
             const isDone =
               (form.business_line === 'verification' && idx === 0) ||
               (form.business_line === 'archiving' && idx <= 1) ||
-              (form.status === 'passed');
+              form.status === 'passed';
             return (
               <React.Fragment key={line.key}>
-                <div style={{ ...styles.processNode, ...(isActive ? styles.processActive : {}), ...(isDone ? styles.processDone : {}) }}>
-                  <div style={styles.processIcon}>
+                <div style={{
+                  ...styles.processNode,
+                  ...(isActive ? styles.processActive : {}),
+                  ...(isDone ? styles.processDone : {})
+                }}>
+                  <div style={{
+                    ...styles.processIcon,
+                    ...(isActive ? { background: '#0066cc', color: '#fff' } : {}),
+                    ...(isDone ? { background: '#34c759', color: '#fff' } : {})
+                  }}>
                     {isDone ? '✓' : idx + 1}
                   </div>
                   <div style={styles.processLabel}>{line.label}</div>
                 </div>
-                {idx < 2 && <div style={{ ...styles.processLine, ...(isDone ? styles.processLineDone : {}) }} />}
+                {idx < 2 && (
+                  <div style={{
+                    ...styles.processLine,
+                    ...(isDone ? styles.processLineDone : {})
+                  }} />
+                )}
               </React.Fragment>
             );
           })}
         </div>
 
+        {/* Role Notice Box */}
+        <div style={styles.roleNotice}>
+          <span style={styles.roleNoticeIcon}>ℹ️</span>
+          <span>当前以<b style={{ color: '#0066cc' }}>{ROLE_LABELS[user.role]}</b>身份办理：</span>
+          {form.available_actions.length > 0 ? (
+            <span>可执行操作 →
+              {form.available_actions.map(a => (
+                <b key={a.key} style={{ color: '#0066cc', margin: '0 4px' }}>「{a.label}」</b>
+              ))}
+            </span>
+          ) : (
+            <span style={{ color: '#888' }}>此状态下无操作权限（可查看历史记录）</span>
+          )}
+          <span style={{ marginLeft: 'auto', color: '#888', fontSize: '12px' }}>
+            最后更新：{form.updated_at?.substring(0, 19)}
+          </span>
+        </div>
+
         {/* Tabs */}
         <div style={styles.tabs}>
           <button onClick={() => setActiveTab('info')} style={{ ...styles.tab, ...(activeTab === 'info' ? styles.tabActive : {}) }}>
-            单据详情
+            📄 单据详情
           </button>
           <button onClick={() => setActiveTab('supplementary')} style={{ ...styles.tab, ...(activeTab === 'supplementary' ? styles.tabActive : {}) }}>
-            补录/修改记录
+            ✏️ 补录/修改记录
             {form.supplementary_records.length > 0 && (
               <span style={styles.tabBadge}>{form.supplementary_records.length}</span>
             )}
           </button>
           <button onClick={() => setActiveTab('logs')} style={{ ...styles.tab, ...(activeTab === 'logs' ? styles.tabActive : {}) }}>
-            操作记录
+            📜 操作记录
             <span style={styles.tabBadge}>{form.operation_logs.length}</span>
           </button>
         </div>
 
         {activeTab === 'info' && (
           <div style={styles.content}>
-            {/* Patient Info */}
             <SectionCard title="患者基本信息" icon="👤">
               <div style={styles.fieldGrid}>
                 <Field label="患者姓名" value={form.patient_name} />
@@ -293,8 +357,7 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
               </div>
             </SectionCard>
 
-            {/* Consultation Request */}
-            <SectionCard title="会诊申请" icon="📝">
+            <SectionCard title="会诊申请（登记区 · 原记录只读）" icon="📝">
               <div style={styles.fieldGrid}>
                 <Field label="会诊科室" value={form.to_department} highlight />
                 <Field label="会诊类型" value={form.consultation_type} />
@@ -313,12 +376,12 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
               <Field label="会诊目的" value={form.consultation_purpose} full highlight />
             </SectionCard>
 
-            {/* Schedule */}
             <SectionCard
               title="科室排班（可编辑/核验区）"
               icon="📅"
               editable={canEdit() && !editMode}
               onEdit={handleEdit}
+              editing={editMode}
             >
               <div style={styles.fieldGrid}>
                 <ComparableField
@@ -349,12 +412,12 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
               </div>
             </SectionCard>
 
-            {/* Result */}
             <SectionCard
               title="结果反馈（可编辑/核验区）"
               icon="📋"
               editable={canEdit() && !editMode}
               onEdit={handleEdit}
+              editing={editMode}
             >
               <div style={styles.fieldGrid}>
                 <ComparableField
@@ -397,12 +460,12 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
               />
             </SectionCard>
 
-            {/* Exception & Evidence */}
             <SectionCard
-              title="异常原因与证据文件"
+              title="异常原因与证据文件（可编辑/核验区）"
               icon="⚠️"
               editable={canEdit() && !editMode}
               onEdit={handleEdit}
+              editing={editMode}
             >
               <ComparableField
                 label="异常原因说明"
@@ -432,8 +495,13 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
 
             {editMode && (
               <div style={styles.editActions}>
-                <button onClick={() => setEditMode(false)} style={styles.cancelBtn}>取消</button>
-                <button onClick={handleSaveEdit} style={styles.saveBtn}>保存修改</button>
+                <div style={{ fontSize: '13px', color: '#8c6d1f' }}>
+                  💡 提示：保存后不会覆盖原记录，原值会自动归档到「补录/修改记录」标签页
+                </div>
+                <div>
+                  <button onClick={() => setEditMode(false)} style={styles.cancelBtn}>取消</button>
+                  <button onClick={handleSaveEdit} style={styles.saveBtn}>保存补录（保留原值）</button>
+                </div>
               </div>
             )}
           </div>
@@ -441,7 +509,7 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
 
         {activeTab === 'supplementary' && (
           <div style={styles.content}>
-            <SectionCard title="补录/修改记录" icon="📝">
+            <SectionCard title="补录/修改记录（原值不被覆盖，并列展示可追溯）" icon="📝">
               {form.supplementary_records.length === 0 ? (
                 <div style={styles.emptyText}>暂无补录/修改记录</div>
               ) : (
@@ -449,21 +517,28 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
                   {form.supplementary_records.map(r => (
                     <div key={r.id} style={styles.suppItem}>
                       <div style={styles.suppHeader}>
-                        <span style={styles.suppField}>{FIELD_LABELS[r.field_name] || r.field_name}</span>
+                        <span style={styles.suppField}>
+                          {FIELD_LABELS[r.field_name] || r.field_name}
+                        </span>
                         <span style={styles.suppOperator}>
-                          {r.operator_name} ({ROLE_LABELS[r.operator_role] || r.operator_role})
+                          操作人：{r.operator_name}
+                          （{ROLE_LABELS[r.operator_role] || r.operator_role}）
                         </span>
                         <span style={styles.suppTime}>{r.created_at?.substring(0, 19)}</span>
                       </div>
                       <div style={styles.suppCompare}>
                         <div style={styles.suppOriginal}>
                           <div style={styles.suppLabel}>原记录</div>
-                          <div style={styles.suppValueOriginal}>{r.original_value || '(空)'}</div>
+                          <div style={styles.suppValueOriginal}>
+                            {r.original_value || '（空）'}
+                          </div>
                         </div>
                         <div style={styles.suppArrow}>→</div>
                         <div style={styles.suppSupplementary}>
-                          <div style={styles.suppLabel}>补录/修改后</div>
-                          <div style={styles.suppValueNew}>{r.supplementary_value || '(空)'}</div>
+                          <div style={styles.suppLabel}>补录/修改后（当前展示）</div>
+                          <div style={styles.suppValueNew}>
+                            {r.supplementary_value || '（空）'}
+                          </div>
                         </div>
                       </div>
                       {r.remark && <div style={styles.suppRemark}>备注：{r.remark}</div>}
@@ -477,25 +552,33 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
 
         {activeTab === 'logs' && (
           <div style={styles.content}>
-            <SectionCard title="操作记录" icon="📜">
+            <SectionCard title="操作记录（完整审计，用于历史追溯）" icon="📜">
               <div style={styles.timeline}>
                 {form.operation_logs.map(log => (
                   <div key={log.id} style={styles.timelineItem}>
-                    <div style={styles.timelineDot} />
+                    <div style={{
+                      ...styles.timelineDot,
+                      ...(log.from_status !== log.to_status ? styles.timelineDotStatus : {})
+                    }} />
                     <div style={styles.timelineContent}>
                       <div style={styles.timelineHeader}>
                         <span style={styles.timelineAction}>{log.action}</span>
                         <span style={styles.timelineOperator}>
-                          {log.operator_name} ({ROLE_LABELS[log.operator_role] || log.operator_role})
+                          {log.operator_name}
+                          （{ROLE_LABELS[log.operator_role] || log.operator_role}）
                         </span>
                         <span style={styles.timelineTime}>{log.created_at?.substring(0, 19)}</span>
                       </div>
                       {log.action_detail && <div style={styles.timelineDetail}>{log.action_detail}</div>}
-                      {log.from_status && log.to_status && (
+                      {log.from_status && log.to_status && log.from_status !== log.to_status && (
                         <div style={styles.timelineStatus}>
+                          状态流转：
                           <span style={styles.statusFrom}>{STATUS_LABELS[log.from_status] || log.from_status}</span>
                           <span style={styles.statusArrow}> → </span>
-                          <span style={{ ...styles.statusTo, color: STATUS_COLORS[log.to_status] }}>
+                          <span style={{
+                            ...styles.statusTo,
+                            color: STATUS_COLORS[log.to_status] || '#333'
+                          }}>
                             {STATUS_LABELS[log.to_status] || log.to_status}
                           </span>
                         </div>
@@ -509,10 +592,12 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
         )}
 
         {/* Action Bar */}
-        {actions.length > 0 && (
+        {form.available_actions.length > 0 && (
           <div style={styles.actionBar}>
             <div style={styles.actionBarLeft}>
-              <span style={{ fontSize: '13px', color: '#666' }}>备注（可选）：</span>
+              <span style={{ fontSize: '13px', color: '#666' }}>
+                操作备注（可选，会写入操作审计记录）：
+              </span>
               <input
                 type="text"
                 value={remark}
@@ -522,35 +607,54 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
               />
             </div>
             <div style={styles.actionBarRight}>
-              {actions.map(a => (
+              {form.available_actions.map(a => (
                 <button
                   key={a.key}
-                  onClick={() => handleStatusAction(a.key)}
-                  style={{ ...styles.actionBtn, ...a.style }}
+                  onClick={() => handleStatusAction(a)}
+                  style={{
+                    ...styles.actionBtn,
+                    background:
+                      a.key === 'verify_pass' ? '#34c759' :
+                      a.key === 'archive_pass' ? '#5856d6' : '#007aff',
+                    color: '#fff'
+                  }}
                 >
-                  {a.label}
+                  {a.label} → {a.next_status_text}
                 </button>
               ))}
             </div>
           </div>
         )}
       </div>
+
+      {toast && <div style={styles.toast}>{toast}</div>}
     </div>
   );
 }
 
-function SectionCard({ title, icon, children, editable, onEdit }: {
-  title: string; icon: string; children: React.ReactNode; editable?: boolean; onEdit?: () => void;
+function SectionCard({
+  title, icon, children, editable, onEdit, editing
+}: {
+  title: string;
+  icon: string;
+  children: React.ReactNode;
+  editable?: boolean;
+  onEdit?: () => void;
+  editing?: boolean;
 }) {
   return (
-    <div style={styles.sectionCard}>
+    <div style={{
+      ...styles.sectionCard,
+      ...(editing ? styles.sectionCardEditing : {}),
+      ...(editable ? styles.sectionCardEditable : {})
+    }}>
       <div style={styles.sectionHeader}>
         <div style={styles.sectionTitle}>
           <span style={styles.sectionIcon}>{icon}</span>
           {title}
         </div>
         {editable && (
-          <button onClick={onEdit} style={styles.editBtn}>✎ 编辑</button>
+          <button onClick={onEdit} style={styles.editBtn}>✎ 编辑补录</button>
         )}
       </div>
       <div style={styles.sectionBody}>{children}</div>
@@ -558,7 +662,9 @@ function SectionCard({ title, icon, children, editable, onEdit }: {
   );
 }
 
-function Field({ label, value, full = false, highlight = false, textareaStyle = false }: {
+function Field({
+  label, value, full = false, highlight = false, textareaStyle = false
+}: {
   label: string; value: string; full?: boolean; highlight?: boolean; textareaStyle?: boolean;
 }) {
   return (
@@ -576,7 +682,8 @@ function Field({ label, value, full = false, highlight = false, textareaStyle = 
 }
 
 function ComparableField({
-  label, original, supplementary, editing, editValue, onEditChange, full = false, textareaStyle = false, inputType = 'text'
+  label, original, supplementary, editing, editValue, onEditChange,
+  full = false, textareaStyle = false, inputType = 'text'
 }: {
   label: string;
   original: string;
@@ -593,7 +700,8 @@ function ComparableField({
     <div style={{ ...styles.field, ...(full ? styles.fieldFull : {}) }}>
       <label style={styles.fieldLabel}>
         {label}
-        {hasSupp && <span style={styles.suppBadge}>有补录</span>}
+        {hasSupp && <span style={styles.suppBadge}>已补录</span>}
+        {editing && <span style={styles.editingBadge}>编辑中</span>}
       </label>
       {editing ? (
         textareaStyle ? (
@@ -626,7 +734,7 @@ function ComparableField({
             <>
               <div style={styles.compareArrow}>→</div>
               <div style={styles.compareNew}>
-                <div style={styles.compareLabelNew}>补录记录</div>
+                <div style={styles.compareLabelNew}>补录后展示（审计保留原值）</div>
                 <div style={{
                   ...styles.fieldValue,
                   ...styles.fieldValueHighlight,
@@ -647,7 +755,7 @@ function ComparableField({
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  page: { minHeight: '100vh', background: '#f0f2f5', paddingBottom: '100px' },
+  page: { minHeight: '100vh', background: '#f0f2f5', paddingBottom: '120px' },
   header: {
     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
     padding: '14px 28px', background: '#fff',
@@ -661,88 +769,157 @@ const styles: Record<string, React.CSSProperties> = {
   },
   formNo: { fontSize: '17px', fontWeight: 600, color: '#1a1a1a' },
   headerSub: { fontSize: '12px', color: '#888', marginTop: '2px' },
-  headerRight: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
-  statusBadge: { padding: '5px 14px', borderRadius: '4px', color: '#fff', fontSize: '13px', fontWeight: 500 },
-  businessBadge: { padding: '5px 14px', borderRadius: '4px', color: '#fff', fontSize: '13px', fontWeight: 500 },
-  priorityBadge: { padding: '5px 14px', borderRadius: '12px', color: '#fff', fontSize: '13px', fontWeight: 500 },
+  headerRight: {
+    display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap'
+  },
+  statusBadge: {
+    padding: '5px 14px', borderRadius: '4px', color: '#fff',
+    fontSize: '13px', fontWeight: 500
+  },
+  businessBadge: {
+    padding: '5px 14px', borderRadius: '4px', color: '#fff',
+    fontSize: '13px', fontWeight: 500
+  },
+  priorityBadge: {
+    padding: '5px 14px', borderRadius: '12px', color: '#fff',
+    fontSize: '13px', fontWeight: 500
+  },
+  handlerBadge: {
+    padding: '5px 12px 5px 10px', background: '#fafbfc',
+    borderRadius: '4px', fontSize: '12px', color: '#333',
+    border: '1px solid #ebeef5'
+  },
   body: { padding: '20px 28px', maxWidth: '1400px', margin: '0 auto' },
   processBar: {
     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
     background: '#fff', borderRadius: '10px', padding: '20px 40px',
-    marginBottom: '18px', boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
+    marginBottom: '14px', boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
   },
-  processNode: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', flex: 1 },
+  processNode: {
+    display: 'flex', flexDirection: 'column',
+    alignItems: 'center', gap: '6px', flex: 1
+  },
+  processActive: {},
+  processDone: {},
   processIcon: {
     width: '44px', height: '44px', borderRadius: '50%',
     background: '#e4e7ed', color: '#909399',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
     fontSize: '18px', fontWeight: 600, transition: 'all 0.2s'
   },
-  processActive: {
-    '& processIcon': {} as any
-  },
-  processDone: {
-    '& processIcon': {} as any
-  },
   processLabel: { fontSize: '13px', color: '#666' },
-  processLine: { flex: 1, height: '3px', background: '#e4e7ed', marginBottom: '24px' },
+  processLine: {
+    flex: 1, height: '3px', background: '#e4e7ed', marginBottom: '24px'
+  },
   processLineDone: { background: '#34c759' },
+  roleNotice: {
+    display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap',
+    padding: '10px 16px', background: '#ecf5ff', borderRadius: '8px',
+    border: '1px solid #b3d8ff', fontSize: '13px', color: '#333',
+    marginBottom: '14px'
+  },
+  roleNoticeIcon: { fontSize: '15px' },
   tabs: {
-    display: 'flex', gap: '4px', background: '#fff', borderRadius: '10px 10px 0 0',
-    padding: '0 10px', borderBottom: '1px solid #f0f0f0', marginBottom: '-1px'
+    display: 'flex', gap: '4px', background: '#fff',
+    borderRadius: '10px 10px 0 0', padding: '0 10px',
+    borderBottom: '1px solid #f0f0f0', marginBottom: '-1px'
   },
   tab: {
     padding: '14px 20px', background: 'none', border: 'none',
     fontSize: '14px', color: '#666', cursor: 'pointer',
-    borderBottom: '3px solid transparent', display: 'flex', alignItems: 'center', gap: '6px'
+    borderBottom: '3px solid transparent',
+    display: 'flex', alignItems: 'center', gap: '6px'
   },
   tabActive: { color: '#0066cc', borderBottomColor: '#0066cc', fontWeight: 500 },
   tabBadge: {
-    padding: '1px 7px', background: '#f0f0f0', borderRadius: '10px',
+    padding: '1px 8px', background: '#f0f0f0', borderRadius: '10px',
     fontSize: '11px', color: '#666'
   },
-  content: { background: '#fff', borderRadius: '0 0 10px 10px', padding: '20px', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' },
-  sectionCard: { marginBottom: '18px', border: '1px solid #ebeef5', borderRadius: '8px', overflow: 'hidden' },
+  content: {
+    background: '#fff', borderRadius: '0 0 10px 10px',
+    padding: '20px', boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
+  },
+  sectionCard: {
+    marginBottom: '18px',
+    border: '1px solid #ebeef5',
+    borderRadius: '8px',
+    overflow: 'hidden'
+  },
+  sectionCardEditing: {
+    borderColor: '#0066cc',
+    boxShadow: '0 0 0 2px rgba(0, 102, 204, 0.1)'
+  },
+  sectionCardEditable: {
+    borderStyle: 'dashed'
+  },
   sectionHeader: {
     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    padding: '12px 16px', background: '#fafbfc', borderBottom: '1px solid #ebeef5'
+    padding: '12px 16px', background: '#fafbfc',
+    borderBottom: '1px solid #ebeef5'
   },
-  sectionTitle: { fontSize: '14px', fontWeight: 600, color: '#1a1a1a', display: 'flex', alignItems: 'center', gap: '6px' },
+  sectionTitle: {
+    fontSize: '14px', fontWeight: 600, color: '#1a1a1a',
+    display: 'flex', alignItems: 'center', gap: '6px'
+  },
   sectionIcon: { fontSize: '16px' },
   editBtn: {
     padding: '5px 14px', background: '#ecf5ff', color: '#0066cc',
     border: 'none', borderRadius: '4px', fontSize: '12px', cursor: 'pointer'
   },
   sectionBody: { padding: '16px' },
-  fieldGrid: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '14px', marginBottom: '14px' },
+  fieldGrid: {
+    display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)',
+    gap: '14px', marginBottom: '14px'
+  },
   field: { marginBottom: '12px' },
   fieldFull: { gridColumn: '1 / -1' },
-  fieldLabel: { display: 'block', fontSize: '12px', color: '#666', marginBottom: '4px' },
+  fieldLabel: {
+    display: 'block', fontSize: '12px', color: '#666', marginBottom: '4px'
+  },
   fieldValue: {
     padding: '8px 12px', background: '#fafbfc',
     borderRadius: '6px', fontSize: '13px', color: '#333',
     minHeight: '34px', lineHeight: 1.6
   },
-  fieldValueHighlight: { background: '#f0f7ff', color: '#0066cc', fontWeight: 500 },
-  fieldValueTextarea: { minHeight: '60px', whiteSpace: 'pre-wrap' },
-  fieldValueStrikethrough: { textDecoration: 'line-through', color: '#999' },
+  fieldValueHighlight: {
+    background: '#f0f7ff', color: '#0066cc', fontWeight: 500
+  },
+  fieldValueTextarea: {
+    minHeight: '60px', whiteSpace: 'pre-wrap'
+  },
+  fieldValueStrikethrough: {
+    textDecoration: 'line-through', color: '#999'
+  },
   fieldEdit: {
-    width: '100%', padding: '8px 12px', border: '1px solid #0066cc',
+    width: '100%', padding: '8px 12px',
+    border: '1px solid #0066cc',
     borderRadius: '6px', fontSize: '13px', outline: 'none'
   },
-  compareWrap: { display: 'flex', gap: '12px', alignItems: 'stretch', flexWrap: 'wrap' },
+  compareWrap: {
+    display: 'flex', gap: '12px', alignItems: 'stretch', flexWrap: 'wrap'
+  },
   compareOriginal: { flex: 1, minWidth: '200px' },
   compareNew: { flex: 1, minWidth: '200px' },
   compareLabel: { fontSize: '11px', color: '#999', marginBottom: '4px' },
-  compareLabelNew: { fontSize: '11px', color: '#0066cc', marginBottom: '4px', fontWeight: 500 },
+  compareLabelNew: {
+    fontSize: '11px', color: '#0066cc', marginBottom: '4px', fontWeight: 500
+  },
   compareArrow: {
     display: 'flex', alignItems: 'center', color: '#34c759',
     fontSize: '18px', fontWeight: 700, padding: '0 4px'
   },
-  compareMeta: { fontSize: '11px', color: '#999', marginTop: '4px' },
+  compareMeta: {
+    fontSize: '11px', color: '#999', marginTop: '4px'
+  },
   suppBadge: {
-    marginLeft: '6px', padding: '1px 6px', background: '#fff4e5',
-    color: '#ff9500', borderRadius: '4px', fontSize: '11px'
+    marginLeft: '6px', padding: '1px 6px',
+    background: '#fff4e5', color: '#ff9500',
+    borderRadius: '4px', fontSize: '11px'
+  },
+  editingBadge: {
+    marginLeft: '6px', padding: '1px 6px',
+    background: '#e6f0ff', color: '#0066cc',
+    borderRadius: '4px', fontSize: '11px', fontWeight: 500
   },
   evidenceList: {
     display: 'flex', flexWrap: 'wrap', gap: '8px',
@@ -759,18 +936,24 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid #ebeef5'
   },
   suppHeader: {
-    display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '10px', flexWrap: 'wrap'
+    display: 'flex', alignItems: 'center', gap: '12px',
+    marginBottom: '10px', flexWrap: 'wrap'
   },
-  suppField: { fontSize: '14px', fontWeight: 600, color: '#1a1a1a' },
+  suppField: {
+    fontSize: '14px', fontWeight: 600, color: '#1a1a1a'
+  },
   suppOperator: { fontSize: '12px', color: '#0066cc' },
   suppTime: { fontSize: '12px', color: '#999' },
-  suppCompare: { display: 'flex', gap: '12px', alignItems: 'flex-start', flexWrap: 'wrap' },
+  suppCompare: {
+    display: 'flex', gap: '12px',
+    alignItems: 'flex-start', flexWrap: 'wrap'
+  },
   suppOriginal: { flex: 1, minWidth: '180px' },
   suppSupplementary: { flex: 1, minWidth: '180px' },
   suppLabel: { fontSize: '11px', color: '#666', marginBottom: '4px' },
   suppValueOriginal: {
-    padding: '8px 12px', background: '#fff',
-    borderRadius: '4px', fontSize: '13px', color: '#999',
+    padding: '8px 12px', background: '#fff', borderRadius: '4px',
+    fontSize: '13px', color: '#999',
     textDecoration: 'line-through', border: '1px solid #ebeef5'
   },
   suppValueNew: {
@@ -778,8 +961,14 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: '4px', fontSize: '13px', color: '#0066cc',
     fontWeight: 500, border: '1px solid #b3d8ff'
   },
-  suppArrow: { display: 'flex', alignItems: 'center', color: '#34c759', fontSize: '18px', fontWeight: 700, padding: '20px 4px' },
-  suppRemark: { marginTop: '8px', padding: '8px 12px', background: '#fff7e6', borderRadius: '4px', fontSize: '12px', color: '#8c6d1f' },
+  suppArrow: {
+    display: 'flex', alignItems: 'center',
+    color: '#34c759', fontSize: '18px', fontWeight: 700, padding: '20px 4px'
+  },
+  suppRemark: {
+    marginTop: '8px', padding: '8px 12px', background: '#fff7e6',
+    borderRadius: '4px', fontSize: '12px', color: '#8c6d1f'
+  },
   timeline: { position: 'relative', paddingLeft: '20px' },
   timelineItem: { position: 'relative', paddingBottom: '20px' },
   timelineDot: {
@@ -788,25 +977,40 @@ const styles: Record<string, React.CSSProperties> = {
     background: '#0066cc', border: '2px solid #fff',
     boxShadow: '0 0 0 2px #0066cc33'
   },
+  timelineDotStatus: {
+    background: '#ff9500', boxShadow: '0 0 0 2px #ff950033'
+  },
   timelineContent: {
     padding: '12px 14px', background: '#fafbfc',
     borderRadius: '8px', border: '1px solid #ebeef5'
   },
   timelineHeader: {
-    display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '6px', flexWrap: 'wrap'
+    display: 'flex', alignItems: 'center', gap: '12px',
+    marginBottom: '6px', flexWrap: 'wrap'
   },
-  timelineAction: { fontSize: '14px', fontWeight: 600, color: '#1a1a1a' },
+  timelineAction: {
+    fontSize: '14px', fontWeight: 600, color: '#1a1a1a'
+  },
   timelineOperator: { fontSize: '12px', color: '#0066cc' },
   timelineTime: { fontSize: '12px', color: '#999' },
-  timelineDetail: { fontSize: '13px', color: '#666', marginTop: '4px' },
-  timelineStatus: { marginTop: '6px', fontSize: '12px', color: '#666' },
+  timelineDetail: {
+    fontSize: '13px', color: '#666', marginTop: '4px',
+    whiteSpace: 'pre-wrap'
+  },
+  timelineStatus: {
+    marginTop: '6px', fontSize: '12px', color: '#666',
+    padding: '4px 8px', background: '#fff4e5',
+    borderRadius: '4px', display: 'inline-block'
+  },
   statusFrom: {},
   statusArrow: {},
   statusTo: { fontWeight: 500 },
   editActions: {
-    display: 'flex', justifyContent: 'flex-end', gap: '10px',
+    display: 'flex', justifyContent: 'space-between',
+    alignItems: 'center', flexWrap: 'wrap', gap: '10px',
     marginTop: '10px', padding: '14px',
-    background: '#fffbe6', borderRadius: '8px', border: '1px solid #ffe58f'
+    background: '#fffbe6', borderRadius: '8px',
+    border: '1px solid #ffe58f'
   },
   cancelBtn: {
     padding: '8px 20px', border: '1px solid #dcdfe6',
@@ -814,22 +1018,35 @@ const styles: Record<string, React.CSSProperties> = {
   },
   saveBtn: {
     padding: '8px 20px', border: 'none',
-    borderRadius: '6px', background: '#0066cc', color: '#fff', fontSize: '13px', cursor: 'pointer'
+    borderRadius: '6px', background: '#0066cc',
+    color: '#fff', fontSize: '13px', cursor: 'pointer'
   },
   actionBar: {
     position: 'fixed', bottom: 0, left: 0, right: 0,
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    padding: '14px 28px', background: '#fff',
-    boxShadow: '0 -2px 12px rgba(0,0,0,0.08)', zIndex: 200, gap: '16px', flexWrap: 'wrap'
+    display: 'flex', justifyContent: 'space-between',
+    alignItems: 'center', padding: '14px 28px', background: '#fff',
+    boxShadow: '0 -2px 12px rgba(0,0,0,0.08)', zIndex: 200,
+    gap: '16px', flexWrap: 'wrap'
   },
-  actionBarLeft: { display: 'flex', alignItems: 'center', gap: '10px', flex: 1 },
+  actionBarLeft: {
+    display: 'flex', alignItems: 'center', gap: '10px', flex: 1, flexWrap: 'wrap'
+  },
   remarkInput: {
     flex: 1, maxWidth: '400px', padding: '8px 12px',
-    border: '1px solid #dcdfe6', borderRadius: '6px', fontSize: '13px', outline: 'none'
+    border: '1px solid #dcdfe6',
+    borderRadius: '6px', fontSize: '13px', outline: 'none'
   },
-  actionBarRight: { display: 'flex', gap: '10px' },
+  actionBarRight: { display: 'flex', gap: '10px', flexWrap: 'wrap' },
   actionBtn: {
-    padding: '10px 22px', border: 'none',
-    borderRadius: '6px', fontSize: '14px', fontWeight: 500, cursor: 'pointer'
+    padding: '10px 22px', border: 'none', borderRadius: '6px',
+    fontSize: '14px', fontWeight: 500, cursor: 'pointer'
+  },
+  toast: {
+    position: 'fixed', top: '80px', left: '50%',
+    transform: 'translateX(-50%)',
+    background: 'rgba(52, 199, 89, 0.95)', color: '#fff',
+    padding: '10px 24px', borderRadius: '20px',
+    boxShadow: '0 4px 12px rgba(0,0,0,0.15)', zIndex: 2000,
+    fontSize: '14px', fontWeight: 500
   }
 };
