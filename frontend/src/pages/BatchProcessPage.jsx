@@ -13,7 +13,7 @@ import { useAuthStore } from '../store/auth.js';
 import {
   OrderStatus, OrderStatusLabels, OrderStatusColors, ProcessAction,
   ExceptionType, ExceptionTypeLabels, ExceptionTypeColors, UserRole,
-  renderExamTag, renderLensTag, renderPickupTag,
+  renderExamEvidenceTag, renderLensEvidenceTag, renderPickupEvidenceTag,
 } from '../types/index.js';
 import dayjs from 'dayjs';
 
@@ -199,22 +199,22 @@ export default function BatchProcessPage() {
       render: (v) => <Tag color={OrderStatusColors[v]}>{OrderStatusLabels[v]}</Tag>,
     },
     {
-      title: '验光档案',
-      dataIndex: 'exam_record',
+      title: '验光证据',
+      dataIndex: 'exam_evidence_attachments',
       width: 100,
-      render: (v) => { const t = renderExamTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
+      render: (v) => { const t = renderExamEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
-      title: '镜片订购',
-      dataIndex: 'lens_order',
+      title: '镜片证据',
+      dataIndex: 'lens_order_evidence_attachments',
       width: 100,
-      render: (v) => { const t = renderLensTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
+      render: (v) => { const t = renderLensEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
-      title: '取镜通知',
-      dataIndex: 'pickup_notification',
+      title: '取镜证据',
+      dataIndex: 'pickup_evidence_attachments',
       width: 100,
-      render: (v) => { const t = renderPickupTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
+      render: (v) => { const t = renderPickupEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     { title: '创建人', dataIndex: 'created_by_name', width: 90 },
     {

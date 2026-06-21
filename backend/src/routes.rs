@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 
 pub const ORDER_FIELDS: &str = "id, order_no, patient_name, patient_phone, patient_id_card, \
     exam_record, exam_evidence_attachments, lens_order, lens_order_evidence_attachments, \
-    pickup_notification, status, created_by, created_by_name, created_at, updated_by, updated_at, version, correction_notes";
+    pickup_notification, pickup_evidence_attachments, status, created_by, created_by_name, created_at, updated_by, updated_at, version, correction_notes";
 
 pub fn api_routes() -> Vec<Route> {
     routes![
@@ -76,7 +76,7 @@ fn category_to_column(category: &str) -> Option<&'static str> {
     match category {
         "exam_evidence" => Some("exam_evidence_attachments"),
         "lens_order_evidence" => Some("lens_order_evidence_attachments"),
-        "pickup_evidence" => Some("pickup_notification"),
+        "pickup_evidence" => Some("pickup_evidence_attachments"),
         _ => None,
     }
 }
@@ -93,17 +93,15 @@ fn category_to_label(category: &str) -> &'static str {
 fn sync_attachments_for_order(conn: &rusqlite::Connection, order_id: &str, category: &str) -> Result<(), String> {
     let col = match category_to_column(category) {
         Some(c) => c,
-        None => return Ok(()),
+        None => return Err(format!("无效的附件类别：{}", category)),
     };
 
-    // 获取订单当前版本号和信息
     let (current_version, current_status) = conn.query_row(
         "SELECT version, status FROM glasses_orders WHERE id = ?1",
         params![order_id],
         |row| Ok((row.get::<_, i32>(0)?, row.get::<_, String>(1)?)),
     ).map_err(|e| e.to_string())?;
 
-    // 从 attachments 表中拉取该类别下的全部附件
     let mut stmt = conn.prepare(
         "SELECT id, file_name, file_type, uploaded_at, uploaded_by FROM attachments WHERE order_id = ?1 AND category = ?2 ORDER BY uploaded_at ASC"
     ).map_err(|e| e.to_string())?;
@@ -123,49 +121,11 @@ fn sync_attachments_for_order(conn: &rusqlite::Connection, order_id: &str, categ
     let atts_json = serde_json::to_string(&atts_vec).map_err(|e| e.to_string())?;
     let new_version = current_version + 1;
 
-    if category == "pickup_evidence" {
-        // pickup_evidence 需要合并到 pickup_notification 的 JSON 中
-        let (existing_json,): (Option<String>,) = conn.query_row(
-            "SELECT pickup_notification FROM glasses_orders WHERE id = ?1",
-            params![order_id],
-            |row| Ok((row.get(0)?,)),
-        ).map_err(|e| e.to_string())?;
+    conn.execute(
+        &format!("UPDATE glasses_orders SET {} = ?1, updated_by = ?2, updated_at = ?3, version = ?4 WHERE id = ?5", col),
+        rusqlite::params![atts_json, "system", now().to_rfc3339(), new_version, order_id],
+    ).map_err(|e| e.to_string())?;
 
-        let mut pickup: PickupNotification = existing_json
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_else(|| PickupNotification {
-                notified_at: None,
-                notification_method: String::new(),
-                notification_evidence: String::new(),
-                picked_up_at: None,
-                recipient_name: None,
-                recipient_id: None,
-            });
-
-        // 取镜证据：把附件列表拼到 notification_evidence 字段的描述里（保持字符串格式）
-        let file_list: Vec<String> = atts_vec.iter().map(|a| format!("[附件] {}", a.file_name)).collect();
-        if !file_list.is_empty() {
-            let base = if pickup.notification_evidence.is_empty() {
-                String::new()
-            } else {
-                format!("{}；", pickup.notification_evidence.trim_end_matches('；'))
-            };
-            pickup.notification_evidence = format!("{}{}", base, file_list.join("；"));
-        }
-
-        let pickup_json = serde_json::to_string(&pickup).map_err(|e| e.to_string())?;
-        conn.execute(
-            "UPDATE glasses_orders SET pickup_notification = ?1, updated_by = ?2, updated_at = ?3, version = ?4 WHERE id = ?5",
-            params![pickup_json, "system", now().to_rfc3339(), new_version, order_id],
-        ).map_err(|e| e.to_string())?;
-    } else {
-        conn.execute(
-            &format!("UPDATE glasses_orders SET {} = ?1, updated_by = ?2, updated_at = ?3, version = ?4 WHERE id = ?5", col),
-            rusqlite::params![atts_json, "system", now().to_rfc3339(), new_version, order_id],
-        ).map_err(|e| e.to_string())?;
-    }
-
-    // 写入处理记录（附件变更）
     let (user_id, user_name) = ("system".to_string(), "系统同步".to_string());
     write_processing_record(
         conn,
@@ -217,7 +177,8 @@ fn create_notification_for_next_step(conn: &rusqlite::Connection, order_id: &str
 
 fn map_order_row(row: &rusqlite::Row) -> rusqlite::Result<GlassesOrder> {
     let pickup_json: Option<String> = row.get(9)?;
-    let status_str: String = row.get(10)?;
+    let pickup_atts_str: String = row.get::<_, Option<String>>(10)?.unwrap_or_else(|| "[]".to_string());
+    let status_str: String = row.get(11)?;
     Ok(GlassesOrder {
         id: row.get(0)?,
         order_no: row.get(1)?,
@@ -229,14 +190,15 @@ fn map_order_row(row: &rusqlite::Row) -> rusqlite::Result<GlassesOrder> {
         lens_order: parse_optional_json(row.get::<_, Option<String>>(7)?),
         lens_order_evidence_attachments: parse_json_vec::<AttachmentRef>(&row.get::<_, String>(8).unwrap_or_else(|_| "[]".to_string())),
         pickup_notification: parse_optional_json(pickup_json),
+        pickup_evidence_attachments: parse_json_vec::<AttachmentRef>(&pickup_atts_str),
         status: status_str.parse().unwrap_or(OrderStatus::PendingCorrection),
-        created_by: row.get(11)?,
-        created_by_name: row.get(12)?,
-        created_at: parse_datetime(&row.get::<_, String>(13)?),
-        updated_by: row.get(14)?,
-        updated_at: row.get::<_, Option<String>>(15)?.map(|s| parse_datetime(&s)),
-        version: row.get(16)?,
-        correction_notes: row.get(17)?,
+        created_by: row.get(12)?,
+        created_by_name: row.get(13)?,
+        created_at: parse_datetime(&row.get::<_, String>(14)?),
+        updated_by: row.get(15)?,
+        updated_at: row.get::<_, Option<String>>(16)?.map(|s| parse_datetime(&s)),
+        version: row.get(17)?,
+        correction_notes: row.get(18)?,
     })
 }
 
@@ -553,13 +515,13 @@ fn validate_manager_complete(order: &GlassesOrder, _req: &ProcessRequest) -> Val
     if order.status != OrderStatus::DoctorApproved {
         return ValidationResult { ok: false, exc_type: ExceptionType::StatusConflict, reason: "仅医生已通过的订单可由主管办结".into() };
     }
+    if order.pickup_evidence_attachments.is_empty() {
+        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少取镜回执附件证据，请上传签收回执等材料".into() };
+    }
     match &order.pickup_notification {
         Some(pickup) => {
-            if pickup.notification_evidence.is_empty() {
-                return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "取镜通知缺少证据记录（如通话录音、短信回执、签收回执等）".into() };
-            }
             if pickup.picked_up_at.is_none() {
-                return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "患者尚未取镜，无法办结".into() };
+                return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "取镜通知缺少患者已取镜确认，无法办结".into() };
             }
         },
         None => return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少取镜通知记录，无法办结".into() },

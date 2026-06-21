@@ -39,6 +39,7 @@ pub fn init_db() -> Result<(), Box<dyn std::error::Error>> {
             lens_order TEXT,
             lens_order_evidence_attachments TEXT DEFAULT '[]',
             pickup_notification TEXT,
+            pickup_evidence_attachments TEXT DEFAULT '[]',
             status TEXT NOT NULL,
             created_by TEXT NOT NULL,
             created_by_name TEXT NOT NULL,
@@ -323,38 +324,60 @@ fn seed_demo_orders(conn: &Connection) -> Result<(), Box<dyn std::error::Error>>
         },
     ]).unwrap();
 
+    let pickup_atts_empty = "[]".to_string();
+
+    let pickup_atts_3 = serde_json::to_string(&vec![
+        crate::models::AttachmentRef {
+            id: "att_pickup_003".to_string(),
+            file_name: "取镜签收回执.jpg".to_string(),
+            file_type: "image/jpeg".to_string(),
+            uploaded_at: ts_dt(-2),
+            uploaded_by: "user_ops_001".to_string(),
+        },
+    ]).unwrap();
+
+    let pickup_atts_5 = serde_json::to_string(&vec![
+        crate::models::AttachmentRef {
+            id: "att_pickup_005".to_string(),
+            file_name: "取镜签收回执-郑小丽.jpg".to_string(),
+            file_type: "image/jpeg".to_string(),
+            uploaded_at: ts_dt(-5),
+            uploaded_by: "user_ops_001".to_string(),
+        },
+    ]).unwrap();
+
     let orders = vec![
         (
             "order_001", "ORD202506010001", "赵小明", "13800138001", Some("110101199001011234"),
-            Some(&exam1), exam_atts_1.as_str(), Some(&lens1), lens_atts_1.as_str(), None,
+            Some(&exam1), exam_atts_1.as_str(), Some(&lens1), lens_atts_1.as_str(), None, pickup_atts_empty.as_str(),
             "pending_correction", "user_opt_001", "张明", 2,
             Some("镜片订购确认单未上传附件，提交时被缺证据拦截；请尽快补充上传"),
         ),
         (
             "order_002", "ORD202506010002", "孙小红", "13900139002", None,
-            Some(&exam2), exam_atts_2.as_str(), Some(&lens2), lens_atts_2.as_str(), None,
+            Some(&exam2), exam_atts_2.as_str(), Some(&lens2), lens_atts_2.as_str(), None, pickup_atts_empty.as_str(),
             "under_review", "user_opt_002", "李芳", 1, None,
         ),
         (
             "order_003", "ORD202506010003", "周小华", "13700137003", Some("110101198505055678"),
-            Some(&exam1), exam_atts_3.as_str(), Some(&lens1), lens_atts_3.as_str(), Some(&pickup1),
+            Some(&exam1), exam_atts_3.as_str(), Some(&lens1), lens_atts_3.as_str(), Some(&pickup1), pickup_atts_3.as_str(),
             "doctor_approved", "user_opt_001", "张明", 4, None,
         ),
         (
             "order_004", "ORD202506010004", "吴小军", "13600136004", None,
-            None, "[]", None, "[]", None,
+            None, "[]", None, "[]", None, "[]",
             "pending_correction", "user_opt_002", "李芳", 1,
             Some("缺少验光档案和镜片订购信息，请尽快补全"),
         ),
         (
             "order_005", "ORD202506010005", "郑小丽", "13500135005", Some("110101199212123456"),
-            Some(&exam2), exam_atts_5.as_str(), Some(&lens2), lens_atts_5.as_str(), Some(&pickup1),
+            Some(&exam2), exam_atts_5.as_str(), Some(&lens2), lens_atts_5.as_str(), Some(&pickup1), pickup_atts_5.as_str(),
             "completed", "user_opt_001", "张明", 6, None,
         ),
     ];
 
     for (id, order_no, patient_name, patient_phone, patient_id_card,
-         exam_record, exam_atts, lens_order, lens_atts, pickup_notification,
+         exam_record, exam_atts, lens_order, lens_atts, pickup_notification, pickup_atts,
          status, created_by, created_by_name, version, correction_notes) in orders {
 
         let pickup = pickup_notification.cloned();
@@ -362,12 +385,13 @@ fn seed_demo_orders(conn: &Connection) -> Result<(), Box<dyn std::error::Error>>
             "INSERT INTO glasses_orders (
                 id, order_no, patient_name, patient_phone, patient_id_card,
                 exam_record, exam_evidence_attachments, lens_order, lens_order_evidence_attachments,
-                pickup_notification, status, created_by, created_by_name, created_at, updated_by, updated_at, version, correction_notes
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                pickup_notification, pickup_evidence_attachments, status,
+                created_by, created_by_name, created_at, updated_by, updated_at, version, correction_notes
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             params![
                 id, order_no, patient_name, patient_phone, patient_id_card,
                 exam_record, exam_atts, lens_order, lens_atts,
-                pickup, status, created_by, created_by_name, ts(-72),
+                pickup, pickup_atts, status, created_by, created_by_name, ts(-72),
                 if version > 1 { Some(created_by.to_string()) } else { None as Option<String> },
                 if version > 1 { Some(ts(-24)) } else { None as Option<String> },
                 version, correction_notes
@@ -401,7 +425,6 @@ fn seed_demo_orders(conn: &Connection) -> Result<(), Box<dyn std::error::Error>>
 
     let attachments = vec![
         ("att_exam_001", "order_001", "验光单-赵小明.pdf", "application/pdf", 204800, ts(-70), "user_opt_001", "exam_evidence"),
-        ("att_lens_001", "order_001", "镜片订购确认单.pdf", "application/pdf", 156000, ts(-24), "user_opt_001", "lens_order_evidence"),
         ("att_exam_002", "order_002", "验光原始记录-孙小红.jpg", "image/jpeg", 512000, ts(-60), "user_opt_002", "exam_evidence"),
         ("att_lens_002", "order_002", "散光定制镜片合同.pdf", "application/pdf", 307200, ts(-50), "user_opt_002", "lens_order_evidence"),
         ("att_exam_003", "order_003", "验光单-周小华.pdf", "application/pdf", 198000, ts(-168), "user_opt_001", "exam_evidence"),
@@ -410,6 +433,7 @@ fn seed_demo_orders(conn: &Connection) -> Result<(), Box<dyn std::error::Error>>
         ("att_exam_005_v1", "order_005", "验光单-郑小丽-v1.jpg", "image/jpeg", 380000, ts(-96), "user_opt_001", "exam_evidence"),
         ("att_exam_005_v2", "order_005", "验光原始记录-轴位说明.pdf", "application/pdf", 256000, ts(-12), "user_opt_001", "exam_evidence"),
         ("att_lens_005", "order_005", "定制镜片订购单.pdf", "application/pdf", 275000, ts(-90), "user_opt_001", "lens_order_evidence"),
+        ("att_pickup_005", "order_005", "取镜签收回执-郑小丽.jpg", "image/jpeg", 395000, ts(-5), "user_ops_001", "pickup_evidence"),
     ];
 
     for (id, oid, fname, ftype, fsize, t, uid, cat) in attachments {

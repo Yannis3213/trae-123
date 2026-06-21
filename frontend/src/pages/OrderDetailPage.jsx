@@ -16,7 +16,7 @@ import { useAuthStore } from '../store/auth.js';
 import {
   OrderStatus, OrderStatusLabels, OrderStatusColors, ProcessAction,
   ExceptionType, ExceptionTypeLabels, ExceptionTypeColors, UserRole,
-  renderExamTag, renderLensTag, renderPickupTag,
+  renderExamEvidenceTag, renderLensEvidenceTag, renderPickupEvidenceTag,
   AttachmentCategory, AttachmentCategoryLabels, AttachmentCategoryUploadHint,
 } from '../types/index.js';
 import dayjs from 'dayjs';
@@ -301,10 +301,10 @@ export default function OrderDetailPage() {
             style={{ marginBottom: 20 }}
             extra={
               (() => {
-                const t = renderExamTag(order.exam_record);
+                const t = renderExamEvidenceTag(order.exam_evidence_attachments);
                 return t.color === 'green'
-                  ? <Tag color="green">已完善</Tag>
-                  : <Tooltip title="请验光师补全验光档案信息">
+                  ? <Tag color="green">{t.text}</Tag>
+                  : <Tooltip title="请上传验光单等证据附件">
                       <Tag color={t.color}>{t.text}</Tag>
                     </Tooltip>;
               })()
@@ -370,7 +370,7 @@ export default function OrderDetailPage() {
             style={{ marginBottom: 20 }}
             extra={
               (() => {
-                const t = renderLensTag(order.lens_order);
+                const t = renderLensEvidenceTag(order.lens_order_evidence_attachments);
                 return <Tag color={t.color}>{t.text}</Tag>;
               })()
             }
@@ -405,7 +405,7 @@ export default function OrderDetailPage() {
             title={<span><BellOutlined style={{ color: '#fa8c16', marginRight: 8 }} />取镜通知</span>}
             extra={
               (() => {
-                const t = renderPickupTag(order.pickup_notification);
+                const t = renderPickupEvidenceTag(order.pickup_evidence_attachments);
                 return <Tag color={t.color}>{t.text}</Tag>;
               })()
             }

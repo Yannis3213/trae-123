@@ -12,6 +12,7 @@ import { historyApi } from '../services/api.js';
 import {
   OrderStatus, OrderStatusLabels, OrderStatusColors,
   ExceptionType, ExceptionTypeLabels,
+  renderExamEvidenceTag, renderLensEvidenceTag, renderPickupEvidenceTag,
 } from '../types/index.js';
 import dayjs from 'dayjs';
 
@@ -69,22 +70,22 @@ export default function HistoryTracePage() {
       render: (v) => <Tag color={OrderStatusColors[v]}>{OrderStatusLabels[v]}</Tag>,
     },
     {
-      title: '验光档案',
-      dataIndex: 'exam_record',
+      title: '验光证据',
+      dataIndex: 'exam_evidence_attachments',
       width: 100,
-      render: (v) => v ? <Tag color="green">已填</Tag> : <Tag color="orange">未填</Tag>,
+      render: (v) => { const t = renderExamEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
-      title: '镜片订购',
-      dataIndex: 'lens_order',
+      title: '镜片证据',
+      dataIndex: 'lens_order_evidence_attachments',
       width: 100,
-      render: (v) => v ? <Tag color="green">已填</Tag> : <Tag color="orange">未填</Tag>,
+      render: (v) => { const t = renderLensEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
-      title: '取镜通知',
-      dataIndex: 'pickup_notification',
+      title: '取镜证据',
+      dataIndex: 'pickup_evidence_attachments',
       width: 100,
-      render: (v) => v ? <Tag color="green">已填</Tag> : <Tag color="default">未填</Tag>,
+      render: (v) => { const t = renderPickupEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     { title: '创建人', dataIndex: 'created_by_name', width: 90 },
     {

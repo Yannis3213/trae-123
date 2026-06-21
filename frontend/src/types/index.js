@@ -111,6 +111,16 @@ export const renderPickupTag = (pickup) => pickup
   ? { color: 'green', text: '已通知' }
   : { color: 'default', text: '未发起' };
 
+const renderEvidenceCount = (atts) => {
+  const n = Array.isArray(atts) ? atts.length : 0;
+  if (n === 0) return { color: 'orange', text: '缺证据', count: 0 };
+  return { color: 'green', text: `${n} 份`, count: n };
+};
+
+export const renderExamEvidenceTag = (atts) => renderEvidenceCount(atts);
+export const renderLensEvidenceTag = (atts) => renderEvidenceCount(atts);
+export const renderPickupEvidenceTag = (atts) => renderEvidenceCount(atts);
+
 export const AttachmentCategory = {
   EXAM_EVIDENCE: 'exam_evidence',
   LENS_ORDER_EVIDENCE: 'lens_order_evidence',

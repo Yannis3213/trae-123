@@ -12,7 +12,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { statisticsApi, ordersApi } from '../services/api.js';
 import { useAuthStore } from '../store/auth.js';
-import { OrderStatus, OrderStatusLabels, OrderStatusColors, UserRole } from '../types/index.js';
+import { OrderStatus, OrderStatusLabels, OrderStatusColors, UserRole, renderExamEvidenceTag, renderLensEvidenceTag, renderPickupEvidenceTag } from '../types/index.js';
 import dayjs from 'dayjs';
 
 export default function WorkbenchPage() {
@@ -68,25 +68,22 @@ export default function WorkbenchPage() {
       render: (v) => <Tag color={OrderStatusColors[v]}>{OrderStatusLabels[v]}</Tag>,
     },
     {
-      title: '验光档案',
-      dataIndex: 'exam_record',
+      title: '验光证据',
+      dataIndex: 'exam_evidence_attachments',
       width: 90,
-      render: (v) =>
-        v ? <Tag color="green"><CheckCircleOutlined /> 已填</Tag> : <Tag color="orange"><WarningOutlined /> 缺失</Tag>,
+      render: (v) => { const t = renderExamEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
-      title: '镜片订购',
-      dataIndex: 'lens_order',
+      title: '镜片证据',
+      dataIndex: 'lens_order_evidence_attachments',
       width: 90,
-      render: (v) =>
-        v ? <Tag color="green"><CheckCircleOutlined /> 已填</Tag> : <Tag color="orange"><WarningOutlined /> 缺失</Tag>,
+      render: (v) => { const t = renderLensEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
-      title: '取镜通知',
-      dataIndex: 'pickup_notification',
+      title: '取镜证据',
+      dataIndex: 'pickup_evidence_attachments',
       width: 90,
-      render: (v) =>
-        v ? <Tag color="green"><CheckCircleOutlined /> 已填</Tag> : <Tag color="default">未发起</Tag>,
+      render: (v) => { const t = renderPickupEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     { title: '创建人', dataIndex: 'created_by_name', width: 90 },
     {

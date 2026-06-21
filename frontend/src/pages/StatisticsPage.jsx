@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { statisticsApi, ordersApi, exportApi } from '../services/api.js';
 import {
   OrderStatus, OrderStatusLabels, OrderStatusColors,
+  renderExamEvidenceTag, renderLensEvidenceTag, renderPickupEvidenceTag,
 } from '../types/index.js';
 import dayjs from 'dayjs';
 
@@ -80,22 +81,22 @@ export default function StatisticsPage() {
       render: (v) => <Tag color={OrderStatusColors[v]}>{OrderStatusLabels[v]}</Tag>,
     },
     {
-      title: '验光档案',
-      dataIndex: 'exam_record',
+      title: '验光证据',
+      dataIndex: 'exam_evidence_attachments',
       width: 100,
-      render: (v) => v ? <Tag color="green">已完善</Tag> : <Tag color="orange">未完善</Tag>,
+      render: (v) => { const t = renderExamEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
-      title: '镜片订购',
-      dataIndex: 'lens_order',
+      title: '镜片证据',
+      dataIndex: 'lens_order_evidence_attachments',
       width: 100,
-      render: (v) => v ? <Tag color="green">已完善</Tag> : <Tag color="orange">未完善</Tag>,
+      render: (v) => { const t = renderLensEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     {
-      title: '取镜通知',
-      dataIndex: 'pickup_notification',
+      title: '取镜证据',
+      dataIndex: 'pickup_evidence_attachments',
       width: 100,
-      render: (v) => v ? <Tag color="green">已发起</Tag> : <Tag color="default">未发起</Tag>,
+      render: (v) => { const t = renderPickupEvidenceTag(v); return <Tag color={t.color}>{t.text}</Tag>; },
     },
     { title: '创建人', dataIndex: 'created_by_name', width: 90 },
     {
@@ -113,13 +114,13 @@ export default function StatisticsPage() {
   const completed = stats?.completed || 0;
 
   const examCompletion = allOrders.length > 0
-    ? Math.round((allOrders.filter((o) => o.exam_record).length / allOrders.length) * 100)
+    ? Math.round((allOrders.filter((o) => Array.isArray(o.exam_evidence_attachments) && o.exam_evidence_attachments.length > 0).length / allOrders.length) * 100)
     : 0;
   const lensCompletion = allOrders.length > 0
-    ? Math.round((allOrders.filter((o) => o.lens_order).length / allOrders.length) * 100)
+    ? Math.round((allOrders.filter((o) => Array.isArray(o.lens_order_evidence_attachments) && o.lens_order_evidence_attachments.length > 0).length / allOrders.length) * 100)
     : 0;
   const pickupCompletion = allOrders.length > 0
-    ? Math.round((allOrders.filter((o) => o.pickup_notification).length / allOrders.length) * 100)
+    ? Math.round((allOrders.filter((o) => Array.isArray(o.pickup_evidence_attachments) && o.pickup_evidence_attachments.length > 0).length / allOrders.length) * 100)
     : 0;
 
   const creatorStats = {};
@@ -221,38 +222,38 @@ export default function StatisticsPage() {
 
       <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
         <Col span={8}>
-          <Card title={<span><EyeOutlined style={{ color: '#1677ff' }} /> 验光档案完整度</span>}>
+          <Card title={<span><EyeOutlined style={{ color: '#1677ff' }} /> 验光证据完整度</span>}>
             <Progress
               type="dashboard"
               percent={examCompletion}
               strokeColor={examCompletion >= 80 ? '#52c41a' : examCompletion >= 60 ? '#1677ff' : '#fa8c16'}
             />
             <div style={{ textAlign: 'center', marginTop: 8, fontSize: 13, color: '#8c8c8c' }}>
-              {allOrders.filter((o) => o.exam_record).length} / {allOrders.length} 份已完善
+              {allOrders.filter((o) => Array.isArray(o.exam_evidence_attachments) && o.exam_evidence_attachments.length > 0).length} / {allOrders.length} 份已上传
             </div>
           </Card>
         </Col>
         <Col span={8}>
-          <Card title={<span><ShoppingCartOutlined style={{ color: '#52c41a' }} /> 镜片订购完整度</span>}>
+          <Card title={<span><ShoppingCartOutlined style={{ color: '#52c41a' }} /> 镜片证据完整度</span>}>
             <Progress
               type="dashboard"
               percent={lensCompletion}
               strokeColor={lensCompletion >= 80 ? '#52c41a' : lensCompletion >= 60 ? '#1677ff' : '#fa8c16'}
             />
             <div style={{ textAlign: 'center', marginTop: 8, fontSize: 13, color: '#8c8c8c' }}>
-              {allOrders.filter((o) => o.lens_order).length} / {allOrders.length} 份已完善
+              {allOrders.filter((o) => Array.isArray(o.lens_order_evidence_attachments) && o.lens_order_evidence_attachments.length > 0).length} / {allOrders.length} 份已上传
             </div>
           </Card>
         </Col>
         <Col span={8}>
-          <Card title={<span><BellOutlined style={{ color: '#fa8c16' }} /> 取镜通知完整度</span>}>
+          <Card title={<span><BellOutlined style={{ color: '#fa8c16' }} /> 取镜证据完整度</span>}>
             <Progress
               type="dashboard"
               percent={pickupCompletion}
               strokeColor={pickupCompletion >= 80 ? '#52c41a' : pickupCompletion >= 60 ? '#1677ff' : '#fa8c16'}
             />
             <div style={{ textAlign: 'center', marginTop: 8, fontSize: 13, color: '#8c8c8c' }}>
-              {allOrders.filter((o) => o.pickup_notification).length} / {allOrders.length} 份已发起
+              {allOrders.filter((o) => Array.isArray(o.pickup_evidence_attachments) && o.pickup_evidence_attachments.length > 0).length} / {allOrders.length} 份已上传
             </div>
           </Card>
         </Col>

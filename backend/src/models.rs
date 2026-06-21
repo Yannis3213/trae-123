@@ -144,6 +144,7 @@ pub struct GlassesOrder {
     pub lens_order: Option<LensOrderInfo>,
     pub lens_order_evidence_attachments: Vec<AttachmentRef>,
     pub pickup_notification: Option<PickupNotification>,
+    pub pickup_evidence_attachments: Vec<AttachmentRef>,
     pub status: OrderStatus,
     pub created_by: String,
     pub created_by_name: String,
