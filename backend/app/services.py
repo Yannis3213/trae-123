@@ -199,8 +199,11 @@ def doctor_process(plan_id: int, data: StatusTransitionIn, user: UserOut) -> Tre
         current = row["status"]
         allowed = STATUS_FLOW.get(current, [])
         if data.target_status not in allowed:
+            extra_tip = ""
+            if data.target_status == Status.ACCEPTANCE_PASSED:
+                extra_tip = "。医生不能直接验收通过，必须标记处理完成后由院长复核"
             raise ClientException(
-                f"状态流转冲突：[{current}]不能流转到[{data.target_status}]，允许的目标: {', '.join(allowed) if allowed else '无'}",
+                f"状态流转冲突：[{current}]不能流转到[{data.target_status}]，允许的目标: {', '.join(allowed) if allowed else '无'}{extra_tip}",
                 status_code=409,
             )
 

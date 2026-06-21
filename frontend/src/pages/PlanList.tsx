@@ -78,7 +78,7 @@ const PlanList: Component = () => {
                   <td style={{ maxWidth: 220 }}>{p.treatment_content}</td>
                   <td>¥{p.estimated_fee.toFixed(2)}</td>
                   <td><span class={`badge status-${p.status}`}>{p.status}</span></td>
-                  <td>{p.current_handler_role ? ROLE_LABEL[p.current_handler_role as keyof typeof ROLE_LABEL] : '—'}</td>
+                  <td>{p.current_handler_role ? ROLE_LABEL[p.current_handler_role as keyof typeof ROLE_LABEL] : p.status === '状态冲突' ? '已停止队列' : p.status === '验收通过' ? '已完成' : '—'}</td>
                   <td>{p.created_by_name}</td>
                   <td style={{ fontSize: 12 }}>{p.created_at.replace('T', ' ').slice(0, 16)}</td>
                   <td>
