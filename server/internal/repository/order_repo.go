@@ -1,0 +1,461 @@
+package repository
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+
+	"fresh-purchase-server/internal/model"
+)
+
+type OrderRepo struct {
+	db *sql.DB
+}
+
+func NewOrderRepo(db *sql.DB) *OrderRepo {
+	return &OrderRepo{db: db}
+}
+
+func (r *OrderRepo) ListOrders(query model.OrderListQuery) ([]model.PurchaseOrder, int64, error) {
+	var conditions []string
+	var args []interface{}
+
+	if query.Status != "" {
+		conditions = append(conditions, "po.status = ?")
+		args = append(args, query.Status)
+	}
+	if query.SupplierName != "" {
+		conditions = append(conditions, "po.supplier_name LIKE ?")
+		args = append(args, "%"+query.SupplierName+"%")
+	}
+	if query.StartDate != "" {
+		conditions = append(conditions, "po.created_at >= ?")
+		args = append(args, query.StartDate+" 00:00:00")
+	}
+	if query.EndDate != "" {
+		conditions = append(conditions, "po.created_at <= ?")
+		args = append(args, query.EndDate+" 23:59:59")
+	}
+	if query.CreatedBy > 0 {
+		conditions = append(conditions, "po.created_by = ?")
+		args = append(args, query.CreatedBy)
+	}
+
+	whereClause := ""
+	if len(conditions) > 0 {
+		whereClause = "WHERE " + strings.Join(conditions, " AND ")
+	}
+
+	var total int64
+	countSQL := fmt.Sprintf("SELECT COUNT(*) FROM purchase_orders po %s", whereClause)
+	err := r.db.QueryRow(countSQL, args...).Scan(&total)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	if query.Page < 1 {
+		query.Page = 1
+	}
+	if query.PageSize < 1 {
+		query.PageSize = 10
+	}
+	offset := (query.Page - 1) * query.PageSize
+
+	listSQL := fmt.Sprintf(
+		"SELECT po.id, po.order_no, po.supplier_name, po.amount, po.status, po.created_by, po.created_at, po.updated_at FROM purchase_orders po %s ORDER BY po.created_at DESC LIMIT ? OFFSET ?",
+		whereClause,
+	)
+	listArgs := append(args, query.PageSize, offset)
+
+	rows, err := r.db.Query(listSQL, listArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var orders []model.PurchaseOrder
+	for rows.Next() {
+		var o model.PurchaseOrder
+		if err := rows.Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt); err != nil {
+			return nil, 0, err
+		}
+		orders = append(orders, o)
+	}
+	return orders, total, nil
+}
+
+func (r *OrderRepo) GetOrderByID(id int64) (*model.PurchaseOrder, error) {
+	var o model.PurchaseOrder
+	err := r.db.QueryRow(
+		"SELECT id, order_no, supplier_name, amount, status, created_by, created_at, updated_at FROM purchase_orders WHERE id = ?",
+		id,
+	).Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+func (r *OrderRepo) CreateOrder(order *model.PurchaseOrder) (int64, error) {
+	res, err := r.db.Exec(
+		"INSERT INTO purchase_orders (order_no, supplier_name, amount, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		order.OrderNo, order.SupplierName, order.Amount, order.Status, order.CreatedBy, order.CreatedAt, order.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (r *OrderRepo) UpdateOrderStatus(id int64, status string) error {
+	_, err := r.db.Exec(
+		"UPDATE purchase_orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+		status, id,
+	)
+	return err
+}
+
+func (r *OrderRepo) UpdateOrderAmount(id int64, amount float64) error {
+	_, err := r.db.Exec(
+		"UPDATE purchase_orders SET amount = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+		amount, id,
+	)
+	return err
+}
+
+func (r *OrderRepo) GetOrderRecords(orderID int64) ([]model.OrderRecord, error) {
+	rows, err := r.db.Query(
+		"SELECT id, order_id, record_type, source, submitted_by, submitted_at, content FROM order_records WHERE order_id = ? ORDER BY submitted_at ASC",
+		orderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var records []model.OrderRecord
+	for rows.Next() {
+		var rec model.OrderRecord
+		if err := rows.Scan(&rec.ID, &rec.OrderID, &rec.RecordType, &rec.Source, &rec.SubmittedBy, &rec.SubmittedAt, &rec.Content); err != nil {
+			return nil, err
+		}
+		records = append(records, rec)
+	}
+	return records, nil
+}
+
+func (r *OrderRepo) CreateOrderRecord(record *model.OrderRecord) (int64, error) {
+	res, err := r.db.Exec(
+		"INSERT INTO order_records (order_id, record_type, source, submitted_by, submitted_at, content) VALUES (?, ?, ?, ?, ?, ?)",
+		record.OrderID, record.RecordType, record.Source, record.SubmittedBy, record.SubmittedAt, record.Content,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (r *OrderRepo) GetOrderItems(orderID int64) ([]model.OrderItem, error) {
+	rows, err := r.db.Query(
+		"SELECT id, order_id, record_id, product_name, quantity, unit, unit_price FROM order_items WHERE order_id = ? ORDER BY id ASC",
+		orderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var items []model.OrderItem
+	for rows.Next() {
+		var item model.OrderItem
+		if err := rows.Scan(&item.ID, &item.OrderID, &item.RecordID, &item.ProductName, &item.Quantity, &item.Unit, &item.UnitPrice); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func (r *OrderRepo) CreateOrderItem(item *model.OrderItem) (int64, error) {
+	res, err := r.db.Exec(
+		"INSERT INTO order_items (order_id, record_id, product_name, quantity, unit, unit_price) VALUES (?, ?, ?, ?, ?, ?)",
+		item.OrderID, item.RecordID, item.ProductName, item.Quantity, item.Unit, item.UnitPrice,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (r *OrderRepo) GetOrderTraces(orderID int64) ([]model.OrderTrace, error) {
+	rows, err := r.db.Query(
+		"SELECT id, order_id, action, operator_id, operator_name, operator_role, operated_at, detail FROM order_traces WHERE order_id = ? ORDER BY operated_at ASC",
+		orderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var traces []model.OrderTrace
+	for rows.Next() {
+		var t model.OrderTrace
+		if err := rows.Scan(&t.ID, &t.OrderID, &t.Action, &t.OperatorID, &t.OperatorName, &t.OperatorRole, &t.OperatedAt, &t.Detail); err != nil {
+			return nil, err
+		}
+		traces = append(traces, t)
+	}
+	return traces, nil
+}
+
+func (r *OrderRepo) CreateOrderTrace(trace *model.OrderTrace) (int64, error) {
+	res, err := r.db.Exec(
+		"INSERT INTO order_traces (order_id, action, operator_id, operator_name, operator_role, operated_at, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		trace.OrderID, trace.Action, trace.OperatorID, trace.OperatorName, trace.OperatorRole, trace.OperatedAt, trace.Detail,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (r *OrderRepo) GetFailureRecords(orderID int64) ([]model.FailureRecord, error) {
+	rows, err := r.db.Query(
+		"SELECT id, order_id, failure_type, description, occurred_at, resolved FROM failure_records WHERE order_id = ? ORDER BY occurred_at ASC",
+		orderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var failures []model.FailureRecord
+	for rows.Next() {
+		var f model.FailureRecord
+		var resolvedInt int
+		if err := rows.Scan(&f.ID, &f.OrderID, &f.FailureType, &f.Description, &f.OccurredAt, &resolvedInt); err != nil {
+			return nil, err
+		}
+		f.Resolved = resolvedInt == 1
+		failures = append(failures, f)
+	}
+	return failures, nil
+}
+
+func (r *OrderRepo) CreateFailureRecord(failure *model.FailureRecord) (int64, error) {
+	resolvedInt := 0
+	if failure.Resolved {
+		resolvedInt = 1
+	}
+	res, err := r.db.Exec(
+		"INSERT INTO failure_records (order_id, failure_type, description, occurred_at, resolved) VALUES (?, ?, ?, ?, ?)",
+		failure.OrderID, failure.FailureType, failure.Description, failure.OccurredAt, resolvedInt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (r *OrderRepo) GetEvidenceSummaries(orderID int64) ([]model.EvidenceSummary, error) {
+	rows, err := r.db.Query(
+		"SELECT id, order_id, evidence_type, summary, created_by, created_at FROM evidence_summaries WHERE order_id = ? ORDER BY created_at ASC",
+		orderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var evidences []model.EvidenceSummary
+	for rows.Next() {
+		var e model.EvidenceSummary
+		if err := rows.Scan(&e.ID, &e.OrderID, &e.EvidenceType, &e.Summary, &e.CreatedBy, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		evidences = append(evidences, e)
+	}
+	return evidences, nil
+}
+
+func (r *OrderRepo) CreateEvidenceSummary(evidence *model.EvidenceSummary) (int64, error) {
+	res, err := r.db.Exec(
+		"INSERT INTO evidence_summaries (order_id, evidence_type, summary, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
+		evidence.OrderID, evidence.EvidenceType, evidence.Summary, evidence.CreatedBy, evidence.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (r *OrderRepo) GetAttachments(orderID int64) ([]model.Attachment, error) {
+	rows, err := r.db.Query(
+		"SELECT id, order_id, file_name, file_path, file_type, uploaded_by, uploaded_at FROM attachments WHERE order_id = ? ORDER BY uploaded_at ASC",
+		orderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var attachments []model.Attachment
+	for rows.Next() {
+		var a model.Attachment
+		if err := rows.Scan(&a.ID, &a.OrderID, &a.FileName, &a.FilePath, &a.FileType, &a.UploadedBy, &a.UploadedAt); err != nil {
+			return nil, err
+		}
+		attachments = append(attachments, a)
+	}
+	return attachments, nil
+}
+
+func (r *OrderRepo) CreateAttachment(attachment *model.Attachment) (int64, error) {
+	res, err := r.db.Exec(
+		"INSERT INTO attachments (order_id, file_name, file_path, file_type, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)",
+		attachment.OrderID, attachment.FileName, attachment.FilePath, attachment.FileType, attachment.UploadedBy, attachment.UploadedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (r *OrderRepo) GetOrderCountByDatePrefix(prefix string) (int64, error) {
+	var count int64
+	err := r.db.QueryRow(
+		"SELECT COUNT(*) FROM purchase_orders WHERE order_no LIKE ?",
+		prefix+"%",
+	).Scan(&count)
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (r *OrderRepo) GetStatusCounts() (map[string]int64, error) {
+	rows, err := r.db.Query(
+		"SELECT status, COUNT(*) as cnt FROM purchase_orders GROUP BY status",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	counts := make(map[string]int64)
+	for rows.Next() {
+		var status string
+		var cnt int64
+		if err := rows.Scan(&status, &cnt); err != nil {
+			return nil, err
+		}
+		counts[status] = cnt
+	}
+	return counts, nil
+}
+
+func (r *OrderRepo) GetTotalAmount() (float64, error) {
+	var total float64
+	err := r.db.QueryRow("SELECT COALESCE(SUM(amount), 0) FROM purchase_orders").Scan(&total)
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+func (r *OrderRepo) GetRecentOrders(limit int) ([]model.PurchaseOrder, error) {
+	rows, err := r.db.Query(
+		"SELECT id, order_no, supplier_name, amount, status, created_by, created_at, updated_at FROM purchase_orders ORDER BY created_at DESC LIMIT ?",
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var orders []model.PurchaseOrder
+	for rows.Next() {
+		var o model.PurchaseOrder
+		if err := rows.Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt); err != nil {
+			return nil, err
+		}
+		orders = append(orders, o)
+	}
+	return orders, nil
+}
+
+func (r *OrderRepo) GetTotalOrderCount() (int64, error) {
+	var count int64
+	err := r.db.QueryRow("SELECT COUNT(*) FROM purchase_orders").Scan(&count)
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (r *OrderRepo) ListOrdersByCreator(createdBy int64, query model.OrderListQuery) ([]model.PurchaseOrder, int64, error) {
+	var conditions []string
+	var args []interface{}
+
+	conditions = append(conditions, "po.created_by = ?")
+	args = append(args, createdBy)
+
+	if query.Status != "" {
+		conditions = append(conditions, "po.status = ?")
+		args = append(args, query.Status)
+	}
+	if query.SupplierName != "" {
+		conditions = append(conditions, "po.supplier_name LIKE ?")
+		args = append(args, "%"+query.SupplierName+"%")
+	}
+	if query.StartDate != "" {
+		conditions = append(conditions, "po.created_at >= ?")
+		args = append(args, query.StartDate+" 00:00:00")
+	}
+	if query.EndDate != "" {
+		conditions = append(conditions, "po.created_at <= ?")
+		args = append(args, query.EndDate+" 23:59:59")
+	}
+
+	whereClause := "WHERE " + strings.Join(conditions, " AND ")
+
+	var total int64
+	countSQL := fmt.Sprintf("SELECT COUNT(*) FROM purchase_orders po %s", whereClause)
+	err := r.db.QueryRow(countSQL, args...).Scan(&total)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	if query.Page < 1 {
+		query.Page = 1
+	}
+	if query.PageSize < 1 {
+		query.PageSize = 10
+	}
+	offset := (query.Page - 1) * query.PageSize
+
+	listSQL := fmt.Sprintf(
+		"SELECT po.id, po.order_no, po.supplier_name, po.amount, po.status, po.created_by, po.created_at, po.updated_at FROM purchase_orders po %s ORDER BY po.created_at DESC LIMIT ? OFFSET ?",
+		whereClause,
+	)
+	listArgs := append(args, query.PageSize, offset)
+
+	rows, err := r.db.Query(listSQL, listArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var orders []model.PurchaseOrder
+	for rows.Next() {
+		var o model.PurchaseOrder
+		if err := rows.Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt); err != nil {
+			return nil, 0, err
+		}
+		orders = append(orders, o)
+	}
+	return orders, total, nil
+}
