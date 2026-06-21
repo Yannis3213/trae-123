@@ -306,7 +306,7 @@ function getAvailableActions(user, form) {
     if (form.status === 'pending') {
       actions.push({ key: 'accept', label: '接单', next_status: 'accepted', next_status_text: '已接单' });
     }
-    if (form.status === 'accepted') {
+    if (form.status === 'accepted' && form.current_handler === 'qc_doctor') {
       actions.push({ key: 'verify_pass', label: '核验通过', next_status: 'verified', next_status_text: '核验通过' });
     }
   }
@@ -497,6 +497,16 @@ router.post('/edit/:id', async (ctx) => {
   if (user.role === 'dept_secretary') {
     ctx.status = 403;
     ctx.body = { code: 403, message: '科室秘书无权补录/修改，仅质控医生或医务部主任可操作' };
+    return;
+  }
+  if (user.role === 'qc_doctor' && form.current_handler !== 'qc_doctor') {
+    ctx.status = 403;
+    ctx.body = { code: 403, message: '质控医生仅可补录本人处理中的单据' };
+    return;
+  }
+  if (user.role === 'medical_director' && form.current_handler !== 'medical_director') {
+    ctx.status = 403;
+    ctx.body = { code: 403, message: '医务部主任仅可补录本人处理中的单据' };
     return;
   }
 

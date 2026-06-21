@@ -153,10 +153,10 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
     if (form.status === 'rejected') return false;
     if (user.role === 'dept_secretary') return false;
     if (user.role === 'qc_doctor') {
-      return form.status === 'pending' || form.status === 'accepted';
+      return (form.status === 'pending' || form.status === 'accepted') && form.current_handler === 'qc_doctor';
     }
     if (user.role === 'medical_director') {
-      return form.status === 'verified' || form.status === 'accepted';
+      return (form.status === 'verified' || (form.status === 'accepted' && form.current_handler === 'medical_director'));
     }
     return false;
   };
@@ -328,7 +328,7 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
               ))}
             </span>
           ) : (
-            <span style={{ color: '#888' }}>此状态下无操作权限（可查看历史记录）</span>
+            <span style={{ color: '#ff9500' }}>此单据当前无您可执行的操作（{form.status === 'accepted' && form.current_handler !== user.role ? '由其他角色处理中' : '已完成或无权限'}）</span>
           )}
           <span style={{ marginLeft: 'auto', color: '#888', fontSize: '12px' }}>
             最后更新：{form.updated_at?.substring(0, 19)}

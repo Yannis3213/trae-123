@@ -450,7 +450,7 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
                   ))}
                 </>
               ) : (
-                <span style={styles.batchTip}>所选单据无可执行的统一批量操作（状态不同）</span>
+                <span style={styles.batchTip}>所选单据无可执行的统一批量操作（当前角色无权限或状态不同）</span>
               )}
             </div>
             <button onClick={() => setSelectedIds(new Set())} style={styles.cancelSelectBtn}>

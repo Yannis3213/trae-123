@@ -432,7 +432,7 @@ async function main() {
         null, 'pending'
       );
     }
-    if (f.status === 'accepted') {
+    if (f.status === 'accepted' && f.current_handler === 'qc_doctor') {
       insertLog.run(
         formId, f.requester_id, f.requester_name, 'dept_secretary',
         '发起会诊申请', `创建会诊申请单 ${f.form_no}`,
@@ -503,6 +503,11 @@ async function main() {
         formId, 5, '孙主任', 'medical_director',
         '医务部主任接单', '医务部主任接单处理，协调家属沟通事宜',
         'verified', 'accepted'
+      );
+      insertLog.run(
+        formId, 5, '孙主任', 'medical_director',
+        '补录/编辑信息', '修改字段: exception_reason（原值保留，新增补录记录）',
+        'accepted', 'accepted'
       );
       insertSupp.run(
         formId, 'exception_reason', '', '患者家属对治疗方案有疑问，需医务部协调沟通',
