@@ -57,6 +57,7 @@ func main() {
 		r.Get("/users", handlers.ListUsers)
 
 		r.Get("/stats", handlers.GetStats)
+		r.Get("/plan-summaries", handlers.GetPlanSummaries)
 		r.Get("/media-plans", handlers.ListMediaPlans)
 		r.Post("/media-plans", handlers.CreateMediaPlan)
 		r.Get("/media-plans/{id}", handlers.GetMediaPlan)

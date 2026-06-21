@@ -436,7 +436,7 @@ func SubmitCorrection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	_, err = database.DB.Exec(`UPDATE media_plans SET need_correction = 0, updated_at = ? WHERE id = ?`,
+	_, err = database.DB.Exec(`UPDATE media_plans SET need_correction = 0, last_correction = '', updated_at = ? WHERE id = ?`,
 		now, id)
 	if err != nil {
 		http.Error(w, "补正失败", http.StatusInternalServerError)
@@ -477,6 +477,15 @@ func ReviewPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var reqBody struct {
+		Remark string `json:"remark"`
+	}
+	json.NewDecoder(r.Body).Decode(&reqBody)
+	rejectReason := reqBody.Remark
+	if rejectReason == "" {
+		rejectReason = "复核被驳回，请重新处理"
+	}
+
 	now := time.Now()
 
 	if action == "approve" {
@@ -490,10 +499,17 @@ func ReviewPlan(w http.ResponseWriter, r *http.Request) {
 	} else if action == "reject" {
 		_, err = database.DB.Exec(`UPDATE media_plans
 			SET need_correction = 1, last_correction = ?, updated_at = ? WHERE id = ?`,
-			"复核被驳回，请重新处理", now, id)
+			rejectReason, now, id)
 
-		addTrack(id, user.UserID, user.Name, "复核驳回", "退回创意主管重新处理",
+		addTrack(id, user.UserID, user.Name, "复核驳回", rejectReason,
 			models.StatusProcessing, models.StatusProcessing)
+
+		corrID := uuid.New().String()
+		database.DB.Exec(`INSERT INTO correction_records
+			(id, media_plan_id, operator_id, operator_name, reason, content, is_final, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			corrID, id, user.UserID, user.Name, "复核驳回-"+rejectReason,
+			"客户总监驳回原因："+rejectReason, false, now)
 	}
 
 	if err != nil {
@@ -502,7 +518,7 @@ func ReviewPlan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(`{"message":"复核成功"}`))
+	w.Write([]byte(`{"message":"复核操作成功"}`))
 }
 
 func BatchDispatch(w http.ResponseWriter, r *http.Request) {
@@ -604,4 +620,92 @@ func GetEffectDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(effect)
+}
+
+func GetPlanSummaries(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetCurrentUser(r)
+
+	var query string
+	var args []interface{}
+
+	switch user.Role {
+	case models.RoleClientExec:
+		query = `SELECT id, title, client_name, status, outcome, total_budget, deadline,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_at, updated_at, closed_at
+			FROM media_plans WHERE created_by = ? ORDER BY updated_at DESC LIMIT 6`
+		args = append(args, user.UserID)
+	case models.RoleCreativeDir:
+		query = `SELECT id, title, client_name, status, outcome, total_budget, deadline,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_at, updated_at, closed_at
+			FROM media_plans WHERE (assignee = ? OR status = '待派发') ORDER BY updated_at DESC LIMIT 6`
+		args = append(args, user.UserID)
+	case models.RoleAccountDir:
+		query = `SELECT id, title, client_name, status, outcome, total_budget, deadline,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_at, updated_at, closed_at
+			FROM media_plans WHERE status IN ('处理中','已关闭') ORDER BY updated_at DESC LIMIT 6`
+	default:
+		query = `SELECT id, title, client_name, status, outcome, total_budget, deadline,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_at, updated_at, closed_at
+			FROM media_plans ORDER BY updated_at DESC LIMIT 6`
+	}
+
+	rows, err := database.DB.Query(query, args...)
+	if err != nil {
+		http.Error(w, "查询失败", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	type SummaryItem struct {
+		Plan     *models.MediaPlan     `json:"plan"`
+		Schedule *models.MediaSchedule `json:"schedule"`
+		Budget   *models.BudgetCheck   `json:"budget"`
+		Effect   *models.EffectReview  `json:"effect"`
+	}
+
+	summaries := make([]*SummaryItem, 0)
+	for rows.Next() {
+		p, err := scanMediaPlan(rows)
+		if err != nil {
+			continue
+		}
+
+		item := &SummaryItem{Plan: p}
+
+		var sched models.MediaSchedule
+		err = database.DB.QueryRow(`SELECT id, media_plan_id, platform, start_date, end_date, ad_slots, summary
+			FROM media_schedules WHERE media_plan_id = ? LIMIT 1`, p.ID).Scan(
+			&sched.ID, &sched.MediaPlanID, &sched.Platform,
+			&sched.StartDate, &sched.EndDate, &sched.AdSlots, &sched.Summary)
+		if err == nil {
+			item.Schedule = &sched
+		}
+
+		var budget models.BudgetCheck
+		err = database.DB.QueryRow(`SELECT id, media_plan_id, planned_budget, actual_budget, variance, summary
+			FROM budget_checks WHERE media_plan_id = ? LIMIT 1`, p.ID).Scan(
+			&budget.ID, &budget.MediaPlanID, &budget.PlannedBudget,
+			&budget.ActualBudget, &budget.Variance, &budget.Summary)
+		if err == nil {
+			item.Budget = &budget
+		}
+
+		var effect models.EffectReview
+		err = database.DB.QueryRow(`SELECT id, media_plan_id, impressions, click_rate, conversion_rate, summary
+			FROM effect_reviews WHERE media_plan_id = ? LIMIT 1`, p.ID).Scan(
+			&effect.ID, &effect.MediaPlanID, &effect.Impressions,
+			&effect.ClickRate, &effect.ConversionRate, &effect.Summary)
+		if err == nil {
+			item.Effect = &effect
+		}
+
+		summaries = append(summaries, item)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(summaries)
 }

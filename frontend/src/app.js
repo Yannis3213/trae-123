@@ -9,6 +9,7 @@ class AppShell extends LitElement {
     user: { type: Object },
     page: { type: String },
     selectedPlanId: { type: String },
+    refreshKey: { type: Number },
   }
 
   static styles = css`
@@ -61,6 +62,7 @@ class AppShell extends LitElement {
     this.page = 'login'
     this.user = null
     this.selectedPlanId = null
+    this.refreshKey = 0
     this.checkAuth()
     window.addEventListener('auth:logout', () => this.logout())
   }
@@ -99,8 +101,13 @@ class AppShell extends LitElement {
   }
 
   onBackHome() {
+    this.refreshKey++
     this.page = 'home'
     this.selectedPlanId = null
+  }
+
+  onDataChanged() {
+    this.refreshKey++
   }
 
   render() {
@@ -126,8 +133,8 @@ class AppShell extends LitElement {
 
       <main>
         ${this.page === 'home'
-          ? html`<home-page .user=${this.user} @view-plan=${this.onViewPlan}></home-page>`
-          : html`<plan-detail .planId=${this.selectedPlanId} .user=${this.user} @back=${this.onBackHome}></plan-detail>`}
+          ? html`<home-page .user=${this.user} .refreshKey=${this.refreshKey} @view-plan=${this.onViewPlan}></home-page>`
+          : html`<plan-detail .planId=${this.selectedPlanId} .user=${this.user} @back=${this.onBackHome} @data-changed=${this.onDataChanged}></plan-detail>`}
       </main>
     `
   }

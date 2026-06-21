@@ -51,6 +51,7 @@ export const api = {
   getMe: () => request('/auth/me'),
   getUsers: () => request('/users'),
   getStats: () => request('/stats'),
+  getPlanSummaries: () => request('/plan-summaries'),
 
   listPlans: (status) =>
     request(status ? `/media-plans?status=${encodeURIComponent(status)}` : '/media-plans'),
@@ -78,8 +79,11 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  reviewPlan: (id, action) =>
-    request(`/media-plans/${id}/review/${action}`, { method: 'POST' }),
+  reviewPlan: (id, action, remark) =>
+    request(`/media-plans/${id}/review/${action}`, {
+      method: 'POST',
+      body: JSON.stringify({ remark: remark || '' }),
+    }),
 
   batchDispatch: (ids, remark) =>
     request('/media-plans/batch-dispatch', {

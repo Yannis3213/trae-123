@@ -1,15 +1,17 @@
 import { LitElement, html, css } from 'lit'
-import { api, ROLES, STATUSES, OUTCOMES } from '../api.js'
+import { api, ROLES, STATUSES } from '../api.js'
 
 class HomePage extends LitElement {
   static properties = {
     user: { type: Object },
     stats: { type: Object },
     plans: { type: Array },
+    summaries: { type: Array },
     activeFilter: { type: String },
     selectedIds: { type: Array },
     showCreate: { type: Boolean },
     error: { type: String },
+    refreshKey: { type: Number },
   }
 
   static styles = css`
@@ -17,7 +19,7 @@ class HomePage extends LitElement {
     .layout { display: grid; grid-template-columns: 1fr 340px; gap: 20px; }
     .stats-row {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(5, 1fr);
       gap: 14px;
       margin-bottom: 20px;
     }
@@ -145,8 +147,10 @@ class HomePage extends LitElement {
     .side-section:hover { background: #f9fbff; }
     .side-section:last-child { border-bottom: none; }
     .side-section h3 { font-size: 13px; color: #2c5282; margin-bottom: 8px; display: flex; justify-content: space-between; }
-    .side-section p { font-size: 12px; color: #555; line-height: 1.6; }
+    .side-section p { font-size: 12px; color: #555; line-height: 1.6; margin: 3px 0; }
     .side-section .plan-title { font-size: 13px; color: #1a202c; margin-bottom: 4px; font-weight: 500; }
+    .side-section .field-icon { font-weight: 500; color: #2c5282; }
+    .side-section .field-value { color: #4a5568; }
 
     .modal-mask {
       position: fixed;
@@ -202,6 +206,7 @@ class HomePage extends LitElement {
     super()
     this.stats = {}
     this.plans = []
+    this.summaries = []
     this.activeFilter = ''
     this.selectedIds = []
     this.showCreate = false
@@ -213,14 +218,22 @@ class HomePage extends LitElement {
     await this.loadData()
   }
 
+  updated(changedProps) {
+    if (changedProps.has('refreshKey') && changedProps.get('refreshKey') !== undefined) {
+      this.loadData()
+    }
+  }
+
   async loadData() {
     try {
-      const [stats, plans] = await Promise.all([
+      const [stats, plans, summaries] = await Promise.all([
         api.getStats(),
         this.activeFilter ? api.listPlans(this.activeFilter) : api.listPlans(),
+        api.getPlanSummaries(),
       ])
       this.stats = stats
       this.plans = plans
+      this.summaries = summaries
     } catch (e) {
       this.error = e.message
     }
@@ -294,20 +307,6 @@ class HomePage extends LitElement {
     }
   }
 
-  getSideSections() {
-    const sections = []
-    for (const plan of this.plans.slice(0, 3)) {
-      sections.push({
-        planId: plan.id,
-        planTitle: plan.title,
-        schedule: plan,
-        budget: plan,
-        effect: plan,
-      })
-    }
-    return sections
-  }
-
   render() {
     return html`
       <div class="stats-row">
@@ -325,7 +324,11 @@ class HomePage extends LitElement {
         </div>
         <div class="stat-card ${this.stats.overdue_count ? 'overdue' : ''}">
           <div class="num">${this.stats.overdue_count || 0}</div>
-          <div class="label">${this.stats.need_correction ? `逾期 / 待补正 ${this.stats.need_correction}` : '逾期单据'}</div>
+          <div class="label">逾期单据</div>
+        </div>
+        <div class="stat-card ${this.stats.need_correction ? 'correction' : ''}">
+          <div class="num">${this.stats.need_correction || 0}</div>
+          <div class="label">待补正</div>
         </div>
       </div>
 
@@ -367,7 +370,6 @@ class HomePage extends LitElement {
                         ? html`<th style="width:36px;"><input type="checkbox"
                             @change=${e => {
                               if (e.target.checked) {
-                                const overdueIds = this.plans.filter(p => p.is_overdue).map(p => p.id)
                                 this.selectedIds = this.plans.filter(p => p.status === '待派发' && !p.is_overdue).map(p => p.id)
                               } else {
                                 this.selectedIds = []
@@ -426,21 +428,33 @@ class HomePage extends LitElement {
           <div style="padding:10px 14px; font-size:12px; color:#666; border-bottom:1px solid #f0f0f0;">
             点击摘要卡片跳转到对应详情
           </div>
-          ${this.plans.slice(0, 4).map(p => html`
-            <div class="side-section" @click=${() => this.viewPlan(p.id)}>
-              <h3>
-                <span>${p.title.substring(0, 18)}${p.title.length > 18 ? '...' : ''}</span>
-                <span class="status-tag status-${p.status}" style="font-size:11px;">${p.status}</span>
-              </h3>
-              <div class="plan-title">📅 媒介排期 · ${p.client_name}</div>
-              <p>平台排期 ${p.total_budget ? '预算¥' + p.total_budget.toLocaleString() : '待确认'}</p>
-              <div class="plan-title" style="margin-top:6px;">💰 预算核对</div>
-              <p>计划 vs 实际对比，已完成核对</p>
-              <div class="plan-title" style="margin-top:6px;">📊 效果复盘</div>
-              <p>曝光 / 点击率 / 转化率摘要</p>
-            </div>
-          `)}
-          ${this.plans.length === 0 ? html`<div class="empty">暂无摘要</div>` : ''}
+          ${this.summaries.length === 0 ? html`<div class="empty">暂无摘要</div>` : ''}
+          ${this.summaries.slice(0, 5).map(s => {
+            const p = s.plan
+            const sched = s.schedule
+            const budget = s.budget
+            const effect = s.effect
+            return html`
+              <div class="side-section" @click=${() => this.viewPlan(p.id)}>
+                <h3>
+                  <span>${p.title.substring(0, 18)}${p.title.length > 18 ? '...' : ''}</span>
+                  <span class="status-tag status-${p.status}" style="font-size:11px;">${p.status}</span>
+                </h3>
+                <div class="plan-title"><span class="field-icon">📅 媒介排期</span></div>
+                ${sched ? html`
+                  <p><span class="field-value">${sched.platform} · ${sched.ad_slots}个广告位 · ${sched.summary?.substring(0, 30) || ''}${sched.summary?.length > 30 ? '...' : ''}</span></p>
+                ` : html`<p style="color:#999;">暂无排期</p>`}
+                <div class="plan-title" style="margin-top:4px;"><span class="field-icon">💰 预算核对</span></div>
+                ${budget ? html`
+                  <p><span class="field-value">计划¥${budget.planned_budget?.toLocaleString() || '0'} / 实际¥${budget.actual_budget?.toLocaleString() || '0'} · 差异${budget.variance >= 0 ? '+' : ''}¥${Math.abs(budget.variance)?.toLocaleString() || '0'}</span></p>
+                ` : html`<p style="color:#999;">暂无核对</p>`}
+                <div class="plan-title" style="margin-top:4px;"><span class="field-icon">📊 效果复盘</span></div>
+                ${effect ? html`
+                  <p><span class="field-value">曝光${effect.impressions?.toLocaleString() || '0'}次 · CTR ${effect.click_rate?.toFixed(1) || '0'}% · CVR ${effect.conversion_rate?.toFixed(1) || '0'}%</span></p>
+                ` : html`<p style="color:#999;">暂无数据</p>`}
+              </div>
+            `
+          })}
         </div>
       </div>
 

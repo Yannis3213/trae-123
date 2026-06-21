@@ -39,6 +39,7 @@ class PlanDetail extends LitElement {
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-wrap: wrap;
     }
     .status-tag {
       display: inline-block;
@@ -169,7 +170,6 @@ class PlanDetail extends LitElement {
     .corr-item h4 { font-size: 13px; color: #744210; margin-bottom: 6px; }
     .corr-item.final h4 { color: #22543d; }
     .corr-item p { color: #555; line-height: 1.6; }
-    .corr-item .meta { font-size: 12px; color: #999; margin-top: 6px; }
 
     .action-bar {
       display: flex;
@@ -179,6 +179,8 @@ class PlanDetail extends LitElement {
       border-radius: 8px;
       box-shadow: 0 1px 3px rgba(0,0,0,0.06);
       margin-bottom: 16px;
+      align-items: center;
+      flex-wrap: wrap;
     }
     .action-btn {
       padding: 8px 18px;
@@ -196,12 +198,6 @@ class PlanDetail extends LitElement {
     .action-btn.warning:hover { background: #c05621; }
     .action-btn.danger { background: #e53e3e; color: white; }
     .action-btn.secondary { background: #e2e8f0; color: #2d3748; }
-
-    .hint {
-      font-size: 12px;
-      color: #999;
-      padding: 0 22px 14px;
-    }
 
     .modal-mask {
       position: fixed;
@@ -285,6 +281,12 @@ class PlanDetail extends LitElement {
       color: #744210;
     }
     .alert-correction strong { color: #c05621; }
+
+    .role-hint {
+      font-size: 12px;
+      color: #999;
+      padding: 6px 0;
+    }
   `
 
   constructor() {
@@ -314,6 +316,10 @@ class PlanDetail extends LitElement {
     }
   }
 
+  notifyDataChanged() {
+    this.dispatchEvent(new CustomEvent('data-changed', { bubbles: true, composed: true }))
+  }
+
   canDispatch() {
     return this.user.role === ROLES.CREATIVE_DIR &&
       this.data?.plan?.status === '待派发'
@@ -340,6 +346,7 @@ class PlanDetail extends LitElement {
     try {
       await api.dispatchPlan(this.planId)
       alert('派发成功')
+      this.notifyDataChanged()
       await this.loadDetail()
     } catch (e) {
       alert(e.message)
@@ -356,6 +363,7 @@ class PlanDetail extends LitElement {
       await api.processPlan(this.planId, this._processForm)
       alert('操作成功')
       this.showProcess = false
+      this.notifyDataChanged()
       await this.loadDetail()
     } catch (e) {
       alert(e.message)
@@ -376,6 +384,7 @@ class PlanDetail extends LitElement {
       await api.submitCorrection(this.planId, this._correctionForm)
       alert('补正提交成功')
       this.showCorrection = false
+      this.notifyDataChanged()
       await this.loadDetail()
     } catch (e) {
       alert(e.message)
@@ -385,8 +394,9 @@ class PlanDetail extends LitElement {
   async handleApprove() {
     if (!confirm('确认复核通过并归档吗？')) return
     try {
-      await api.reviewPlan(this.planId, 'approve')
+      await api.reviewPlan(this.planId, 'approve', '复核通过')
       alert('复核通过，已归档')
+      this.notifyDataChanged()
       await this.loadDetail()
     } catch (e) {
       alert(e.message)
@@ -399,10 +409,15 @@ class PlanDetail extends LitElement {
   }
 
   async handleReject() {
+    if (!this._rejectRemark || this._rejectRemark.trim() === '') {
+      alert('请填写驳回原因')
+      return
+    }
     try {
-      await api.reviewPlan(this.planId, 'reject')
+      await api.reviewPlan(this.planId, 'reject', this._rejectRemark)
       alert('已驳回，退回重新处理')
       this.showReject = false
+      this.notifyDataChanged()
       await this.loadDetail()
     } catch (e) {
       alert(e.message)
@@ -439,21 +454,21 @@ class PlanDetail extends LitElement {
 
         <div class="meta-row">
           <div class="meta-item">
-          <div class="label">客户名称</div>
-          <div class="value">${plan.client_name}</div>
-        </div>
+            <div class="label">客户名称</div>
+            <div class="value">${plan.client_name}</div>
+          </div>
           <div class="meta-item">
-          <div class="label">总预算</div>
-          <div class="value">¥${plan.total_budget ? plan.total_budget.toLocaleString() : '0'}</div>
-        </div>
+            <div class="label">总预算</div>
+            <div class="value">¥${plan.total_budget ? plan.total_budget.toLocaleString() : '0'}</div>
+          </div>
           <div class="meta-item">
-          <div class="label">截止日期</div>
-          <div class="value">${plan.deadline ? new Date(plan.deadline).toLocaleDateString('zh-CN') : '-'}</div>
-        </div>
+            <div class="label">截止日期</div>
+            <div class="value">${plan.deadline ? new Date(plan.deadline).toLocaleDateString('zh-CN') : '-'}</div>
+          </div>
           <div class="meta-item">
-          <div class="label">创建时间</div>
-          <div class="value">${plan.created_at ? new Date(plan.created_at).toLocaleString('zh-CN') : '-'}</div>
-        </div>
+            <div class="label">创建时间</div>
+            <div class="value">${plan.created_at ? new Date(plan.created_at).toLocaleString('zh-CN') : '-'}</div>
+          </div>
         </div>
 
         ${plan.description ? html`<div class="description">${plan.description}</div>` : ''}
@@ -462,24 +477,26 @@ class PlanDetail extends LitElement {
       <div class="action-bar">
         ${this.canDispatch() ? html`
           <button class="action-btn primary" @click=${this.handleDispatch}>派发处理</button>
-          <span style="color:#999;font-size:12px;align-self:center;">作为创意主管领取并开始处理</span>
+          <span class="role-hint">作为创意主管领取并开始处理</span>
         ` : ''}
-
         ${this.canProcess() ? html`
           <button class="action-btn success" @click=${this.openProcess}>处理操作</button>
+          <span class="role-hint">当前由您处理中</span>
         ` : ''}
-
         ${this.canCorrection() ? html`
           <button class="action-btn warning" @click=${this.openCorrection}>补正提交</button>
+          <span class="role-hint">此单据需要您补正</span>
         ` : ''}
-
         ${this.canReview() ? html`
           <button class="action-btn primary" @click=${this.handleApprove}>复核通过并归档</button>
           <button class="action-btn danger" @click=${this.openReject}>复核驳回</button>
+          <span class="role-hint">作为客户总监进行复核</span>
         ` : ''}
-
         ${plan.status === '已关闭' ? html`
-          <span style="color:#38a169;font-size:13px;align-self:center;">✓ 已完成复核归档</span>
+          <span style="color:#38a169;font-size:13px;">✓ 已完成复核归档</span>
+        ` : ''}
+        ${!this.canDispatch() && !this.canProcess() && !this.canCorrection() && !this.canReview() && plan.status !== '已关闭' ? html`
+          <span class="role-hint">当前角色无操作权限</span>
         ` : ''}
       </div>
 
@@ -509,6 +526,7 @@ class PlanDetail extends LitElement {
           <div class="info-row"><div class="k">创建时间</div><div class="v">${plan.created_at ? new Date(plan.created_at).toLocaleString('zh-CN') : '-'}</div></div>
           <div class="info-row"><div class="k">更新时间</div><div class="v">${plan.updated_at ? new Date(plan.updated_at).toLocaleString('zh-CN') : '-'}</div></div>
           <div class="info-row"><div class="k">归档时间</div><div class="v">${plan.closed_at ? new Date(plan.closed_at).toLocaleString('zh-CN') : '-'}</div></div>
+          ${plan.need_correction ? html`<div class="info-row"><div class="k">待补正</div><div class="v" style="color:#dd6b20;">是 — ${plan.last_correction || ''}</div></div>` : ''}
         </div>
       ` : ''}
 
@@ -589,7 +607,7 @@ class PlanDetail extends LitElement {
           ${this.data.corrections?.length ? html`
             ${this.data.corrections.map(c => html`
               <div class="corr-item ${c.is_final ? 'final' : ''}">
-                <h4>${c.is_final ? '✓ 补正提交' : '⚠ 退回补正'} — ${c.operator_name} · ${new Date(c.created_at).toLocaleString('zh-CN')}</h4>
+                <h4>${c.is_final ? '✓ 补正提交' : '⚠ 退回补正/驳回'} — ${c.operator_name} · ${new Date(c.created_at).toLocaleString('zh-CN')}</h4>
                 <p><strong>原因：</strong>${c.reason}</p>
                 ${c.content ? html`<p><strong>内容：</strong>${c.content}</p>` : ''}
               </div>
@@ -619,7 +637,7 @@ class PlanDetail extends LitElement {
                 </div>
               ` : ''}
               <div class="form-field">
-                <label>${this._processForm?.action === 'return_correction' ? '退回原因' : '处理备注'}</label>
+                <label>${this._processForm?.action === 'return_correction' ? '退回原因 *' : '处理备注'}</label>
                 <textarea .value=${this._processForm?.remark || ''}
                   @input=${e => this._processForm.remark = e.target.value}
                   placeholder=${this._processForm?.action === 'return_correction' ? '请详细说明需要补正的内容...' : '处理说明...'}></textarea>
@@ -664,9 +682,15 @@ class PlanDetail extends LitElement {
           <div class="modal">
             <div class="modal-header"><h3>复核驳回</h3><button class="cancel-btn" @click=${() => this.showReject = false}>×</button></div>
             <div class="modal-body">
-              <p style="font-size:13px;color:#555;line-height:1.7;">
-                确定要驳回该媒介计划单吗？创意主管需要重新处理后再提交复核。
+              <p style="font-size:13px;color:#555;line-height:1.7;margin-bottom:14px;">
+                确定要驳回该媒介计划单吗？创意主管需要重新处理后再提交复核。驳回原因将留痕入库。
               </p>
+              <div class="form-field">
+                <label>驳回原因 *</label>
+                <textarea .value=${this._rejectRemark || ''}
+                  @input=${e => this._rejectRemark = e.target.value}
+                  placeholder="请详细说明驳回原因，如：数据来源不一致、预算超标等..."></textarea>
+              </div>
             </div>
             <div class="modal-footer">
               <button class="cancel-btn" @click=${() => this.showReject = false}>取消</button>
