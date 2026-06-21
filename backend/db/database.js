@@ -4,6 +4,7 @@ const path = require('path');
 
 let db = null;
 let SQL = null;
+let inTransaction = false;
 const dbPath = path.join(__dirname, '..', 'cross_border.db');
 
 async function initDatabase() {
@@ -43,6 +44,14 @@ async function initDatabase() {
       exception_reason TEXT,
       remark TEXT,
       created_by TEXT,
+      created_by_id INTEGER,
+      verified_by TEXT,
+      verified_by_id INTEGER,
+      reviewed_by TEXT,
+      reviewed_by_id INTEGER,
+      verified_at DATETIME,
+      reviewed_at DATETIME,
+      audit_status TEXT DEFAULT '待审计',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -55,10 +64,14 @@ async function initDatabase() {
       from_status TEXT,
       to_status TEXT,
       operator TEXT NOT NULL,
+      operator_id INTEGER,
       operator_role TEXT NOT NULL,
       evidence TEXT,
       exception_reason TEXT,
       remark TEXT,
+      operation_stage TEXT,
+      ip_address TEXT,
+      user_agent TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -70,10 +83,13 @@ async function initDatabase() {
       reason TEXT NOT NULL,
       evidence TEXT,
       submitter TEXT NOT NULL,
+      submitter_id INTEGER,
       handler TEXT,
+      handler_id INTEGER,
       reject_reason TEXT,
       correction_content TEXT,
       resubmit_count INTEGER DEFAULT 0,
+      audit_remark TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -84,8 +100,10 @@ async function initDatabase() {
       order_id INTEGER NOT NULL,
       action TEXT NOT NULL,
       operator TEXT NOT NULL,
+      operator_id INTEGER,
       operator_role TEXT NOT NULL,
       remark TEXT,
+      ip_address TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `;
@@ -96,7 +114,7 @@ async function initDatabase() {
 }
 
 function saveDatabase() {
-  if (db) {
+  if (db && !inTransaction) {
     const data = db.export();
     const buffer = Buffer.from(data);
     fs.writeFileSync(dbPath, buffer);
@@ -141,13 +159,20 @@ function exec(sql) {
 }
 
 function transaction(fn) {
+  inTransaction = true;
   db.exec('BEGIN TRANSACTION');
   try {
     fn();
     db.exec('COMMIT');
+    inTransaction = false;
     saveDatabase();
   } catch (err) {
-    db.exec('ROLLBACK');
+    try {
+      db.exec('ROLLBACK');
+    } catch (rollbackErr) {
+      // ignore rollback error
+    }
+    inTransaction = false;
     throw err;
   }
 }

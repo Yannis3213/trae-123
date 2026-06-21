@@ -6,6 +6,67 @@ const router = new Router({ prefix: '/api/orders' });
 const VALID_STATUSES = ['待签收', '异常回传', '签收完成'];
 const VALID_RECORD_TYPES = ['正常', '缺材料', '逾期', '退回补正', '状态冲突'];
 
+const ROLE_OPERATIONS = {
+  '运营专员': ['订单登记', '信息更新'],
+  '仓配主管': ['过程核验'],
+  '店铺负责人': ['复核归档'],
+};
+
+const STATUS_TRANSITIONS = {
+  '运营专员': {
+    '订单登记': { from: [null], to: ['待签收'] },
+    '信息更新': { from: ['待签收'], to: ['待签收'] },
+  },
+  '仓配主管': {
+    '过程核验': { from: ['待签收'], to: ['待签收', '异常回传'] },
+  },
+  '店铺负责人': {
+    '复核归档': { from: ['待签收', '异常回传'], to: ['待签收', '签收完成'] },
+  },
+};
+
+const RECORD_TYPE_MAPPING = {
+  '异常回传': {
+    '缺材料': '缺少必要清关材料',
+    '逾期': '物流配送逾期',
+    '状态冲突': '系统与物流状态不一致',
+    '退回补正': '材料不全需补正',
+  },
+};
+
+function validateRolePermission(operator_role, operation_type) {
+  const allowedOps = ROLE_OPERATIONS[operator_role];
+  if (!allowedOps || !allowedOps.includes(operation_type)) {
+    return {
+      valid: false,
+      message: `${operator_role}无权执行「${operation_type}」操作`
+    };
+  }
+  return { valid: true };
+}
+
+function validateStatusTransition(operator_role, operation_type, from_status, to_status) {
+  const transitions = STATUS_TRANSITIONS[operator_role]?.[operation_type];
+  if (!transitions) {
+    return {
+      valid: false,
+      message: `未定义的操作类型：${operation_type}`
+    };
+  }
+
+  const fromValid = transitions.from.includes(from_status);
+  const toValid = transitions.to.includes(to_status);
+
+  if (!fromValid || !toValid) {
+    return {
+      valid: false,
+      message: `${operator_role}执行「${operation_type}」时，无法从「${from_status || '空'}」变更为「${to_status}」。允许的流转：${transitions.from.join('/')} → ${transitions.to.join('/')}`
+    };
+  }
+
+  return { valid: true };
+}
+
 function generateOrderNo() {
   const date = new Date();
   const y = date.getFullYear();
@@ -93,6 +154,20 @@ router.post('/', async (ctx) => {
     tracking_no, evidence, remark, operator = '张运营', operator_role = '运营专员'
   } = body;
 
+  const permCheck = validateRolePermission(operator_role, '订单登记');
+  if (!permCheck.valid) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: permCheck.message };
+    return;
+  }
+
+  const statusCheck = validateStatusTransition(operator_role, '订单登记', null, '待签收');
+  if (!statusCheck.valid) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: statusCheck.message };
+    return;
+  }
+
   const order_no = generateOrderNo();
   const record_type = '正常';
   const status = '待签收';
@@ -141,6 +216,19 @@ router.put('/:id/status', async (ctx) => {
     return;
   }
 
+  if (!operation_type) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '请指定操作类型（订单登记/过程核验/复核归档）' };
+    return;
+  }
+
+  const permCheck = validateRolePermission(operator_role, operation_type);
+  if (!permCheck.valid) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: permCheck.message };
+    return;
+  }
+
   const order = queryOne('SELECT * FROM orders WHERE id = ?', [id]);
 
   if (!order) {
@@ -151,6 +239,13 @@ router.put('/:id/status', async (ctx) => {
 
   const from_status = order.status;
   const to_status = status;
+
+  const statusCheck = validateStatusTransition(operator_role, operation_type, from_status, to_status);
+  if (!statusCheck.valid) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: statusCheck.message };
+    return;
+  }
 
   const updateFields = ['status = ?', 'updated_at = CURRENT_TIMESTAMP'];
   const updateParams = [status];
@@ -181,7 +276,7 @@ router.put('/:id/status', async (ctx) => {
       order_id, order_no, operation_type, from_status, to_status,
       operator, operator_role, evidence, exception_reason, remark
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, order.order_no, operation_type || '状态变更',
+    [id, order.order_no, operation_type,
       from_status, to_status,
       operator, operator_role,
       evidence || order.evidence,
@@ -191,7 +286,7 @@ router.put('/:id/status', async (ctx) => {
 
   ctx.body = {
     success: true,
-    message: '状态更新成功'
+    message: `${operation_type}完成，状态更新成功`
   };
 });
 
@@ -203,6 +298,13 @@ router.put('/:id', async (ctx) => {
     tracking_no, evidence, exception_reason, remark,
     operator = '张运营', operator_role = '运营专员', operation_type = '信息更新'
   } = body;
+
+  const permCheck = validateRolePermission(operator_role, operation_type);
+  if (!permCheck.valid) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: permCheck.message };
+    return;
+  }
 
   const order = queryOne('SELECT * FROM orders WHERE id = ?', [id]);
 
@@ -269,11 +371,34 @@ router.post('/batch-status', async (ctx) => {
     return;
   }
 
+  if (operator_role) {
+    const permCheck = validateRolePermission(operator_role, operation_type || '批量状态变更');
+    if (!permCheck.valid) {
+      ctx.status = 403;
+      ctx.body = { success: false, message: permCheck.message };
+      return;
+    }
+  }
+
   const placeholders = ids.map(() => '?').join(',');
   const orders = query(`SELECT * FROM orders WHERE id IN (${placeholders})`, ids);
 
+  const failedOrders = [];
+  const successOrders = [];
+
   transaction(() => {
     orders.forEach(order => {
+      if (operator_role && operation_type) {
+        const statusCheck = validateStatusTransition(operator_role, operation_type, order.status, status);
+        if (!statusCheck.valid) {
+          failedOrders.push({
+            order_no: order.order_no,
+            reason: statusCheck.message
+          });
+          return;
+        }
+      }
+
       run(
         `UPDATE orders SET
           status = ?,
@@ -297,13 +422,26 @@ router.post('/batch-status', async (ctx) => {
           operator || '系统', operator_role || '系统',
           evidence, exception_reason, remark]
       );
+
+      successOrders.push(order.order_no);
     });
   });
 
-  ctx.body = {
-    success: true,
-    message: `批量更新成功，共 ${orders.length} 条订单`
-  };
+  if (failedOrders.length > 0) {
+    ctx.body = {
+      success: false,
+      message: `部分订单更新失败`,
+      data: {
+        success: successOrders,
+        failed: failedOrders
+      }
+    };
+  } else {
+    ctx.body = {
+      success: true,
+      message: `批量更新成功，共 ${successOrders.length} 条订单`
+    };
+  }
 });
 
 module.exports = router;

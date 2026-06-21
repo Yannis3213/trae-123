@@ -584,6 +584,16 @@ tbody tr:hover {
   font-weight: 500;
 }
 
+.tab-item.tab-disabled {
+  color: #d1d5db;
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.tab-item.tab-disabled:hover {
+  color: #d1d5db;
+}
+
 .step-indicator {
   display: flex;
   align-items: center;

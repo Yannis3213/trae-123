@@ -7,6 +7,18 @@ import OperationTimeline from '../components/OperationTimeline';
 import AppealListByOrder from '../components/AppealListByOrder';
 import AppealCreateModal from '../components/AppealCreateModal';
 
+const ROLE_TAB_MAPPING = {
+  '运营专员': 'register',
+  '仓配主管': 'verify',
+  '店铺负责人': 'review',
+};
+
+const ROLE_TAB_LABELS = {
+  '运营专员': '📝 跨境订单登记（运营专员）',
+  '仓配主管': '🔍 过程核验（仓配主管）',
+  '店铺负责人': '📦 复核归档（店铺负责人）',
+};
+
 function OrderDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -25,7 +37,10 @@ function OrderDetail() {
     amount: 0,
     destination_country: '',
     tracking_no: '',
+    status: '待签收',
+    record_type: '正常',
     evidence: '',
+    exception_reason: '',
     remark: '',
   });
 
@@ -45,9 +60,18 @@ function OrderDetail() {
     remark: '',
   });
 
+  const currentUser = JSON.parse(localStorage.getItem('crossBorderUser') || '{}');
+  const userRole = currentUser.role || '';
+
   useEffect(() => {
     loadDetail();
   }, [id]);
+
+  useEffect(() => {
+    if (userRole && ROLE_TAB_MAPPING[userRole]) {
+      setActiveTab(ROLE_TAB_MAPPING[userRole]);
+    }
+  }, [userRole]);
 
   const loadDetail = async () => {
     setLoading(true);
@@ -65,7 +89,10 @@ function OrderDetail() {
         amount: o.amount || 0,
         destination_country: o.destination_country || '',
         tracking_no: o.tracking_no || '',
+        status: o.status || '待签收',
+        record_type: o.record_type || '正常',
         evidence: o.evidence || '',
+        exception_reason: o.exception_reason || '',
         remark: o.remark || '',
       });
       setVerifyForm({
@@ -94,16 +121,51 @@ function OrderDetail() {
     setTimeout(() => setToast(null), 3000);
   };
 
-  const currentUser = JSON.parse(localStorage.getItem('crossBorderUser') || '{}');
+  const canEditTab = (tabKey) => {
+    if (!userRole) return true;
+    if (userRole === '运营专员' && tabKey === 'register') return true;
+    if (userRole === '仓配主管' && tabKey === 'verify') return true;
+    if (userRole === '店铺负责人' && tabKey === 'review') return true;
+    return false;
+  };
+
+  const getTabDisabledReason = (tabKey) => {
+    if (userRole === '运营专员' && tabKey !== 'register') return '仅运营专员可编辑';
+    if (userRole === '仓配主管' && tabKey !== 'verify') return '仅仓配主管可编辑';
+    if (userRole === '店铺负责人' && tabKey !== 'review') return '仅店铺负责人可编辑';
+    return '';
+  };
 
   const handleRegister = async () => {
     try {
       await orderApi.update(id, {
-        ...registerForm,
+        sku: registerForm.sku,
+        product_name: registerForm.product_name,
+        quantity: registerForm.quantity,
+        amount: registerForm.amount,
+        destination_country: registerForm.destination_country,
+        tracking_no: registerForm.tracking_no,
+        evidence: registerForm.evidence,
+        exception_reason: registerForm.exception_reason,
+        remark: registerForm.remark,
         operator: currentUser.name,
         operator_role: currentUser.role,
         operation_type: '订单登记',
       });
+
+      if (registerForm.status !== order.status) {
+        await orderApi.updateStatus(id, {
+          status: registerForm.status,
+          record_type: registerForm.record_type,
+          evidence: registerForm.evidence,
+          exception_reason: registerForm.exception_reason,
+          remark: registerForm.remark,
+          operation_type: '订单登记',
+          operator: currentUser.name,
+          operator_role: currentUser.role,
+        });
+      }
+
       showToast('订单登记更新成功', 'success');
       loadDetail();
     } catch (err) {
@@ -167,6 +229,17 @@ function OrderDetail() {
     }
   };
 
+  const renderReadOnlyBadge = (tabKey) => {
+    if (!canEditTab(tabKey)) {
+      return (
+        <span className="status-tag status-exception" style={{ marginLeft: '8px', fontSize: '12px' }}>
+          ⚠️ {getTabDisabledReason(tabKey)}
+        </span>
+      );
+    }
+    return null;
+  };
+
   if (loading) {
     return <div>加载中...</div>;
   }
@@ -176,9 +249,9 @@ function OrderDetail() {
   }
 
   const tabs = [
-    { key: 'register', label: '📝 跨境订单登记' },
-    { key: 'verify', label: '🔍 过程核验' },
-    { key: 'review', label: '📦 复核归档' },
+    { key: 'register', label: ROLE_TAB_LABELS['运营专员'] },
+    { key: 'verify', label: ROLE_TAB_LABELS['仓配主管'] },
+    { key: 'review', label: ROLE_TAB_LABELS['店铺负责人'] },
   ];
 
   return (
@@ -197,6 +270,11 @@ function OrderDetail() {
           <span className={`status-tag ${getTypeClass(order.record_type)}`} style={{ marginLeft: '8px' }}>
             {order.record_type}
           </span>
+          {currentUser.name && (
+            <span className="status-tag type-normal" style={{ marginLeft: '8px' }}>
+              👤 {currentUser.name}（{currentUser.role}）
+            </span>
+          )}
         </div>
         <div>
           {order.status === '异常回传' && (
@@ -205,7 +283,7 @@ function OrderDetail() {
             </button>
           )}
           {order.record_type === '退回补正' && (
-            <button className="btn btn-warning" onClick={() => setActiveTab('verify')}>
+            <button className="btn btn-warning" onClick={() => setActiveTab(ROLE_TAB_MAPPING[userRole] || 'verify')}>
               🔄 补正入口
             </button>
           )}
@@ -219,8 +297,9 @@ function OrderDetail() {
               {tabs.map(tab => (
                 <div
                   key={tab.key}
-                  className={`tab-item ${activeTab === tab.key ? 'active' : ''}`}
-                  onClick={() => setActiveTab(tab.key)}
+                  className={`tab-item ${activeTab === tab.key ? 'active' : ''} ${!canEditTab(tab.key) ? 'tab-disabled' : ''}`}
+                  onClick={() => canEditTab(tab.key) && setActiveTab(tab.key)}
+                  title={!canEditTab(tab.key) ? getTabDisabledReason(tab.key) : ''}
                 >
                   {tab.label}
                 </div>
@@ -230,7 +309,39 @@ function OrderDetail() {
             {activeTab === 'register' && (
               <div>
                 <div className="alert alert-info" style={{ marginBottom: '20px' }}>
-                  <strong>说明：</strong>运营专员在此登记跨境订单基础信息，录入订单编号、商品信息、物流信息等，完成订单初始登记。
+                  <strong>说明：</strong>运营专员在此登记跨境订单基础信息，录入订单编号、商品信息、物流信息等，并可设置订单状态、证据和异常原因。
+                  {renderReadOnlyBadge('register')}
+                </div>
+
+                <div className="form-row">
+                  <div className="form-group">
+                    <label className="form-label">订单状态</label>
+                    <select
+                      className="form-select"
+                      value={registerForm.status}
+                      disabled={!canEditTab('register')}
+                      onChange={(e) => setRegisterForm({ ...registerForm, status: e.target.value })}
+                    >
+                      <option value="待签收">待签收</option>
+                      <option value="异常回传">异常回传</option>
+                      <option value="签收完成">签收完成</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">记录类型</label>
+                    <select
+                      className="form-select"
+                      value={registerForm.record_type}
+                      disabled={!canEditTab('register')}
+                      onChange={(e) => setRegisterForm({ ...registerForm, record_type: e.target.value })}
+                    >
+                      <option value="正常">正常</option>
+                      <option value="缺材料">缺材料</option>
+                      <option value="逾期">逾期</option>
+                      <option value="退回补正">退回补正</option>
+                      <option value="状态冲突">状态冲突</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div className="form-row">
@@ -240,6 +351,7 @@ function OrderDetail() {
                       type="text"
                       className="form-input"
                       value={registerForm.sku}
+                      disabled={!canEditTab('register')}
                       onChange={(e) => setRegisterForm({ ...registerForm, sku: e.target.value })}
                     />
                   </div>
@@ -249,6 +361,7 @@ function OrderDetail() {
                       type="text"
                       className="form-input"
                       value={registerForm.product_name}
+                      disabled={!canEditTab('register')}
                       onChange={(e) => setRegisterForm({ ...registerForm, product_name: e.target.value })}
                     />
                   </div>
@@ -261,6 +374,7 @@ function OrderDetail() {
                       type="number"
                       className="form-input"
                       value={registerForm.quantity}
+                      disabled={!canEditTab('register')}
                       onChange={(e) => setRegisterForm({ ...registerForm, quantity: parseInt(e.target.value) || 0 })}
                     />
                   </div>
@@ -270,6 +384,7 @@ function OrderDetail() {
                       type="number"
                       className="form-input"
                       value={registerForm.amount}
+                      disabled={!canEditTab('register')}
                       onChange={(e) => setRegisterForm({ ...registerForm, amount: parseFloat(e.target.value) || 0 })}
                     />
                   </div>
@@ -282,6 +397,7 @@ function OrderDetail() {
                       type="text"
                       className="form-input"
                       value={registerForm.destination_country}
+                      disabled={!canEditTab('register')}
                       onChange={(e) => setRegisterForm({ ...registerForm, destination_country: e.target.value })}
                     />
                   </div>
@@ -291,33 +407,51 @@ function OrderDetail() {
                       type="text"
                       className="form-input"
                       value={registerForm.tracking_no}
+                      disabled={!canEditTab('register')}
                       onChange={(e) => setRegisterForm({ ...registerForm, tracking_no: e.target.value })}
                     />
                   </div>
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">证据文件</label>
+                  <label className="form-label">登记证据</label>
                   <input
                     type="text"
                     className="form-input"
                     placeholder="请输入证据文件名或链接"
                     value={registerForm.evidence}
+                    disabled={!canEditTab('register')}
                     onChange={(e) => setRegisterForm({ ...registerForm, evidence: e.target.value })}
                   />
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">备注</label>
+                  <label className="form-label">异常原因（登记）</label>
+                  <textarea
+                    className="form-textarea"
+                    placeholder="如有异常，请填写异常原因"
+                    value={registerForm.exception_reason}
+                    disabled={!canEditTab('register')}
+                    onChange={(e) => setRegisterForm({ ...registerForm, exception_reason: e.target.value })}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">登记备注</label>
                   <textarea
                     className="form-textarea"
                     value={registerForm.remark}
+                    disabled={!canEditTab('register')}
                     onChange={(e) => setRegisterForm({ ...registerForm, remark: e.target.value })}
                   />
                 </div>
 
                 <div style={{ textAlign: 'right' }}>
-                  <button className="btn btn-primary" onClick={handleRegister}>
+                  <button
+                    className="btn btn-primary"
+                    onClick={handleRegister}
+                    disabled={!canEditTab('register')}
+                  >
                     保存登记信息
                   </button>
                 </div>
@@ -328,6 +462,7 @@ function OrderDetail() {
               <div>
                 <div className="alert alert-warning" style={{ marginBottom: '20px' }}>
                   <strong>说明：</strong>仓配主管在此核验订单物流状态，处理异常情况，更新订单状态、证据和异常原因。
+                  {renderReadOnlyBadge('verify')}
                 </div>
 
                 <div className="form-row">
@@ -336,6 +471,7 @@ function OrderDetail() {
                     <select
                       className="form-select"
                       value={verifyForm.status}
+                      disabled={!canEditTab('verify')}
                       onChange={(e) => setVerifyForm({ ...verifyForm, status: e.target.value })}
                     >
                       <option value="待签收">待签收</option>
@@ -348,6 +484,7 @@ function OrderDetail() {
                     <select
                       className="form-select"
                       value={verifyForm.record_type}
+                      disabled={!canEditTab('verify')}
                       onChange={(e) => setVerifyForm({ ...verifyForm, record_type: e.target.value })}
                     >
                       <option value="正常">正常</option>
@@ -366,16 +503,18 @@ function OrderDetail() {
                     className="form-input"
                     placeholder="请输入核验证据文件名或链接"
                     value={verifyForm.evidence}
+                    disabled={!canEditTab('verify')}
                     onChange={(e) => setVerifyForm({ ...verifyForm, evidence: e.target.value })}
                   />
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">异常原因</label>
+                  <label className="form-label">异常原因（核验）</label>
                   <textarea
                     className="form-textarea"
                     placeholder="如有异常，请填写异常原因"
                     value={verifyForm.exception_reason}
+                    disabled={!canEditTab('verify')}
                     onChange={(e) => setVerifyForm({ ...verifyForm, exception_reason: e.target.value })}
                   />
                 </div>
@@ -385,12 +524,17 @@ function OrderDetail() {
                   <textarea
                     className="form-textarea"
                     value={verifyForm.remark}
+                    disabled={!canEditTab('verify')}
                     onChange={(e) => setVerifyForm({ ...verifyForm, remark: e.target.value })}
                   />
                 </div>
 
                 <div style={{ textAlign: 'right' }}>
-                  <button className="btn btn-primary" onClick={handleVerify}>
+                  <button
+                    className="btn btn-primary"
+                    onClick={handleVerify}
+                    disabled={!canEditTab('verify')}
+                  >
                     提交核验结果
                   </button>
                 </div>
@@ -400,7 +544,8 @@ function OrderDetail() {
             {activeTab === 'review' && (
               <div>
                 <div className="alert alert-info" style={{ marginBottom: '20px' }}>
-                  <strong>说明：</strong>店铺负责人在此复核订单信息，确认签收或归档，最终决定订单状态。
+                  <strong>说明：</strong>店铺负责人在此复核订单信息，确认签收或归档，最终决定订单状态、证据和异常原因。
+                  {renderReadOnlyBadge('review')}
                 </div>
 
                 <div className="form-row">
@@ -409,6 +554,7 @@ function OrderDetail() {
                     <select
                       className="form-select"
                       value={reviewForm.status}
+                      disabled={!canEditTab('review')}
                       onChange={(e) => setReviewForm({ ...reviewForm, status: e.target.value })}
                     >
                       <option value="待签收">待签收</option>
@@ -421,6 +567,7 @@ function OrderDetail() {
                     <select
                       className="form-select"
                       value={reviewForm.record_type}
+                      disabled={!canEditTab('review')}
                       onChange={(e) => setReviewForm({ ...reviewForm, record_type: e.target.value })}
                     >
                       <option value="正常">正常</option>
@@ -439,6 +586,7 @@ function OrderDetail() {
                     className="form-input"
                     placeholder="请输入复核证据文件名或链接"
                     value={reviewForm.evidence}
+                    disabled={!canEditTab('review')}
                     onChange={(e) => setReviewForm({ ...reviewForm, evidence: e.target.value })}
                   />
                 </div>
@@ -449,6 +597,7 @@ function OrderDetail() {
                     className="form-textarea"
                     placeholder="如确认异常，请填写异常原因"
                     value={reviewForm.exception_reason}
+                    disabled={!canEditTab('review')}
                     onChange={(e) => setReviewForm({ ...reviewForm, exception_reason: e.target.value })}
                   />
                 </div>
@@ -458,12 +607,17 @@ function OrderDetail() {
                   <textarea
                     className="form-textarea"
                     value={reviewForm.remark}
+                    disabled={!canEditTab('review')}
                     onChange={(e) => setReviewForm({ ...reviewForm, remark: e.target.value })}
                   />
                 </div>
 
                 <div style={{ textAlign: 'right' }}>
-                  <button className="btn btn-success" onClick={handleReview}>
+                  <button
+                    className="btn btn-success"
+                    onClick={handleReview}
+                    disabled={!canEditTab('review')}
+                  >
                     确认复核归档
                   </button>
                 </div>
@@ -522,9 +676,41 @@ function OrderDetail() {
                 </span>
               </div>
               <div className="detail-item">
-                <span className="detail-label">创建人</span>
-                <span className="detail-value">{order.created_by}</span>
+                <span className="detail-label">审计状态</span>
+                <span className="detail-value">
+                  <span className={`status-tag ${order.audit_status === '已审计' ? 'status-completed' : 'status-pending'}`}>
+                    {order.audit_status}
+                  </span>
+                </span>
               </div>
+            </div>
+
+            <div className="detail-section" style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid #e5e7eb' }}>
+              <h4 style={{ fontSize: '14px', fontWeight: '600', marginBottom: '12px', color: '#374151' }}>处理人员</h4>
+              <div className="detail-item">
+                <span className="detail-label">创建人</span>
+                <span className="detail-value">{order.created_by || '-'}</span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">核验人</span>
+                <span className="detail-value">{order.verified_by || '-'}</span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">复核人</span>
+                <span className="detail-value">{order.reviewed_by || '-'}</span>
+              </div>
+              {order.verified_at && (
+                <div className="detail-item">
+                  <span className="detail-label">核验时间</span>
+                  <span className="detail-value" style={{ fontSize: '12px' }}>{order.verified_at}</span>
+                </div>
+              )}
+              {order.reviewed_at && (
+                <div className="detail-item">
+                  <span className="detail-label">复核时间</span>
+                  <span className="detail-value" style={{ fontSize: '12px' }}>{order.reviewed_at}</span>
+                </div>
+              )}
             </div>
 
             {order.evidence && (

@@ -5,6 +5,48 @@ const router = new Router({ prefix: '/api/appeals' });
 
 const APPEAL_STATUSES = ['待受理', '受理中', '驳回补正', '已完成'];
 
+const APPEAL_ROLE_PERMISSIONS = {
+  '运营专员': ['submit', 'resubmit'],
+  '仓配主管': ['accept'],
+  '店铺负责人': ['accept', 'reject', 'complete'],
+};
+
+const APPEAL_OPERATION_NAMES = {
+  'submit': '提交申诉',
+  'accept': '受理申诉',
+  'reject': '驳回补正',
+  'resubmit': '再次提交',
+  'complete': '申诉完成',
+};
+
+function validateAppealPermission(operator_role, action) {
+  const allowedActions = APPEAL_ROLE_PERMISSIONS[operator_role];
+  if (!allowedActions || !allowedActions.includes(action)) {
+    return {
+      valid: false,
+      message: `${operator_role}无权执行「${APPEAL_OPERATION_NAMES[action] || action}」操作`
+    };
+  }
+  return { valid: true };
+}
+
+function determineRecordTypeByException(exception_reason) {
+  if (!exception_reason) return '异常回传';
+  if (exception_reason.includes('材料') || exception_reason.includes('证明') || exception_reason.includes('认证')) {
+    return '缺材料';
+  }
+  if (exception_reason.includes('逾期') || exception_reason.includes('超时') || exception_reason.includes('延误')) {
+    return '逾期';
+  }
+  if (exception_reason.includes('冲突') || exception_reason.includes('不一致') || exception_reason.includes('不同步')) {
+    return '状态冲突';
+  }
+  if (exception_reason.includes('补正') || exception_reason.includes('退回') || exception_reason.includes('驳回')) {
+    return '退回补正';
+  }
+  return '缺材料';
+}
+
 router.get('/', async (ctx) => {
   const { status, order_no, page = 1, pageSize = 10 } = ctx.query;
   const offset = (page - 1) * pageSize;
@@ -82,6 +124,13 @@ router.post('/', async (ctx) => {
     return;
   }
 
+  const permCheck = validateAppealPermission(submitter_role, 'submit');
+  if (!permCheck.valid) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: permCheck.message };
+    return;
+  }
+
   const order = queryOne('SELECT * FROM orders WHERE id = ?', [order_id]);
 
   if (!order) {
@@ -90,33 +139,67 @@ router.post('/', async (ctx) => {
     return;
   }
 
-  const info = run(
-    `INSERT INTO appeals (
-      order_id, order_no, status, reason, evidence, submitter
-    ) VALUES (?, ?, '待受理', ?, ?, ?)`,
-    [order_id, order.order_no, reason, evidence, submitter]
-  );
+  const newRecordType = determineRecordTypeByException(reason);
 
-  const appealId = info.lastInsertRowid;
+  transaction(() => {
+    const info = run(
+      `INSERT INTO appeals (
+        order_id, order_no, status, reason, evidence, submitter
+      ) VALUES (?, ?, '待受理', ?, ?, ?)`,
+      [order_id, order.order_no, reason, evidence, submitter]
+    );
 
-  run(
-    `INSERT INTO appeal_logs (
-      appeal_id, order_id, action, operator, operator_role, remark
-    ) VALUES (?, ?, '提交申诉', ?, ?, '申诉提交成功')`,
-    [appealId, order_id, submitter, submitter_role]
-  );
+    const appealId = info.lastInsertRowid;
+
+    run(
+      `UPDATE orders SET
+        status = '异常回传',
+        record_type = ?,
+        exception_reason = COALESCE(?, exception_reason),
+        evidence = COALESCE(?, evidence),
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?`,
+      [newRecordType, reason, evidence || null, order_id]
+    );
+
+    run(
+      `INSERT INTO appeal_logs (
+        appeal_id, order_id, action, operator, operator_role, remark
+      ) VALUES (?, ?, '提交申诉', ?, ?, '申诉提交成功，订单状态已更新为异常回传')`,
+      [appealId, order_id, submitter, submitter_role]
+    );
+
+    run(
+      `INSERT INTO operation_logs (
+        order_id, order_no, operation_type, from_status, to_status,
+        operator, operator_role, evidence, exception_reason, remark
+      ) VALUES (?, ?, '申诉提交', ?, ?, ?, ?, ?, ?, ?)`,
+      [order_id, order.order_no,
+        order.status, '异常回传',
+        submitter, submitter_role,
+        evidence || order.evidence,
+        reason,
+        '提交异常申诉，订单状态变更为异常回传']
+    );
+  });
 
   ctx.status = 201;
   ctx.body = {
     success: true,
-    data: { id: appealId },
-    message: '申诉提交成功'
+    message: '申诉提交成功，订单状态已更新为异常回传'
   };
 });
 
 router.put('/:id/accept', async (ctx) => {
   const { id } = ctx.params;
   const { handler = '李仓配', handler_role = '仓配主管', remark } = ctx.request.body;
+
+  const permCheck = validateAppealPermission(handler_role, 'accept');
+  if (!permCheck.valid) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: permCheck.message };
+    return;
+  }
 
   const appeal = queryOne('SELECT * FROM appeals WHERE id = ?', [id]);
 
@@ -126,17 +209,45 @@ router.put('/:id/accept', async (ctx) => {
     return;
   }
 
-  run(
-    `UPDATE appeals SET status = '受理中', handler = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-    [handler, id]
-  );
+  if (appeal.status !== '待受理') {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '当前申诉状态不允许受理' };
+    return;
+  }
 
-  run(
-    `INSERT INTO appeal_logs (
-      appeal_id, order_id, action, operator, operator_role, remark
-    ) VALUES (?, ?, '受理申诉', ?, ?, ?)`,
-    [id, appeal.order_id, handler, handler_role, remark || '申诉已受理']
-  );
+  const order = queryOne('SELECT * FROM orders WHERE id = ?', [appeal.order_id]);
+
+  transaction(() => {
+    run(
+      `UPDATE appeals SET status = '受理中', handler = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [handler, id]
+    );
+
+    run(
+      `UPDATE orders SET remark = COALESCE(?, remark), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [remark || `申诉已受理，处理人：${handler}`, appeal.order_id]
+    );
+
+    run(
+      `INSERT INTO appeal_logs (
+        appeal_id, order_id, action, operator, operator_role, remark
+      ) VALUES (?, ?, '受理申诉', ?, ?, ?)`,
+      [id, appeal.order_id, handler, handler_role, remark || '申诉已受理，正在处理中']
+    );
+
+    run(
+      `INSERT INTO operation_logs (
+        order_id, order_no, operation_type, from_status, to_status,
+        operator, operator_role, evidence, exception_reason, remark
+      ) VALUES (?, ?, '申诉受理', ?, ?, ?, ?, ?, ?, ?)`,
+      [appeal.order_id, order.order_no,
+        order.status, order.status,
+        handler, handler_role,
+        order.evidence,
+        order.exception_reason,
+        remark || '申诉已受理，正在处理中']
+    );
+  });
 
   ctx.body = {
     success: true,
@@ -154,6 +265,13 @@ router.put('/:id/reject', async (ctx) => {
     return;
   }
 
+  const permCheck = validateAppealPermission(handler_role, 'reject');
+  if (!permCheck.valid) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: permCheck.message };
+    return;
+  }
+
   const appeal = queryOne('SELECT * FROM appeals WHERE id = ?', [id]);
 
   if (!appeal) {
@@ -161,6 +279,14 @@ router.put('/:id/reject', async (ctx) => {
     ctx.body = { success: false, message: '申诉不存在' };
     return;
   }
+
+  if (appeal.status !== '受理中') {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '当前申诉状态不允许驳回' };
+    return;
+  }
+
+  const order = queryOne('SELECT * FROM orders WHERE id = ?', [appeal.order_id]);
 
   transaction(() => {
     run(
@@ -174,8 +300,13 @@ router.put('/:id/reject', async (ctx) => {
     );
 
     run(
-      `UPDATE orders SET record_type = '退回补正', updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [appeal.order_id]
+      `UPDATE orders SET
+        record_type = '退回补正',
+        exception_reason = ?,
+        remark = '申诉被驳回，需补正后重新提交',
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?`,
+      [reject_reason, appeal.order_id]
     );
 
     run(
@@ -185,7 +316,6 @@ router.put('/:id/reject', async (ctx) => {
       [id, appeal.order_id, handler, handler_role, reject_reason]
     );
 
-    const order = queryOne('SELECT * FROM orders WHERE id = ?', [appeal.order_id]);
     run(
       `INSERT INTO operation_logs (
         order_id, order_no, operation_type, from_status, to_status,
@@ -194,13 +324,15 @@ router.put('/:id/reject', async (ctx) => {
       [appeal.order_id, order.order_no,
         order.status, order.status,
         handler, handler_role,
-        order.evidence, order.exception_reason, reject_reason]
+        order.evidence,
+        reject_reason,
+        '申诉被驳回，需补正后重新提交']
     );
   });
 
   ctx.body = {
     success: true,
-    message: '申诉已驳回，需补正后重新提交'
+    message: '申诉已驳回，订单标记为退回补正'
   };
 });
 
@@ -214,6 +346,13 @@ router.put('/:id/resubmit', async (ctx) => {
     return;
   }
 
+  const permCheck = validateAppealPermission(submitter_role, 'resubmit');
+  if (!permCheck.valid) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: permCheck.message };
+    return;
+  }
+
   const appeal = queryOne('SELECT * FROM appeals WHERE id = ?', [id]);
 
   if (!appeal) {
@@ -222,29 +361,64 @@ router.put('/:id/resubmit', async (ctx) => {
     return;
   }
 
-  run(
-    `UPDATE appeals SET
-      status = '待受理',
-      correction_content = ?,
-      evidence = COALESCE(?, evidence),
-      resubmit_count = resubmit_count + 1,
-      reject_reason = NULL,
-      handler = NULL,
-      updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?`,
-    [correction_content, evidence || null, id]
-  );
+  if (appeal.status !== '驳回补正') {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '当前申诉状态不允许重新提交' };
+    return;
+  }
 
-  run(
-    `INSERT INTO appeal_logs (
-      appeal_id, order_id, action, operator, operator_role, remark
-    ) VALUES (?, ?, '再次提交', ?, ?, ?)`,
-    [id, appeal.order_id, submitter, submitter_role, correction_content]
-  );
+  const newRecordType = determineRecordTypeByException(correction_content);
+  const order = queryOne('SELECT * FROM orders WHERE id = ?', [appeal.order_id]);
+
+  transaction(() => {
+    run(
+      `UPDATE appeals SET
+        status = '待受理',
+        correction_content = ?,
+        evidence = COALESCE(?, evidence),
+        resubmit_count = resubmit_count + 1,
+        reject_reason = NULL,
+        handler = NULL,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?`,
+      [correction_content, evidence || null, id]
+    );
+
+    run(
+      `UPDATE orders SET
+        status = '异常回传',
+        record_type = ?,
+        exception_reason = ?,
+        evidence = COALESCE(?, evidence),
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?`,
+      [newRecordType, correction_content, evidence || null, appeal.order_id]
+    );
+
+    run(
+      `INSERT INTO appeal_logs (
+        appeal_id, order_id, action, operator, operator_role, remark
+      ) VALUES (?, ?, '再次提交', ?, ?, ?)`,
+      [id, appeal.order_id, submitter, submitter_role, correction_content]
+    );
+
+    run(
+      `INSERT INTO operation_logs (
+        order_id, order_no, operation_type, from_status, to_status,
+        operator, operator_role, evidence, exception_reason, remark
+      ) VALUES (?, ?, '申诉再次提交', ?, ?, ?, ?, ?, ?, ?)`,
+      [appeal.order_id, order.order_no,
+        order.status, '异常回传',
+        submitter, submitter_role,
+        evidence || order.evidence,
+        correction_content,
+        '申诉补正后重新提交，等待受理']
+    );
+  });
 
   ctx.body = {
     success: true,
-    message: '补正后重新提交成功'
+    message: '补正后重新提交成功，订单状态已更新'
   };
 });
 
@@ -252,6 +426,13 @@ router.put('/:id/complete', async (ctx) => {
   const { id } = ctx.params;
   const { handler = '王店铺', handler_role = '店铺负责人', new_status = '签收完成' } = ctx.request.body;
 
+  const permCheck = validateAppealPermission(handler_role, 'complete');
+  if (!permCheck.valid) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: permCheck.message };
+    return;
+  }
+
   const appeal = queryOne('SELECT * FROM appeals WHERE id = ?', [id]);
 
   if (!appeal) {
@@ -259,6 +440,14 @@ router.put('/:id/complete', async (ctx) => {
     ctx.body = { success: false, message: '申诉不存在' };
     return;
   }
+
+  if (appeal.status !== '受理中') {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '当前申诉状态不允许完成' };
+    return;
+  }
+
+  const order = queryOne('SELECT * FROM orders WHERE id = ?', [appeal.order_id]);
 
   transaction(() => {
     run(
@@ -271,6 +460,7 @@ router.put('/:id/complete', async (ctx) => {
         status = ?,
         record_type = '正常',
         exception_reason = NULL,
+        remark = '申诉处理完成，已恢复正常',
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?`,
       [new_status, appeal.order_id]
@@ -283,22 +473,23 @@ router.put('/:id/complete', async (ctx) => {
       [id, appeal.order_id, handler, handler_role]
     );
 
-    const order = queryOne('SELECT * FROM orders WHERE id = ?', [appeal.order_id]);
     run(
       `INSERT INTO operation_logs (
         order_id, order_no, operation_type, from_status, to_status,
         operator, operator_role, evidence, exception_reason, remark
-      ) VALUES (?, ?, '申诉完成状态更新', ?, ?, ?, ?, ?, ?, '申诉通过，状态更新')`,
+      ) VALUES (?, ?, '申诉完成', ?, ?, ?, ?, ?, ?, '申诉通过，订单状态更新')`,
       [appeal.order_id, order.order_no,
         order.status, new_status,
         handler, handler_role,
-        order.evidence, null, '申诉通过，状态更新']
+        order.evidence,
+        null,
+        '申诉通过，订单状态已更新为正常']
     );
   });
 
   ctx.body = {
     success: true,
-    message: '申诉处理完成，订单状态已更新'
+    message: '申诉处理完成，订单状态已更新为签收完成'
   };
 });
 
