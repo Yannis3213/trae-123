@@ -1,0 +1,226 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { api, ACTION_LABEL } from '@/lib/api';
+
+const ALL_MISSING_FIELDS = [
+  { key: 'reader_card_no', label: '读者证号' },
+  { key: 'reader_name', label: '读者姓名' },
+  { key: 'book_isbn', label: '图书ISBN' },
+  { key: 'book_title', label: '图书题名' },
+  { key: 'borrow_date', label: '借阅日期' },
+  { key: 'due_date', label: '应还日期' },
+  { key: 'return_date', label: '实际归还日期' },
+  { key: 'overdue_fee', label: '逾期费用金额' },
+  { key: 'overdue_fee_paid_proof', label: '逾期费用缴纳凭证' },
+];
+
+export default function ActionModal({ open, onClose, mode, record, onSuccess }) {
+  const [form, setForm] = useState({
+    evidence: '', exceptionReason: '', remark: '',
+    missingFields: [], updateData: {},
+  });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [step, setStep] = useState(1);
+
+  useEffect(() => {
+    if (open && record) {
+      setForm({
+        evidence: '', exceptionReason: '', remark: '',
+        missingFields: record.info_missing_fields || [],
+        updateData: {
+          reader_card_no: record.reader_card_no || '',
+          reader_name: record.reader_name || '',
+          book_isbn: record.book_isbn || '',
+          book_title: record.book_title || '',
+          borrow_date: record.borrow_date || '',
+          due_date: record.due_date || '',
+          return_date: record.return_date || '',
+          overdue_days: record.overdue_days ?? '',
+          overdue_fee: record.overdue_fee ?? '',
+        },
+      });
+      setStep(1);
+      setError('');
+    }
+  }, [open, record, mode]);
+
+  if (!open) return null;
+
+  const titles = {
+    request_correct: '发起补正（借阅登记/逾期处理信息不齐 → 停在原队列）',
+    correct: '补正借阅记录信息（借阅登记员）',
+    process: '办理核验（借阅审核主管）',
+    recheck: '复核（图书馆复核负责人）',
+    archive: '归档（图书馆复核负责人）',
+  };
+
+  const canNext = () => {
+    if (mode === 'request_correct') return form.missingFields.length > 0;
+    return true;
+  };
+
+  const submit = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const payload = {
+        borrow_record_id: record.id,
+        evidence: form.evidence,
+        exception_reason: form.exceptionReason,
+        remark: form.remark,
+      };
+      if (mode === 'request_correct') {
+        payload.missing_fields = form.missingFields;
+        await api.requestCorrect(payload);
+      } else if (mode === 'correct') {
+        payload.update_data = form.updateData;
+        payload.missing_fields = form.missingFields;
+        await api.correct(payload);
+      } else if (mode === 'process') {
+        await api.process(payload);
+      } else if (mode === 'recheck') {
+        await api.recheck(payload);
+      } else if (mode === 'archive') {
+        await api.archive(payload);
+      }
+      setLoading(false);
+      onSuccess && onSuccess();
+      onClose();
+    } catch (err) {
+      setLoading(false);
+      setError(err.message);
+    }
+  };
+
+  const toggleField = (key) => {
+    setForm(prev => ({
+      ...prev,
+      missingFields: prev.missingFields.includes(key)
+        ? prev.missingFields.filter(k => k !== key)
+        : [...prev.missingFields, key],
+    }));
+  };
+
+  const upd = (k, v) => setForm(prev => ({
+    ...prev, updateData: { ...prev.updateData, [k]: v },
+  }));
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3 className="font-bold text-slate-800">{titles[mode] || ACTION_LABEL[mode]}</h3>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">×</button>
+        </div>
+        <div className="modal-body">
+          <div className="mb-4 flex items-center gap-2 text-xs">
+            <div className={`px-2 py-1 rounded-full font-semibold ${step >= 1 ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-500'}`}>1. 借阅记录信息</div>
+            <div className="text-slate-300">→</div>
+            <div className={`px-2 py-1 rounded-full font-semibold ${step >= 2 ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-500'}`}>2. 状态·证据·异常原因</div>
+          </div>
+
+          {error && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-2.5 mb-4">{error}</div>}
+
+          {step === 1 && (
+            <div className="space-y-4">
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                <div className="text-xs font-semibold text-slate-500 mb-2">当前借阅记录（主线对象）</div>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                  <div><span className="text-slate-500">借阅记录ID：</span><code className="font-mono">{record.id}</code></div>
+                  <div><span className="text-slate-500">当前状态：</span><span className="font-semibold">{record.status}</span></div>
+                  <div><span className="text-slate-500">读者：</span>{record.reader_name}（{record.reader_card_no}）</div>
+                  <div><span className="text-slate-500">图书：</span>{record.book_title}</div>
+                </div>
+              </div>
+
+              {mode === 'request_correct' && (
+                <div>
+                  <label className="label">选择需补正的信息缺失字段（借阅登记/逾期处理信息不齐）</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {ALL_MISSING_FIELDS.map(f => (
+                      <label key={f.key} className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition ${form.missingFields.includes(f.key) ? 'border-amber-400 bg-amber-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
+                        <input type="checkbox" checked={form.missingFields.includes(f.key)} onChange={() => toggleField(f.key)} />
+                        <span className="text-sm">{f.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-xs text-amber-600 mt-2">勾选后，借阅记录将停在原队列（pending_correction），不进入下一流程。</p>
+                </div>
+              )}
+
+              {mode === 'correct' && (
+                <div className="field-grid">
+                  <div><label className="label">读者证号</label><input className="input" value={form.updateData.reader_card_no} onChange={e => upd('reader_card_no', e.target.value)} /></div>
+                  <div><label className="label">读者姓名</label><input className="input" value={form.updateData.reader_name} onChange={e => upd('reader_name', e.target.value)} /></div>
+                  <div><label className="label">图书ISBN</label><input className="input" value={form.updateData.book_isbn} onChange={e => upd('book_isbn', e.target.value)} /></div>
+                  <div><label className="label">图书题名</label><input className="input" value={form.updateData.book_title} onChange={e => upd('book_title', e.target.value)} /></div>
+                  <div><label className="label">借阅日期</label><input type="date" className="input" value={form.updateData.borrow_date} onChange={e => upd('borrow_date', e.target.value)} /></div>
+                  <div><label className="label">应还日期</label><input type="date" className="input" value={form.updateData.due_date} onChange={e => upd('due_date', e.target.value)} /></div>
+                  <div><label className="label">实际归还日期</label><input type="date" className="input" value={form.updateData.return_date} onChange={e => upd('return_date', e.target.value)} /></div>
+                  <div><label className="label">逾期天数</label><input type="number" className="input" value={form.updateData.overdue_days} onChange={e => upd('overdue_days', e.target.value === '' ? '' : Number(e.target.value))} /></div>
+                  <div className="full"><label className="label">逾期费用（元）</label><input type="number" step="0.01" className="input" value={form.updateData.overdue_fee} onChange={e => upd('overdue_fee', e.target.value === '' ? '' : Number(e.target.value))} /></div>
+                </div>
+              )}
+
+              {(mode === 'process' || mode === 'recheck' || mode === 'archive') && (
+                <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3">
+                  <p className="text-xs text-indigo-700">
+                    <strong>下一步状态流转：</strong>
+                    {mode === 'process' && ' registered/under_review → reviewed；填写异常原因则 → pending_recheck（需复核）'}
+                    {mode === 'recheck' && ' 不填异常原因：复核通过 → reviewed；填异常原因：退回 → rejected'}
+                    {mode === 'archive' && ' reviewed → archived；若借阅登记/逾期处理信息不齐，会拒绝归档（停在原队列）'}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="space-y-4">
+              <div>
+                <label className="label">证据（文件名/说明，同步写入审计轨迹）</label>
+                <input className="input" placeholder="如：逾期缴费凭证_br003.png / 归还确认单.jpg / 归档清单_202606.pdf"
+                  value={form.evidence} onChange={e => setForm({ ...form, evidence: e.target.value })} />
+              </div>
+              <div>
+                <label className="label">异常原因
+                  <span className="ml-1 text-slate-400 font-normal">
+                    ({mode === 'process' ? '填写则进入待复核，留空=正常办理' : mode === 'recheck' ? '填写=退回，留空=复核通过' : '可选'})
+                  </span>
+                </label>
+                <textarea className="textarea" placeholder="若无异常请留空"
+                  value={form.exceptionReason} onChange={e => setForm({ ...form, exceptionReason: e.target.value })} />
+              </div>
+              <div>
+                <label className="label">操作备注</label>
+                <textarea className="textarea" placeholder="可选"
+                  value={form.remark} onChange={e => setForm({ ...form, remark: e.target.value })} />
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-600 space-y-1">
+                <div>📌 提交后同步：</div>
+                <div>• 借阅记录.status 回写（唯一状态口径）</div>
+                <div>• 审计轨迹新增 from_status → to_status，可完整追溯</div>
+                <div>• 列表、详情、统计使用同一份借阅记录状态</div>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="modal-footer">
+          <button onClick={onClose} className="btn btn-secondary" disabled={loading}>取消</button>
+          {step === 1 ? (
+            <button className="btn btn-primary" onClick={() => setStep(2)} disabled={!canNext() || loading}>下一步：证据与原因 →</button>
+          ) : (
+            <>
+              <button className="btn btn-secondary" onClick={() => setStep(1)} disabled={loading}>← 上一步</button>
+              <button className="btn btn-success" onClick={submit} disabled={loading}>
+                {loading ? '提交中...' : '确认提交（写入审计轨迹）'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
