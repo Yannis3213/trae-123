@@ -65,6 +65,10 @@ function camelForm(f: any): InspectionForm {
     inspectorId: f.inspector_id,
     status: f.status as FormStatus,
     priority: f.priority,
+    version: f.version ?? 1,
+    previousHandlerResult: f.previous_handler_result ?? null,
+    reviewConclusion: f.review_conclusion ?? null,
+    anomalyStopReason: f.anomaly_stop_reason ?? null,
     createdAt: f.created_at,
     updatedAt: f.updated_at,
   };
@@ -188,11 +192,12 @@ export async function fetchFormDetail(id: number): Promise<InspectionDetail> {
 export async function submitAction(
   id: number,
   action: string,
-  data?: Record<string, unknown>
+  data?: Record<string, unknown>,
+  version?: number
 ): Promise<{ success: boolean; form: InspectionForm }> {
   const res = await request<any>(`/api/inspections/${id}/action`, {
     method: "POST",
-    body: JSON.stringify({ action, data }),
+    body: JSON.stringify({ action, data, version }),
   });
   return { success: res.success, form: camelForm(res.form) };
 }
@@ -200,11 +205,12 @@ export async function submitAction(
 export async function batchAction(
   ids: number[],
   action: string,
-  data?: Record<string, unknown>
+  data?: Record<string, unknown>,
+  versions?: Record<number, number>
 ): Promise<{ results: BatchResult[] }> {
   const res = await request<any>("/api/inspections/batch", {
     method: "POST",
-    body: JSON.stringify({ ids, action, data }),
+    body: JSON.stringify({ ids, action, data, versions }),
   });
   return { results: res.results.map(camelBatchResult) };
 }

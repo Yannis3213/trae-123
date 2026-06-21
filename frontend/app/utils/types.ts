@@ -21,6 +21,10 @@ export interface InspectionForm {
   inspectorId: number;
   status: FormStatus;
   priority: string;
+  version: number;
+  previousHandlerResult: string | null;
+  reviewConclusion: string | null;
+  anomalyStopReason: string | null;
   createdAt: string;
   updatedAt: string;
 }

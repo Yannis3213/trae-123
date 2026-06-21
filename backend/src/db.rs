@@ -35,6 +35,10 @@ pub fn init_schema(pool: &DbPool) {
             inspector_id INTEGER NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending_sign' CHECK(status IN ('pending_sign','inspecting','anomaly_reported','fault_confirmed','repair_submitted','repair_accepted','normal_complete','returned','correcting')),
             priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('normal','urgent')),
+            version INTEGER NOT NULL DEFAULT 1,
+            previous_handler_result TEXT,
+            review_conclusion TEXT,
+            anomaly_stop_reason TEXT,
             created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now')),
             FOREIGN KEY (inspector_id) REFERENCES users(id)
@@ -142,24 +146,24 @@ fn seed_data(conn: &rusqlite::Connection) {
     .unwrap();
 
     conn.execute(
-        "INSERT INTO inspection_forms (form_no, station_name, pile_id, pile_type, inspector_id, status, priority) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        params!["INS-2024-001", "城南充电站", "P-001", "DC", 2, "pending_sign", "normal"],
+        "INSERT INTO inspection_forms (form_no, station_name, pile_id, pile_type, inspector_id, status, priority, version, previous_handler_result, review_conclusion, anomaly_stop_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params!["INS-2024-001", "城南充电站", "P-001", "DC", 2, "pending_sign", "normal", 1, None::<String>, None::<String>, None::<String>],
     )
     .unwrap();
 
     let form1_id = conn.last_insert_rowid();
 
     conn.execute(
-        "INSERT INTO inspection_forms (form_no, station_name, pile_id, pile_type, inspector_id, status, priority) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        params!["INS-2024-002", "城北充电站", "P-002", "AC", 2, "inspecting", "urgent"],
+        "INSERT INTO inspection_forms (form_no, station_name, pile_id, pile_type, inspector_id, status, priority, version, previous_handler_result, review_conclusion, anomaly_stop_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params!["INS-2024-002", "城北充电站", "P-002", "AC", 2, "inspecting", "urgent", 2, "signed:巡检员张三", None::<String>, None::<String>],
     )
     .unwrap();
 
     let form2_id = conn.last_insert_rowid();
 
     conn.execute(
-        "INSERT INTO inspection_forms (form_no, station_name, pile_id, pile_type, inspector_id, status, priority) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        params!["INS-2024-003", "城东充电站", "P-003", "DC", 2, "anomaly_reported", "normal"],
+        "INSERT INTO inspection_forms (form_no, station_name, pile_id, pile_type, inspector_id, status, priority, version, previous_handler_result, review_conclusion, anomaly_stop_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params!["INS-2024-003", "城东充电站", "P-003", "DC", 2, "anomaly_reported", "normal", 3, "anomaly_reported:巡检员张三", None::<String>, "充电桩外壳发现裂纹，需要更换"],
     )
     .unwrap();
 

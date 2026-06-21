@@ -94,10 +94,10 @@ export default function Index() {
     setSelected(new Set());
   };
 
-  const doAction = async (formId: number, action: string, data?: Record<string, unknown>) => {
+  const doAction = async (formId: number, action: string, data?: Record<string, unknown>, version?: number) => {
     setActionLoading(true);
     try {
-      await api.submitAction(formId, action, data);
+      await api.submitAction(formId, action, data, version);
       await loadForms();
       setModal(null);
       setAnomalyType("");
@@ -107,7 +107,13 @@ export default function Index() {
       setCorrectionItems([]);
       setCorrectionEdits({});
     } catch (err) {
-      alert((err as Error).message);
+      const msg = (err as Error).message;
+      if (msg.includes("old_version")) {
+        alert("操作失败：单据已被其他人修改，请刷新后重试");
+        await loadForms();
+      } else {
+        alert(msg);
+      }
     }
     setActionLoading(false);
   };
@@ -124,7 +130,11 @@ export default function Index() {
     if (selected.size === 0) return;
     setActionLoading(true);
     try {
-      const res = await api.batchAction(Array.from(selected), action, data);
+      const versions: Record<number, number> = {};
+      for (const f of selectedForms) {
+        versions[f.id] = f.version;
+      }
+      const res = await api.batchAction(Array.from(selected), action, data, versions);
       setBatchResults(res.results);
       setSelected(new Set());
       await loadForms();
@@ -196,18 +206,19 @@ export default function Index() {
   const handleModalSubmit = () => {
     if (!modal) return;
     const { type, formId } = modal;
+    const formVersion = forms.find(f => f.id === formId)?.version;
     if (type === "report_anomaly") {
       if (!anomalyType || !anomalyReason) {
         alert("请填写异常类型和原因");
         return;
       }
-      doAction(formId, "report_anomaly", { anomaly_type: anomalyType, anomaly_reason: anomalyReason });
+      doAction(formId, "report_anomaly", { anomaly_type: anomalyType, anomaly_reason: anomalyReason }, formVersion);
     } else if (type === "return") {
       if (!returnReason) {
         alert("请填写退回原因");
         return;
       }
-      doAction(formId, "return", { return_reason: returnReason });
+      doAction(formId, "return", { return_reason: returnReason }, formVersion);
     } else if (type === "correct") {
       if (!correctionReason) {
         alert("请填写补正原因");
@@ -225,7 +236,7 @@ export default function Index() {
         alert("请至少补正一个项目");
         return;
       }
-      doAction(formId, "correct", { correction_reason: correctionReason, items });
+      doAction(formId, "correct", { correction_reason: correctionReason, items }, formVersion);
     }
   };
 
@@ -272,11 +283,11 @@ export default function Index() {
                     form={form}
                     isSelected={selected.has(form.id)}
                     onToggle={() => toggleSelect(form.id)}
-                    onAction={(action) => {
+                    onAction={(action, version) => {
                       if (action === "report_anomaly" || action === "return" || action === "correct") {
                         openModal(action, form.id);
                       } else {
-                        doAction(form.id, action);
+                        doAction(form.id, action, undefined, version);
                       }
                     }}
                   />
@@ -429,7 +440,7 @@ export default function Index() {
   );
 }
 
-function FormCard({ form, isSelected, onToggle, onAction }: { form: InspectionForm; isSelected: boolean; onToggle: () => void; onAction: (action: string) => void }) {
+function FormCard({ form, isSelected, onToggle, onAction }: { form: InspectionForm; isSelected: boolean; onToggle: () => void; onAction: (action: string, version: number) => void }) {
   const statusColor: Record<string, string> = {
     pending_sign: "#9e9e9e",
     inspecting: "#1976d2",
@@ -461,33 +472,39 @@ function FormCard({ form, isSelected, onToggle, onAction }: { form: InspectionFo
         </span>
       </div>
       <div style={{ fontSize: 11, color: "#999", marginBottom: 8 }}>{new Date(form.createdAt).toLocaleString("zh-CN")}</div>
+      {form.previousHandlerResult && (
+        <div style={{ fontSize: 11, color: "#7b1fa2", marginBottom: 4, fontStyle: "italic" }}>上一处理: {form.previousHandlerResult}</div>
+      )}
+      {form.anomalyStopReason && (
+        <div style={{ fontSize: 11, color: "#d32f2f", marginBottom: 4 }}>异常停队: {form.anomalyStopReason}</div>
+      )}
       <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
         {form.status === "pending_sign" && (
-          <button onClick={() => onAction("sign")} style={cardBtn("#1976d2")}>签收</button>
+          <button onClick={() => onAction("sign", form.version)} style={cardBtn("#1976d2")}>签收</button>
         )}
         {form.status === "inspecting" && (
           <>
-            <button onClick={() => onAction("complete_normal")} style={cardBtn("#388e3c")}>正常完成</button>
-            <button onClick={() => onAction("report_anomaly")} style={cardBtn("#f57c00")}>异常上报</button>
+            <button onClick={() => onAction("complete_normal", form.version)} style={cardBtn("#388e3c")}>正常完成</button>
+            <button onClick={() => onAction("report_anomaly", form.version)} style={cardBtn("#f57c00")}>异常上报</button>
           </>
         )}
         {form.status === "anomaly_reported" && (
-          <button onClick={() => onAction("confirm_fault")} style={cardBtn("#d32f2f")}>确认故障</button>
+          <button onClick={() => onAction("confirm_fault", form.version)} style={cardBtn("#d32f2f")}>确认故障</button>
         )}
         {form.status === "fault_confirmed" && (
-          <button onClick={() => onAction("submit_repair")} style={cardBtn("#7b1fa2")}>提交修复</button>
+          <button onClick={() => onAction("submit_repair", form.version)} style={cardBtn("#7b1fa2")}>提交修复</button>
         )}
         {form.status === "repair_submitted" && (
           <>
-            <button onClick={() => onAction("accept_repair")} style={cardBtn("#388e3c")}>验收通过</button>
-            <button onClick={() => onAction("return")} style={cardBtn("#e64a19")}>退回</button>
+            <button onClick={() => onAction("accept_repair", form.version)} style={cardBtn("#388e3c")}>验收通过</button>
+            <button onClick={() => onAction("return", form.version)} style={cardBtn("#e64a19")}>退回</button>
           </>
         )}
         {form.status === "repair_accepted" && (
-          <button onClick={() => onAction("complete_normal")} style={cardBtn("#388e3c")}>完成</button>
+          <button onClick={() => onAction("complete_normal", form.version)} style={cardBtn("#388e3c")}>完成</button>
         )}
         {form.status === "returned" && (
-          <button onClick={() => onAction("correct")} style={cardBtn("#fbc02d")}>补正</button>
+          <button onClick={() => onAction("correct", form.version)} style={cardBtn("#fbc02d")}>补正</button>
         )}
       </div>
     </div>

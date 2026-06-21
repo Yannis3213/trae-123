@@ -53,7 +53,7 @@ pub async fn list_inspections(
     let total: i64 = conn.query_row(&count_sql, count_params.as_slice(), |row| row.get(0))?;
 
     let data_sql = format!(
-        "SELECT f.id, f.form_no, f.station_name, f.pile_id, f.pile_type, f.inspector_id, f.status, f.priority, f.created_at, f.updated_at FROM inspection_forms f {} ORDER BY f.created_at DESC LIMIT ? OFFSET ?",
+        "SELECT f.id, f.form_no, f.station_name, f.pile_id, f.pile_type, f.inspector_id, f.status, f.priority, f.version, f.previous_handler_result, f.review_conclusion, f.anomaly_stop_reason, f.created_at, f.updated_at FROM inspection_forms f {} ORDER BY f.created_at DESC LIMIT ? OFFSET ?",
         where_sql
     );
     let mut all_params: Vec<Box<dyn rusqlite::types::ToSql>> = param_values;
@@ -73,8 +73,12 @@ pub async fn list_inspections(
                 inspector_id: row.get(5)?,
                 status: row.get(6)?,
                 priority: row.get(7)?,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
+                version: row.get(8)?,
+                previous_handler_result: row.get(9)?,
+                review_conclusion: row.get(10)?,
+                anomaly_stop_reason: row.get(11)?,
+                created_at: row.get(12)?,
+                updated_at: row.get(13)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -91,7 +95,7 @@ pub async fn get_inspection(
 
     let form = conn
         .query_row(
-            "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, created_at, updated_at FROM inspection_forms WHERE id = ?",
+            "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, version, previous_handler_result, review_conclusion, anomaly_stop_reason, created_at, updated_at FROM inspection_forms WHERE id = ?",
             params![id],
             |row| {
                 Ok(InspectionForm {
@@ -103,8 +107,12 @@ pub async fn get_inspection(
                     inspector_id: row.get(5)?,
                     status: row.get(6)?,
                     priority: row.get(7)?,
-                    created_at: row.get(8)?,
-                    updated_at: row.get(9)?,
+                    version: row.get(8)?,
+                    previous_handler_result: row.get(9)?,
+                    review_conclusion: row.get(10)?,
+                    anomaly_stop_reason: row.get(11)?,
+                    created_at: row.get(12)?,
+                    updated_at: row.get(13)?,
                 })
             },
         )
@@ -255,7 +263,7 @@ pub async fn create_inspection(
     }
 
     let form = conn.query_row(
-        "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, created_at, updated_at FROM inspection_forms WHERE id = ?",
+        "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, version, previous_handler_result, review_conclusion, anomaly_stop_reason, created_at, updated_at FROM inspection_forms WHERE id = ?",
         params![form_id],
         |row| {
             Ok(InspectionForm {
@@ -267,8 +275,12 @@ pub async fn create_inspection(
                 inspector_id: row.get(5)?,
                 status: row.get(6)?,
                 priority: row.get(7)?,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
+                version: row.get(8)?,
+                previous_handler_result: row.get(9)?,
+                review_conclusion: row.get(10)?,
+                anomaly_stop_reason: row.get(11)?,
+                created_at: row.get(12)?,
+                updated_at: row.get(13)?,
             })
         },
     )?;
@@ -377,12 +389,19 @@ fn process_action(
     role: &str,
     user_id: i64,
     data: &Option<serde_json::Value>,
+    requested_version: Option<i64>,
 ) -> Result<serde_json::Value, AppError> {
     validate_action_permission(action, role)?;
 
-    let current_status: String = conn
-        .query_row("SELECT status FROM inspection_forms WHERE id = ?", params![form_id], |row| row.get(0))
+    let (current_status, current_version): (String, i64) = conn
+        .query_row("SELECT status, version FROM inspection_forms WHERE id = ?", params![form_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .map_err(|_| AppError::NotFound(format!("Form {} not found", form_id)))?;
+
+    if let Some(rv) = requested_version {
+        if rv != current_version {
+            return Err(AppError::Conflict("old_version".to_string()));
+        }
+    }
 
     let new_status = get_status_transition(action, &current_status)?;
 
@@ -449,9 +468,10 @@ fn process_action(
 
     if action == "correct" {
         let prev_status = get_previous_status_before_return(conn, form_id)?;
+        let handler_summary = format!("{}:{}", action, operator_name);
         conn.execute(
-            "UPDATE inspection_forms SET status = ?, updated_at = datetime('now') WHERE id = ?",
-            params![prev_status, form_id],
+            "UPDATE inspection_forms SET status = ?, version = version + 1, previous_handler_result = ?, updated_at = datetime('now') WHERE id = ?",
+            params![prev_status, handler_summary, form_id],
         )?;
 
         if let Some(data_val) = data {
@@ -513,10 +533,39 @@ fn process_action(
             }
         }
     } else {
-        conn.execute(
-            "UPDATE inspection_forms SET status = ?, updated_at = datetime('now') WHERE id = ?",
-            params![new_status, form_id],
-        )?;
+        let handler_summary = format!("{}:{}", action, operator_name);
+        let mut update_sql = "UPDATE inspection_forms SET status = ?, version = version + 1, previous_handler_result = ?".to_string();
+        let mut update_params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![
+            Box::new(new_status),
+            Box::new(handler_summary),
+        ];
+
+        if action == "report_anomaly" {
+            let anomaly_reason = data
+                .as_ref()
+                .and_then(|d| d.get("anomaly_reason"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            update_sql.push_str(", anomaly_stop_reason = ?");
+            update_params.push(Box::new(anomaly_reason.to_string()));
+        }
+
+        if action == "confirm_fault" || action == "accept_repair" || action == "reject_repair" {
+            let conclusion = match action {
+                "confirm_fault" => format!("fault_confirmed:{}", operator_name),
+                "accept_repair" => format!("repair_accepted:{}", operator_name),
+                "reject_repair" => format!("repair_rejected:{}", operator_name),
+                _ => String::new(),
+            };
+            update_sql.push_str(", review_conclusion = ?");
+            update_params.push(Box::new(conclusion));
+        }
+
+        update_sql.push_str(", updated_at = datetime('now') WHERE id = ?");
+        update_params.push(Box::new(form_id));
+
+        let params_ref: Vec<&dyn rusqlite::types::ToSql> = update_params.iter().map(|p| p.as_ref()).collect();
+        conn.execute(&update_sql, params_ref.as_slice())?;
     }
 
     let inspector_id: i64 = conn
@@ -609,7 +658,7 @@ fn process_action(
     }
 
     let form = conn.query_row(
-        "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, created_at, updated_at FROM inspection_forms WHERE id = ?",
+        "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, version, previous_handler_result, review_conclusion, anomaly_stop_reason, created_at, updated_at FROM inspection_forms WHERE id = ?",
         params![form_id],
         |row| {
             Ok(serde_json::json!({
@@ -621,8 +670,12 @@ fn process_action(
                 "inspector_id": row.get::<_, i64>(5)?,
                 "status": row.get::<_, String>(6)?,
                 "priority": row.get::<_, String>(7)?,
-                "created_at": row.get::<_, String>(8)?,
-                "updated_at": row.get::<_, String>(9)?,
+                "version": row.get::<_, i64>(8)?,
+                "previous_handler_result": row.get::<_, Option<String>>(9)?,
+                "review_conclusion": row.get::<_, Option<String>>(10)?,
+                "anomaly_stop_reason": row.get::<_, Option<String>>(11)?,
+                "created_at": row.get::<_, String>(12)?,
+                "updated_at": row.get::<_, String>(13)?,
             }))
         },
     )?;
@@ -637,7 +690,7 @@ pub async fn action_inspection(
     Json(body): Json<ActionRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let conn = pool.get()?;
-    let result = process_action(&conn, id, &body.action, &auth.role, auth.user_id, &body.data)?;
+    let result = process_action(&conn, id, &body.action, &auth.role, auth.user_id, &body.data, body.version)?;
     Ok(Json(result))
 }
 
@@ -685,7 +738,9 @@ pub async fn batch_action(
             }
         };
 
-        match process_action(&conn, *form_id, &body.action, &auth.role, auth.user_id, &body.data) {
+        let item_version = body.versions.as_ref().and_then(|v| v.get(form_id)).copied();
+
+        match process_action(&conn, *form_id, &body.action, &auth.role, auth.user_id, &body.data, item_version) {
             Ok(_) => results.push(BatchResult {
                 id: *form_id,
                 success: true,
@@ -938,7 +993,7 @@ pub async fn export_inspections(
     };
 
     let sql = format!(
-        "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, created_at, updated_at FROM inspection_forms {} ORDER BY created_at DESC",
+        "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, version, previous_handler_result, review_conclusion, anomaly_stop_reason, created_at, updated_at FROM inspection_forms {} ORDER BY created_at DESC",
         where_sql
     );
     let params_ref: Vec<&dyn rusqlite::types::ToSql> = param_values.iter().map(|p| p.as_ref()).collect();
@@ -955,8 +1010,12 @@ pub async fn export_inspections(
                 inspector_id: row.get(5)?,
                 status: row.get(6)?,
                 priority: row.get(7)?,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
+                version: row.get(8)?,
+                previous_handler_result: row.get(9)?,
+                review_conclusion: row.get(10)?,
+                anomaly_stop_reason: row.get(11)?,
+                created_at: row.get(12)?,
+                updated_at: row.get(13)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

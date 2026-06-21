@@ -31,6 +31,10 @@ pub struct InspectionForm {
     pub inspector_id: i64,
     pub status: String,
     pub priority: String,
+    pub version: i64,
+    pub previous_handler_result: Option<String>,
+    pub review_conclusion: Option<String>,
+    pub anomaly_stop_reason: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -139,6 +143,7 @@ pub struct CreateItemInput {
 pub struct ActionRequest {
     pub action: String,
     pub data: Option<serde_json::Value>,
+    pub version: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,6 +151,7 @@ pub struct BatchActionRequest {
     pub ids: Vec<i64>,
     pub action: String,
     pub data: Option<serde_json::Value>,
+    pub versions: Option<std::collections::HashMap<i64, i64>>,
 }
 
 #[derive(Debug, Serialize)]

@@ -49,7 +49,7 @@ export default function InspectionDetailPage() {
     if (!detail) return;
     setActionLoading(true);
     try {
-      await api.submitAction(detail.form.id, action, data);
+      await api.submitAction(detail.form.id, action, data, detail.form.version);
       await loadDetail(detail.form.id);
       setModal(null);
       setAnomalyType("");
@@ -58,7 +58,13 @@ export default function InspectionDetailPage() {
       setCorrectionReason("");
       setCorrectionEdits({});
     } catch (err) {
-      alert((err as Error).message);
+      const msg = (err as Error).message;
+      if (msg.includes("old_version")) {
+        alert("操作失败：单据已被其他人修改，正在刷新");
+        await loadDetail(detail.form.id);
+      } else {
+        alert(msg);
+      }
     }
     setActionLoading(false);
   };
@@ -148,8 +154,12 @@ export default function InspectionDetailPage() {
             <InfoItem label="桩类型" value={form.pileType} />
             <InfoItem label="优先级" value={form.priority === "urgent" ? "紧急" : "普通"} />
             <InfoItem label="状态" value={STATUS_LABELS[form.status]} />
+            <InfoItem label="版本" value={`v${form.version}`} />
             <InfoItem label="创建时间" value={new Date(form.createdAt).toLocaleString("zh-CN")} />
             <InfoItem label="更新时间" value={new Date(form.updatedAt).toLocaleString("zh-CN")} />
+            {form.previousHandlerResult && <InfoItem label="上一处理" value={form.previousHandlerResult} />}
+            {form.reviewConclusion && <InfoItem label="复核结论" value={form.reviewConclusion} />}
+            {form.anomalyStopReason && <InfoItem label="异常停队原因" value={form.anomalyStopReason} />}
           </div>
           <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
             {form.status === "pending_sign" && <button onClick={() => doAction("sign")} style={actionBtn("#1976d2")}>签收</button>}
@@ -177,21 +187,24 @@ export default function InspectionDetailPage() {
         <div style={{ background: "#fff", borderRadius: 8, padding: 20, marginBottom: 16, boxShadow: "0 1px 4px rgba(0,0,0,0.08)" }}>
           <h3 style={{ margin: "0 0 12px", fontSize: 16, color: "#1a237e" }}>状态流转</h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {statusHistory.map(log => (
-              <div key={log.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                <span style={{ background: statusColor[log.fromStatus] || "#999", color: "#fff", padding: "2px 8px", borderRadius: 3, fontSize: 11, whiteSpace: "nowrap" }}>
-                  {STATUS_LABELS[log.fromStatus]}
-                </span>
-                <span style={{ color: "#999" }}>→</span>
-                <span style={{ background: statusColor[log.toStatus] || "#999", color: "#fff", padding: "2px 8px", borderRadius: 3, fontSize: 11, whiteSpace: "nowrap" }}>
-                  {STATUS_LABELS[log.toStatus]}
-                </span>
-                <span style={{ color: "#666" }}>{log.operatorName}</span>
-                <span style={{ color: "#999", fontSize: 11 }}>{log.actionType}</span>
-                {log.actionRemark && <span style={{ color: "#999", fontStyle: "italic" }}>({log.actionRemark})</span>}
-                <span style={{ color: "#bbb", marginLeft: "auto", fontSize: 12 }}>{new Date(log.createdAt).toLocaleString("zh-CN")}</span>
-              </div>
-            ))}
+            {statusHistory.map(log => {
+              const isIntercept = ["return", "report_anomaly", "reject_repair"].includes(log.actionType);
+              return (
+                <div key={log.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, padding: isIntercept ? "4px 8px" : 0, background: isIntercept ? "#fff3e0" : "transparent", borderRadius: 4 }}>
+                  <span style={{ background: statusColor[log.fromStatus] || "#999", color: "#fff", padding: "2px 8px", borderRadius: 3, fontSize: 11, whiteSpace: "nowrap" }}>
+                    {STATUS_LABELS[log.fromStatus]}
+                  </span>
+                  <span style={{ color: "#999" }}>→</span>
+                  <span style={{ background: statusColor[log.toStatus] || "#999", color: "#fff", padding: "2px 8px", borderRadius: 3, fontSize: 11, whiteSpace: "nowrap" }}>
+                    {STATUS_LABELS[log.toStatus]}
+                  </span>
+                  <span style={{ color: "#666" }}>{log.operatorName}</span>
+                  <span style={{ color: isIntercept ? "#e64a19" : "#999", fontSize: 11, fontWeight: isIntercept ? 600 : 400 }}>{log.actionType}</span>
+                  {log.actionRemark && <span style={{ color: isIntercept ? "#d32f2f" : "#999", fontStyle: "italic", fontWeight: isIntercept ? 500 : 400 }}>({log.actionRemark})</span>}
+                  <span style={{ color: "#bbb", marginLeft: "auto", fontSize: 12 }}>{new Date(log.createdAt).toLocaleString("zh-CN")}</span>
+                </div>
+              );
+            })}
             {statusHistory.length === 0 && <div style={{ color: "#999", fontSize: 13 }}>暂无记录</div>}
           </div>
         </div>
