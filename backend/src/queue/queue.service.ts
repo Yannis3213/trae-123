@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { MonthlyQueue, QueueStatus } from './queue.entity';
-import { KnowledgeOrder, WarningLevel } from '../orders/order.entity';
+import { KnowledgeOrder, OrderStage, WarningLevel, STAGE_TRANSITION } from '../orders/order.entity';
 
 @Injectable()
 export class QueueService {
@@ -22,10 +22,22 @@ export class QueueService {
     const results: MonthlyQueue[] = [];
     for (const o of orders) {
       const existing = await this.queueRepo.findOne({ where: { orderId: o.id, monthTag } });
+      let ownerId: string | null = null;
+      if (o.ownerId) {
+        ownerId = o.ownerId;
+      } else if (o.nextHandlerId && o.nextHandler) {
+        const expectedRole = STAGE_TRANSITION[o.stage as OrderStage]?.nextDefaultRole;
+        if (!expectedRole || o.nextHandler.role === expectedRole || o.nextHandler.role === 'ADMIN') {
+          ownerId = o.nextHandlerId;
+        }
+      }
+      if (!ownerId && o.registeredById) {
+        ownerId = o.registeredById;
+      }
       const data: Partial<MonthlyQueue> = {
         orderId: o.id,
         monthTag,
-        ownerId: o.ownerId ?? o.nextHandlerId ?? o.registeredById,
+        ownerId,
         deadline: o.deadline,
         warningLevel: (o.warningLevel as WarningLevel) || 'NORMAL',
         queueStatus: this.computeQueueStatus(o.status, o.deadline),

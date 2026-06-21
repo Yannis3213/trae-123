@@ -1,7 +1,7 @@
 import { Injectable, BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, EntityManager } from 'typeorm';
-import { KnowledgeOrder, OrderStatus, OrderStage, STATUS_CN, STAGE_CN, WarningLevel } from './order.entity';
+import { KnowledgeOrder, OrderStatus, OrderStage, STATUS_CN, STAGE_CN, WarningLevel, STAGE_TRANSITION, ROLE_ALLOWED_STAGE } from './order.entity';
 import { EvidenceFile } from './evidence.entity';
 import { MonthlyQueue, QueueStatus } from '../queue/queue.entity';
 import { CreateOrderDto, UpdateOrderDto, AdvanceOrderDto, BatchAdvanceDto, BatchAdvanceItem, QueryOrderDto } from './order.dto';
@@ -21,19 +21,6 @@ export interface BatchItemResult {
   stage?: OrderStage;
   nextHandlerId?: string | null;
 }
-
-const ROLE_ALLOWED_STAGE: Record<UserRole, OrderStage[]> = {
-  CS_AGENT: ['REGISTER'],
-  QC_SUPERVISOR: ['VERIFY'],
-  CS_MANAGER: ['ARCHIVE'],
-  ADMIN: ['REGISTER', 'VERIFY', 'ARCHIVE'],
-};
-
-const STAGE_TRANSITION: Record<OrderStage, { next?: OrderStage; targetStatus: OrderStatus; requireEvidence?: boolean; nextDefaultRole?: UserRole }> = {
-  REGISTER: { next: 'VERIFY', targetStatus: 'PENDING_AUDIT', requireEvidence: true, nextDefaultRole: 'QC_SUPERVISOR' },
-  VERIFY: { next: 'ARCHIVE', targetStatus: 'AUDIT_PASSED', requireEvidence: true, nextDefaultRole: 'CS_MANAGER' },
-  ARCHIVE: { targetStatus: 'SYNCED', requireEvidence: true },
-};
 
 const QUEUE_STATUS_OF: Record<OrderStatus, QueueStatus> = {
   PENDING_AUDIT: 'OPEN',
@@ -72,20 +59,36 @@ export class OrdersService {
   }
 
   private async autoPickNextHandler(stage: OrderStage, explicit?: string): Promise<string | null> {
+    const targetRole = STAGE_TRANSITION[stage]?.nextDefaultRole;
     if (explicit) {
       const u = await this.authService.findById(explicit);
-      return u?.id ?? null;
+      if (!u) return null;
+      if (targetRole && u.role !== targetRole && u.role !== 'ADMIN') {
+        throw new BadRequestException(`下一处理人岗位不匹配：${stage} 环节只能指定【${targetRole}】，当前用户是【${u.role}】`);
+      }
+      return u.id;
     }
-    const defaultRole = STAGE_TRANSITION[stage]?.nextDefaultRole;
-    if (!defaultRole) return null;
-    const users = await this.authService.listByRole(defaultRole);
+    if (!targetRole) return null;
+    const users = await this.authService.listByRole(targetRole);
     return users[0]?.id ?? null;
   }
 
   private async upsertQueueFor(trx: EntityManager, order: KnowledgeOrder) {
     const monthTag = this.monthTagOf(order.createdAt);
     const existing = await trx.findOne(MonthlyQueue, { where: { orderId: order.id, monthTag } });
-    const ownerId = order.ownerId ?? order.nextHandlerId ?? order.registeredById;
+    let ownerId: string | null = null;
+    if (order.ownerId) {
+      ownerId = order.ownerId;
+    } else if (order.nextHandlerId) {
+      const nh = await this.authService.findById(order.nextHandlerId);
+      const expectedRole = STAGE_TRANSITION[order.stage]?.nextDefaultRole;
+      if (nh && (!expectedRole || nh.role === expectedRole || nh.role === 'ADMIN')) {
+        ownerId = order.nextHandlerId;
+      }
+    }
+    if (!ownerId && order.registeredById) {
+      ownerId = order.registeredById;
+    }
     const queueStatus = this.computeQueueStatus(order);
     const payload: Partial<MonthlyQueue> = {
       orderId: order.id,
@@ -247,24 +250,22 @@ export class OrdersService {
       const nextHandlerId = await this.autoPickNextHandler(order.stage, dto.nextHandlerId);
 
       if (order.stage === 'REGISTER') {
-        order.verifiedById = actor.sub;
-        order.verifiedAt = new Date();
         order.stage = 'VERIFY';
         order.status = 'PENDING_AUDIT';
+        order.nextHandlerId = nextHandlerId;
       } else if (order.stage === 'VERIFY') {
-        if (!order.verifiedById) {
-          order.verifiedById = actor.sub;
-          order.verifiedAt = new Date();
-        }
+        order.verifiedById = actor.sub;
+        order.verifiedAt = new Date();
         order.stage = 'ARCHIVE';
         order.status = 'AUDIT_PASSED';
+        order.nextHandlerId = nextHandlerId;
       } else if (order.stage === 'ARCHIVE') {
         order.archivedById = actor.sub;
         order.archivedAt = new Date();
         order.status = 'SYNCED';
+        order.nextHandlerId = null;
       }
 
-      order.nextHandlerId = tran.next ? nextHandlerId : null;
       order.version = (order.version ?? 1) + 1;
       if (dto.anomalyNote) order.anomalyNote = dto.anomalyNote;
       order.lastFailureReason = null;
@@ -340,14 +341,21 @@ export class OrdersService {
     }
 
     try {
-      await this.auditService.write({
-        orderId: 'BATCH',
-        action: 'BATCH_ADVANCE',
-        before: null,
-        after: { success: results.filter(r => r.success).length, failed: results.filter(r => !r.success).length },
-        note: `【${actor.displayName}】执行批量推进共 ${results.length} 条（成功 ${results.filter(r => r.success).length} / 失败 ${results.filter(r => !r.success).length}）`,
-        detail: { results },
-      }, actor);
+      const successCount = results.filter(r => r.success).length;
+      const failedCount = results.filter(r => !r.success).length;
+      for (const r of results) {
+        await this.dataSource.transaction(async (trx) => {
+          await this.auditService.write({
+            orderId: r.id,
+            action: 'BATCH_ADVANCE',
+            before: null,
+            after: { success: r.success, reason: r.reason, message: r.message, status: r.status, stage: r.stage, nextHandlerId: r.nextHandlerId },
+            note: `【${actor.displayName}】批量推进汇总（共 ${results.length} 条 / 成功 ${successCount} / 失败 ${failedCount}）：本订单${r.success ? '成功' : `失败（${REASON_CN[r.reason || 'OTHER'] || r.reason}）`}`,
+            detail: { item: r, total: results.length, success: successCount, failed: failedCount, unifiedNote: dto.unifiedNote, results },
+            trx,
+          }, actor);
+        });
+      }
     } catch (_e) { /* ignore */ }
 
     return {

@@ -1,5 +1,5 @@
 import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, OneToMany, VersionColumn } from 'typeorm';
-import { User } from '../auth/user.entity';
+import { User, UserRole } from '../auth/user.entity';
 import { EvidenceFile } from './evidence.entity';
 
 export type OrderStatus = 'PENDING_AUDIT' | 'AUDIT_PASSED' | 'SYNCED';
@@ -22,6 +22,19 @@ export const WARNING_CN: Record<WarningLevel, string> = {
   NORMAL: '正常',
   WARNING: '预警',
   DANGER: '紧急',
+};
+
+export const STAGE_TRANSITION: Record<OrderStage, { next?: OrderStage; targetStatus: OrderStatus; requireEvidence?: boolean; nextDefaultRole?: UserRole }> = {
+  REGISTER: { next: 'VERIFY', targetStatus: 'PENDING_AUDIT', requireEvidence: true, nextDefaultRole: 'QC_SUPERVISOR' },
+  VERIFY: { next: 'ARCHIVE', targetStatus: 'AUDIT_PASSED', requireEvidence: true, nextDefaultRole: 'CS_MANAGER' },
+  ARCHIVE: { targetStatus: 'SYNCED', requireEvidence: true },
+};
+
+export const ROLE_ALLOWED_STAGE: Record<UserRole, OrderStage[]> = {
+  CS_AGENT: ['REGISTER'],
+  QC_SUPERVISOR: ['VERIFY'],
+  CS_MANAGER: ['ARCHIVE'],
+  ADMIN: ['REGISTER', 'VERIFY', 'ARCHIVE'],
 };
 
 @Entity('knowledge_orders')

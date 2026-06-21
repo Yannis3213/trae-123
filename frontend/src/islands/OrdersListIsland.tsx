@@ -156,6 +156,15 @@ export default function OrdersListIsland() {
     if (!selectedList.length) return showToast('error', '请至少选择一条知识修订单');
     const invalid = selectedOrders.find(o => !canSelectOrder(o));
     if (invalid) return showToast('error', `订单【${invalid.orderNo}】不在您的岗位可操作环节`);
+    if (!selectedNextRole && nextHandler) {
+      return showToast('error', '所选订单跨多个环节，不支持统一指定下一处理人，请留空由后端自动分配，或分别选择同环节订单批量推进');
+    }
+    if (selectedNextRole && nextHandler) {
+      const nhUser = users.find(u => u.id === nextHandler);
+      if (nhUser && nhUser.role !== selectedNextRole && nhUser.role !== 'ADMIN') {
+        return showToast('error', `下一处理人【${nhUser.displayName}】岗位为【${ROLE_LABEL[nhUser.role]}】，不符合目标岗位【${ROLE_LABEL[selectedNextRole]}】`);
+      }
+    }
     setBatchRunning(true);
     try {
       const items = selectedList.map(([id, version]) => ({ id, version, nextHandlerId: nextHandler || undefined }));
@@ -332,9 +341,13 @@ export default function OrdersListIsland() {
                       {merged.nextHandlerId && <div style={{ fontSize: 10, color: '#6b7280' }}>{users.find(u => u.id === merged.nextHandlerId)?.role && ROLE_LABEL[(users.find(u => u.id === merged.nextHandlerId)!.role)]}</div>}
                     </td>
                     <td style={{ fontSize: 11 }}>
-                      {merged.verifiedById && <div>核验：{users.find(u => u.id === merged.verifiedById)?.displayName?.slice(0, 6) || merged.verifiedById.slice(0, 6)}</div>}
-                      {merged.archivedById && <div>归档：{users.find(u => u.id === merged.archivedById)?.displayName?.slice(0, 6) || merged.archivedById.slice(0, 6)}</div>}
-                      {!merged.verifiedById && !merged.archivedById && <span style={{ color: '#9ca3af' }}>-</span>}
+                      {merged.verifiedById && <div style={{ color: '#065f46' }}>核验：{users.find(u => u.id === merged.verifiedById)?.displayName?.slice(0, 6) || merged.verifiedById.slice(0, 6)}</div>}
+                      {merged.archivedById && <div style={{ color: '#065f46' }}>归档：{users.find(u => u.id === merged.archivedById)?.displayName?.slice(0, 6) || merged.archivedById.slice(0, 6)}</div>}
+                      {!merged.verifiedById && !merged.archivedById && <span style={{ color: '#9ca3af' }}>
+                        {merged.stage === 'REGISTER' ? '（VERIFY环节由质检主管写入核验人）' :
+                          merged.stage === 'VERIFY' ? '（本环节将写入核验人）' :
+                            merged.stage === 'ARCHIVE' ? '（本环节将写入归档人）' : '-'}
+                      </span>}
                     </td>
                     <td>{merged.deadline ? dayjs(merged.deadline).format('YYYY-MM-DD') : '-'}</td>
                     <td>{merged.hasEvidence || merged.evidences?.length ? <span className="tag green">✓ 已提交</span> : <span className="tag red">✗ 缺失</span>}</td>
@@ -382,19 +395,19 @@ export default function OrdersListIsland() {
 
           <label>统一备注（写入审计轨迹 detail / note）</label>
           <textarea value={unifiedNote} onChange={e => setUnifiedNote(e.target.value)} placeholder="例如：2026年6月第二批集中核查（资料齐全，证据完整）" />
-          <label>下一处理人（按订单环节自动推荐；若留空则由后端按流程自动分配）</label>
-          <select value={nextHandler} onChange={e => setNextHandler(e.target.value)}>
+          <label>下一处理人（仅显示目标岗位人员，后端强制校验岗位匹配）</label>
+          <select value={nextHandler} onChange={e => setNextHandler(e.target.value)} disabled={!nextHandlerCandidates.length}>
             <option value="">按流程自动流转（后端按环节默认角色分配）</option>
-            {nextHandlerCandidates.map(u => <option key={u.id} value={u.id}>⭐ {u.displayName} - {ROLE_LABEL[u.role]}（推荐）</option>)}
-            {nextHandlerCandidates.length > 0 && <optgroup label="其他（不推荐，可能跨岗位流转）">
-              {users.filter(u => !nextHandlerCandidates.find(x => x.id === u.id)).map(u => <option key={u.id} value={u.id}>{u.displayName} - {ROLE_LABEL[u.role]}</option>)}
-            </optgroup>}
+            {nextHandlerCandidates.map(u => <option key={u.id} value={u.id}>⭐ {u.displayName} - {ROLE_LABEL[u.role]}（{selectedNextRole ? ROLE_LABEL[selectedNextRole] : u.role}）</option>)}
           </select>
           {selectedNextRole && (
-            <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>⭐ 推荐 = 下一环节【{ROLE_LABEL[selectedNextRole]}】的在职人员</div>
+            <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>⭐ 仅显示下一目标岗位【{ROLE_LABEL[selectedNextRole]}】的在职人员（后端将二次校验岗位匹配）</div>
+          )}
+          {!selectedNextRole && selectedOrders.length > 0 && (
+            <div style={{ fontSize: 11, color: '#991b1b', marginTop: 4 }}>⚠️ 所选订单跨多个环节，不支持统一指定下一处理人，请分别批量推进或留空由后端自动分配</div>
           )}
           <div style={{ marginTop: 12, fontSize: 12, color: '#6b7280' }}>
-            提交后每条订单将：① 写入 verifiedBy / archivedBy ② 更新 nextHandlerId ③ 同步月底队列（状态/责任人/预警等级/截止时间）④ 写单条审计轨迹 + 总批量审计轨迹
+            提交后每条订单将：① REGISTER→只流转nextHandler / VERIFY→写verifiedBy / ARCHIVE→写archivedBy ② 更新nextHandlerId ③ 同步月底队列（状态/责任人/预警等级/截止时间）④ 写单条审计轨迹 + 批量汇总审计轨迹
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
             <button disabled={batchRunning} onClick={() => setBatchModal(false)}>取消</button>
@@ -551,12 +564,12 @@ function CreateOrderModal({ users, onClose, onCreated }: { users: User[]; onClos
           </select>
         </div>
         <div>
-          <label>下一处理人（推荐：质检主管 QC_SUPERVISOR）</label>
+          <label>下一处理人（仅质检主管 QC_SUPERVISOR，后端强制校验）</label>
           <select value={form.nextHandlerId} onChange={e => set('nextHandlerId', e.target.value)}>
             <option value="">（后端自动按流程分配）</option>
-            {users.filter(u => u.role === 'QC_SUPERVISOR').map(u => <option key={u.id} value={u.id}>⭐ {u.displayName} - {ROLE_LABEL[u.role]}（推荐）</option>)}
-            {users.filter(u => u.role !== 'QC_SUPERVISOR').map(u => <option key={u.id} value={u.id}>{u.displayName} - {ROLE_LABEL[u.role]}</option>)}
+            {users.filter(u => u.role === 'QC_SUPERVISOR' && u.active !== false).map(u => <option key={u.id} value={u.id}>⭐ {u.displayName} - {ROLE_LABEL[u.role]}</option>)}
           </select>
+          <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>登记环节下一处理人仅可指定质检主管，其他岗位将被后端拒绝</div>
         </div>
       </div>
       <label>异常说明（可选，将同步在列表和月底队列展示）</label>
