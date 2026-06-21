@@ -83,6 +83,13 @@ const loadOrder = async () => {
   try {
     order.value = await fetchOrder(orderId.value)
     const o = order.value!
+
+    if (!o.is_correctable) {
+      console.warn('此订单不可补正，跳转回详情页')
+      navigateTo(`/orders/${orderId.value}`)
+      return
+    }
+
     correctableFields.value = [
       { key: 'product_name', label: FIELD_MAP['product_name'], originalValue: String(o.product_name), correctedValue: '', reason: '', selected: false },
       { key: 'quantity', label: FIELD_MAP['quantity'], originalValue: String(o.quantity), correctedValue: '', reason: '', selected: false },

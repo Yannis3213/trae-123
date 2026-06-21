@@ -85,7 +85,7 @@
                       详情
                     </button>
                     <button
-                      v-if="userRole === 'registrar' && order.has_correction === false && order.exception_reason === 'returned_correction'"
+                      v-if="order.is_correctable"
                       @click.stop="navigateTo(`/orders/${order.id}/correct`)"
                       class="px-2 py-1 text-xs text-accent hover:bg-accent/10 rounded transition-colors"
                     >

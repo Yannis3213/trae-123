@@ -87,7 +87,7 @@ DEMO_ORDERS = [
         "community_name": "紫金豪庭",
         "leader_name": "林月英",
         "leader_phone": "13800001006",
-        "status": "approved",
+        "status": "pending",
         "has_correction": True,
         "scenario": "status_conflict",
     },
@@ -174,6 +174,28 @@ def seed():
             )
             db.add(pr_fulfill)
 
+            pr_correct_flag = ProcessRecord(
+                id=str(uuid.uuid4()),
+                order_id=order.id,
+                action="correctability_check",
+                actor=auditor.id,
+                actor_role="auditor",
+                performed_at=now + timedelta(minutes=50),
+            )
+            if od["scenario"] == "normal":
+                pr_correct_flag.remark = "【不可补正】已同步归档订单不允许补正改回待审核"
+            elif od["scenario"] == "correction":
+                pr_correct_flag.remark = "【不可补正】审核通过订单不允许补正"
+            elif od["scenario"] == "overdue":
+                pr_correct_flag.remark = "【不可补正】逾期异常不属于退回补正或状态冲突，不允许补正"
+            elif od["scenario"] == "missing_evidence":
+                pr_correct_flag.remark = "【不可补正】缺证据不属于退回补正或状态冲突，不允许补正"
+            elif od["scenario"] == "returned_correction":
+                pr_correct_flag.remark = "【可补正】存在退回补正异常，允许登记员补正"
+            elif od["scenario"] == "status_conflict":
+                pr_correct_flag.remark = "【可补正】存在状态冲突异常，允许登记员补正"
+            db.add(pr_correct_flag)
+
             if od["scenario"] == "normal":
                 pr2 = ProcessRecord(
                     id=str(uuid.uuid4()),
@@ -198,7 +220,7 @@ def seed():
                 note = AuditNote(
                     id=str(uuid.uuid4()),
                     order_id=order.id,
-                    content="订单流程顺畅，资料完整，团长资质齐全",
+                    content="订单流程顺畅，资料完整，团长资质齐全。【不可补正】已同步归档订单不允许补正改回待审核",
                     created_by=auditor.id,
                     created_at=now + timedelta(hours=1, minutes=30),
                 )
@@ -258,7 +280,7 @@ def seed():
                     note = AuditNote(
                         id=str(uuid.uuid4()),
                         order_id=order.id,
-                        content="补正后数量与团长确认一致，可以通过",
+                        content="补正后数量与团长确认一致，可以通过。【不可补正】审核通过订单不允许补正",
                         created_by=auditor.id,
                         created_at=now + timedelta(hours=2),
                     )
@@ -277,7 +299,7 @@ def seed():
                 note = AuditNote(
                     id=str(uuid.uuid4()),
                     order_id=order.id,
-                    content="订单逾期未审核，已通知登记员催办",
+                    content="订单逾期未审核，已通知登记员催办。【不可补正】逾期异常不属于退回补正或状态冲突，不允许补正",
                     created_by=auditor.id,
                     created_at=now + timedelta(hours=2),
                 )
@@ -296,7 +318,7 @@ def seed():
                 note = AuditNote(
                     id=str(uuid.uuid4()),
                     order_id=order.id,
-                    content="需补充团长授权书扫描件后方可审核",
+                    content="需补充团长授权书扫描件后方可审核。【不可补正】缺证据不属于退回补正或状态冲突，不允许补正",
                     created_by=auditor.id,
                     created_at=now + timedelta(hours=1),
                 )
@@ -356,7 +378,7 @@ def seed():
                     note = AuditNote(
                         id=str(uuid.uuid4()),
                         order_id=order.id,
-                        content="复核退回补正：单价与系统报价不一致",
+                        content="复核退回补正：单价与系统报价不一致。【可补正】存在退回补正异常，允许登记员补正",
                         created_by=reviewer.id,
                         created_at=now + timedelta(hours=2),
                     )
@@ -373,15 +395,39 @@ def seed():
                     remark="审核主管审核通过",
                 )
                 db.add(pr2)
+                order.status = "approved"
+                db.flush()
+                pr_mark = ProcessRecord(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    action="mark_exception",
+                    actor=auditor.id,
+                    actor_role="auditor",
+                    performed_at=now + timedelta(hours=1, minutes=15),
+                    remark="标记异常：status_conflict - 订单已审核通过，但系统状态与同步系统不一致",
+                )
+                db.add(pr_mark)
                 exc = ExceptionReason(
                     id=str(uuid.uuid4()),
                     order_id=order.id,
                     reason_type="status_conflict",
-                    description="订单已审核通过，但系统状态与同步系统不一致，需复核确认",
+                    description="订单已审核通过，但系统状态与同步系统不一致，需退回待审核补正",
                     created_by=auditor.id,
-                    created_at=now + timedelta(hours=1, minutes=30),
+                    created_at=now + timedelta(hours=1, minutes=15),
                 )
                 db.add(exc)
+                pr_reject = ProcessRecord(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    action="audit_reject",
+                    actor=auditor.id,
+                    actor_role="auditor",
+                    performed_at=now + timedelta(hours=1, minutes=30),
+                    remark="审核主管退回，状态冲突需补正，状态从审核通过回到待审核",
+                )
+                db.add(pr_reject)
+                order.status = "pending"
+                db.flush()
                 correction = Correction(
                     id=str(uuid.uuid4()),
                     order_id=order.id,
@@ -390,13 +436,13 @@ def seed():
                     corrected_value="75",
                     corrected_by=registrar.id,
                     corrected_at=now + timedelta(hours=1, minutes=45),
-                    reason="团长反馈实际需求为75袋",
+                    reason="团长反馈实际需求为75袋，状态冲突补正",
                 )
                 db.add(correction)
                 note = AuditNote(
                     id=str(uuid.uuid4()),
                     order_id=order.id,
-                    content="状态冲突：团长已确认数量但登记数量与实际不符，已补正修正",
+                    content="状态冲突：系统状态与同步系统不一致，已退回待审核并补正修正数量。【可补正】存在状态冲突异常，允许登记员补正",
                     created_by=auditor.id,
                     created_at=now + timedelta(hours=2),
                 )
@@ -411,16 +457,6 @@ def seed():
                     remark="登记员提交补正，提交1个字段的补录记录，原记录保留不变",
                 )
                 db.add(pr3)
-                pr_mark = ProcessRecord(
-                    id=str(uuid.uuid4()),
-                    order_id=order.id,
-                    action="mark_exception",
-                    actor=auditor.id,
-                    actor_role="auditor",
-                    performed_at=now + timedelta(hours=1, minutes=30),
-                    remark="标记异常：status_conflict - 订单已审核通过，但系统状态与同步系统不一致",
-                )
-                db.add(pr_mark)
 
         db.commit()
         print("Seed data inserted successfully.")

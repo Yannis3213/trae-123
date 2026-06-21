@@ -205,7 +205,7 @@ const showExceptionModal = ref(false)
 
 const orderId = computed(() => route.params.id as string)
 
-const canCorrect = computed(() => userRole.value === 'registrar')
+const canCorrect = computed(() => order.value?.is_correctable === true)
 const canAudit = computed(() => userRole.value === 'auditor' && order.value?.status === 'pending')
 const canReview = computed(() => userRole.value === 'reviewer' && order.value?.status === 'approved')
 const canViewAuditNotes = computed(() => userRole.value === 'auditor' || userRole.value === 'reviewer' || userRole.value === 'city_manager')

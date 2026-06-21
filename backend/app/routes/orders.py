@@ -75,7 +75,7 @@ async def list_orders(
 ) -> dict:
     db = _get_db()
     try:
-        get_current_user(request)
+        current_user = get_current_user(request)
         query = select(GroupOrder)
         if status:
             query = query.where(GroupOrder.status == status)
@@ -88,10 +88,19 @@ async def list_orders(
         query = query.order_by(GroupOrder.created_at.desc())
         orders = db.execute(query).scalars().all()
         result = []
+        allowed_reasons = {"returned_correction", "status_conflict"}
         for o in orders:
-            exc = db.execute(
+            exc_list = db.execute(
                 select(ExceptionReason).where(ExceptionReason.order_id == o.id)
-            ).scalars().first()
+            ).scalars().all()
+            exc = exc_list[0] if exc_list else None
+            has_allowed_exception = any(r.reason_type in allowed_reasons for r in exc_list)
+            is_correctable = (
+                o.status == "pending"
+                and has_allowed_exception
+                and o.created_by == current_user.get("user_id")
+                and current_user.get("role") == "registrar"
+            )
             result.append({
                 "id": o.id,
                 "order_no": o.order_no,
@@ -108,6 +117,7 @@ async def list_orders(
                 "updated_at": o.updated_at.isoformat() if o.updated_at else None,
                 "has_correction": o.has_correction,
                 "exception_reason": exc.reason_type if exc else None,
+                "is_correctable": is_correctable,
             })
         return {"orders": result, "total": len(result)}
     finally:
@@ -119,7 +129,7 @@ async def get_order(request: Request, order_id: str) -> dict:
     from litestar.exceptions import HTTPException
     db = _get_db()
     try:
-        get_current_user(request)
+        current_user = get_current_user(request)
         order = db.execute(select(GroupOrder).where(GroupOrder.id == order_id)).scalar_one_or_none()
         if not order:
             raise HTTPException(status_code=404, detail="订单不存在")
@@ -146,6 +156,15 @@ async def get_order(request: Request, order_id: str) -> dict:
 
         exc = exception_reasons[0] if exception_reasons else None
 
+        allowed_reasons = {"returned_correction", "status_conflict"}
+        has_allowed_exception = any(r.reason_type in allowed_reasons for r in exception_reasons)
+        is_correctable = (
+            order.status == "pending"
+            and has_allowed_exception
+            and order.created_by == current_user.get("user_id")
+            and current_user.get("role") == "registrar"
+        )
+
         return {
             "id": order.id,
             "order_no": order.order_no,
@@ -162,6 +181,7 @@ async def get_order(request: Request, order_id: str) -> dict:
             "updated_at": order.updated_at.isoformat() if order.updated_at else None,
             "has_correction": order.has_correction,
             "exception_reason": exc.reason_type if exc else None,
+            "is_correctable": is_correctable,
             "corrections": [
                 {
                     "id": c.id,
@@ -275,6 +295,20 @@ async def correct_order(request: Request, order_id: str, data: dict) -> dict:
         if not order:
             raise HTTPException(status_code=404, detail="订单不存在")
 
+        if order.status != "pending":
+            raise HTTPException(status_code=400, detail="仅待审核状态的订单可补正")
+
+        exc_reasons = db.execute(
+            select(ExceptionReason).where(ExceptionReason.order_id == order_id)
+        ).scalars().all()
+        allowed_reasons = {"returned_correction", "status_conflict"}
+        has_allowed_exception = any(r.reason_type in allowed_reasons for r in exc_reasons)
+        if not has_allowed_exception:
+            raise HTTPException(status_code=400, detail="仅存在退回补正或状态冲突异常的订单可补正")
+
+        if order.created_by != user["user_id"]:
+            raise HTTPException(status_code=403, detail="仅订单登记员可补正此订单")
+
         corrections_data = data.get("corrections", [])
         for c in corrections_data:
             field_name = c["field_name"]
@@ -293,7 +327,6 @@ async def correct_order(request: Request, order_id: str, data: dict) -> dict:
 
         order.has_correction = True
         order.updated_at = datetime.utcnow()
-        order.status = "pending"
         pr = ProcessRecord(
             order_id=order_id,
             action="correct",

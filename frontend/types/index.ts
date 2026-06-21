@@ -26,6 +26,7 @@ export interface GroupOrder {
   updated_at: string
   has_correction: boolean
   exception_reason: string | null
+  is_correctable: boolean
 }
 
 export interface Correction {
