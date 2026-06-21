@@ -69,9 +69,84 @@ export default function BatchProcessPage() {
     }
   };
 
+  const getActions = () => {
+    const selectedOrders = selected.map((id) => orders.find((o) => o.id === id)).filter(Boolean);
+    const statuses = Array.from(new Set(selectedOrders.map((o) => o.status)));
+
+    const all = (s) => selectedOrders.every((o) => o.status === s);
+    const any = (s) => selectedOrders.some((o) => o.status === s);
+
+    switch (user?.role) {
+      case UserRole.OPTOMETRIST:
+        return [
+          {
+            key: ProcessAction.SUBMIT_FOR_REVIEW,
+            label: '批量提交复核',
+            icon: <CheckOutlined />,
+            type: 'primary',
+            disabled: selected.length === 0 || !all(OrderStatus.PENDING_CORRECTION),
+            disabledReason: selected.length > 0 && !all(OrderStatus.PENDING_CORRECTION) ? '仅可提交「待补正」状态的订单' : '',
+          },
+        ];
+      case UserRole.OPHTHALMOLOGIST:
+        return [
+          {
+            key: ProcessAction.APPROVE,
+            label: '批量通过',
+            icon: <CheckOutlined />,
+            type: 'primary',
+            disabled: selected.length === 0 || !all(OrderStatus.UNDER_REVIEW),
+            disabledReason: selected.length > 0 && !all(OrderStatus.UNDER_REVIEW) ? '仅可通过「医生复核中」状态的订单' : '',
+          },
+          {
+            key: ProcessAction.REJECT,
+            label: '批量拒绝',
+            icon: <CloseOutlined />,
+            danger: true,
+            disabled: selected.length === 0 || !all(OrderStatus.UNDER_REVIEW),
+            disabledReason: selected.length > 0 && !all(OrderStatus.UNDER_REVIEW) ? '仅可拒绝「医生复核中」状态的订单' : '',
+          },
+          {
+            key: ProcessAction.SEND_BACK_FOR_CORRECTION,
+            label: '批量退回补正',
+            icon: <RollbackOutlined />,
+            disabled: selected.length === 0 || !(any(OrderStatus.UNDER_REVIEW) || any(OrderStatus.DOCTOR_APPROVED)),
+            disabledReason: selected.length > 0 ? '仅可退回「复核中/待主管办结」状态的订单' : '',
+          },
+        ];
+      case UserRole.OPERATIONS_MANAGER:
+        return [
+          {
+            key: ProcessAction.COMPLETE,
+            label: '批量办结',
+            icon: <CheckOutlined />,
+            type: 'primary',
+            style: { background: '#52c41a' },
+            disabled: selected.length === 0 || !all(OrderStatus.DOCTOR_APPROVED),
+            disabledReason: selected.length > 0 && !all(OrderStatus.DOCTOR_APPROVED) ? '仅可办结「待主管办结」状态的订单' : '',
+          },
+          {
+            key: ProcessAction.SEND_BACK_FOR_CORRECTION,
+            label: '批量退回补正',
+            icon: <RollbackOutlined />,
+            disabled: selected.length === 0 || !(any(OrderStatus.UNDER_REVIEW) || any(OrderStatus.DOCTOR_APPROVED) || any(OrderStatus.REJECTED)),
+            disabledReason: selected.length > 0 ? '仅可退回「复核中/待办结/已退回」状态的订单' : '',
+          },
+        ];
+      default:
+        return [];
+    }
+  };
+
   const handleBatchAction = (action) => {
     if (selected.length === 0) {
       message.warning('请先选择要处理的订单');
+      return;
+    }
+    const actions = getActions();
+    const meta = actions.find((a) => a.key === action);
+    if (meta?.disabled) {
+      message.warning(meta.disabledReason || '当前状态不可执行该操作');
       return;
     }
     setBatchAction(action);
@@ -105,25 +180,6 @@ export default function BatchProcessPage() {
     } catch (e) {
     } finally {
       setProcessing(false);
-    }
-  };
-
-  const getActions = () => {
-    switch (user?.role) {
-      case UserRole.OPTOMETRIST:
-        return [{ key: ProcessAction.SUBMIT_FOR_REVIEW, label: '批量提交复核', icon: <CheckOutlined />, type: 'primary' }];
-      case UserRole.OPHTHALMOLOGIST:
-        return [
-          { key: ProcessAction.APPROVE, label: '批量通过', icon: <CheckOutlined />, type: 'primary' },
-          { key: ProcessAction.REJECT, label: '批量拒绝', icon: <CloseOutlined />, danger: true },
-        ];
-      case UserRole.OPERATIONS_MANAGER:
-        return [
-          { key: ProcessAction.COMPLETE, label: '批量办结', icon: <CheckOutlined />, type: 'primary', style: { background: '#52c41a' } },
-          { key: ProcessAction.SEND_BACK_FOR_CORRECTION, label: '批量退回补正', icon: <RollbackOutlined /> },
-        ];
-      default:
-        return [];
     }
   };
 

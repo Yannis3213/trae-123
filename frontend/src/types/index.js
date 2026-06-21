@@ -110,3 +110,21 @@ export const renderLensTag = (lens) => {
 export const renderPickupTag = (pickup) => pickup
   ? { color: 'green', text: '已通知' }
   : { color: 'default', text: '未发起' };
+
+export const AttachmentCategory = {
+  EXAM_EVIDENCE: 'exam_evidence',
+  LENS_ORDER_EVIDENCE: 'lens_order_evidence',
+  PICKUP_EVIDENCE: 'pickup_evidence',
+};
+
+export const AttachmentCategoryLabels = {
+  [AttachmentCategory.EXAM_EVIDENCE]: '验光档案证据',
+  [AttachmentCategory.LENS_ORDER_EVIDENCE]: '镜片订购证据',
+  [AttachmentCategory.PICKUP_EVIDENCE]: '取镜签收回执',
+};
+
+export const AttachmentCategoryUploadHint = {
+  [AttachmentCategory.EXAM_EVIDENCE]: '支持上传：验光单、验光原始记录、眼轴长测量报告、瞳距记录单等',
+  [AttachmentCategory.LENS_ORDER_EVIDENCE]: '支持上传：镜片订购确认单、定制合同、供应商发货单、品牌授权书等',
+  [AttachmentCategory.PICKUP_EVIDENCE]: '支持上传：取镜签收回执、短信回执截图、通话录音转录件、取镜照片等',
+};

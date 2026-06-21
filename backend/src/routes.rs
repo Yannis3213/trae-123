@@ -28,6 +28,7 @@ pub fn api_routes() -> Vec<Route> {
         mark_notification_read,
         upload_attachment,
         get_attachments,
+        delete_attachment,
     ]
 }
 
@@ -61,6 +62,123 @@ fn write_processing_record(conn: &rusqlite::Connection, order_id: &str, processe
         "INSERT INTO processing_records (id, order_id, processed_by, processed_by_name, action, previous_status, new_status, notes, processed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![rec_id, order_id, processed_by, processed_by_name, action, prev_status, new_status, notes, now().to_rfc3339()],
     );
+}
+
+fn write_audit_note(conn: &rusqlite::Connection, order_id: &str, author: &str, author_name: &str, content: &str) {
+    let note_id = format!("note_{}", Uuid::new_v4().simple());
+    let _ = conn.execute(
+        "INSERT INTO audit_notes (id, order_id, author, author_name, content, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![note_id, order_id, author, author_name, content, now().to_rfc3339()],
+    );
+}
+
+fn category_to_column(category: &str) -> Option<&'static str> {
+    match category {
+        "exam_evidence" => Some("exam_evidence_attachments"),
+        "lens_order_evidence" => Some("lens_order_evidence_attachments"),
+        "pickup_evidence" => Some("pickup_notification"),
+        _ => None,
+    }
+}
+
+fn category_to_label(category: &str) -> &'static str {
+    match category {
+        "exam_evidence" => "验光档案证据",
+        "lens_order_evidence" => "镜片订购证据",
+        "pickup_evidence" => "取镜通知证据",
+        _ => "附件",
+    }
+}
+
+fn sync_attachments_for_order(conn: &rusqlite::Connection, order_id: &str, category: &str) -> Result<(), String> {
+    let col = match category_to_column(category) {
+        Some(c) => c,
+        None => return Ok(()),
+    };
+
+    // 获取订单当前版本号和信息
+    let (current_version, current_status) = conn.query_row(
+        "SELECT version, status FROM glasses_orders WHERE id = ?1",
+        params![order_id],
+        |row| Ok((row.get::<_, i32>(0)?, row.get::<_, String>(1)?)),
+    ).map_err(|e| e.to_string())?;
+
+    // 从 attachments 表中拉取该类别下的全部附件
+    let mut stmt = conn.prepare(
+        "SELECT id, file_name, file_type, uploaded_at, uploaded_by FROM attachments WHERE order_id = ?1 AND category = ?2 ORDER BY uploaded_at ASC"
+    ).map_err(|e| e.to_string())?;
+
+    let atts_vec: Vec<AttachmentRef> = stmt.query_map(params![order_id, category], |row| {
+        Ok(AttachmentRef {
+            id: row.get(0)?,
+            file_name: row.get(1)?,
+            file_type: row.get(2)?,
+            uploaded_at: parse_datetime(&row.get::<_, String>(3)?),
+            uploaded_by: row.get(4)?,
+        })
+    }).map_err(|e| e.to_string())?
+      .filter_map(|r| r.ok())
+      .collect();
+
+    let atts_json = serde_json::to_string(&atts_vec).map_err(|e| e.to_string())?;
+    let new_version = current_version + 1;
+
+    if category == "pickup_evidence" {
+        // pickup_evidence 需要合并到 pickup_notification 的 JSON 中
+        let (existing_json,): (Option<String>,) = conn.query_row(
+            "SELECT pickup_notification FROM glasses_orders WHERE id = ?1",
+            params![order_id],
+            |row| Ok((row.get(0)?,)),
+        ).map_err(|e| e.to_string())?;
+
+        let mut pickup: PickupNotification = existing_json
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| PickupNotification {
+                notified_at: None,
+                notification_method: String::new(),
+                notification_evidence: String::new(),
+                picked_up_at: None,
+                recipient_name: None,
+                recipient_id: None,
+            });
+
+        // 取镜证据：把附件列表拼到 notification_evidence 字段的描述里（保持字符串格式）
+        let file_list: Vec<String> = atts_vec.iter().map(|a| format!("[附件] {}", a.file_name)).collect();
+        if !file_list.is_empty() {
+            let base = if pickup.notification_evidence.is_empty() {
+                String::new()
+            } else {
+                format!("{}；", pickup.notification_evidence.trim_end_matches('；'))
+            };
+            pickup.notification_evidence = format!("{}{}", base, file_list.join("；"));
+        }
+
+        let pickup_json = serde_json::to_string(&pickup).map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE glasses_orders SET pickup_notification = ?1, updated_by = ?2, updated_at = ?3, version = ?4 WHERE id = ?5",
+            params![pickup_json, "system", now().to_rfc3339(), new_version, order_id],
+        ).map_err(|e| e.to_string())?;
+    } else {
+        conn.execute(
+            &format!("UPDATE glasses_orders SET {} = ?1, updated_by = ?2, updated_at = ?3, version = ?4 WHERE id = ?5", col),
+            rusqlite::params![atts_json, "system", now().to_rfc3339(), new_version, order_id],
+        ).map_err(|e| e.to_string())?;
+    }
+
+    // 写入处理记录（附件变更）
+    let (user_id, user_name) = ("system".to_string(), "系统同步".to_string());
+    write_processing_record(
+        conn,
+        order_id,
+        &user_id,
+        &user_name,
+        &format!("sync_{}_attachments", category),
+        &current_status,
+        &current_status,
+        &format!("同步{}：共 {} 个附件", category_to_label(category), atts_vec.len()),
+    );
+
+    Ok(())
 }
 
 fn create_notification_for_next_step(conn: &rusqlite::Connection, order_id: &str, new_status: &OrderStatus, order_no: &str) {
@@ -840,14 +958,37 @@ fn b64_decode(s: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 pub fn upload_attachment(pool: &State<DbPool>, auth: AuthGuard, body: Json<UploadAttachmentRequest>) -> Json<ApiResponse<String>> {
     let conn = match pool.get() { Ok(c) => c, Err(e) => return Json(ApiResponse::err(500, &format!("{}", e))) };
     let req = body.into_inner();
+
+    // 校验 category
+    if category_to_column(&req.category).is_none() {
+        return Json(ApiResponse::err(400, "不支持的附件类别"));
+    }
+
     let data = match b64_decode(&req.file_data_base64) { Ok(d) => d, Err(_) => return Json(ApiResponse::err(400, "文件编码错误")) };
     let size = data.len() as i64;
     let aid = format!("att_{}", Uuid::new_v4().simple());
+    let ts = now().to_rfc3339();
+
     match conn.execute(
         "INSERT INTO attachments (id, order_id, file_name, file_type, file_data, file_size, uploaded_at, uploaded_by, category) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        rusqlite::params![aid, req.order_id, req.file_name, req.file_type, data, size, now().to_rfc3339(), auth.user_id, req.category],
+        rusqlite::params![aid, req.order_id, req.file_name, req.file_type, data, size, ts, auth.user_id, req.category],
     ) {
-        Ok(_) => Json(ApiResponse::ok(aid)),
+        Ok(_) => {
+            // 同步到订单表
+            if let Err(e) = sync_attachments_for_order(&conn, &req.order_id, &req.category) {
+                let _ = write_exception(&conn, &req.order_id, ExceptionType::MissingEvidence, &format!("同步附件失败: {}", e), "upload_attachment", &auth.user_id);
+            }
+            // 写入审计备注
+            let (_, user_name) = get_user_info(&conn, &auth.user_id);
+            write_audit_note(
+                &conn,
+                &req.order_id,
+                &auth.user_id,
+                &user_name,
+                &format!("上传{}：{}", category_to_label(&req.category), req.file_name),
+            );
+            Json(ApiResponse::ok(aid))
+        }
         Err(e) => Json(ApiResponse::err(500, &format!("{}", e))),
     }
 }
@@ -863,17 +1004,60 @@ pub struct AttachmentListData {
     pub category: String,
 }
 
-#[get("/attachments/<order_id>")]
-pub fn get_attachments(pool: &State<DbPool>, _auth: AuthGuard, order_id: &str) -> Json<ApiResponse<Vec<AttachmentListData>>> {
+#[get("/attachments/<order_id>?<category>")]
+pub fn get_attachments(pool: &State<DbPool>, _auth: AuthGuard, order_id: &str, category: Option<String>) -> Json<ApiResponse<Vec<AttachmentListData>>> {
     let conn = match pool.get() { Ok(c) => c, Err(e) => return Json(ApiResponse::err(500, &format!("{}", e))) };
-    let mut stmt = match conn.prepare("SELECT id, file_name, file_type, file_size, uploaded_at, uploaded_by, category FROM attachments WHERE order_id = ?1 ORDER BY uploaded_at DESC") {
+    let (sql, args_vec) = match category.as_ref().filter(|c| !c.is_empty()) {
+        Some(cat) => (
+            "SELECT id, file_name, file_type, file_size, uploaded_at, uploaded_by, category FROM attachments WHERE order_id = ?1 AND category = ?2 ORDER BY uploaded_at DESC".to_string(),
+            vec![order_id.to_string(), cat.clone()],
+        ),
+        None => (
+            "SELECT id, file_name, file_type, file_size, uploaded_at, uploaded_by, category FROM attachments WHERE order_id = ?1 ORDER BY uploaded_at DESC".to_string(),
+            vec![order_id.to_string()],
+        ),
+    };
+    let mut stmt = match conn.prepare(&sql) {
         Ok(s) => s, Err(e) => return Json(ApiResponse::err(500, &format!("{}", e))),
     };
-    let result: Vec<AttachmentListData> = stmt.query_map(params![order_id], |row| {
+    let params_ref: Vec<&dyn rusqlite::ToSql> = args_vec.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
+    let result: Vec<AttachmentListData> = stmt.query_map(rusqlite::params_from_iter(params_ref), |row| {
         Ok(AttachmentListData {
             id: row.get(0)?, file_name: row.get(1)?, file_type: row.get(2)?, file_size: row.get(3)?,
             uploaded_at: row.get(4)?, uploaded_by: row.get(5)?, category: row.get(6)?,
         })
     }).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default();
     Json(ApiResponse::ok(result))
+}
+
+#[delete("/attachments/<att_id>")]
+pub fn delete_attachment(pool: &State<DbPool>, auth: AuthGuard, att_id: &str) -> Json<ApiResponse<String>> {
+    let conn = match pool.get() { Ok(c) => c, Err(e) => return Json(ApiResponse::err(500, &format!("{}", e))) };
+    // 查询附件信息
+    let (order_id, category) = match conn.query_row(
+        "SELECT order_id, category FROM attachments WHERE id = ?1",
+        params![att_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    ) {
+        Ok(v) => v,
+        Err(_) => return Json(ApiResponse::err(404, "附件不存在")),
+    };
+    match conn.execute("DELETE FROM attachments WHERE id = ?1", params![att_id]) {
+        Ok(_) => {
+            // 同步回写
+            if let Err(e) = sync_attachments_for_order(&conn, &order_id, &category) {
+                let _ = write_exception(&conn, &order_id, ExceptionType::MissingEvidence, &format!("同步删除附件失败: {}", e), "delete_attachment", &auth.user_id);
+            }
+            let (_, user_name) = get_user_info(&conn, &auth.user_id);
+            write_audit_note(
+                &conn,
+                &order_id,
+                &auth.user_id,
+                &user_name,
+                &format!("删除{}", category_to_label(&category)),
+            );
+            Json(ApiResponse::ok(att_id.to_string()))
+        }
+        Err(e) => Json(ApiResponse::err(500, &format!("{}", e))),
+    }
 }

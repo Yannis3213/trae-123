@@ -238,7 +238,7 @@ fn seed_demo_orders(conn: &Connection) -> Result<(), Box<dyn std::error::Error>>
     let pickup1 = serde_json::to_string(&crate::models::PickupNotification {
         notified_at: Some(ts_dt(-12)),
         notification_method: "电话+短信".to_string(),
-        notification_evidence: "通话录音记录编号 CALL-20250602-001，短信回执已送达".to_string(),
+        notification_evidence: "通话录音记录编号 CALL-20250602-001，短信回执已送达；取镜签收回执见附件 att_pickup_003（患者本人签名确认）".to_string(),
         picked_up_at: Some(ts_dt(-2)),
         recipient_name: Some("周小华".to_string()),
         recipient_id: Some("110101198505055678".to_string()),
@@ -405,9 +405,11 @@ fn seed_demo_orders(conn: &Connection) -> Result<(), Box<dyn std::error::Error>>
         ("att_exam_002", "order_002", "验光原始记录-孙小红.jpg", "image/jpeg", 512000, ts(-60), "user_opt_002", "exam_evidence"),
         ("att_lens_002", "order_002", "散光定制镜片合同.pdf", "application/pdf", 307200, ts(-50), "user_opt_002", "lens_order_evidence"),
         ("att_exam_003", "order_003", "验光单-周小华.pdf", "application/pdf", 198000, ts(-168), "user_opt_001", "exam_evidence"),
+        ("att_lens_003", "order_003", "镜片订购确认单-周小华.pdf", "application/pdf", 186000, ts(-160), "user_opt_001", "lens_order_evidence"),
         ("att_pickup_003", "order_003", "取镜签收回执.jpg", "image/jpeg", 420000, ts(-2), "user_ops_001", "pickup_evidence"),
         ("att_exam_005_v1", "order_005", "验光单-郑小丽-v1.jpg", "image/jpeg", 380000, ts(-96), "user_opt_001", "exam_evidence"),
         ("att_exam_005_v2", "order_005", "验光原始记录-轴位说明.pdf", "application/pdf", 256000, ts(-12), "user_opt_001", "exam_evidence"),
+        ("att_lens_005", "order_005", "定制镜片订购单.pdf", "application/pdf", 275000, ts(-90), "user_opt_001", "lens_order_evidence"),
     ];
 
     for (id, oid, fname, ftype, fsize, t, uid, cat) in attachments {

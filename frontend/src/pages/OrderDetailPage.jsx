@@ -17,8 +17,11 @@ import {
   OrderStatus, OrderStatusLabels, OrderStatusColors, ProcessAction,
   ExceptionType, ExceptionTypeLabels, ExceptionTypeColors, UserRole,
   renderExamTag, renderLensTag, renderPickupTag,
+  AttachmentCategory, AttachmentCategoryLabels, AttachmentCategoryUploadHint,
 } from '../types/index.js';
 import dayjs from 'dayjs';
+import { Tabs, Popconfirm } from 'antd';
+import { DeleteOutlined } from '@ant-design/icons';
 
 export default function OrderDetailPage() {
   const { id } = useParams();
@@ -677,80 +680,178 @@ export default function OrderDetailPage() {
       </Modal>
 
       <Drawer
-        title={<span><PaperClipOutlined /> 附件管理：{order.order_no}</span>}
+        title={<span><PaperClipOutlined /> 证据附件管理：{order.order_no}</span>}
         open={attachDrawer}
-        onClose={() => setAttachDrawer(false)}
-        width={480}
+        onClose={() => { setAttachDrawer(false); loadDetail(); }}
+        afterOpenChange={(open) => open && loadDetail()}
+        width={560}
       >
-        <AttachmentList orderId={order.id} />
+        <Alert type="info" showIcon style={{ marginBottom: 16 }}
+          message="上传附件后将自动同步到订单对应证据字段，并触发版本号更新" />
+        <AttachmentList orderId={order.id} onChanged={loadDetail} />
       </Drawer>
     </div>
   );
 }
 
-function AttachmentList({ orderId }) {
-  const [list, setList] = useState([]);
-  const [loading, setLoading] = useState(false);
+
+function AttachmentList({ orderId, onChanged }) {
+  const [activeCat, setActiveCat] = useState(AttachmentCategory.EXAM_EVIDENCE);
+  const [listMap, setListMap] = useState({
+    [AttachmentCategory.EXAM_EVIDENCE]: [],
+    [AttachmentCategory.LENS_ORDER_EVIDENCE]: [],
+    [AttachmentCategory.PICKUP_EVIDENCE]: [],
+  });
+  const [loadingMap, setLoadingMap] = useState({});
+  const [uploadingMap, setUploadingMap] = useState({});
 
   useEffect(() => {
-    loadList();
+    loadAll();
   }, [orderId]);
 
-  const loadList = async () => {
-    setLoading(true);
+  const loadAll = async () => {
+    await Promise.all([
+      loadCategory(AttachmentCategory.EXAM_EVIDENCE),
+      loadCategory(AttachmentCategory.LENS_ORDER_EVIDENCE),
+      loadCategory(AttachmentCategory.PICKUP_EVIDENCE),
+    ]);
+  };
+
+  const loadCategory = async (cat) => {
+    setLoadingMap((m) => ({ ...m, [cat]: true }));
     try {
-      const res = await attachmentApi.list(orderId);
-      if (res.success) setList(res.data || []);
+      const res = await attachmentApi.list(orderId, cat);
+      if (res.success) {
+        setListMap((m) => ({ ...m, [cat]: res.data || [] }));
+      }
     } catch (e) {}
-    finally { setLoading(false); }
+    finally { setLoadingMap((m) => ({ ...m, [cat]: false })); }
+  };
+
+  const handleUpload = async (file, cat) => {
+    setUploadingMap((m) => ({ ...m, [cat]: true }));
+    try {
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = () => resolve(((reader.result || '').toString().split(',')[1] || ''));
+        reader.onerror = reject;
+      });
+      const res = await attachmentApi.upload({
+        order_id: orderId,
+        file_name: file.name,
+        file_type: file.type || 'application/octet-stream',
+        file_data_base64: base64,
+        category: cat,
+      });
+      if (res.success) {
+        message.success(`${AttachmentCategoryLabels[cat]}上传成功`);
+        await loadCategory(cat);
+        onChanged && onChanged();
+      }
+    } catch (e) {}
+    finally { setUploadingMap((m) => ({ ...m, [cat]: false })); }
+  };
+
+  const handleDelete = async (attId, cat, fileName) => {
+    try {
+      const res = await attachmentApi.remove(attId);
+      if (res.success) {
+        message.success(`已删除：${fileName}`);
+        await loadCategory(cat);
+        onChanged && onChanged();
+      }
+    } catch (e) {}
+  };
+
+  const renderCategory = (cat) => {
+    const list = listMap[cat] || [];
+    const loading = loadingMap[cat];
+    const uploading = uploadingMap[cat];
+    const hint = AttachmentCategoryUploadHint[cat] || '';
+
+    return (
+      <div key={cat}>
+        <Upload.Dragger
+          multiple={false}
+          showUploadList={false}
+          loading={uploading}
+          beforeUpload={(file) => { handleUpload(file, cat); return false; }}
+        >
+          <p className="ant-upload-drag-icon"><UploadOutlined /></p>
+          <p className="ant-upload-text">点击或拖拽文件上传{AttachmentCategoryLabels[cat]}</p>
+          <p className="ant-upload-hint" style={{ fontSize: 12 }}>{hint}</p>
+        </Upload.Dragger>
+
+        <Divider orientation="left" plain style={{ margin: '16px 0' }}>
+          <Badge count={list.length} color="blue" showZero>
+            <span>已上传（{AttachmentCategoryLabels[cat]}）</span>
+          </Badge>
+        </Divider>
+
+        <List
+          size="small"
+          loading={loading}
+          dataSource={list}
+          locale={{ emptyText: <Empty description={`暂无${AttachmentCategoryLabels[cat]}，请上传`} image={Empty.PRESENTED_IMAGE_SIMPLE} style={{ padding: '24px 0' }} /> }}
+          renderItem={(f) => (
+            <List.Item
+              actions={[
+                <Popconfirm
+                  title={`确认删除 ${f.file_name} ?`}
+                  description="删除后将从订单证据中移除，并触发版本号更新"
+                  onConfirm={() => handleDelete(f.id, cat, f.file_name)}
+                  okText="删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                >
+                  <Button type="text" size="small" danger icon={<DeleteOutlined />} />
+                </Popconfirm>,
+              ]}
+            >
+              <List.Item.Meta
+                avatar={<FileTextOutlined style={{ color: '#1890ff' }} />}
+                title={
+                  <Space>
+                    <span>{f.file_name}</span>
+                    <Tag color="blue" style={{ marginLeft: 8 }}>
+                      {AttachmentCategoryLabels[f.category] || f.category}
+                    </Tag>
+                  </Space>
+                }
+                description={
+                  <Space split={<Divider type="vertical" />} size={4} style={{ fontSize: 12, color: '#999' }}>
+                    <span>{(f.file_size / 1024).toFixed(1)} KB</span>
+                    <span>{dayjs(f.uploaded_at).format('YYYY-MM-DD HH:mm')}</span>
+                  </Space>
+                }
+              />
+            </List.Item>
+          )}
+        />
+      </div>
+    );
   };
 
   return (
-    <div>
-      <Upload.Dragger
-        multiple={false}
-        beforeUpload={async (file) => {
-          const reader = new FileReader();
-          reader.readAsDataURL(file);
-          reader.onload = async () => {
-            try {
-              const base64 = (reader.result || '').toString().split(',')[1] || '';
-              const res = await attachmentApi.upload({
-                order_id: orderId,
-                file_name: file.name,
-                file_type: file.type,
-                file_data_base64: base64,
-                category: 'evidence',
-              });
-              if (res.success) {
-                message.success('上传成功');
-                loadList();
-              }
-            } catch (e) {}
-          };
-          return false;
-        }}
-      >
-        <p className="ant-upload-drag-icon"><UploadOutlined /></p>
-        <p className="ant-upload-text">点击或拖拽文件到此处上传附件</p>
-        <p className="ant-upload-hint">验光单、镜片订购单、取镜签收回执等证据材料</p>
-      </Upload.Dragger>
-
-      <Divider />
-
-      <List
-        loading={loading}
-        dataSource={list}
-        locale={{ emptyText: '暂无附件' }}
-        renderItem={(f) => (
-          <List.Item>
-            <List.Item.Meta
-              title={f.file_name}
-              description={`${f.category} · ${f.file_size} 字节 · ${dayjs(f.uploaded_at).format('YYYY-MM-DD HH:mm')}`}
-            />
-          </List.Item>
-        )}
-      />
-    </div>
+    <Tabs
+      activeKey={activeCat}
+      onChange={setActiveCat}
+      items={Object.values(AttachmentCategory).map((cat) => ({
+        key: cat,
+        label: (
+          <Badge
+            count={(listMap[cat] || []).length}
+            color={cat === AttachmentCategory.EXAM_EVIDENCE ? 'gold' : cat === AttachmentCategory.LENS_ORDER_EVIDENCE ? 'blue' : 'green'}
+            size="small"
+            showZero
+            style={{ marginRight: 8 }}
+          >
+            {AttachmentCategoryLabels[cat]}
+          </Badge>
+        ),
+        children: renderCategory(cat),
+      }))}
+    />
   );
 }

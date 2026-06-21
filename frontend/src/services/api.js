@@ -75,8 +75,9 @@ export const notificationApi = {
 };
 
 export const attachmentApi = {
-  list: (orderId) => api.get(`/attachments/${orderId}`),
+  list: (orderId, category) => api.get(`/attachments/${orderId}`, { params: { category } }),
   upload: (data) => api.post('/attachments', data),
+  remove: (attId) => api.delete(`/attachments/${attId}`),
 };
 
 export default api;
