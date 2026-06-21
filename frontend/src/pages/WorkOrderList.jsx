@@ -46,23 +46,29 @@ export default function WorkOrderList(props) {
   }
 
   const toggleSelectAll = () => {
-    if (selected().size === orders().length) {
-      setSelected(new Set())
+    if (selectedCountInSelectable() === selectableCount() && selectableCount() > 0) {
+      const s = new Set(selected())
+      filteredOrders().filter(canSelect).forEach(o => s.delete(o.id))
+      setSelected(s)
     } else {
-      setSelected(new Set(orders().map(o => o.id)))
+      const s = new Set(selected())
+      filteredOrders().filter(canSelect).forEach(o => s.add(o.id))
+      setSelected(s)
     }
   }
 
   const canCreate = () => props.user?.role === '报修登记员'
-  const canEdit = (order) => {
-    if (!order || order.stage === '已归档') return false
-    const role = props.user?.role
-    if (role === '客服管家') return order.stage === '业主报修' || order.stage === '维修派单'
-    if (role === '报修登记员') return order.stage === '业主报修' && order.created_by === props.user?.id
-    return false
-  }
   const canAuditBatch = () => props.user?.role === '报修审核主管'
   const canReviewBatch = () => props.user?.role === '物业服务中心复核负责人'
+
+  const canSelect = (o) => {
+    if (!o) return false
+    if (props.user?.role === '报修审核主管') return !!o.can_batch_dispatch
+    if (props.user?.role === '物业服务中心复核负责人') return !!o.can_batch_file
+    return false
+  }
+  const selectableCount = () => filteredOrders().filter(canSelect).length
+  const selectedCountInSelectable = () => filteredOrders().filter(o => canSelect(o) && selected().has(o.id)).length
 
   const batchDispatch = async () => {
     if (selected().size === 0) return alert('请先选择工单')
@@ -162,9 +168,11 @@ export default function WorkOrderList(props) {
           <thead>
             <tr>
               <th style="width:40px">
-                <input type="checkbox" class="checkbox"
-                  checked={selected().size > 0 && selected().size === orders().length}
-                  onClick={toggleSelectAll} />
+                <Show when={canAuditBatch() || canReviewBatch()}>
+                  <input type="checkbox" class="checkbox"
+                    checked={selectableCount() > 0 && selectedCountInSelectable() === selectableCount()}
+                    onClick={toggleSelectAll} />
+                </Show>
               </th>
               <th>工单编号</th>
               <th>标题</th>
@@ -183,9 +191,12 @@ export default function WorkOrderList(props) {
               {(o) => (
                 <tr class={selected().has(o.id) ? 'selected' : ''}>
                   <td>
-                    <input type="checkbox" class="checkbox"
-                      checked={selected().has(o.id)}
-                      onClick={() => toggleSelect(o.id)} />
+                    <Show when={canAuditBatch() || canReviewBatch()}>
+                      <input type="checkbox" class="checkbox"
+                        checked={selected().has(o.id)}
+                        disabled={!canSelect(o)}
+                        onClick={() => canSelect(o) && toggleSelect(o.id)} />
+                    </Show>
                   </td>
                   <td style="font-family:monospace; color:#2563eb;">{o.order_no}</td>
                   <td>{o.title}</td>
@@ -198,7 +209,7 @@ export default function WorkOrderList(props) {
                   <td style="color:#6b7280; font-size:12px;">{new Date(o.created_at).toLocaleString('zh-CN')}</td>
                   <td>
                     <button class="btn-link" onClick={() => setDetailId(o.id)}>详情</button>
-                    <Show when={canEdit(o)}>
+                    <Show when={o.can_edit}>
                       <button class="btn-link" onClick={() => setShowSupplement(o)}>补正/补录</button>
                     </Show>
                   </td>

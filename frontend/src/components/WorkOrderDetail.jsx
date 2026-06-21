@@ -32,11 +32,11 @@ export default function WorkOrderDetail(props) {
   const originalRecords = () => records().filter(r => r.source === '原始记录')
   const supplementRecords = () => records().filter(r => r.source === '补录记录')
 
-  const canDispatch = () => props.user?.role === '报修审核主管' && (order()?.status === '业主报修' || order()?.status === '待确认') && order()?.stage !== '已归档'
-  const canProcess = () => props.user?.role === '维修主管' && order()?.status === '维修派单' && order()?.stage !== '已归档'
-  const canAbnormal = () => props.user?.role === '维修主管' && (order()?.status === '维修派单' || order()?.status === '完工回访') && order()?.stage !== '已归档'
-  const canComplete = () => props.user?.role === '项目经理' && order()?.status === '完工回访' && order()?.stage !== '已归档'
-  const canFile = () => props.user?.role === '物业服务中心复核负责人' && (order()?.status === '已复查' || order()?.status === '完工回访') && order()?.stage !== '已归档'
+  const canDispatch = () => !!order()?.can_dispatch
+  const canProcess = () => !!order()?.can_process
+  const canAbnormal = () => !!order()?.can_abnormal
+  const canComplete = () => !!order()?.can_complete
+  const canFile = () => !!order()?.can_file
 
   const doTransition = async (newStatus) => {
     setMsg('')
@@ -148,7 +148,11 @@ export default function WorkOrderDetail(props) {
                   <div class="audit-item">
                     <div class="top">
                       <span class={`action ${l.failure_reason ? 'fail' : ''}`}>
-                        {l.failure_reason ? '⚠️ ' : (l.exception_reason ? '🔶 ' : '✓ '}{l.action}
+                        {(() => {
+                          if (l.failure_reason) return '⚠️ '
+                          if (l.exception_reason) return '🔶 '
+                          return '✓ '
+                        })()}{l.action}
                         <Show when={l.previous_status || l.new_status}>
                           <span style="font-weight:normal; margin-left:6px; font-size:12px;">
                             {l.previous_status} → {l.new_status}

@@ -93,6 +93,53 @@ func buildScopeFilter(uid, role string) (string, []interface{}) {
 	return " AND 1=0", nil
 }
 
+func computeActionMarks(uid, role, stage, status, createdBy, assignedTo string) map[string]bool {
+	m := map[string]bool{
+		"can_edit": false, "can_dispatch": false, "can_process": false,
+		"can_abnormal": false, "can_complete": false, "can_file": false,
+		"can_batch_dispatch": false, "can_batch_file": false,
+	}
+	if stage == "已归档" {
+		return m
+	}
+	switch role {
+	case "报修登记员":
+		if createdBy == uid && stage == "业主报修" {
+			m["can_edit"] = true
+		}
+	case "客服管家":
+		if stage == "业主报修" || stage == "维修派单" {
+			m["can_edit"] = true
+		}
+	case "报修审核主管":
+		if status == "业主报修" || status == "待确认" {
+			m["can_dispatch"] = true
+			if stage != "已归档" {
+				m["can_batch_dispatch"] = true
+			}
+		}
+	case "维修主管":
+		if assignedTo == uid {
+			if status == "维修派单" {
+				m["can_process"] = true
+			}
+			if status == "维修派单" || status == "完工回访" {
+				m["can_abnormal"] = true
+			}
+		}
+	case "项目经理":
+		if status == "完工回访" {
+			m["can_complete"] = true
+		}
+	case "物业服务中心复核负责人":
+		if status == "已复查" || status == "完工回访" {
+			m["can_file"] = true
+			m["can_batch_file"] = true
+		}
+	}
+	return m
+}
+
 func GetStats(c *fiber.Ctx) error {
 	uid, _, role := middleware.CurrentUser(c)
 	filter, params := buildScopeFilter(uid, role)
@@ -145,7 +192,7 @@ func ListWorkOrders(c *fiber.Ctx) error {
 		rows.Scan(&id, &orderNo, &title, &description, &ownerName, &ownerPhone, &address, &repairType,
 			&status, &displayStatus, &createdBy, &createdByName, &createdAt, &updatedAt, &version, &stage,
 			&assignedTo, &assignedToName, &exceptionReason)
-		orders = append(orders, map[string]interface{}{
+		item := map[string]interface{}{
 			"id": id.String, "order_no": orderNo.String, "title": title.String,
 			"description": description.String, "owner_name": ownerName.String,
 			"owner_phone": ownerPhone.String, "address": address.String,
@@ -155,7 +202,12 @@ func ListWorkOrders(c *fiber.Ctx) error {
 			"updated_at": updatedAt, "version": version, "stage": stage.String,
 			"assigned_to": assignedTo.String, "assigned_to_name": assignedToName.String,
 			"exception_reason": exceptionReason.String,
-		})
+		}
+		actions := computeActionMarks(uid, role, stage.String, status.String, createdBy.String, assignedTo.String)
+		for k, v := range actions {
+			item[k] = v
+		}
+		orders = append(orders, item)
 	}
 	return c.JSON(orders)
 }
@@ -205,6 +257,12 @@ func GetWorkOrder(c *fiber.Ctx) error {
 	}
 	attRows.Close()
 	wo["attachments"] = attachments
+
+	uid, _, role := middleware.CurrentUser(c)
+	actions := computeActionMarks(uid, role, stage.String, status.String, createdBy.String, assignedTo.String)
+	for k, v := range actions {
+		wo[k] = v
+	}
 
 	return c.JSON(wo)
 }
