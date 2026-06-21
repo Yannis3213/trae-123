@@ -1,0 +1,9 @@
+[default]
+address = "127.0.0.1"
+port = 8005
+ident = "clinic-order-api"
+cli_colors = true
+limits = { forms = 32768, json = 10485760 }
+
+[default.databases.clinic_db]
+url = "clinic_orders.db"
