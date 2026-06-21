@@ -3,7 +3,7 @@ import { A, useNavigate } from '../router';
 import { api, type TreatmentPlan, ROLE_LABEL } from '../api';
 import { authStore } from '../store';
 
-const STATUS_OPTIONS = ['', '待接单', '已接单', '验收通过', '退回补正', '缺料', '超时', '状态冲突'];
+const STATUS_OPTIONS = ['', '待接单', '已接单', '待院长复核', '验收通过', '退回补正', '缺料', '超时', '状态冲突'];
 
 const PlanList: Component = () => {
   const nav = useNavigate();

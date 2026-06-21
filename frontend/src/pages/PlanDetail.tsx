@@ -137,16 +137,17 @@ const PlanDetail: Component = () => {
     if (!d) return [];
     const map: Record<string, string[]> = {
       '待接单': ['已接单', '退回补正'],
-      '已接单': ['验收通过', '缺料', '超时', '退回补正'],
+      '已接单': ['待院长复核', '缺料', '超时', '退回补正'],
       '缺料': ['已接单'],
       '超时': ['已接单'],
+      '待院长复核': ['已接单'],
     };
     return map[d.status] || [];
   };
 
   const canCorrect = () => detail()?.status === '退回补正' && user?.role === 'reception';
-  const canProcess = () => ['待接单', '已接单', '缺料', '超时'].includes(detail()?.status || '') && user?.role === 'doctor';
-  const canReview = () => detail()?.status === '已接单' && user?.role === 'director';
+  const canProcess = () => ['待接单', '已接单', '缺料', '超时', '待院长复核'].includes(detail()?.status || '') && user?.role === 'doctor';
+  const canReview = () => detail()?.status === '待院长复核' && user?.role === 'director';
 
   return (
     <div>
@@ -358,13 +359,23 @@ const PlanDetail: Component = () => {
               <div style={modalOverlay} onClick={() => setShowProcess(false)}>
                 <div style={modalBox} onClick={(e) => e.stopPropagation()}>
                   <div class="card-title">⚙ 口腔医生处理（仅口腔医生可操作）</div>
+                  <div class="demo-tips" style={{ marginBottom: 14 }}>
+                    <strong>医生操作范围：</strong>接单、标记处理完成（提交院长复核）、标记缺料/超时、退回前台补正。医生不能直接验收通过。
+                  </div>
                   <div class="form-group">
                     <label>目标状态 *</label>
                     <select value={processForm().target_status} onChange={(e) => setProcessForm((p) => ({ ...p, target_status: (e.target as HTMLSelectElement).value }))}>
                       <option value="">请选择</option>
-                      <For each={availableProcessStatuses()}>{(s) => (
-                        <option value={s}>{s}</option>
-                      )}</For>
+                      <For each={availableProcessStatuses()}>{(s) => {
+                        const labelMap: Record<string, string> = {
+                          '已接单': '已接单（医生确认接单处理）',
+                          '待院长复核': '待院长复核（标记处理完成，提交院长复核）',
+                          '缺料': '缺料（材料不足，等待补货）',
+                          '超时': '超时（患者超时未就诊）',
+                          '退回补正': '退回补正（信息不全，退回前台）',
+                        };
+                        return <option value={s}>{labelMap[s] || s}</option>;
+                      }}</For>
                     </select>
                   </div>
                   <div class="form-group">
@@ -390,7 +401,7 @@ const PlanDetail: Component = () => {
                 <div style={modalBox} onClick={(e) => e.stopPropagation()}>
                   <div class="card-title">✓ 门店院长复核（仅门店院长可操作）</div>
                   <div class="demo-tips" style={{ marginBottom: 14 }}>
-                    <strong>复核规则：</strong>点击确认后将校验①口腔医生是否已处理、②当前用户是否具备院长权限。任一条件不满足将停止原队列并同步异常原因到页面与接口。
+                    <strong>复核规则：</strong>仅【待院长复核】状态可进行复核。点击确认后将校验①口腔医生是否已处理、②当前单据状态是否为待院长复核、③当前用户是否具备院长权限。任一条件不满足将<strong style={{color: '#b91c1c'}}>以独立事务</strong>写入状态冲突+异常原因+审计备注，详情页异常区立即展示。
                   </div>
                   <div class="form-group">
                     <label>复核结果 *</label>

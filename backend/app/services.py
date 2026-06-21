@@ -205,22 +205,33 @@ def doctor_process(plan_id: int, data: StatusTransitionIn, user: UserOut) -> Tre
             )
 
         now = datetime.now().isoformat()
-        new_handler = Role.DIRECTOR if data.target_status in (Status.ACCEPTED,) else (
-            Role.RECEPTION if data.target_status == Status.RETURNED_CORRECTION else Role.DOCTOR
-        )
-        if data.target_status == Status.ACCEPTANCE_PASSED:
-            new_handler = None
+        if data.target_status == Status.PENDING_REVIEW:
+            new_handler = Role.DIRECTOR
+            doctor_processed_flag = 1
+        elif data.target_status == Status.RETURNED_CORRECTION:
+            new_handler = Role.RECEPTION
+            doctor_processed_flag = 0
+        else:
+            new_handler = Role.DOCTOR
+            doctor_processed_flag = 1
 
         conn.execute(
-            "UPDATE treatment_plans SET status = ?, current_handler_role = ?, doctor_processed = 1, updated_at = ? WHERE id = ?",
-            (data.target_status, new_handler, now, plan_id),
+            "UPDATE treatment_plans SET status = ?, current_handler_role = ?, doctor_processed = ?, updated_at = ? WHERE id = ?",
+            (data.target_status, new_handler, doctor_processed_flag, now, plan_id),
         )
+        remark_map = {
+            Status.ACCEPTED: "口腔医生接单",
+            Status.PENDING_REVIEW: "口腔医生处理完成，提交院长复核",
+            Status.MATERIAL_SHORTAGE: "材料不足，等待补货",
+            Status.TIMEOUT: "患者超时未就诊",
+            Status.RETURNED_CORRECTION: "退回前台补正",
+        }
         conn.execute(
             """INSERT INTO audit_trail
                (plan_id, from_status, to_status, audit_remark, action_role, action_by, action_by_name, action_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (plan_id, current, data.target_status,
-             data.remark or f"口腔医生处理：{current} -> {data.target_status}",
+             data.remark or f"口腔医生处理：{current} -> {data.target_status}（{remark_map.get(data.target_status, '')}）",
              user.role, user.id, user.name, now),
         )
         if data.exception_reason:
@@ -236,25 +247,50 @@ def doctor_process(plan_id: int, data: StatusTransitionIn, user: UserOut) -> Tre
 def director_review(plan_id: int, data: ReviewIn, user: UserOut) -> TreatmentPlanDetail:
     if user.role != Role.DIRECTOR:
         raise ClientException("仅门店院长可执行复核操作", status_code=403)
-    with transaction() as conn:
-        row = conn.execute("SELECT * FROM treatment_plans WHERE id = ?", (plan_id,)).fetchone()
-        if not row:
-            raise ClientException("治疗计划单不存在", status_code=404)
 
-        if row["doctor_processed"] != 1:
+    conn_check = get_connection()
+    try:
+        row = conn_check.execute("SELECT * FROM treatment_plans WHERE id = ?", (plan_id,)).fetchone()
+    finally:
+        conn_check.close()
+    if not row:
+        raise ClientException("治疗计划单不存在", status_code=404)
+
+    current_status = row["status"]
+    if current_status != Status.PENDING_REVIEW:
+        raise ClientException(f"当前状态[{current_status}]不允许复核，需为[待院长复核]", status_code=400)
+
+    if row["doctor_processed"] != 1:
+        now = datetime.now().isoformat()
+        with transaction() as conn:
+            conn.execute(
+                "UPDATE treatment_plans SET status = ?, updated_at = ? WHERE id = ?",
+                (Status.STATUS_CONFLICT, now, plan_id),
+            )
+            conn.execute(
+                """INSERT INTO audit_trail
+                   (plan_id, from_status, to_status, audit_remark, action_role, action_by, action_by_name, action_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (plan_id, current_status, Status.STATUS_CONFLICT,
+                 f"数据一致性冲突：status={Status.PENDING_REVIEW} 但 doctor_processed=0。复核备注：{data.review_remark or '（未填写）'}。流程已停止原队列",
+                 user.role, user.id, user.name, now),
+            )
             conn.execute(
                 """INSERT INTO exception_reasons
                    (plan_id, reason, status, raised_by, raised_by_name, raised_at)
                    VALUES (?, ?, ?, ?, ?, ?)""",
-                (plan_id, "口腔医生尚未处理，禁止院长复核", Status.STATUS_CONFLICT, user.id, user.name, datetime.now().isoformat()),
+                (plan_id,
+                 f"数据一致性异常：单据状态为{Status.PENDING_REVIEW}，但 doctor_processed 标记为未处理；请管理员核查。复核备注：{data.review_remark or '无'}",
+                 Status.STATUS_CONFLICT, user.id, user.name, now),
             )
-            raise ClientException("复核校验失败：口腔医生尚未处理此单，流程已停止并记录异常", status_code=409)
+        raise ClientException(
+            "复核校验异常：单据标记为待院长复核但医生处理位未置位，存在数据一致性冲突。已停止原队列并以独立事务写入状态冲突、异常原因与审计备注",
+            status_code=409,
+        )
 
-        current = row["status"]
-        if current != Status.ACCEPTED:
-            raise ClientException(f"当前状态[{current}]不允许复核，需为[已接单]", status_code=400)
-
+    with transaction() as conn:
         now = datetime.now().isoformat()
+        current = Status.PENDING_REVIEW
         if data.passed:
             conn.execute(
                 "UPDATE treatment_plans SET status = ?, current_handler_role = ?, updated_at = ? WHERE id = ?",
@@ -264,27 +300,27 @@ def director_review(plan_id: int, data: ReviewIn, user: UserOut) -> TreatmentPla
                 """INSERT INTO audit_trail
                    (plan_id, from_status, to_status, audit_remark, action_role, action_by, action_by_name, action_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (plan_id, Status.ACCEPTED, Status.ACCEPTANCE_PASSED,
+                (plan_id, current, Status.ACCEPTANCE_PASSED,
                  data.review_remark or "门店院长复核通过（验收通过）",
                  user.role, user.id, user.name, now),
             )
         else:
             conn.execute(
-                "UPDATE treatment_plans SET status = ?, current_handler_role = ?, updated_at = ? WHERE id = ?",
+                "UPDATE treatment_plans SET status = ?, current_handler_role = ?, doctor_processed = 0, updated_at = ? WHERE id = ?",
                 (Status.RETURNED_CORRECTION, Role.RECEPTION, now, plan_id),
             )
             conn.execute(
                 """INSERT INTO exception_reasons
                    (plan_id, reason, status, raised_by, raised_by_name, raised_at)
                    VALUES (?, ?, ?, ?, ?, ?)""",
-                (plan_id, data.review_remark or "院长复核不通过", Status.RETURNED_CORRECTION,
-                 user.id, user.name, now),
+                (plan_id, f"院长复核不通过：{data.review_remark or '未填写原因'}",
+                 Status.RETURNED_CORRECTION, user.id, user.name, now),
             )
             conn.execute(
                 """INSERT INTO audit_trail
                    (plan_id, from_status, to_status, audit_remark, action_role, action_by, action_by_name, action_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (plan_id, Status.ACCEPTED, Status.RETURNED_CORRECTION,
+                (plan_id, current, Status.RETURNED_CORRECTION,
                  f"门店院长复核退回：{data.review_remark or '未填写原因'}",
                  user.role, user.id, user.name, now),
             )

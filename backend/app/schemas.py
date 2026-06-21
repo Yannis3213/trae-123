@@ -14,6 +14,7 @@ class Role:
 class Status:
     PENDING_ACCEPT = "待接单"
     ACCEPTED = "已接单"
+    PENDING_REVIEW = "待院长复核"
     ACCEPTANCE_PASSED = "验收通过"
     RETURNED_CORRECTION = "退回补正"
     MATERIAL_SHORTAGE = "缺料"
@@ -23,7 +24,8 @@ class Status:
 
 STATUS_FLOW = {
     Status.PENDING_ACCEPT: [Status.ACCEPTED, Status.RETURNED_CORRECTION],
-    Status.ACCEPTED: [Status.ACCEPTANCE_PASSED, Status.MATERIAL_SHORTAGE, Status.TIMEOUT, Status.RETURNED_CORRECTION],
+    Status.ACCEPTED: [Status.PENDING_REVIEW, Status.MATERIAL_SHORTAGE, Status.TIMEOUT, Status.RETURNED_CORRECTION],
+    Status.PENDING_REVIEW: [Status.ACCEPTED],
     Status.RETURNED_CORRECTION: [Status.PENDING_ACCEPT],
     Status.MATERIAL_SHORTAGE: [Status.ACCEPTED],
     Status.TIMEOUT: [Status.ACCEPTED],
