@@ -286,6 +286,13 @@ export default function OrderDetail() {
           <div className="p-5 space-y-3">
             {failures.map((f: FailureRecord) => {
               const Icon = FAILURE_ICONS[f.failure_type] || AlertTriangle
+              const trace = traces.find(t => t.id === f.trace_id)
+              const relatedEvidences = evidences.filter(e => {
+                if (!trace) return false
+                return e.created_by === trace.operator_id && 
+                       Math.abs(new Date(e.created_at).getTime() - new Date(trace.operated_at).getTime()) < 60000
+              })
+              const totalAttachments = relatedEvidences.reduce((sum, e) => sum + e.attachment_ids.length, 0)
               return (
                 <div key={f.id} className="bg-red-500/10 border border-red-500/30 rounded-lg p-4 flex items-start gap-3">
                   <Icon size={20} className="text-red-400 shrink-0 mt-0.5" />
@@ -298,6 +305,20 @@ export default function OrderDetail() {
                     </div>
                     <p className="text-sm text-gray-300">{f.description}</p>
                     <p className="text-xs text-gray-500 mt-1">{new Date(f.occurred_at).toLocaleString('zh-CN')}</p>
+                    {trace && (
+                      <div className="mt-2 pt-2 border-t border-red-500/20">
+                        <p className="text-xs text-gray-400">
+                          关联操作：<span className="text-gray-300">{trace.operator_name}</span>
+                          <span className="text-gray-500 mx-2">·</span>
+                          {new Date(trace.operated_at).toLocaleString('zh-CN')}
+                        </p>
+                        {totalAttachments > 0 && (
+                          <p className="text-xs text-gray-400 mt-1">
+                            关联证据：{relatedEvidences.length} 项 · 📎 {totalAttachments} 个附件
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               )
@@ -340,7 +361,7 @@ export default function OrderDetail() {
         <span className="text-sm text-gray-400 mr-auto">{order.order_no} · {order.supplier_name}</span>
 
         <RoleGuard allowedRoles={['registrar']}>
-          {order.status === 'verify_failed' && (
+          {(order.status === 'verify_failed' || order.status === 'rejected') && (
             <button
               onClick={() => setReasonModal({ action: 'correct', label: '补正' })}
               disabled={actionLoading}

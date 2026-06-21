@@ -91,6 +91,7 @@ func (r *OrderRepo) ListOrders(query model.OrderListQuery) ([]model.PurchaseOrde
 		"verify_passed":  "核验完成",
 		"reviewed":       "已复核",
 		"archived":       "已归档",
+		"rejected":       "已退回",
 	}
 
 	var orders []model.PurchaseOrder
@@ -492,6 +493,7 @@ func (r *OrderRepo) ListOrdersByCreator(createdBy int64, query model.OrderListQu
 		"verify_passed":  "核验完成",
 		"reviewed":       "已复核",
 		"archived":       "已归档",
+		"rejected":       "已退回",
 	}
 
 	var orders []model.PurchaseOrder
@@ -525,6 +527,7 @@ func (r *OrderRepo) GetOrderDetail(orderID int64) (*model.OrderDetailResponse, e
 		"verify_passed":  "核验完成",
 		"reviewed":       "已复核",
 		"archived":       "已归档",
+		"rejected":       "已退回",
 	}
 	order.StatusLabel = statusMap[order.Status]
 

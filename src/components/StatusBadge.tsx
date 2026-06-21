@@ -6,6 +6,7 @@ const STATUS_CONFIG: Record<Status, { label: string; bg: string; text: string }>
   verify_passed: { label: '核验完成', bg: 'bg-emerald-500/20', text: 'text-emerald-400' },
   reviewed: { label: '已复核', bg: 'bg-blue-500/20', text: 'text-blue-400' },
   archived: { label: '已归档', bg: 'bg-gray-500/20', text: 'text-gray-400' },
+  rejected: { label: '已退回', bg: 'bg-rose-500/20', text: 'text-rose-400' },
 }
 
 interface StatusBadgeProps {
@@ -29,4 +30,5 @@ export const STATUS_BORDER_COLORS: Record<Status, string> = {
   verify_passed: 'border-l-emerald-500',
   reviewed: 'border-l-blue-500',
   archived: 'border-l-gray-500',
+  rejected: 'border-l-rose-500',
 }

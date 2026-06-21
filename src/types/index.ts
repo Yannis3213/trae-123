@@ -1,6 +1,6 @@
 export type Role = 'registrar' | 'audit_supervisor' | 'review_manager' | 'purchaser' | 'store_manager' | 'area_supervisor'
 
-export type Status = 'pending_verify' | 'verify_failed' | 'verify_passed' | 'reviewed' | 'archived'
+export type Status = 'pending_verify' | 'verify_failed' | 'verify_passed' | 'reviewed' | 'archived' | 'rejected'
 
 export type FailureType = 'missing_material' | 'overdue' | 'returned' | 'concurrent_conflict'
 
@@ -64,6 +64,7 @@ export interface OrderTrace {
 export interface FailureRecord {
   id: number
   order_id: number
+  trace_id: number
   failure_type: FailureType
   description: string
   occurred_at: string
@@ -144,6 +145,7 @@ export interface BatchActionRequest {
   order_ids: number[]
   action: BatchAction
   reason?: string
+  failure_type?: FailureType
 }
 
 export interface BackendActionRequest {
@@ -158,6 +160,7 @@ export interface BackendBatchActionRequest {
   order_ids: number[]
   action: BatchAction
   detail?: string
+  failure_type?: FailureType
 }
 
 export interface StatisticsData {

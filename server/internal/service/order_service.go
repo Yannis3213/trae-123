@@ -288,9 +288,9 @@ func (s *OrderService) ActionOnOrder(orderID int64, req model.ActionRequest, use
 		if req.FailureType != "" {
 			failureType = req.FailureType
 		} else if req.Action == "verify_fail" {
-			failureType = "audit_failure"
+			failureType = "missing_material"
 		} else if req.Action == "reject" {
-			failureType = "rejection"
+			failureType = "returned"
 		}
 
 		description := req.Description
@@ -356,8 +356,8 @@ func (s *OrderService) validateAction(order *model.PurchaseOrder, action string,
 		if user.Role != "audit_supervisor" {
 			return fmt.Errorf("只有审核主管可以驳回订单")
 		}
-		if order.Status != "pending_verify" {
-			return fmt.Errorf("只有待审核状态的订单可以驳回")
+		if order.Status != "pending_verify" && order.Status != "verify_failed" {
+			return fmt.Errorf("只有待审核或核验失败状态的订单可以驳回")
 		}
 	case "correct":
 		if user.Role != "registrar" {
@@ -386,7 +386,7 @@ func (s *OrderService) getActionNewStatus(action string) string {
 	case "archive":
 		return "archived"
 	case "reject":
-		return "rejected"
+		return "verify_failed"
 	case "correct":
 		return "pending_verify"
 	default:
@@ -469,7 +469,7 @@ func (s *OrderService) getEvidenceSummary(req model.ActionRequest) string {
 	}
 }
 
-func (s *OrderService) BatchAction(orderIDs []int64, action string, reason string, userID int64) error {
+func (s *OrderService) BatchAction(orderIDs []int64, action string, reason string, failureType string, userID int64) error {
 	user, err := s.userRepo.GetUserByID(userID)
 	if err != nil {
 		return err
@@ -506,6 +506,7 @@ func (s *OrderService) BatchAction(orderIDs []int64, action string, reason strin
 			Action:      action,
 			Detail:      reason,
 			Description: reason,
+			FailureType: failureType,
 		}
 		if err := s.ActionOnOrder(orderID, actionReq, userID); err != nil {
 			return fmt.Errorf("订单%d操作失败: %w", orderID, err)
@@ -590,17 +591,18 @@ func (s *OrderService) GetStatistics() (*model.StatisticsResponse, error) {
 		return nil, err
 	}
 
-	total := statusCounts["pending_verify"] + statusCounts["verify_failed"] + statusCounts["verify_passed"] + statusCounts["reviewed"] + statusCounts["archived"]
+	verifyFailedTotal := statusCounts["verify_failed"] + statusCounts["rejected"]
+	total := statusCounts["pending_verify"] + verifyFailedTotal + statusCounts["verify_passed"] + statusCounts["reviewed"] + statusCounts["archived"]
 
 	failureRate := 0.0
 	if total > 0 {
-		failureRate = float64(statusCounts["verify_failed"]) / float64(total)
+		failureRate = float64(verifyFailedTotal) / float64(total)
 	}
 
 	return &model.StatisticsResponse{
 		Total:         total,
 		PendingVerify: statusCounts["pending_verify"],
-		VerifyFailed:  statusCounts["verify_failed"],
+		VerifyFailed:  verifyFailedTotal,
 		VerifyPassed:  statusCounts["verify_passed"],
 		Reviewed:      statusCounts["reviewed"],
 		Archived:      statusCounts["archived"],

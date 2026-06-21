@@ -2,17 +2,25 @@ import { useState } from 'react'
 import { CheckCircle, XCircle, Archive, AlertTriangle } from 'lucide-react'
 import { useOrderStore } from '@/store/order'
 import { useAuthStore } from '@/store/auth'
-import type { BatchAction } from '@/types'
+import type { BatchAction, FailureType } from '@/types'
 
 interface BatchActionBarProps {
   onActionComplete?: () => void
 }
+
+const FAILURE_TYPE_OPTIONS: Array<{ value: FailureType; label: string }> = [
+  { value: 'missing_material', label: '缺材料' },
+  { value: 'overdue', label: '逾期' },
+  { value: 'returned', label: '退回' },
+  { value: 'concurrent_conflict', label: '并发冲突' },
+]
 
 export default function BatchActionBar({ onActionComplete }: BatchActionBarProps) {
   const { selectedIds, batchAction, clearSelection } = useOrderStore()
   const canAction = useAuthStore((s) => s.canAction)
   const [confirmAction, setConfirmAction] = useState<BatchAction | null>(null)
   const [reason, setReason] = useState('')
+  const [failureType, setFailureType] = useState<FailureType>('missing_material')
   const [loading, setLoading] = useState(false)
 
   if (selectedIds.size === 0) return null
@@ -34,9 +42,10 @@ export default function BatchActionBar({ onActionComplete }: BatchActionBarProps
     if (!confirmAction) return
     setLoading(true)
     try {
-      await batchAction(confirmAction, reason || undefined)
+      await batchAction(confirmAction, reason || undefined, failureType)
       setConfirmAction(null)
       setReason('')
+      setFailureType('missing_material')
       onActionComplete?.()
     } finally {
       setLoading(false)
@@ -82,6 +91,20 @@ export default function BatchActionBar({ onActionComplete }: BatchActionBarProps
             <p className="text-gray-300 text-sm mb-4">
               确认对选中的 <span className="text-emerald-400 font-semibold">{selectedIds.size}</span> 项执行此操作？
             </p>
+            {confirmAction === 'batch_verify_fail' && (
+              <div className="mb-4">
+                <label className="block text-sm text-gray-400 mb-1">失败类型</label>
+                <select
+                  value={failureType}
+                  onChange={(e) => setFailureType(e.target.value as FailureType)}
+                  className="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  {FAILURE_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="mb-4">
               <label className="block text-sm text-gray-400 mb-1">操作原因（可选）</label>
               <input
@@ -94,7 +117,7 @@ export default function BatchActionBar({ onActionComplete }: BatchActionBarProps
             </div>
             <div className="flex justify-end gap-3">
               <button
-                onClick={() => { setConfirmAction(null); setReason('') }}
+                onClick={() => { setConfirmAction(null); setReason(''); setFailureType('missing_material') }}
                 className="px-4 py-2 text-sm text-gray-300 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
               >
                 取消

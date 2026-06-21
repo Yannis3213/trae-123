@@ -26,7 +26,7 @@ interface OrderState {
   fetchOrderDetail: (id: number) => Promise<void>
   createOrder: (data: { supplier_name: string; items: Array<{ product_name: string; quantity: number; unit: string; unit_price: number }>; remark?: string }) => Promise<number>
   orderAction: (id: number, action: OrderAction, reason?: string, items?: OrderItem[], remark?: string) => Promise<void>
-  batchAction: (action: BatchAction, reason?: string) => Promise<void>
+  batchAction: (action: BatchAction, reason?: string, failureType?: FailureType) => Promise<void>
   setFilter: (key: keyof OrderFilters, value: string | number | undefined) => void
   resetFilters: () => void
   setPage: (page: number) => void
@@ -112,14 +112,18 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     await fetchOrderDetail(id)
   },
 
-  batchAction: async (action, reason) => {
+  batchAction: async (action, reason, failureType) => {
     const { selectedIds, fetchOrders } = get()
     if (selectedIds.size === 0) return
-    await api.batchAction({
+    const requestData: any = {
       order_ids: Array.from(selectedIds),
       action,
       detail: reason,
-    })
+    }
+    if ((action.includes('verify_fail') || action.includes('reject')) && failureType) {
+      requestData.failure_type = failureType
+    }
+    await api.batchAction(requestData)
     set({ selectedIds: new Set() })
     await fetchOrders()
   },
