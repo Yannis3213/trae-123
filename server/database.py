@@ -158,6 +158,7 @@ async def init_db():
                 created_by INTEGER NOT NULL,
                 handled_by INTEGER,
                 handled_at TIMESTAMP,
+                audit_remark TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (consultation_id) REFERENCES consultation_records(id),
                 FOREIGN KEY (prescription_id) REFERENCES prescriptions(id),

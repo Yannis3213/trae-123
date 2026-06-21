@@ -129,12 +129,16 @@ async def get_abnormal_ledger(
     cursor = await db.execute(
         f"""
         SELECT al.*,
-               u.name as handled_by_name,
+               u1.name as handled_by_name,
+               u2.name as created_by_name,
                c.patient_name,
+               c.consultation_no,
                p.prescription_no,
-               t.transfer_no
+               t.transfer_no,
+               t.id as transfer_id
         FROM abnormal_ledger al
-        LEFT JOIN users u ON al.handled_by = u.id
+        LEFT JOIN users u1 ON al.handled_by = u1.id
+        LEFT JOIN users u2 ON al.created_by = u2.id
         LEFT JOIN consultation_records c ON al.consultation_id = c.id
         LEFT JOIN prescriptions p ON al.prescription_id = p.id
         LEFT JOIN transfer_orders t ON al.transfer_order_id = t.id

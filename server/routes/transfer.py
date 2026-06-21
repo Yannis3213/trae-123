@@ -90,6 +90,10 @@ async def create_version_record(
     )
 
 
+# ============================================================
+# 静态路由（无路径参数）- 必须放在动态路由之前
+# ============================================================
+
 @router.get("", response_model=List[dict])
 async def get_transfer_orders(
     page: int = Query(1, ge=1),
@@ -219,47 +223,28 @@ async def get_all_transfer_orders(
     return [dict(row) for row in rows]
 
 
-@router.get("/{transfer_id}", response_model=dict)
-async def get_transfer_order(
-    transfer_id: int,
+@router.get("/statistics")
+async def get_transfer_statistics(
     current_user: dict = Depends(get_current_active_user),
     db: Connection = Depends(get_db)
 ):
+    user_role = current_user["role"]
+
     cursor = await db.execute(
         """
-        SELECT t.*,
-               c.patient_name,
-               c.patient_phone,
-               c.visit_date,
-               c.department,
-               c.doctor_name as consultation_doctor,
-               c.diagnosis,
-               c.symptoms,
-               c.tongue,
-               c.pulse,
-               p.prescription_no,
-               p.prescription_date,
-               p.doctor_name as prescription_doctor,
-               p.herbs,
-               p.dosage,
-               p.frequency,
-               p.notes,
-               p.has_abnormal,
-               p.abnormal_reason as prescription_abnormal_reason,
-               u1.name as created_by_name,
-               u2.name as current_handler_name
-        FROM transfer_orders t
-        LEFT JOIN consultation_records c ON t.consultation_id = c.id
-        LEFT JOIN prescriptions p ON t.prescription_id = p.id
-        LEFT JOIN users u1 ON t.created_by = u1.id
-        LEFT JOIN users u2 ON t.current_handler_id = u2.id
-        WHERE t.id = ?
+        SELECT
+            COUNT(*) as total,
+            SUM(CASE WHEN status = '待接单' THEN 1 ELSE 0 END) as pending,
+            SUM(CASE WHEN status = '已接单' THEN 1 ELSE 0 END) as accepted,
+            SUM(CASE WHEN status = '验收通过' THEN 1 ELSE 0 END) as passed,
+            SUM(CASE WHEN is_overdue = 1 THEN 1 ELSE 0 END) as overdue,
+            SUM(CASE WHEN is_returned = 1 THEN 1 ELSE 0 END) as returned
+        FROM transfer_orders
+        WHERE current_handler_role = ?
         """,
-        (transfer_id,)
+        (user_role,)
     )
     row = await cursor.fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="处方流转单不存在")
     return dict(row)
 
 
@@ -320,15 +305,16 @@ async def create_transfer_order(
             """
             INSERT INTO abnormal_ledger (
                 consultation_id, prescription_id, transfer_order_id,
-                abnormal_type, abnormal_reason
-            ) VALUES (?, ?, ?, ?, ?)
+                abnormal_type, abnormal_reason, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 transfer.consultation_id,
                 transfer.prescription_id,
                 new_id,
                 transfer.abnormal_type or "流转异常",
-                transfer.abnormal_reason
+                transfer.abnormal_reason,
+                current_user["id"]
             )
         )
 
@@ -346,6 +332,174 @@ async def create_transfer_order(
     )
     row = await cursor.fetchone()
     return TransferOrder(**dict(row))
+
+
+@router.post("/batch")
+async def batch_operation(
+    batch_request: BatchOperationRequest,
+    request: Request,
+    current_user: dict = Depends(get_current_active_user),
+    db: Connection = Depends(get_db)
+) -> BatchOperationResult:
+    results = []
+    success_count = 0
+    failed_count = 0
+    user_role = current_user["role"]
+
+    operation_map = {
+        "accept": {"roles": ["registrar", "auditor", "reviewer"], "status": TransferStatus.PENDING.value},
+        "supplement": {"roles": ["registrar"], "status": TransferStatus.ACCEPTED.value},
+        "handle": {"roles": ["auditor"], "status": TransferStatus.ACCEPTED.value},
+        "archive": {"roles": ["reviewer"], "status": TransferStatus.ACCEPTED.value},
+        "return": {"roles": ["auditor", "reviewer"], "status": TransferStatus.ACCEPTED.value}
+    }
+
+    op_config = operation_map.get(batch_request.operation)
+    if not op_config:
+        raise HTTPException(status_code=400, detail="不支持的批量操作")
+
+    if user_role not in op_config["roles"]:
+        raise HTTPException(status_code=403, detail="您没有权限执行此批量操作")
+
+    for transfer_id in batch_request.ids:
+        try:
+            cursor = await db.execute(
+                "SELECT * FROM transfer_orders WHERE id = ?",
+                (transfer_id,)
+            )
+            row = await cursor.fetchone()
+
+            if not row:
+                results.append({"id": transfer_id, "success": False, "error": "处方流转单不存在"})
+                failed_count += 1
+                continue
+
+            if row["status"] != op_config["status"]:
+                results.append({"id": transfer_id, "success": False, "error": f"状态冲突：当前状态{row['status']}"})
+                failed_count += 1
+                continue
+
+            if row["current_handler_role"] != user_role and batch_request.operation != "return":
+                results.append({"id": transfer_id, "success": False, "error": "当前处理角色不匹配"})
+                failed_count += 1
+                continue
+
+            if batch_request.operation == "accept":
+                new_version = row["version"] + 1
+                await db.execute(
+                    """
+                    UPDATE transfer_orders
+                    SET status = ?, current_handler_id = ?, version = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (TransferStatus.ACCEPTED.value, current_user["id"], new_version, transfer_id)
+                )
+                await create_version_record(
+                    db, transfer_id, new_version, TransferStatus.ACCEPTED.value,
+                    user_role, current_user["id"], "accept",
+                    remark="批量接单"
+                )
+                await write_audit_trail(
+                    db, transfer_id, "accept", current_user["id"], user_role,
+                    old_status=TransferStatus.PENDING.value,
+                    new_status=TransferStatus.ACCEPTED.value,
+                    remark="批量接单",
+                    request=request
+                )
+
+            elif batch_request.operation == "archive":
+                new_version = row["version"] + 1
+                await db.execute(
+                    """
+                    UPDATE transfer_orders
+                    SET status = ?, version = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (TransferStatus.PASSED.value, new_version, transfer_id)
+                )
+                await create_version_record(
+                    db, transfer_id, new_version, TransferStatus.PASSED.value,
+                    "reviewer", current_user["id"], "archive",
+                    remark=batch_request.remark or "批量归档"
+                )
+                await write_audit_trail(
+                    db, transfer_id, "archive", current_user["id"], "reviewer",
+                    old_status=TransferStatus.ACCEPTED.value,
+                    new_status=TransferStatus.PASSED.value,
+                    remark=batch_request.remark or "批量归档",
+                    request=request
+                )
+                await db.execute(
+                    """
+                    UPDATE abnormal_ledger
+                    SET status = ?, handled_by = ?, handled_at = CURRENT_TIMESTAMP, audit_remark = ?
+                    WHERE transfer_order_id = ?
+                    """,
+                    (TransferStatus.PASSED.value, current_user["id"], batch_request.remark or "批量归档", transfer_id)
+                )
+
+            await db.commit()
+            results.append({"id": transfer_id, "success": True})
+            success_count += 1
+
+        except Exception as e:
+            results.append({"id": transfer_id, "success": False, "error": str(e)})
+            failed_count += 1
+
+    return BatchOperationResult(
+        success_count=success_count,
+        failed_count=failed_count,
+        results=results
+    )
+
+
+# ============================================================
+# 动态路由（带路径参数）- 必须放在静态路由之后
+# ============================================================
+
+@router.get("/{transfer_id}", response_model=dict)
+async def get_transfer_order(
+    transfer_id: int,
+    current_user: dict = Depends(get_current_active_user),
+    db: Connection = Depends(get_db)
+):
+    cursor = await db.execute(
+        """
+        SELECT t.*,
+               c.patient_name,
+               c.patient_phone,
+               c.visit_date,
+               c.department,
+               c.doctor_name as consultation_doctor,
+               c.diagnosis,
+               c.symptoms,
+               c.tongue,
+               c.pulse,
+               p.prescription_no,
+               p.prescription_date,
+               p.doctor_name as prescription_doctor,
+               p.herbs,
+               p.dosage,
+               p.frequency,
+               p.notes,
+               p.has_abnormal,
+               p.abnormal_reason as prescription_abnormal_reason,
+               u1.name as created_by_name,
+               u2.name as current_handler_name
+        FROM transfer_orders t
+        LEFT JOIN consultation_records c ON t.consultation_id = c.id
+        LEFT JOIN prescriptions p ON t.prescription_id = p.id
+        LEFT JOIN users u1 ON t.created_by = u1.id
+        LEFT JOIN users u2 ON t.current_handler_id = u2.id
+        WHERE t.id = ?
+        """,
+        (transfer_id,)
+    )
+    row = await cursor.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="处方流转单不存在")
+    return dict(row)
 
 
 @router.put("/{transfer_id}/accept")
@@ -395,6 +549,16 @@ async def accept_transfer_order(
         remark=f"{get_role_display_name(user_role)}接单",
         request=request
     )
+
+    await db.execute(
+        """
+        UPDATE abnormal_ledger
+        SET status = ?, audit_remark = COALESCE(audit_remark, ?)
+        WHERE transfer_order_id = ? AND status != ?
+        """,
+        (TransferStatus.ACCEPTED.value, f"{get_role_display_name(user_role)}接单", transfer_id, TransferStatus.PASSED.value)
+    )
+
     await db.commit()
 
     return {"message": "接单成功", "status": TransferStatus.ACCEPTED.value}
@@ -630,134 +794,14 @@ async def archive_transfer_order(
     await db.execute(
         """
         UPDATE abnormal_ledger
-        SET status = 'resolved', handled_by = ?, handled_at = CURRENT_TIMESTAMP
+        SET status = ?, handled_by = ?, handled_at = CURRENT_TIMESTAMP, audit_remark = ?
         WHERE transfer_order_id = ?
         """,
-        (current_user["id"], transfer_id)
+        (TransferStatus.PASSED.value, current_user["id"], update.remark or "复核通过，归档完成", transfer_id)
     )
     await db.commit()
 
     return {"message": "归档成功，处方流转单已验收通过"}
-
-
-@router.post("/batch")
-async def batch_operation(
-    batch_request: BatchOperationRequest,
-    request: Request,
-    current_user: dict = Depends(get_current_active_user),
-    db: Connection = Depends(get_db)
-) -> BatchOperationResult:
-    results = []
-    success_count = 0
-    failed_count = 0
-    user_role = current_user["role"]
-
-    operation_map = {
-        "accept": {"roles": ["registrar", "auditor", "reviewer"], "status": TransferStatus.PENDING.value},
-        "supplement": {"roles": ["registrar"], "status": TransferStatus.ACCEPTED.value},
-        "handle": {"roles": ["auditor"], "status": TransferStatus.ACCEPTED.value},
-        "archive": {"roles": ["reviewer"], "status": TransferStatus.ACCEPTED.value},
-        "return": {"roles": ["auditor", "reviewer"], "status": TransferStatus.ACCEPTED.value}
-    }
-
-    op_config = operation_map.get(batch_request.operation)
-    if not op_config:
-        raise HTTPException(status_code=400, detail="不支持的批量操作")
-
-    if user_role not in op_config["roles"]:
-        raise HTTPException(status_code=403, detail="您没有权限执行此批量操作")
-
-    for transfer_id in batch_request.ids:
-        try:
-            cursor = await db.execute(
-                "SELECT * FROM transfer_orders WHERE id = ?",
-                (transfer_id,)
-            )
-            row = await cursor.fetchone()
-
-            if not row:
-                results.append({"id": transfer_id, "success": False, "error": "处方流转单不存在"})
-                failed_count += 1
-                continue
-
-            if row["status"] != op_config["status"]:
-                results.append({"id": transfer_id, "success": False, "error": f"状态冲突：当前状态{row['status']}"})
-                failed_count += 1
-                continue
-
-            if row["current_handler_role"] != user_role and batch_request.operation != "return":
-                results.append({"id": transfer_id, "success": False, "error": "当前处理角色不匹配"})
-                failed_count += 1
-                continue
-
-            if batch_request.operation == "accept":
-                new_version = row["version"] + 1
-                await db.execute(
-                    """
-                    UPDATE transfer_orders
-                    SET status = ?, current_handler_id = ?, version = ?,
-                        updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                    """,
-                    (TransferStatus.ACCEPTED.value, current_user["id"], new_version, transfer_id)
-                )
-                await create_version_record(
-                    db, transfer_id, new_version, TransferStatus.ACCEPTED.value,
-                    user_role, current_user["id"], "accept",
-                    remark="批量接单"
-                )
-                await write_audit_trail(
-                    db, transfer_id, "accept", current_user["id"], user_role,
-                    old_status=TransferStatus.PENDING.value,
-                    new_status=TransferStatus.ACCEPTED.value,
-                    remark="批量接单",
-                    request=request
-                )
-
-            elif batch_request.operation == "archive":
-                new_version = row["version"] + 1
-                await db.execute(
-                    """
-                    UPDATE transfer_orders
-                    SET status = ?, version = ?, updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                    """,
-                    (TransferStatus.PASSED.value, new_version, transfer_id)
-                )
-                await create_version_record(
-                    db, transfer_id, new_version, TransferStatus.PASSED.value,
-                    "reviewer", current_user["id"], "archive",
-                    remark=batch_request.remark or "批量归档"
-                )
-                await write_audit_trail(
-                    db, transfer_id, "archive", current_user["id"], "reviewer",
-                    old_status=TransferStatus.ACCEPTED.value,
-                    new_status=TransferStatus.PASSED.value,
-                    remark=batch_request.remark or "批量归档",
-                    request=request
-                )
-                await db.execute(
-                    """
-                    UPDATE abnormal_ledger
-                    SET status = 'resolved', handled_by = ?, handled_at = CURRENT_TIMESTAMP
-                    WHERE transfer_order_id = ?
-                    """,
-                    (current_user["id"], transfer_id)
-                )
-
-            await db.commit()
-            results.append({"id": transfer_id, "success": True})
-            success_count += 1
-
-        except Exception as e:
-            results.append({"id": transfer_id, "success": False, "error": str(e)})
-            failed_count += 1
-
-    return BatchOperationResult(
-        success_count=success_count,
-        failed_count=failed_count,
-        results=results
-    )
 
 
 @router.get("/{transfer_id}/versions", response_model=List[dict])
@@ -778,31 +822,6 @@ async def get_transfer_versions(
     )
     rows = await cursor.fetchall()
     return [dict(row) for row in rows]
-
-
-@router.get("/statistics")
-async def get_transfer_statistics(
-    current_user: dict = Depends(get_current_active_user),
-    db: Connection = Depends(get_db)
-):
-    user_role = current_user["role"]
-
-    cursor = await db.execute(
-        """
-        SELECT
-            COUNT(*) as total,
-            SUM(CASE WHEN status = '待接单' THEN 1 ELSE 0 END) as pending,
-            SUM(CASE WHEN status = '已接单' THEN 1 ELSE 0 END) as accepted,
-            SUM(CASE WHEN status = '验收通过' THEN 1 ELSE 0 END) as passed,
-            SUM(CASE WHEN is_overdue = 1 THEN 1 ELSE 0 END) as overdue,
-            SUM(CASE WHEN is_returned = 1 THEN 1 ELSE 0 END) as returned
-        FROM transfer_orders
-        WHERE current_handler_role = ?
-        """,
-        (user_role,)
-    )
-    row = await cursor.fetchone()
-    return dict(row)
 
 
 @router.put("/{transfer_id}/mark-overdue")

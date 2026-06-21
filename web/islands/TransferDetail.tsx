@@ -24,21 +24,21 @@ interface TransferDetail {
   created_at: string;
   updated_at: string;
   patient_name: string;
-  patient_id_card: string;
-  consultation_date: string;
+  patient_phone: string;
+  visit_date: string;
   department: string;
   consultation_doctor: string;
   diagnosis: string;
   symptoms: string | null;
-  tongue_info: string | null;
-  pulse_info: string | null;
+  tongue: string | null;
+  pulse: string | null;
   prescription_no: string;
-  issue_date: string;
+  prescription_date: string;
   prescription_doctor: string;
-  herbal_items: string;
+  herbs: string;
   dosage: string;
-  usage: string;
-  total_amount: number;
+  frequency: string;
+  notes: string | null;
   has_abnormal: number;
   prescription_abnormal_reason: string | null;
 }
@@ -380,12 +380,12 @@ export default function TransferDetail({ id }: { id: number }) {
                     <p class="text-gray-800 font-medium">{transfer.patient_name}</p>
                   </div>
                   <div>
-                    <label class="block text-sm text-gray-500 mb-1">身份证号</label>
-                    <p class="text-gray-800">{transfer.patient_id_card}</p>
+                    <label class="block text-sm text-gray-500 mb-1">联系电话</label>
+                    <p class="text-gray-800">{transfer.patient_phone}</p>
                   </div>
                   <div>
                     <label class="block text-sm text-gray-500 mb-1">问诊日期</label>
-                    <p class="text-gray-800">{transfer.consultation_date}</p>
+                    <p class="text-gray-800">{transfer.visit_date}</p>
                   </div>
                   <div>
                     <label class="block text-sm text-gray-500 mb-1">科室</label>
@@ -405,11 +405,11 @@ export default function TransferDetail({ id }: { id: number }) {
                   </div>
                   <div>
                     <label class="block text-sm text-gray-500 mb-1">舌诊</label>
-                    <p class="text-gray-800">{transfer.tongue_info || "-"}</p>
+                    <p class="text-gray-800">{transfer.tongue || "-"}</p>
                   </div>
                   <div>
                     <label class="block text-sm text-gray-500 mb-1">脉诊</label>
-                    <p class="text-gray-800">{transfer.pulse_info || "-"}</p>
+                    <p class="text-gray-800">{transfer.pulse || "-"}</p>
                   </div>
                 </div>
               </div>
@@ -423,21 +423,21 @@ export default function TransferDetail({ id }: { id: number }) {
                   </div>
                   <div>
                     <label class="block text-sm text-gray-500 mb-1">开具日期</label>
-                    <p class="text-gray-800">{transfer.issue_date}</p>
+                    <p class="text-gray-800">{transfer.prescription_date}</p>
                   </div>
                   <div>
                     <label class="block text-sm text-gray-500 mb-1">处方医生</label>
                     <p class="text-gray-800">{transfer.prescription_doctor}</p>
                   </div>
                   <div>
-                    <label class="block text-sm text-gray-500 mb-1">金额</label>
-                    <p class="text-gray-800">¥{transfer.total_amount.toFixed(2)}</p>
+                    <label class="block text-sm text-gray-500 mb-1">医嘱</label>
+                    <p class="text-gray-800">{transfer.notes || "-"}</p>
                   </div>
                 </div>
                 <div class="space-y-3">
                   <div>
                     <label class="block text-sm text-gray-500 mb-1">药材组成</label>
-                    <p class="text-gray-800 bg-gray-50 p-3 rounded-lg">{transfer.herbal_items}</p>
+                    <p class="text-gray-800 bg-gray-50 p-3 rounded-lg whitespace-pre-line">{transfer.herbs}</p>
                   </div>
                   <div>
                     <label class="block text-sm text-gray-500 mb-1">剂量</label>
@@ -445,7 +445,7 @@ export default function TransferDetail({ id }: { id: number }) {
                   </div>
                   <div>
                     <label class="block text-sm text-gray-500 mb-1">用法</label>
-                    <p class="text-gray-800">{transfer.usage}</p>
+                    <p class="text-gray-800">{transfer.frequency}</p>
                   </div>
                 </div>
                 {transfer.has_abnormal && (
