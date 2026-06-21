@@ -17,20 +17,75 @@ const STATUS_MAP = {
 
 const ROLE_HANDLER_MAP = {
   registrar: 'registrar',
-  supervisor: 'supervisor',
-  reviewer: 'reviewer',
   live_ops: 'registrar',
+  supervisor: 'supervisor',
   selector: 'supervisor',
+  reviewer: 'reviewer',
   director: 'reviewer'
+};
+
+const HANDLER_NAME_MAP = {
+  registrar: '售后登记员/直播运营',
+  supervisor: '审核主管/选品负责人',
+  reviewer: '复核负责人/直播总监',
+  archived: '已归档'
+};
+
+const RESPONSIBLE_PERSON_MAP = {
+  registrar: '赵运营',
+  supervisor: '钱选品',
+  reviewer: '孙总监'
 };
 
 function getHandlerByRole(role) {
   return ROLE_HANDLER_MAP[role] || 'registrar';
 }
 
+function canReturnToPrev(userRole, currentHandler, status) {
+  if (status === 'pending_receipt' || status === 'completed' || status === 'archived') {
+    return false;
+  }
+
+  const userHandler = getHandlerByRole(userRole);
+
+  if (userHandler === 'supervisor') {
+    return currentHandler === 'supervisor' || currentHandler === 'registrar';
+  }
+
+  if (userHandler === 'reviewer') {
+    return currentHandler === 'reviewer' || currentHandler === 'supervisor';
+  }
+
+  return false;
+}
+
+function getNextHandler(currentHandler) {
+  if (currentHandler === 'registrar') return 'supervisor';
+  if (currentHandler === 'supervisor') return 'reviewer';
+  return 'archived';
+}
+
+function getPrevHandler(currentHandler, userRole) {
+  const userHandler = getHandlerByRole(userRole);
+  if (userHandler === 'supervisor') return 'registrar';
+  if (userHandler === 'reviewer') return 'supervisor';
+  return 'registrar';
+}
+
+function getNextStatus(currentHandler, currentStatus) {
+  if (currentStatus === 'exception_return') {
+    if (currentHandler === 'registrar') return 'processing';
+    if (currentHandler === 'supervisor') return 'pending_review';
+    return 'completed';
+  }
+  if (currentHandler === 'registrar') return 'processing';
+  if (currentHandler === 'supervisor') return 'pending_review';
+  return 'completed';
+}
+
 function buildOrderResponse(order) {
   if (!order) return null;
-  
+
   const materials = db.prepare(
     'SELECT * FROM after_sales_materials WHERE order_id = ?'
   ).all(order.id);
@@ -45,14 +100,24 @@ function buildOrderResponse(order) {
 
   const missingMaterials = materials.filter(m => m.is_provided === 0 && m.material_type === 'required');
 
+  const now = new Date();
+  let warningLevel = order.warning_level;
+  if (order.status !== 'completed' && order.status !== 'archived'
+      && order.deadline && new Date(order.deadline) < now
+      && warningLevel !== 'overdue') {
+    warningLevel = 'overdue';
+  }
+
   return {
     ...order,
     status_text: STATUS_MAP[order.status] || order.status,
+    current_handler_name: HANDLER_NAME_MAP[order.current_handler] || order.current_handler,
     materials,
     evidences,
     audit_logs: auditLogs,
     missing_materials: missingMaterials,
-    has_missing_materials: missingMaterials.length > 0
+    has_missing_materials: missingMaterials.length > 0,
+    computed_warning_level: warningLevel
   };
 }
 
@@ -60,21 +125,13 @@ orders.get('/', async (c) => {
   const user = c.get('user');
   const { status, keyword, page = 1, pageSize = 10, warningLevel } = c.req.query();
 
-  const handler = getHandlerByRole(user.role);
-  
+  const userHandler = getHandlerByRole(user.role);
+
   let whereConditions = [];
   let params = [];
 
-  if (user.role === 'registrar' || user.role === 'live_ops') {
-    whereConditions.push('current_handler = ?');
-    params.push('registrar');
-  } else if (user.role === 'supervisor' || user.role === 'selector') {
-    whereConditions.push('current_handler = ?');
-    params.push('supervisor');
-  } else if (user.role === 'reviewer' || user.role === 'director') {
-    whereConditions.push('current_handler = ?');
-    params.push('reviewer');
-  }
+  whereConditions.push('current_handler = ?');
+  params.push(userHandler);
 
   if (status) {
     whereConditions.push('status = ?');
@@ -91,7 +148,7 @@ orders.get('/', async (c) => {
     params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
   }
 
-  const whereSql = whereConditions.length > 0 ? 'WHERE ' + whereConditions.join(' AND ') : '';
+  const whereSql = 'WHERE ' + whereConditions.join(' AND ');
 
   const countSql = `SELECT COUNT(*) as total FROM after_sales_orders ${whereSql}`;
   const { total } = db.prepare(countSql).get(...params);
@@ -111,35 +168,50 @@ orders.get('/', async (c) => {
       created_at DESC
     LIMIT ? OFFSET ?
   `;
-  
-  const list = db.prepare(listSql).all(...params, Number(pageSize), offset);
 
+  const list = db.prepare(listSql).all(...params, Number(pageSize), offset);
   const resultList = list.map(order => buildOrderResponse(order));
 
   return c.json({
     list: resultList,
     total,
     page: Number(page),
-    pageSize: Number(pageSize)
+    pageSize: Number(pageSize),
+    userHandler,
+    userHandlerName: HANDLER_NAME_MAP[userHandler]
   });
 });
 
 orders.get('/month-end-queue', async (c) => {
   const user = c.get('user');
-  const { page = 1, pageSize = 10 } = c.req.query();
+  const { status, keyword, page = 1, pageSize = 10, warningLevel } = c.req.query();
 
-  const handler = getHandlerByRole(user.role);
+  const userHandler = getHandlerByRole(user.role);
 
   let whereConditions = ['status NOT IN (?, ?)'];
   let params = ['completed', 'archived'];
 
-  if (user.role === 'reviewer' || user.role === 'director') {
-  } else if (user.role === 'supervisor' || user.role === 'selector') {
-    whereConditions.push('current_handler IN (?, ?)');
-    params.push('supervisor', 'reviewer');
-  } else {
+  if (userHandler === 'registrar') {
     whereConditions.push('current_handler = ?');
-    params.push(handler);
+    params.push('registrar');
+  } else if (userHandler === 'supervisor') {
+    whereConditions.push('current_handler IN (?, ?)');
+    params.push('registrar', 'supervisor');
+  }
+
+  if (status) {
+    whereConditions.push('status = ?');
+    params.push(status);
+  }
+
+  if (warningLevel) {
+    whereConditions.push('warning_level = ?');
+    params.push(warningLevel);
+  }
+
+  if (keyword) {
+    whereConditions.push('(order_no LIKE ? OR customer_name LIKE ? OR product_name LIKE ?)');
+    params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
   }
 
   const whereSql = 'WHERE ' + whereConditions.join(' AND ');
@@ -164,7 +236,7 @@ orders.get('/month-end-queue', async (c) => {
 
   const list = db.prepare(listSql).all(...params, Number(pageSize), offset);
 
-  const stats = db.prepare(`
+  const statusStats = db.prepare(`
     SELECT 
       status,
       COUNT(*) as count
@@ -182,37 +254,47 @@ orders.get('/month-end-queue', async (c) => {
     GROUP BY warning_level
   `).all(...params);
 
+  const handlerStats = db.prepare(`
+    SELECT 
+      current_handler,
+      COUNT(*) as count
+    FROM after_sales_orders 
+    ${whereSql}
+    GROUP BY current_handler
+  `).all(...params);
+
+  const materialStats = db.prepare(`
+    SELECT 
+      COUNT(DISTINCT o.id) as missing_count
+    FROM after_sales_orders o
+    INNER JOIN after_sales_materials m ON m.order_id = o.id
+    WHERE m.material_type = 'required' AND m.is_provided = 0
+      AND o.status NOT IN ('completed', 'archived')
+  `).get();
+
   const resultList = list.map(order => buildOrderResponse(order));
 
   return c.json({
     list: resultList,
     total,
-    stats,
+    statusStats,
     warningStats,
+    handlerStats,
+    missingMaterialsCount: materialStats.missing_count || 0,
     page: Number(page),
-    pageSize: Number(pageSize)
+    pageSize: Number(pageSize),
+    userHandler,
+    userHandlerName: HANDLER_NAME_MAP[userHandler]
   });
 });
 
 orders.get('/stats', async (c) => {
   const user = c.get('user');
-  const handler = getHandlerByRole(user.role);
+  const userHandler = getHandlerByRole(user.role);
 
-  let whereConditions = [];
-  let params = [];
-
-  if (user.role === 'registrar' || user.role === 'live_ops') {
-    whereConditions.push('current_handler = ?');
-    params.push('registrar');
-  } else if (user.role === 'supervisor' || user.role === 'selector') {
-    whereConditions.push('current_handler = ?');
-    params.push('supervisor');
-  } else if (user.role === 'reviewer' || user.role === 'director') {
-    whereConditions.push('current_handler = ?');
-    params.push('reviewer');
-  }
-
-  const whereSql = whereConditions.length > 0 ? 'WHERE ' + whereConditions.join(' AND ') : '';
+  let whereConditions = ['current_handler = ?'];
+  let params = [userHandler];
+  const whereSql = 'WHERE ' + whereConditions.join(' AND ');
 
   const statusStats = db.prepare(`
     SELECT status, COUNT(*) as count 
@@ -231,26 +313,81 @@ orders.get('/stats', async (c) => {
   const overdueCount = db.prepare(`
     SELECT COUNT(*) as count 
     FROM after_sales_orders 
-    ${whereSql.length > 0 ? whereSql + ' AND ' : 'WHERE '}
-    deadline < datetime('now') AND status NOT IN ('completed', 'archived')
+    ${whereSql} AND deadline < datetime('now') AND status NOT IN ('completed', 'archived')
   `).get(...params);
+
+  const evidenceStats = db.prepare(`
+    SELECT
+      e.evidence_type,
+      COUNT(DISTINCT CASE WHEN e.evidence_content IS NOT NULL AND e.evidence_content != '' THEN o.id END) as provided_count,
+      COUNT(DISTINCT o.id) as total_count
+    FROM after_sales_orders o
+    LEFT JOIN after_sales_evidences e ON e.order_id = o.id
+    WHERE o.current_handler = ? AND o.status NOT IN ('completed', 'archived')
+    GROUP BY e.evidence_type
+  `).all(userHandler);
+
+  const refundEvidence = evidenceStats.find(e => e.evidence_type === 'refund_evidence');
+  const warehouseEvidence = evidenceStats.find(e => e.evidence_type === 'warehouse_verify');
+  const customerEvidence = evidenceStats.find(e => e.evidence_type === 'customer_visit');
+
+  const missingMaterialsCount = db.prepare(`
+    SELECT COUNT(DISTINCT o.id) as count
+    FROM after_sales_orders o
+    INNER JOIN after_sales_materials m ON m.order_id = o.id
+    WHERE o.current_handler = ? 
+      AND m.material_type = 'required' 
+      AND m.is_provided = 0
+      AND o.status NOT IN ('completed', 'archived')
+  `).get(userHandler);
 
   return c.json({
     statusStats,
     warningStats,
-    overdueCount: overdueCount.count
+    overdueCount: overdueCount.count,
+    evidenceStats,
+    refundEvidence: {
+      provided: refundEvidence?.provided_count || 0,
+      total: refundEvidence?.total_count || 0
+    },
+    warehouseEvidence: {
+      provided: warehouseEvidence?.provided_count || 0,
+      total: warehouseEvidence?.total_count || 0
+    },
+    customerEvidence: {
+      provided: customerEvidence?.provided_count || 0,
+      total: customerEvidence?.total_count || 0
+    },
+    missingMaterialsCount: missingMaterialsCount.count
   });
 });
 
 orders.get('/:id', async (c) => {
   const { id } = c.req.param();
+  const user = c.get('user');
   const order = db.prepare('SELECT * FROM after_sales_orders WHERE id = ?').get(id);
 
   if (!order) {
     return c.json({ error: '售后处理单不存在' }, 404);
   }
 
-  return c.json(buildOrderResponse(order));
+  const orderData = buildOrderResponse(order);
+
+  const userHandler = getHandlerByRole(user.role);
+  const canReceipt = order.status === 'pending_receipt' && order.current_handler === userHandler;
+  const canReturn = canReturnToPrev(user.role, order.current_handler, order.status);
+  const canComplete = (userHandler === 'reviewer') && order.status === 'pending_review';
+
+  return c.json({
+    ...orderData,
+    permissions: {
+      canReceipt,
+      canReturn,
+      canComplete,
+      currentUserHandler: userHandler,
+      currentUserHandlerName: HANDLER_NAME_MAP[userHandler]
+    }
+  });
 });
 
 orders.post('/:id/receipt', async (c) => {
@@ -268,13 +405,13 @@ orders.post('/:id/receipt', async (c) => {
     return c.json({ error: '版本冲突，请刷新页面后重试', type: 'version_conflict' }, 409);
   }
 
-  const handler = getHandlerByRole(user.role);
-  if (order.current_handler !== handler) {
-    return c.json({ error: '当前处理人不匹配，无法签收' }, 403);
+  const userHandler = getHandlerByRole(user.role);
+  if (order.current_handler !== userHandler) {
+    return c.json({ error: `当前处理人是${HANDLER_NAME_MAP[order.current_handler]}，您(${HANDLER_NAME_MAP[userHandler]})无权签收`, type: 'permission' }, 403);
   }
 
-  if (order.status !== 'pending_receipt') {
-    return c.json({ error: '只有待签收状态的单据才能签收' }, 400);
+  if (order.status !== 'pending_receipt' && order.status !== 'exception_return') {
+    return c.json({ error: '只有待签收或异常回传状态的单据才能签收推进' }, 400);
   }
 
   const materials = db.prepare(
@@ -283,36 +420,41 @@ orders.post('/:id/receipt', async (c) => {
 
   const missingMaterials = materials.filter(m => m.is_provided === 0);
 
-  const newStatus = user.role === 'registrar' || user.role === 'live_ops' ? 'processing' : 
-                    user.role === 'supervisor' || user.role === 'selector' ? 'pending_review' : 'completed';
-  
-  const newHandler = user.role === 'registrar' || user.role === 'live_ops' ? 'supervisor' :
-                     user.role === 'supervisor' || user.role === 'selector' ? 'reviewer' : 'archived';
+  let newStatus = getNextStatus(userHandler, order.status);
+  let newHandler = getNextHandler(userHandler);
+  const newResponsible = RESPONSIBLE_PERSON_MAP[newHandler] || order.responsible_person;
 
   const updateSql = `
     UPDATE after_sales_orders 
-    SET status = ?, current_handler = ?, version = version + 1, updated_at = datetime('now')
+    SET status = ?, current_handler = ?, responsible_person = ?, 
+        version = version + 1, updated_at = datetime('now')
     WHERE id = ? AND version = ?
   `;
 
-  const result = db.prepare(updateSql).run(newStatus, newHandler, id, version);
+  const result = db.prepare(updateSql).run(newStatus, newHandler, newResponsible, id, version);
 
   if (result.changes === 0) {
     return c.json({ error: '版本冲突，请刷新页面后重试', type: 'version_conflict' }, 409);
   }
 
+  const actionName = order.status === 'exception_return' ? '补正后重新推进' : '签收完成';
+
   db.prepare(`
     INSERT INTO after_sales_audit_logs 
     (order_id, action, operator, operator_role, remark, old_status, new_status, version)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, '签收完成', user.name, user.role, remark || '', order.status, newStatus, order.version + 1);
+  `).run(id, actionName, user.name, user.role, remark || '', order.status, newStatus, order.version + 1);
 
   const updatedOrder = db.prepare('SELECT * FROM after_sales_orders WHERE id = ?').get(id);
+
+  const warningText = missingMaterials.length > 0
+    ? `存在${missingMaterials.length}项缺失材料：${missingMaterials.map(m => m.material_name).join('、')}${missingMaterials[0]?.missing_reason ? '，原因：' + missingMaterials.map(m => m.missing_reason).filter(Boolean).join('；') : ''}`
+    : null;
 
   return c.json({
     success: true,
     order: buildOrderResponse(updatedOrder),
-    warning: missingMaterials.length > 0 ? `存在${missingMaterials.length}项缺失材料` : null
+    warning: warningText
   });
 });
 
@@ -331,21 +473,22 @@ orders.post('/:id/return', async (c) => {
     return c.json({ error: '版本冲突，请刷新页面后重试', type: 'version_conflict' }, 409);
   }
 
-  if (order.status === 'pending_receipt') {
-    return c.json({ error: '待签收状态不能退回，请先签收' }, 400);
+  if (!canReturnToPrev(user.role, order.current_handler, order.status)) {
+    return c.json({ error: '当前状态或权限不支持退回操作' }, 403);
   }
 
-  const prevHandler = user.role === 'supervisor' || user.role === 'selector' ? 'registrar' :
-                      user.role === 'reviewer' || user.role === 'director' ? 'supervisor' : 'registrar';
+  const prevHandler = getPrevHandler(order.current_handler, user.role);
+  const prevResponsible = RESPONSIBLE_PERSON_MAP[prevHandler] || order.responsible_person;
+  const fullReason = returnReason || remark || '';
 
   const updateSql = `
     UPDATE after_sales_orders 
-    SET status = 'exception_return', current_handler = ?, version = version + 1, 
-        audit_remark = ?, updated_at = datetime('now')
+    SET status = 'exception_return', current_handler = ?, responsible_person = ?,
+        version = version + 1, audit_remark = ?, updated_at = datetime('now')
     WHERE id = ? AND version = ?
   `;
 
-  const result = db.prepare(updateSql).run(prevHandler, returnReason || remark, id, version);
+  const result = db.prepare(updateSql).run(prevHandler, prevResponsible, fullReason, id, version);
 
   if (result.changes === 0) {
     return c.json({ error: '版本冲突，请刷新页面后重试', type: 'version_conflict' }, 409);
@@ -355,7 +498,7 @@ orders.post('/:id/return', async (c) => {
     INSERT INTO after_sales_audit_logs 
     (order_id, action, operator, operator_role, remark, old_status, new_status, version)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, '异常回传', user.name, user.role, returnReason || remark || '', order.status, 'exception_return', order.version + 1);
+  `).run(id, '异常回传', user.name, user.role, fullReason, order.status, 'exception_return', order.version + 1);
 
   const updatedOrder = db.prepare('SELECT * FROM after_sales_orders WHERE id = ?').get(id);
 
@@ -380,22 +523,29 @@ orders.post('/:id/complete', async (c) => {
     return c.json({ error: '版本冲突，请刷新页面后重试', type: 'version_conflict' }, 409);
   }
 
-  if (user.role !== 'reviewer' && user.role !== 'director') {
-    return c.json({ error: '只有复核负责人可以完成归档' }, 403);
+  const userHandler = getHandlerByRole(user.role);
+  if (userHandler !== 'reviewer') {
+    return c.json({ error: '只有直播总监/复核负责人可以完成归档' }, 403);
   }
 
-  if (order.status !== 'pending_review') {
+  if (order.status !== 'pending_review' && order.status !== 'processing') {
     return c.json({ error: '只有待复核状态的单据才能完成归档' }, 400);
   }
 
+  const materials = db.prepare(
+    'SELECT * FROM after_sales_materials WHERE order_id = ? AND material_type = ?'
+  ).all(id, 'required');
+  const missingMaterials = materials.filter(m => m.is_provided === 0);
+
   const updateSql = `
     UPDATE after_sales_orders 
-    SET status = 'completed', current_handler = 'archived', version = version + 1, 
+    SET status = 'completed', current_handler = 'archived', 
+        responsible_person = ?, version = version + 1, 
         updated_at = datetime('now')
     WHERE id = ? AND version = ?
   `;
 
-  const result = db.prepare(updateSql).run(id, version);
+  const result = db.prepare(updateSql).run(user.name, id, version);
 
   if (result.changes === 0) {
     return c.json({ error: '版本冲突，请刷新页面后重试', type: 'version_conflict' }, 409);
@@ -409,9 +559,14 @@ orders.post('/:id/complete', async (c) => {
 
   const updatedOrder = db.prepare('SELECT * FROM after_sales_orders WHERE id = ?').get(id);
 
+  const warningText = missingMaterials.length > 0
+    ? `归档完成，但仍存在${missingMaterials.length}项缺失材料`
+    : null;
+
   return c.json({
     success: true,
-    order: buildOrderResponse(updatedOrder)
+    order: buildOrderResponse(updatedOrder),
+    warning: warningText
   });
 });
 
@@ -423,66 +578,116 @@ orders.post('/batch-action', async (c) => {
     return c.json({ error: '请选择要操作的单据' }, 400);
   }
 
+  const userHandler = getHandlerByRole(user.role);
   const results = {
     success: [],
-    failed: []
+    failed: [],
+    warnings: []
   };
 
   for (const id of ids) {
     try {
       const order = db.prepare('SELECT * FROM after_sales_orders WHERE id = ?').get(id);
-      
+
       if (!order) {
         results.failed.push({ id, reason: '单据不存在' });
         continue;
       }
 
-      const handler = getHandlerByRole(user.role);
-      if (order.current_handler !== handler) {
-        results.failed.push({ id, reason: '当前处理人不匹配' });
-        continue;
-      }
-
       if (action === 'receipt') {
-        if (order.status !== 'pending_receipt') {
-          results.failed.push({ id, order_no: order.order_no, reason: '非待签收状态' });
+        if (order.current_handler !== userHandler) {
+          results.failed.push({ id, order_no: order.order_no, reason: `当前处理人不匹配，应为${HANDLER_NAME_MAP[order.current_handler]}` });
           continue;
         }
 
-        const newStatus = user.role === 'registrar' || user.role === 'live_ops' ? 'processing' : 
-                          user.role === 'supervisor' || user.role === 'selector' ? 'pending_review' : 'completed';
-        const newHandler = user.role === 'registrar' || user.role === 'live_ops' ? 'supervisor' :
-                           user.role === 'supervisor' || user.role === 'selector' ? 'reviewer' : 'archived';
+        if (order.status !== 'pending_receipt' && order.status !== 'exception_return') {
+          results.failed.push({ id, order_no: order.order_no, reason: '非待签收/异常回传状态' });
+          continue;
+        }
+
+        const materials = db.prepare(
+          'SELECT * FROM after_sales_materials WHERE order_id = ? AND material_type = ?'
+        ).all(id, 'required');
+        const missingMaterials = materials.filter(m => m.is_provided === 0);
+
+        const newStatus = getNextStatus(userHandler, order.status);
+        const newHandler = getNextHandler(userHandler);
+        const newResponsible = RESPONSIBLE_PERSON_MAP[newHandler] || order.responsible_person;
+
+        const updateResult = db.prepare(`
+          UPDATE after_sales_orders 
+          SET status = ?, current_handler = ?, responsible_person = ?,
+              version = version + 1, updated_at = datetime('now')
+          WHERE id = ? AND version = ?
+        `).run(newStatus, newHandler, newResponsible, id, order.version);
+
+        if (updateResult.changes === 0) {
+          results.failed.push({ id, order_no: order.order_no, reason: '版本冲突，已被他人修改' });
+          continue;
+        }
+
+        const actionName = order.status === 'exception_return' ? '批量补正推进' : '批量签收推进';
+        db.prepare(`
+          INSERT INTO after_sales_audit_logs 
+          (order_id, action, operator, operator_role, remark, old_status, new_status, version)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(id, actionName, user.name, user.role, remark || '', order.status, newStatus, order.version + 1);
+
+        if (missingMaterials.length > 0) {
+          results.warnings.push({
+            id, order_no: order.order_no,
+            warning: `缺${missingMaterials.length}项材料：${missingMaterials.map(m => m.material_name).join('、')}`
+          });
+        }
+        results.success.push(id);
+
+      } else if (action === 'return') {
+        if (!canReturnToPrev(user.role, order.current_handler, order.status)) {
+          results.failed.push({ id, order_no: order.order_no, reason: '当前状态/权限不支持退回' });
+          continue;
+        }
+
+        const prevHandler = getPrevHandler(order.current_handler, user.role);
+        const prevResponsible = RESPONSIBLE_PERSON_MAP[prevHandler] || order.responsible_person;
 
         db.prepare(`
           UPDATE after_sales_orders 
-          SET status = ?, current_handler = ?, version = version + 1, updated_at = datetime('now')
+          SET status = 'exception_return', current_handler = ?, responsible_person = ?,
+              version = version + 1, audit_remark = ?, updated_at = datetime('now')
           WHERE id = ?
-        `).run(newStatus, newHandler, id);
+        `).run(prevHandler, prevResponsible, remark || '', id);
 
         db.prepare(`
           INSERT INTO after_sales_audit_logs 
           (order_id, action, operator, operator_role, remark, old_status, new_status, version)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, '批量签收', user.name, user.role, remark || '', order.status, newStatus, order.version + 1);
+        `).run(id, '批量异常回传', user.name, user.role, remark || '', order.status, 'exception_return', order.version + 1);
 
         results.success.push(id);
-      } else if (action === 'return') {
-        const prevHandler = user.role === 'supervisor' || user.role === 'selector' ? 'registrar' :
-                            user.role === 'reviewer' || user.role === 'director' ? 'supervisor' : 'registrar';
+
+      } else if (action === 'complete') {
+        if (userHandler !== 'reviewer') {
+          results.failed.push({ id, reason: '只有总监/复核负责人可批量归档' });
+          continue;
+        }
+        if (order.status !== 'pending_review') {
+          results.failed.push({ id, order_no: order.order_no, reason: '非待复核状态' });
+          continue;
+        }
 
         db.prepare(`
           UPDATE after_sales_orders 
-          SET status = 'exception_return', current_handler = ?, version = version + 1, 
-              audit_remark = ?, updated_at = datetime('now')
-          WHERE id = ?
-        `).run(prevHandler, remark || '', id);
+          SET status = 'completed', current_handler = 'archived', 
+              responsible_person = ?, version = version + 1, 
+              updated_at = datetime('now')
+          WHERE id = ? AND version = ?
+        `).run(user.name, id, order.version);
 
         db.prepare(`
           INSERT INTO after_sales_audit_logs 
           (order_id, action, operator, operator_role, remark, old_status, new_status, version)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, '批量退回', user.name, user.role, remark || '', order.status, 'exception_return', order.version + 1);
+        `).run(id, '批量归档完成', user.name, user.role, remark || '', order.status, 'completed', order.version + 1);
 
         results.success.push(id);
       }
@@ -495,7 +700,8 @@ orders.post('/batch-action', async (c) => {
     success: true,
     results,
     successCount: results.success.length,
-    failedCount: results.failed.length
+    failedCount: results.failed.length,
+    warningCount: results.warnings.length
   });
 });
 
@@ -527,12 +733,18 @@ orders.post('/:id/evidence', async (c) => {
     `).run(id, evidenceType, evidenceContent, user.name);
   }
 
-  if (evidenceType === 'customer_visit') {
+  const typeMaterialMap = {
+    'customer_visit': '%客服回访%',
+    'warehouse_verify': '%仓库核实%',
+    'refund_evidence': '%退款%'
+  };
+
+  if (typeMaterialMap[evidenceType]) {
     const material = db.prepare(
       'SELECT * FROM after_sales_materials WHERE order_id = ? AND material_name LIKE ?'
-    ).get(id, '%客服回访%');
-    
-    if (material) {
+    ).get(id, typeMaterialMap[evidenceType]);
+
+    if (material && evidenceContent) {
       db.prepare(`
         UPDATE after_sales_materials 
         SET is_provided = 1, missing_reason = ''
@@ -541,11 +753,17 @@ orders.post('/:id/evidence', async (c) => {
     }
   }
 
+  const evidenceNameMap = {
+    'refund_evidence': '售后退款',
+    'warehouse_verify': '仓库核实',
+    'customer_visit': '客服回访'
+  };
+
   db.prepare(`
     INSERT INTO after_sales_audit_logs 
     (order_id, action, operator, operator_role, remark)
     VALUES (?, ?, ?, ?, ?)
-  `).run(id, '补充证据', user.name, user.role, `补充了${evidenceType}证据`);
+  `).run(id, `补充${evidenceNameMap[evidenceType] || evidenceType}证据`, user.name, user.role, evidenceContent ? '已补充证据材料' : '');
 
   const updatedOrder = db.prepare('SELECT * FROM after_sales_orders WHERE id = ?').get(id);
 
@@ -556,9 +774,7 @@ orders.post('/:id/evidence', async (c) => {
 });
 
 orders.post('/:id/materials/check', async (c) => {
-  const user = c.get('user');
   const { id } = c.req.param();
-
   const order = db.prepare('SELECT * FROM after_sales_orders WHERE id = ?').get(id);
 
   if (!order) {

@@ -76,7 +76,7 @@ export function initDatabase() {
 
 export function seedData() {
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
-  
+
   if (userCount === 0) {
     const insertUser = db.prepare(`
       INSERT INTO users (username, password, name, role, department)
@@ -100,7 +100,7 @@ export function seedData() {
   }
 
   const orderCount = db.prepare('SELECT COUNT(*) as count FROM after_sales_orders').get().count;
-  
+
   if (orderCount === 0) {
     const insertOrder = db.prepare(`
       INSERT INTO after_sales_orders 
@@ -120,10 +120,19 @@ export function seedData() {
       VALUES (?, ?, ?, ?, ?)
     `);
 
+    const insertAuditLog = db.prepare(`
+      INSERT INTO after_sales_audit_logs 
+      (order_id, action, operator, operator_role, remark, old_status, new_status, version)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
     const now = new Date();
+    const hours = 60 * 60 * 1000;
+    const days = 24 * hours;
+
     const orders = [
       {
-        order_no: 'AS20260601001',
+        order_no: 'ME2026062001',
         live_room_name: '优选好物直播间',
         product_name: '高端护肤套装',
         sku_info: '滋润型 50ml+30ml',
@@ -131,50 +140,16 @@ export function seedData() {
         customer_phone: '13800138001',
         after_sales_type: 'refund',
         amount: 299.00,
-        apply_reason: '使用后皮肤过敏，要求退款',
+        apply_reason: '使用后皮肤过敏，要求全额退款，已上传红疹照片',
         status: 'pending_receipt',
         current_handler: 'registrar',
-        deadline: new Date(now.getTime() + 1 * 24 * 60 * 60 * 1000).toISOString(),
-        warning_level: 'urgent',
-        responsible_person: '张登记',
-        audit_remark: '客户情绪激动，请优先处理'
+        deadline: new Date(now.getTime() - 6 * hours).toISOString(),
+        warning_level: 'overdue',
+        responsible_person: '赵运营',
+        audit_remark: '客户情绪激动，2小时内打了3次400电话，请优先处理'
       },
       {
-        order_no: 'AS20260601002',
-        live_room_name: '美食探店直播间',
-        product_name: '进口牛排礼盒',
-        sku_info: '200g*5片',
-        customer_name: '陈先生',
-        customer_phone: '13800138002',
-        after_sales_type: 'exchange',
-        amount: 358.00,
-        apply_reason: '收到时包装破损，部分变质',
-        status: 'processing',
-        current_handler: 'supervisor',
-        deadline: new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString(),
-        warning_level: 'normal',
-        responsible_person: '李主管',
-        audit_remark: '已联系仓库核实中'
-      },
-      {
-        order_no: 'AS20260601003',
-        live_room_name: '数码达人直播间',
-        product_name: '无线蓝牙耳机',
-        sku_info: '黑色 旗舰版',
-        customer_name: '周先生',
-        customer_phone: '13800138003',
-        after_sales_type: 'refund',
-        amount: 499.00,
-        apply_reason: '音质差，与描述不符',
-        status: 'pending_receipt',
-        current_handler: 'registrar',
-        deadline: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-        warning_level: 'normal',
-        responsible_person: '张登记',
-        audit_remark: null
-      },
-      {
-        order_no: 'AS20260601004',
+        order_no: 'ME2026062002',
         live_room_name: '优选好物直播间',
         product_name: '保温杯',
         sku_info: '500ml 粉色',
@@ -182,84 +157,16 @@ export function seedData() {
         customer_phone: '13800138004',
         after_sales_type: 'return',
         amount: 128.00,
-        apply_reason: '不喜欢，七天无理由',
+        apply_reason: '不喜欢，申请七天无理由退货',
         status: 'exception_return',
         current_handler: 'registrar',
-        deadline: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000).toISOString(),
+        deadline: new Date(now.getTime() - 2 * days).toISOString(),
         warning_level: 'overdue',
-        responsible_person: '张登记',
-        audit_remark: '客服回访证据缺失，已退回补正'
+        responsible_person: '赵运营',
+        audit_remark: '【异常回传】缺少客服回访证据：客户电话无人接听已达3次，回访未完成；需补充客户签字的退货确认单'
       },
       {
-        order_no: 'AS20260601005',
-        live_room_name: '亲子乐园直播间',
-        product_name: '儿童积木套装',
-        sku_info: '200粒 木质',
-        customer_name: '郑女士',
-        customer_phone: '13800138005',
-        after_sales_type: 'refund',
-        amount: 168.00,
-        apply_reason: '零件缺失，孩子无法拼装',
-        status: 'completed',
-        current_handler: 'archived',
-        deadline: new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-        warning_level: 'normal',
-        responsible_person: '王总监',
-        audit_remark: '已完成退款，客户满意'
-      },
-      {
-        order_no: 'AS20260601006',
-        live_room_name: '美妆小课堂直播间',
-        product_name: '口红礼盒',
-        sku_info: '3色套装',
-        customer_name: '冯女士',
-        customer_phone: '13800138006',
-        after_sales_type: 'exchange',
-        amount: 268.00,
-        apply_reason: '其中一支断裂',
-        status: 'pending_review',
-        current_handler: 'reviewer',
-        deadline: new Date(now.getTime() + 1 * 24 * 60 * 60 * 1000).toISOString(),
-        warning_level: 'urgent',
-        responsible_person: '王总监',
-        audit_remark: '主管已审核通过，待总监复核'
-      },
-      {
-        order_no: 'AS20260601007',
-        live_room_name: '美食探店直播间',
-        product_name: '网红零食大礼包',
-        sku_info: '混合口味 1kg',
-        customer_name: '褚先生',
-        customer_phone: '13800138007',
-        after_sales_type: 'refund',
-        amount: 89.90,
-        apply_reason: '临期产品，还有一周过期',
-        status: 'pending_receipt',
-        current_handler: 'registrar',
-        deadline: new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000).toISOString(),
-        warning_level: 'normal',
-        responsible_person: '张登记',
-        audit_remark: null
-      },
-      {
-        order_no: 'AS20260601008',
-        live_room_name: '数码达人直播间',
-        product_name: '智能手表',
-        sku_info: '银色 运动版',
-        customer_name: '卫先生',
-        customer_phone: '13800138008',
-        after_sales_type: 'repair',
-        amount: 50.00,
-        apply_reason: '屏幕进灰，影响使用',
-        status: 'processing',
-        current_handler: 'supervisor',
-        deadline: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-        warning_level: 'overdue',
-        responsible_person: '李主管',
-        audit_remark: '已送修，等待厂家回复'
-      },
-      {
-        order_no: 'AS20260601009',
+        order_no: 'ME2026062003',
         live_room_name: '优选好物直播间',
         product_name: '洗衣液',
         sku_info: '3L 薰衣草香',
@@ -267,16 +174,152 @@ export function seedData() {
         customer_phone: '13800138009',
         after_sales_type: 'refund',
         amount: 45.00,
-        apply_reason: '漏液，包装破损',
+        apply_reason: '收到时漏液，包装箱有明显污渍',
         status: 'exception_return',
         current_handler: 'registrar',
-        deadline: new Date(now.getTime() + 4 * 24 * 60 * 60 * 1000).toISOString(),
+        deadline: new Date(now.getTime() + 4 * days).toISOString(),
         warning_level: 'normal',
-        responsible_person: '张登记',
-        audit_remark: '缺少仓库核实照片，退回补正'
+        responsible_person: '赵运营',
+        audit_remark: '【异常回传】缺少仓库核实照片：仓库尚未反馈开箱视频和破损照片，需要补充入库检验记录'
       },
       {
-        order_no: 'AS20260601010',
+        order_no: 'ME2026062004',
+        live_room_name: '数码达人直播间',
+        product_name: '无线蓝牙耳机',
+        sku_info: '黑色 旗舰版',
+        customer_name: '周先生',
+        customer_phone: '13800138003',
+        after_sales_type: 'refund',
+        amount: 499.00,
+        apply_reason: '音质与描述不符，降噪功能几乎无效',
+        status: 'pending_receipt',
+        current_handler: 'registrar',
+        deadline: new Date(now.getTime() + 1 * days).toISOString(),
+        warning_level: 'urgent',
+        responsible_person: '赵运营',
+        audit_remark: null
+      },
+      {
+        order_no: 'ME2026062005',
+        live_room_name: '美食探店直播间',
+        product_name: '网红零食大礼包',
+        sku_info: '混合口味 1kg',
+        customer_name: '褚先生',
+        customer_phone: '13800138007',
+        after_sales_type: 'refund',
+        amount: 89.90,
+        apply_reason: '临期产品，距离保质期还有7天，页面未标注',
+        status: 'pending_receipt',
+        current_handler: 'registrar',
+        deadline: new Date(now.getTime() + 5 * days).toISOString(),
+        warning_level: 'normal',
+        responsible_person: '赵运营',
+        audit_remark: null
+      },
+      {
+        order_no: 'ME2026062006',
+        live_room_name: '美妆小课堂直播间',
+        product_name: '口红礼盒',
+        sku_info: '3色套装',
+        customer_name: '冯女士',
+        customer_phone: '13800138006',
+        after_sales_type: 'exchange',
+        amount: 268.00,
+        apply_reason: '其中一支膏体断裂，需换货',
+        status: 'pending_receipt',
+        current_handler: 'registrar',
+        deadline: new Date(now.getTime() + 12 * hours).toISOString(),
+        warning_level: 'urgent',
+        responsible_person: '赵运营',
+        audit_remark: null
+      },
+      {
+        order_no: 'ME2026062007',
+        live_room_name: '亲子乐园直播间',
+        product_name: '儿童积木套装',
+        sku_info: '200粒 木质',
+        customer_name: '郑女士',
+        customer_phone: '13800138005',
+        after_sales_type: 'refund',
+        amount: 168.00,
+        apply_reason: '零件缺失，缺少说明书和6块核心积木',
+        status: 'pending_receipt',
+        current_handler: 'registrar',
+        deadline: new Date(now.getTime() + 3 * days).toISOString(),
+        warning_level: 'normal',
+        responsible_person: '赵运营',
+        audit_remark: null
+      },
+      {
+        order_no: 'ME2026062008',
+        live_room_name: '美食探店直播间',
+        product_name: '进口牛排礼盒',
+        sku_info: '200g*5片',
+        customer_name: '陈先生',
+        customer_phone: '13800138002',
+        after_sales_type: 'exchange',
+        amount: 358.00,
+        apply_reason: '收到时冰袋已化，部分牛排已变质发臭',
+        status: 'processing',
+        current_handler: 'supervisor',
+        deadline: new Date(now.getTime() - 5 * hours).toISOString(),
+        warning_level: 'overdue',
+        responsible_person: '钱选品',
+        audit_remark: '已联系仓库核实冷链包装破损情况，等待供应商回复'
+      },
+      {
+        order_no: 'ME2026062009',
+        live_room_name: '数码达人直播间',
+        product_name: '智能手表',
+        sku_info: '银色 运动版',
+        customer_name: '卫先生',
+        customer_phone: '13800138008',
+        after_sales_type: 'repair',
+        amount: 50.00,
+        apply_reason: '屏幕进灰，影响显示，已购买延保',
+        status: 'processing',
+        current_handler: 'supervisor',
+        deadline: new Date(now.getTime() - 3 * days).toISOString(),
+        warning_level: 'overdue',
+        responsible_person: '钱选品',
+        audit_remark: '已送修厂家，厂家反馈零件缺货，预计还要7天'
+      },
+      {
+        order_no: 'ME2026062010',
+        live_room_name: '美妆小课堂直播间',
+        product_name: '粉底液',
+        sku_info: '自然色 30ml',
+        customer_name: '许女士',
+        customer_phone: '13800138011',
+        after_sales_type: 'refund',
+        amount: 198.00,
+        apply_reason: '色号与直播间展示差异太大，上脸后严重过敏',
+        status: 'processing',
+        current_handler: 'supervisor',
+        deadline: new Date(now.getTime() + 1 * days).toISOString(),
+        warning_level: 'urgent',
+        responsible_person: '钱选品',
+        audit_remark: null
+      },
+      {
+        order_no: 'ME2026062011',
+        live_room_name: '优选好物直播间',
+        product_name: '扫地机器人',
+        sku_info: '旗舰款 自动集尘',
+        customer_name: '何先生',
+        customer_phone: '13800138012',
+        after_sales_type: 'exchange',
+        amount: 2499.00,
+        apply_reason: '充电底座接触不良，多次充不上电',
+        status: 'processing',
+        current_handler: 'supervisor',
+        deadline: new Date(now.getTime() + 2 * days).toISOString(),
+        warning_level: 'normal',
+        responsible_person: '钱选品',
+        audit_remark: null
+      },
+      {
+        order_no: 'ME2026062012',
         live_room_name: '亲子乐园直播间',
         product_name: '早教机',
         sku_info: 'WiFi版 粉色',
@@ -284,14 +327,150 @@ export function seedData() {
         customer_phone: '13800138010',
         after_sales_type: 'return',
         amount: 299.00,
-        apply_reason: '孩子不感兴趣，想退',
+        apply_reason: '孩子不感兴趣，已申请七天无理由',
+        status: 'pending_receipt',
+        current_handler: 'supervisor',
+        deadline: new Date(now.getTime() - 12 * hours).toISOString(),
+        warning_level: 'overdue',
+        responsible_person: '钱选品',
+        audit_remark: '登记员已签收，待主管确认退货'
+      },
+      {
+        order_no: 'ME2026062013',
+        live_room_name: '美妆小课堂直播间',
+        product_name: '口红礼盒',
+        sku_info: '正红色+豆沙色',
+        customer_name: '韩女士',
+        customer_phone: '13800138013',
+        after_sales_type: 'refund',
+        amount: 268.00,
+        apply_reason: '口红外壳有划痕，膏体有气泡，疑为二手',
+        status: 'pending_review',
+        current_handler: 'reviewer',
+        deadline: new Date(now.getTime() + 6 * hours).toISOString(),
+        warning_level: 'urgent',
+        responsible_person: '孙总监',
+        audit_remark: '选品负责人审核通过：客户提供了完整开箱视频，确认为出厂瑕疵，建议全额退款+补偿50元券'
+      },
+      {
+        order_no: 'ME2026062014',
+        live_room_name: '优选好物直播间',
+        product_name: '空气炸锅',
+        sku_info: '5L 可视款',
+        customer_name: '吕先生',
+        customer_phone: '13800138014',
+        after_sales_type: 'refund',
+        amount: 399.00,
+        apply_reason: '加热不均匀，烤焦食物，与宣传不符',
+        status: 'pending_review',
+        current_handler: 'reviewer',
+        deadline: new Date(now.getTime() + 2 * days).toISOString(),
+        warning_level: 'normal',
+        responsible_person: '孙总监',
+        audit_remark: null
+      },
+      {
+        order_no: 'ME2026062015',
+        live_room_name: '亲子乐园直播间',
+        product_name: '儿童积木套装',
+        sku_info: '500粒 木质+ABS',
+        customer_name: '施女士',
+        customer_phone: '13800138015',
+        after_sales_type: 'exchange',
+        amount: 398.00,
+        apply_reason: '积木有毛刺，划伤孩子手指',
+        status: 'pending_review',
+        current_handler: 'reviewer',
+        deadline: new Date(now.getTime() - 1 * days).toISOString(),
+        warning_level: 'overdue',
+        responsible_person: '孙总监',
+        audit_remark: '【紧急】客户已向12315投诉，务必今天处理完毕'
+      },
+      {
+        order_no: 'ME2026062016',
+        live_room_name: '数码达人直播间',
+        product_name: '无线蓝牙耳机',
+        sku_info: '白色 标准版',
+        customer_name: '张先生',
+        customer_phone: '13800138016',
+        after_sales_type: 'refund',
+        amount: 299.00,
+        apply_reason: '连接断断续续，通话时对方听不清',
         status: 'completed',
         current_handler: 'archived',
-        deadline: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+        deadline: new Date(now.getTime() - 5 * days).toISOString(),
         warning_level: 'normal',
-        responsible_person: '王总监',
-        audit_remark: '已收货退款完成'
+        responsible_person: '孙总监',
+        audit_remark: '已完成退款，客户表示满意'
       },
+      {
+        order_no: 'ME2026062017',
+        live_room_name: '优选好物直播间',
+        product_name: '净水器滤芯',
+        sku_info: '3支装 通用款',
+        customer_name: '孔先生',
+        customer_phone: '13800138017',
+        after_sales_type: 'refund',
+        amount: 159.00,
+        apply_reason: '型号不匹配，无法安装',
+        status: 'completed',
+        current_handler: 'archived',
+        deadline: new Date(now.getTime() - 4 * days).toISOString(),
+        warning_level: 'normal',
+        responsible_person: '孙总监',
+        audit_remark: '已完成退货退款'
+      },
+      {
+        order_no: 'ME2026062018',
+        live_room_name: '美食探店直播间',
+        product_name: '坚果礼盒',
+        sku_info: '混合坚果 1.5kg',
+        customer_name: '曹女士',
+        customer_phone: '13800138018',
+        after_sales_type: 'refund',
+        amount: 128.00,
+        apply_reason: '打开后发现有哈喇味，疑似变质',
+        status: 'pending_receipt',
+        current_handler: 'registrar',
+        deadline: new Date(now.getTime() + 4 * days).toISOString(),
+        warning_level: 'normal',
+        responsible_person: '赵运营',
+        audit_remark: null
+      },
+      {
+        order_no: 'ME2026062019',
+        live_room_name: '美妆小课堂直播间',
+        product_name: '精华液',
+        sku_info: '30ml 抗老款',
+        customer_name: '严女士',
+        customer_phone: '13800138019',
+        after_sales_type: 'exchange',
+        amount: 598.00,
+        apply_reason: '瓶身有裂纹，有液体渗漏',
+        status: 'processing',
+        current_handler: 'supervisor',
+        deadline: new Date(now.getTime() + 3 * days).toISOString(),
+        warning_level: 'normal',
+        responsible_person: '钱选品',
+        audit_remark: null
+      },
+      {
+        order_no: 'ME2026062020',
+        live_room_name: '亲子乐园直播间',
+        product_name: '儿童滑板车',
+        sku_info: '可折叠 闪光轮',
+        customer_name: '华先生',
+        customer_phone: '13800138020',
+        after_sales_type: 'refund',
+        amount: 258.00,
+        apply_reason: '螺丝松动，孩子骑行时摔倒擦伤膝盖',
+        status: 'pending_review',
+        current_handler: 'reviewer',
+        deadline: new Date(now.getTime() + 8 * hours).toISOString(),
+        warning_level: 'urgent',
+        responsible_person: '孙总监',
+        audit_remark: '【安全问题】客户要求赔偿医药费，需高层立即决策'
+      }
     ];
 
     orders.forEach((order, index) => {
@@ -303,37 +482,131 @@ export function seedData() {
       );
 
       const orderId = result.lastInsertRowid;
+      const isMissingCustomerVisit = [0, 1, 5, 7, 11].includes(index);
+      const isMissingWarehouse = [2, 3, 18].includes(index);
+      const isMissingRefund = [6].includes(index);
+      const allComplete = [8, 9, 10, 12, 13, 14, 15, 16, 17, 19, 20].includes(index);
 
-      if (index === 0) {
-        insertEvidence.run(orderId, 'refund_evidence', '退款申请单已提交', 'live_ops');
-        insertEvidence.run(orderId, 'warehouse_verify', '', '');
-        insertEvidence.run(orderId, 'customer_visit', '', '');
-        insertMaterial.run(orderId, 'required', '客服回访录音', 0, '直播运营未提交回访证据');
+      insertEvidence.run(
+        orderId, 'refund_evidence',
+        isMissingRefund ? '' : '退款申请单已签字确认，退款金额¥' + order.amount.toFixed(2),
+        isMissingRefund ? '' : 'live_ops'
+      );
+
+      insertEvidence.run(
+        orderId, 'warehouse_verify',
+        isMissingWarehouse ? '' : '仓库已核实：商品已入库检验，包装破损/质量问题属实',
+        isMissingWarehouse ? '' : 'warehouse'
+      );
+
+      insertEvidence.run(
+        orderId, 'customer_visit',
+        isMissingCustomerVisit ? '' : '客服已完成电话回访，客户确认售后问题属实，同意处理方案',
+        isMissingCustomerVisit ? '' : 'customer_service'
+      );
+
+      if (index === 1) {
+        insertMaterial.run(orderId, 'required', '售后退款申请单', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访证据', 0, '客户电话无人接听已达3次，回访未完成');
+        insertMaterial.run(orderId, 'required', '客户签字退货确认单', 0, '客户尚未回传签字确认单');
+        insertMaterial.run(orderId, 'required', '退货物流单', 1, '');
+        insertMaterial.run(orderId, 'optional', '其他补充说明', 0, '');
+      } else if (index === 2) {
+        insertMaterial.run(orderId, 'required', '售后退款申请单', 1, '');
+        insertMaterial.run(orderId, 'required', '仓库核实照片', 0, '仓库尚未反馈开箱视频和破损照片');
+        insertMaterial.run(orderId, 'required', '漏液照片', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访记录', 1, '');
+      } else if (index === 0) {
+        insertMaterial.run(orderId, 'required', '客服回访录音', 0, '直播运营未提交回访证据，客户情绪激动需重点跟进');
         insertMaterial.run(orderId, 'required', '商品问题照片', 1, '');
         insertMaterial.run(orderId, 'required', '退款凭证', 1, '');
+      } else if (index === 5) {
+        insertMaterial.run(orderId, 'required', '售后申请单', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访证据', 0, '客服尚未联系客户进行回访');
+        insertMaterial.run(orderId, 'required', '破损商品照片', 1, '');
+      } else if (index === 7) {
+        insertMaterial.run(orderId, 'required', '售后申请单', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访证据', 0, '冷链问题需二次回访确认变质详情');
+        insertMaterial.run(orderId, 'required', '仓库核实报告', 1, '');
+        insertMaterial.run(orderId, 'required', '商品变质照片', 1, '');
       } else if (index === 3) {
-        insertEvidence.run(orderId, 'refund_evidence', '退款申请单已提交', 'live_ops');
-        insertEvidence.run(orderId, 'warehouse_verify', '仓库核实包装完好', 'warehouse');
-        insertEvidence.run(orderId, 'customer_visit', '', '');
-        insertMaterial.run(orderId, 'required', '客服回访证据', 0, '客户电话无人接听，回访未完成');
-        insertMaterial.run(orderId, 'required', '退货物流单', 1, '');
-      } else if (index === 8) {
-        insertEvidence.run(orderId, 'refund_evidence', '退款申请单已提交', 'live_ops');
-        insertEvidence.run(orderId, 'warehouse_verify', '', '');
-        insertEvidence.run(orderId, 'customer_visit', '客服已回访确认漏液', 'customer_service');
-        insertMaterial.run(orderId, 'required', '仓库核实照片', 0, '仓库尚未反馈核实照片');
-        insertMaterial.run(orderId, 'required', '漏液照片', 1, '');
-      } else {
-        insertEvidence.run(orderId, 'refund_evidence', '退款申请单已提交', 'live_ops');
-        insertEvidence.run(orderId, 'warehouse_verify', '仓库已核实', 'warehouse');
-        insertEvidence.run(orderId, 'customer_visit', '客服回访完成，客户确认问题', 'customer_service');
+        insertMaterial.run(orderId, 'required', '仓库核实照片', 0, '需补充仓库同批次检测报告');
+        insertMaterial.run(orderId, 'required', '售后申请单', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访记录', 1, '');
+      } else if (index === 11) {
+        insertMaterial.run(orderId, 'required', '售后申请单', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访证据', 0, '退货确认回访尚未完成');
+        insertMaterial.run(orderId, 'required', '商品问题照片', 1, '');
+      } else if (index === 15) {
+        insertMaterial.run(orderId, 'required', '售后申请单', 1, '');
+        insertMaterial.run(orderId, 'required', '客户伤情照片', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访记录', 1, '');
+        insertMaterial.run(orderId, 'required', '医药费凭证', 0, '客户尚未提交医院正式发票');
+        insertMaterial.run(orderId, 'optional', '12315投诉记录', 1, '');
+      } else if (index === 20) {
+        insertMaterial.run(orderId, 'required', '售后申请单', 1, '');
+        insertMaterial.run(orderId, 'required', '客户伤情照片', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访记录', 1, '');
+        insertMaterial.run(orderId, 'required', '医药费凭证', 0, '客户尚未提交正式发票');
+      } else if (allComplete) {
         insertMaterial.run(orderId, 'required', '售后申请单', 1, '');
         insertMaterial.run(orderId, 'required', '商品问题照片', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访记录', 1, '');
         insertMaterial.run(orderId, 'optional', '其他补充材料', 0, '');
+      } else {
+        insertMaterial.run(orderId, 'required', '售后申请单', 1, '');
+        insertMaterial.run(orderId, 'required', '商品问题照片', 1, '');
+        insertMaterial.run(orderId, 'required', '客服回访记录', 1, '');
+        insertMaterial.run(orderId, 'optional', '其他补充材料', 0, '');
+      }
+
+      if (order.status === 'processing' || order.status === 'pending_review') {
+        insertAuditLog.run(
+          orderId, '签收完成',
+          order.current_handler === 'supervisor' ? '赵运营' : '钱选品',
+          order.current_handler === 'supervisor' ? 'live_ops' : 'selector',
+          '已签收并补正材料，提交下一环节审核',
+          'pending_receipt', order.status, 2
+        );
+      }
+
+      if (order.status === 'completed') {
+        insertAuditLog.run(
+          orderId, '签收完成', '赵运营', 'live_ops',
+          '材料齐全，已签收', 'pending_receipt', 'processing', 2
+        );
+        insertAuditLog.run(
+          orderId, '签收完成', '钱选品', 'selector',
+          '审核通过', 'processing', 'pending_review', 3
+        );
+        insertAuditLog.run(
+          orderId, '归档完成', '孙总监', 'director',
+          order.audit_remark || '复核通过，已完成归档',
+          'pending_review', 'completed', 4
+        );
+      }
+
+      if (order.status === 'exception_return') {
+        insertAuditLog.run(
+          orderId, '签收完成', '赵运营', 'live_ops',
+          '初始签收提交审核', 'pending_receipt', 'processing', 2
+        );
+        insertAuditLog.run(
+          orderId, '异常回传', '钱选品', 'selector',
+          order.audit_remark || '材料不全，退回补正',
+          'processing', 'exception_return', 3
+        );
       }
     });
 
-    console.log('售后处理单数据初始化完成，共10条');
+    console.log(`售后处理单数据初始化完成，共${orders.length}条`);
+    console.log(`  - 直播运营待办(registrar): ${orders.filter(o => o.current_handler === 'registrar').length}条`);
+    console.log(`  - 选品负责人待办(supervisor): ${orders.filter(o => o.current_handler === 'supervisor').length}条`);
+    console.log(`  - 直播总监待办(reviewer): ${orders.filter(o => o.current_handler === 'reviewer').length}条`);
+    console.log(`  - 已归档: ${orders.filter(o => o.current_handler === 'archived').length}条`);
+    console.log(`  - 逾期预警: ${orders.filter(o => o.warning_level === 'overdue').length}条`);
+    console.log(`  - 紧急预警: ${orders.filter(o => o.warning_level === 'urgent').length}条`);
+    console.log(`  - 异常回传: ${orders.filter(o => o.status === 'exception_return').length}条`);
   }
 }
 
