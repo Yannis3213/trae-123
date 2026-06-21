@@ -186,58 +186,91 @@ function RecordsList() {
                 预警
               </th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                登记员
+              </th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                审核主管
+              </th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                场长复核
+              </th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 操作
               </th>
             </tr>
           </thead>
           <tbody className="bg-white divide-y divide-gray-100">
-            {records.map((record) => (
-              <tr key={record.id} className="hover:bg-gray-50">
-                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                  {record.record_no}
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
-                  {record.vaccine_type}
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
-                  {record.animal_type} ({record.animal_count}头/羽)
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
-                  {STAGE_LABELS[record.current_stage]}
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap">
-                  <span
-                    className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(
-                      record.status
-                    )}`}
-                  >
-                    {STATUS_LABELS[record.status]}
-                  </span>
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap">
-                  <span
-                    className={`px-2 py-1 text-xs font-medium rounded-full ${getWarningColor(
-                      record.warning_level
-                    )}`}
-                  >
-                    {WARNING_LABELS[record.warning_level]}
-                  </span>
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap text-sm">
-                  <button
-                    onClick={() =>
-                      navigate({ to: `/records/$id`, params: { id: record.id.toString() } })
-                    }
-                    className="text-blue-600 hover:text-blue-800 font-medium"
-                  >
-                    查看详情
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {records.map((record) => {
+              const allowedOps = record.allowed_operations || []
+              return (
+                <tr key={record.id} className="hover:bg-gray-50">
+                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                    {record.record_no}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                    {record.vaccine_type}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                    {record.animal_type} ({record.animal_count}头/羽)
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                    {STAGE_LABELS[record.current_stage]}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <span
+                      className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(
+                        record.status
+                      )}`}
+                    >
+                      {STATUS_LABELS[record.status]}
+                    </span>
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <span
+                      className={`px-2 py-1 text-xs font-medium rounded-full ${getWarningColor(
+                        record.warning_level
+                      )}`}
+                    >
+                      {WARNING_LABELS[record.warning_level]}
+                    </span>
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                    {record.registrar_name || '待指派'}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                    {record.auditor_name || '待审核'}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                    {record.reviewer_name || '待复核'}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm">
+                    <div className="flex items-center space-x-3">
+                      <button
+                        onClick={() =>
+                          navigate({ to: `/records/$id`, params: { id: record.id.toString() } })
+                        }
+                        className="text-blue-600 hover:text-blue-800 font-medium"
+                      >
+                        查看详情
+                      </button>
+                      {allowedOps.includes('edit') && (
+                        <button
+                          onClick={() =>
+                            navigate({ to: `/records/$id`, params: { id: record.id.toString() } })
+                          }
+                          className="text-yellow-600 hover:text-yellow-800 font-medium"
+                        >
+                          编辑
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
             {records.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-6 py-12 text-center text-gray-500">
+                <td colSpan={10} className="px-6 py-12 text-center text-gray-500">
                   暂无记录
                 </td>
               </tr>

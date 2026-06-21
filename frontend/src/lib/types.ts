@@ -32,6 +32,7 @@ export interface ImmunizationRecord {
   id: number
   record_no: string
   plan_id: number | null
+  plan_name?: string | null
   vaccine_type: string
   vaccine_batch: string
   animal_type: string
@@ -51,6 +52,10 @@ export interface ImmunizationRecord {
   registrar_id: number | null
   auditor_id: number | null
   reviewer_id: number | null
+  registrar_name?: string | null
+  auditor_name?: string | null
+  reviewer_name?: string | null
+  allowed_operations?: string[]
   registered_at: string | null
   audited_at: string | null
   reviewed_at: string | null
@@ -89,6 +94,7 @@ export interface OperationLog {
   to_status: string | null
   remark: string | null
   created_at: string
+  operator_name?: string | null
   operator?: User
 }
 

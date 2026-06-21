@@ -292,11 +292,14 @@ function RecordDetailPage() {
     }
   }
 
-  const canEdit = user?.role === 'registrar' && record.status === 'pending_correction'
-  const canSubmit = user?.role === 'registrar' && record.status === 'pending_correction'
-  const canAudit = user?.role === 'auditor' && record.status === 'reviewing' && record.current_stage !== 'review'
-  const canReview = user?.role === 'reviewer' && record.status === 'reviewing' && record.current_stage === 'review'
-  const canArchive = user?.role === 'reviewer' && record.status === 'completed'
+  const allowedOps = record.allowed_operations || []
+  const canEdit = allowedOps.includes('edit')
+  const canSubmit = allowedOps.includes('submit')
+  const canAudit = allowedOps.includes('audit_pass') && allowedOps.includes('audit_reject')
+  const canReview = allowedOps.includes('review_pass') && allowedOps.includes('review_reject')
+  const canInoculate = allowedOps.includes('inoculate')
+  const canAbnormalReview = allowedOps.includes('abnormal_review')
+  const canArchive = allowedOps.includes('archive')
 
   return (
     <div className="space-y-6">
@@ -461,7 +464,7 @@ function RecordDetailPage() {
                   ) : (
                     <div className="space-y-4">
                       <p className="text-gray-500">暂无接种登记信息</p>
-                      {canEdit && (
+                      {canInoculate && (
                         <div className="grid grid-cols-2 gap-4">
                           <div>
                             <label className="block text-sm font-medium text-gray-700 mb-1">实际接种数量</label>
@@ -514,7 +517,7 @@ function RecordDetailPage() {
                       )}
                     </div>
                   )}
-                  {canEdit && !record.registration && (
+                  {canInoculate && !record.registration && (
                     <button
                       onClick={handleSaveRegistration}
                       className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
@@ -613,7 +616,7 @@ function RecordDetailPage() {
                       )}
                     </div>
                   )}
-                  {record.is_abnormal && !record.review && (canAudit || canReview) && (
+                  {record.is_abnormal && !record.review && canAbnormalReview && (
                     <button
                       onClick={handleSaveReview}
                       className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
@@ -631,36 +634,39 @@ function RecordDetailPage() {
               <h3 className="text-lg font-semibold text-gray-900">操作日志</h3>
             </div>
             <div className="p-6 space-y-4 max-h-96 overflow-y-auto">
-              {logs.map((log, index) => (
-                <div key={log.id} className="flex items-start space-x-4">
-                  <div className="relative">
-                    <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 text-sm font-medium">
-                      {log.operator?.real_name?.charAt(0) || '操'}
+              {logs.map((log, index) => {
+                const operatorName = log.operator_name || log.operator?.real_name
+                return (
+                  <div key={log.id} className="flex items-start space-x-4">
+                    <div className="relative">
+                      <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 text-sm font-medium">
+                        {operatorName?.charAt(0) || '操'}
+                      </div>
+                      {index < logs.length - 1 && (
+                        <div className="absolute top-8 left-1/2 w-0.5 h-8 bg-gray-200 -translate-x-1/2"></div>
+                      )}
                     </div>
-                    {index < logs.length - 1 && (
-                      <div className="absolute top-8 left-1/2 w-0.5 h-8 bg-gray-200 -translate-x-1/2"></div>
-                    )}
-                  </div>
-                  <div className="flex-1 pb-6">
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium text-gray-900">
-                        {log.operator?.real_name || '未知用户'}
-                        <span className="text-gray-500 font-normal ml-2">
-                          ({log.operator ? ROLE_LABELS[log.operator.role] : ''})
-                        </span>
-                      </p>
-                      <p className="text-xs text-gray-400">{log.created_at}</p>
+                    <div className="flex-1 pb-6">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm font-medium text-gray-900">
+                          {operatorName || '未知用户'}
+                          <span className="text-gray-500 font-normal ml-2">
+                            ({log.operator ? ROLE_LABELS[log.operator.role] : ''})
+                          </span>
+                        </p>
+                        <p className="text-xs text-gray-400">{log.created_at}</p>
+                      </div>
+                      <p className="text-sm text-gray-600 mt-1">{log.remark}</p>
+                      {log.from_status && log.to_status && (
+                        <p className="text-xs text-gray-400 mt-1">
+                          {STATUS_LABELS[log.from_status as keyof typeof STATUS_LABELS]} →{' '}
+                          {STATUS_LABELS[log.to_status as keyof typeof STATUS_LABELS]}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-sm text-gray-600 mt-1">{log.remark}</p>
-                    {log.from_status && log.to_status && (
-                      <p className="text-xs text-gray-400 mt-1">
-                        {STATUS_LABELS[log.from_status as keyof typeof STATUS_LABELS]} →{' '}
-                        {STATUS_LABELS[log.to_status as keyof typeof STATUS_LABELS]}
-                      </p>
-                    )}
                   </div>
-                </div>
-              ))}
+                )
+              })}
               {logs.length === 0 && (
                 <p className="text-gray-500 text-center py-4">暂无操作日志</p>
               )}
@@ -728,7 +734,7 @@ function RecordDetailPage() {
                   归档
                 </button>
               )}
-              {!canEdit && !canSubmit && !canAudit && !canReview && !canArchive && (
+              {!canEdit && !canSubmit && !canAudit && !canReview && !canArchive && !canInoculate && !canAbnormalReview && (
                 <p className="text-gray-500 text-center py-4">暂无可操作项</p>
               )}
             </div>
@@ -759,6 +765,24 @@ function RecordDetailPage() {
                   <span className="text-gray-900">{record.reviewed_at}</span>
                 </div>
               )}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">责任人信息</h3>
+            <div className="space-y-3 text-sm">
+              <div className="flex justify-between">
+                <span className="text-gray-500">登记员</span>
+                <span className="text-gray-900">{record.registrar_name || '待指派'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">审核主管</span>
+                <span className="text-gray-900">{record.auditor_name || '待审核'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">场长复核</span>
+                <span className="text-gray-900">{record.reviewer_name || '待复核'}</span>
+              </div>
             </div>
           </div>
 

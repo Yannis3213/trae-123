@@ -50,6 +50,20 @@ async fn log_operation(
     Ok(())
 }
 
+async fn get_user_name(pool: &SqlitePool, user_id: i64) -> Result<Option<String>> {
+    let result = query_as::<_, (Option<String>,)>(
+        "SELECT real_name FROM users WHERE id = ?"
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| poem::Error::from_string(
+        format!("查询用户失败: {}", e),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    ))?;
+    Ok(result.and_then(|x| x.0))
+}
+
 async fn enrich_record_list(
     pool: &SqlitePool,
     records: Vec<ImmunizationRecord>,
@@ -64,6 +78,7 @@ async fn enrich_record_list(
             &record.current_stage,
             role,
             record.is_abnormal,
+            record.auditor_id,
         );
 
         let plan_name = if let Some(plan_id) = record.plan_id {
@@ -144,11 +159,37 @@ pub async fn list_records(
 ) -> Result<Json<ApiResponse<RecordListResult>>> {
     let claims = get_current_user(req)?;
 
-    let records = query_as::<_, ImmunizationRecord>(
-        "SELECT * FROM immunization_records ORDER BY created_at DESC"
-    )
-    .fetch_all(pool.0)
-    .await
+    let records = match claims.role.as_str() {
+        "registrar" => {
+            query_as::<_, ImmunizationRecord>(
+                "SELECT * FROM immunization_records WHERE registrar_id = ? ORDER BY created_at DESC"
+            )
+            .bind(claims.sub)
+            .fetch_all(pool.0)
+            .await
+        }
+        "auditor" => {
+            query_as::<_, ImmunizationRecord>(
+                "SELECT * FROM immunization_records WHERE status = 'reviewing' AND auditor_id IS NULL ORDER BY created_at DESC"
+            )
+            .fetch_all(pool.0)
+            .await
+        }
+        "reviewer" => {
+            query_as::<_, ImmunizationRecord>(
+                "SELECT * FROM immunization_records ORDER BY created_at DESC"
+            )
+            .fetch_all(pool.0)
+            .await
+        }
+        _ => {
+            query_as::<_, ImmunizationRecord>(
+                "SELECT * FROM immunization_records ORDER BY created_at DESC"
+            )
+            .fetch_all(pool.0)
+            .await
+        }
+    }
     .map_err(|e| poem::Error::from_string(
         format!("查询失败: {}", e),
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -229,7 +270,26 @@ pub async fn get_record(
         &record.current_stage,
         &claims.role,
         record.is_abnormal,
+        record.auditor_id,
     );
+
+    let registrar_name = if let Some(id) = record.registrar_id {
+        get_user_name(pool.0, id).await?
+    } else {
+        None
+    };
+
+    let auditor_name = if let Some(id) = record.auditor_id {
+        get_user_name(pool.0, id).await?
+    } else {
+        None
+    };
+
+    let reviewer_name = if let Some(id) = record.reviewer_id {
+        get_user_name(pool.0, id).await?
+    } else {
+        None
+    };
 
     Ok(Json(ApiResponse::success(RecordDetailResponse {
         record,
@@ -237,6 +297,9 @@ pub async fn get_record(
         abnormal_review,
         operation_logs,
         allowed_operations: allowed_ops,
+        registrar_name,
+        auditor_name,
+        reviewer_name,
         warning_level,
         warning_days,
     })))
@@ -330,6 +393,16 @@ pub async fn create_record(
         StatusCode::INTERNAL_SERVER_ERROR,
     ))?;
 
+    let registrar_name = get_user_name(pool.0, claims.sub).await?.unwrap_or_default();
+    let mut create_remark = "创建免疫记录".to_string();
+    if timeout {
+        let timeout_reason_str = body.timeout_reason.as_deref().unwrap_or("");
+        create_remark = format!(
+            "创建免疫记录，超时责任人：{}，超时原因：{}",
+            registrar_name, timeout_reason_str
+        );
+    }
+
     log_operation(
         pool.0,
         record.id,
@@ -337,7 +410,7 @@ pub async fn create_record(
         "create",
         None,
         Some("pending_correction"),
-        Some("创建免疫记录"),
+        Some(&create_remark),
     ).await?;
 
     Ok(Json(ApiResponse::success(record)))
@@ -459,6 +532,13 @@ pub async fn update_record(
         StatusCode::INTERNAL_SERVER_ERROR,
     ))?;
 
+    let registrar_name = get_user_name(pool.0, claims.sub).await?.unwrap_or_default();
+    let edit_remark = if let Some(ref correction_reason) = body.correction_reason {
+        format!("补正人：{}，补正说明：{}", registrar_name, correction_reason)
+    } else {
+        format!("补正人：{}", registrar_name)
+    };
+
     log_operation(
         pool.0,
         id.0,
@@ -466,7 +546,7 @@ pub async fn update_record(
         "edit",
         Some(&record.status),
         Some(&updated.status),
-        Some("编辑免疫记录"),
+        Some(&edit_remark),
     ).await?;
 
     Ok(Json(ApiResponse::success(updated)))
@@ -584,6 +664,9 @@ pub async fn submit_record(
         StatusCode::INTERNAL_SERVER_ERROR,
     ))?;
 
+    let registrar_name = get_user_name(pool.0, claims.sub).await?.unwrap_or_default();
+    let submit_remark = format!("提交人：{}", registrar_name);
+
     log_operation(
         pool.0,
         id.0,
@@ -591,7 +674,7 @@ pub async fn submit_record(
         "submit",
         Some("pending_correction"),
         Some("reviewing"),
-        Some("提交审核"),
+        Some(&submit_remark),
     ).await?;
 
     let updated = query_as::<_, ImmunizationRecord>(
@@ -866,15 +949,23 @@ pub async fn audit_record(
         return Ok(Json(ApiResponse::error(403, "只有复核中状态的记录才能审核")));
     }
 
+    if record.auditor_id.is_some() {
+        return Ok(Json(ApiResponse::error(403, "该记录已由主管审核，不能重复审核")));
+    }
+
+    let auditor_name = get_user_name(pool.0, claims.sub).await?.unwrap_or_default();
+
     match body.result.as_str() {
         "pass" => {
+            let new_stage = if record.is_abnormal { "review" } else { &record.current_stage };
             query(
                 "UPDATE immunization_records SET 
-                    auditor_id = ?, audited_at = ?
+                    auditor_id = ?, audited_at = ?, current_stage = ?
                 WHERE id = ?"
             )
             .bind(claims.sub)
             .bind(Local::now().naive_local())
+            .bind(new_stage)
             .bind(id.0)
             .execute(pool.0)
             .await
@@ -883,6 +974,7 @@ pub async fn audit_record(
                 StatusCode::INTERNAL_SERVER_ERROR,
             ))?;
 
+            let audit_pass_remark = format!("办理人：{}", auditor_name);
             log_operation(
                 pool.0,
                 id.0,
@@ -890,10 +982,11 @@ pub async fn audit_record(
                 "audit",
                 Some("reviewing"),
                 Some("reviewing"),
-                Some("主管审核通过，提交场长复核"),
+                Some(&audit_pass_remark),
             ).await?;
         }
         "reject" => {
+            let correction_reason_str = body.correction_reason.as_deref().unwrap_or("");
             query(
                 "UPDATE immunization_records SET 
                     status = 'pending_correction',
@@ -912,6 +1005,7 @@ pub async fn audit_record(
                 StatusCode::INTERNAL_SERVER_ERROR,
             ))?;
 
+            let reject_remark = format!("退回补正原因：{}", correction_reason_str);
             log_operation(
                 pool.0,
                 id.0,
@@ -919,7 +1013,7 @@ pub async fn audit_record(
                 "reject",
                 Some("reviewing"),
                 Some("pending_correction"),
-                body.remark.as_deref(),
+                Some(&reject_remark),
             ).await?;
         }
         _ => {
@@ -981,6 +1075,12 @@ pub async fn review_record(
         return Ok(Json(ApiResponse::error(403, "请先由主管审核后再进行场长复核")));
     }
 
+    if record.reviewer_id.is_some() {
+        return Ok(Json(ApiResponse::error(403, "该记录已由场长复核，不能重复复核")));
+    }
+
+    let reviewer_name = get_user_name(pool.0, claims.sub).await?.unwrap_or_default();
+
     match body.result.as_str() {
         "pass" => {
             query(
@@ -1012,6 +1112,7 @@ pub async fn review_record(
                 ))?;
             }
 
+            let review_pass_remark = format!("复核人：{}", reviewer_name);
             log_operation(
                 pool.0,
                 id.0,
@@ -1019,10 +1120,11 @@ pub async fn review_record(
                 "review",
                 Some("reviewing"),
                 Some("completed"),
-                Some("场长复核通过，办结"),
+                Some(&review_pass_remark),
             ).await?;
         }
         "reject" => {
+            let correction_reason_str = body.correction_reason.as_deref().unwrap_or("");
             query(
                 "UPDATE immunization_records SET 
                     status = 'pending_correction',
@@ -1041,6 +1143,7 @@ pub async fn review_record(
                 StatusCode::INTERNAL_SERVER_ERROR,
             ))?;
 
+            let reject_remark = format!("退回补正原因：{}", correction_reason_str);
             log_operation(
                 pool.0,
                 id.0,
@@ -1048,7 +1151,7 @@ pub async fn review_record(
                 "reject",
                 Some("reviewing"),
                 Some("pending_correction"),
-                body.remark.as_deref(),
+                Some(&reject_remark),
             ).await?;
         }
         _ => {

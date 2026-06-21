@@ -98,6 +98,9 @@ pub struct RecordDetailResponse {
     pub abnormal_review: Option<AbnormalReview>,
     pub operation_logs: Vec<OperationLog>,
     pub allowed_operations: Vec<String>,
+    pub registrar_name: Option<String>,
+    pub auditor_name: Option<String>,
+    pub reviewer_name: Option<String>,
     pub warning_level: String,
     pub warning_days: i64,
 }
@@ -147,6 +150,7 @@ pub struct UpdateRecordRequest {
     pub material_shortage: Option<bool>,
     pub timeout: Option<bool>,
     pub timeout_reason: Option<String>,
+    pub correction_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,7 +279,7 @@ pub fn calculate_warning(due_date: NaiveDate) -> (String, i64) {
     }
 }
 
-pub fn get_allowed_operations(status: &str, current_stage: &str, role: &str, has_abnormal: bool) -> Vec<String> {
+pub fn get_allowed_operations(status: &str, current_stage: &str, role: &str, has_abnormal: bool, auditor_id: Option<i64>) -> Vec<String> {
     let mut ops = Vec::new();
     
     match role {
@@ -296,7 +300,7 @@ pub fn get_allowed_operations(status: &str, current_stage: &str, role: &str, has
             }
         }
         "auditor" => {
-            if status == "reviewing" {
+            if status == "reviewing" && auditor_id.is_none() {
                 ops.push("audit_pass".to_string());
                 ops.push("audit_reject".to_string());
                 if has_abnormal {
@@ -305,7 +309,7 @@ pub fn get_allowed_operations(status: &str, current_stage: &str, role: &str, has
             }
         }
         "reviewer" => {
-            if status == "reviewing" {
+            if status == "reviewing" && auditor_id.is_some() {
                 ops.push("review_pass".to_string());
                 ops.push("review_reject".to_string());
             }
