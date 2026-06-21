@@ -176,22 +176,16 @@ function getPermittedActions(role, record) {
     }
   }
   if (role === 'reviewer') {
-    if ((s === 'registered' || s === 'under_review') && !infoBad) {
-      actions.push({ key: 'process', label: '办理核验', style: 'btn-primary' });
-    }
-    if (infoBad && (s === 'registered' || s === 'under_review')) {
-      actions.push({ key: 'process_blocked', label: '信息不齐·停在原队列', style: 'btn-secondary', disabled: true });
+    if (s === 'registered' || s === 'under_review') {
+      actions.push({ key: 'process', label: infoBad ? '办理核验·信息不齐将拦截' : '办理核验', style: infoBad ? 'btn-secondary' : 'btn-primary' });
     }
   }
   if (role === 'archivist') {
     if (s === 'pending_recheck' || s === 'reviewed') {
-      actions.push({ key: 'recheck', label: '复核', style: 'btn-indigo' });
+      actions.push({ key: 'recheck', label: infoBad && s === 'reviewed' ? '复核·信息不齐将拦截' : '复核', style: infoBad && s === 'reviewed' ? 'btn-secondary' : 'btn-indigo' });
     }
-    if (s === 'reviewed' && !infoBad) {
-      actions.push({ key: 'archive', label: '归档', style: 'btn-success' });
-    }
-    if (s === 'reviewed' && infoBad) {
-      actions.push({ key: 'archive_blocked', label: '信息不齐·不能归档', style: 'btn-secondary', disabled: true });
+    if (s === 'reviewed') {
+      actions.push({ key: 'archive', label: infoBad ? '归档·信息不齐将拦截' : '归档', style: infoBad ? 'btn-secondary' : 'btn-success' });
     }
   }
   return actions;
@@ -403,8 +397,8 @@ export default function BorrowRecordsPage() {
                           详情
                         </Link>
                         {actions.map(a => (
-                          <button key={a.key} onClick={() => !a.disabled && triggerAction(a.key.replace('_blocked', ''), r)}
-                            className={`btn ${a.style}`} style={{ padding: '0.25rem 0.6rem' }} disabled={a.disabled} title={a.disabled ? '借阅登记/逾期处理信息不齐，借阅记录停在原队列，不能执行此操作' : ''}>
+                          <button key={a.key} onClick={() => triggerAction(a.key, r)}
+                            className={`btn ${a.style}`} style={{ padding: '0.25rem 0.6rem' }} disabled={a.disabled}>
                             {a.label}
                           </button>
                         ))}

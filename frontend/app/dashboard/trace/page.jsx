@@ -62,6 +62,9 @@ export default function TracePage() {
     { name: '正常已归档借阅记录', params: { borrow_record_id: 'br005' } },
     { name: '信息不齐·停在原队列（待补正）', params: { borrow_record_id: 'br002' } },
     { name: '重复补录·被追溯拦截', params: { borrow_record_id: 'br006' } },
+    { name: '办理核验被拦截留痕', params: { borrow_record_id: 'br008' } },
+    { name: '复核被拦截留痕', params: { borrow_record_id: 'br009' } },
+    { name: '归档被拦截留痕', params: { borrow_record_id: 'br010' } },
     { name: '三要素：读者证+ISBN+借阅日期', params: { reader_card_no: 'C2024001', book_isbn: '978711100001', borrow_date: '2026-05-01' } },
   ];
 

@@ -490,24 +490,24 @@ func Process(c echo.Context) error {
 	}
 	missing := db.RecalcAndWriteback(r)
 	if r.InfoIncomplete {
-		evidence := req.Evidence
-		if evidence == "" {
-			evidence = "信息不齐拦截确认单_" + r.ID + ".txt"
-		}
-		exReason := req.ExceptionReason
-		if exReason == "" {
-			exReason = "借阅登记、逾期处理信息不齐：" + strings.Join(missing, "、")
-		}
-		db.WriteIncompleteBlockTrace(r, missing,
+		evidence, exReason, _ := db.WriteIncompleteBlockTrace(r, missing,
 			claims.UserID, claims.Name, claims.Role, model.ActionProcess,
 			req.Evidence, req.ExceptionReason, "")
-		return c.JSON(http.StatusBadRequest, map[string]interface{}{
-			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能办理核验",
+		actionLabel := "办理核验"
+		return c.JSON(http.StatusOK, map[string]interface{}{
+			"borrow_record_id":        r.ID,
+			"status":                  r.Status,
+			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能" + actionLabel,
 			"info_missing_fields":     missing,
 			"latest_evidence":         evidence,
 			"latest_exception_reason": exReason,
 			"stay_in_queue":           true,
 			"blocked":                 true,
+			"block_action":            model.ActionProcess,
+			"block_action_label":      actionLabel,
+			"info_incomplete":         true,
+			"remark":                  r.Remark,
+			"updated_at":              time.Now(),
 		})
 	}
 	if r.Status != model.StatusRegistered && r.Status != model.StatusUnderReview {
@@ -566,24 +566,24 @@ func Recheck(c echo.Context) error {
 	}
 	missing := db.RecalcAndWriteback(r)
 	if r.InfoIncomplete {
-		evidence := req.Evidence
-		if evidence == "" {
-			evidence = "信息不齐拦截确认单_" + r.ID + ".txt"
-		}
-		exReason := req.ExceptionReason
-		if exReason == "" {
-			exReason = "借阅登记、逾期处理信息不齐：" + strings.Join(missing, "、")
-		}
-		db.WriteIncompleteBlockTrace(r, missing,
+		evidence, exReason, _ := db.WriteIncompleteBlockTrace(r, missing,
 			claims.UserID, claims.Name, claims.Role, model.ActionRecheck,
 			req.Evidence, req.ExceptionReason, "")
-		return c.JSON(http.StatusBadRequest, map[string]interface{}{
-			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能复核",
+		actionLabel := "复核"
+		return c.JSON(http.StatusOK, map[string]interface{}{
+			"borrow_record_id":        r.ID,
+			"status":                  r.Status,
+			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能" + actionLabel,
 			"info_missing_fields":     missing,
 			"latest_evidence":         evidence,
 			"latest_exception_reason": exReason,
 			"stay_in_queue":           true,
 			"blocked":                 true,
+			"block_action":            model.ActionRecheck,
+			"block_action_label":      actionLabel,
+			"info_incomplete":         true,
+			"remark":                  r.Remark,
+			"updated_at":              time.Now(),
 		})
 	}
 	fromStatus := r.Status
@@ -640,24 +640,24 @@ func Archive(c echo.Context) error {
 	}
 	missing := db.RecalcAndWriteback(r)
 	if r.InfoIncomplete {
-		evidence := req.Evidence
-		if evidence == "" {
-			evidence = "信息不齐拦截确认单_" + r.ID + ".txt"
-		}
-		exReason := req.ExceptionReason
-		if exReason == "" {
-			exReason = "借阅登记、逾期处理信息不齐：" + strings.Join(missing, "、")
-		}
-		db.WriteIncompleteBlockTrace(r, missing,
+		evidence, exReason, _ := db.WriteIncompleteBlockTrace(r, missing,
 			claims.UserID, claims.Name, claims.Role, model.ActionArchive,
 			req.Evidence, req.ExceptionReason, "")
-		return c.JSON(http.StatusBadRequest, map[string]interface{}{
-			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列 reviewed，不能归档",
+		actionLabel := "归档"
+		return c.JSON(http.StatusOK, map[string]interface{}{
+			"borrow_record_id":        r.ID,
+			"status":                  r.Status,
+			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列 reviewed，不能" + actionLabel,
 			"info_missing_fields":     missing,
 			"latest_evidence":         evidence,
 			"latest_exception_reason": exReason,
 			"stay_in_queue":           true,
 			"blocked":                 true,
+			"block_action":            model.ActionArchive,
+			"block_action_label":      actionLabel,
+			"info_incomplete":         true,
+			"remark":                  r.Remark,
+			"updated_at":              time.Now(),
 		})
 	}
 	fromStatus := r.Status

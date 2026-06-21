@@ -199,7 +199,7 @@ func RecalcAndWriteback(r *model.BorrowRecord) []string {
 
 func WriteIncompleteBlockTrace(r *model.BorrowRecord, missingFields []string,
 	operatorID, operatorName string, operatorRole model.Role, actionType model.ActionType,
-	evidence, exceptionReason, blockRemark string) {
+	evidence, exceptionReason, blockRemark string) (string, string, string) {
 	if evidence == "" {
 		evidence = "信息不齐拦截确认单_" + r.ID + ".txt"
 	}
@@ -214,14 +214,14 @@ func WriteIncompleteBlockTrace(r *model.BorrowRecord, missingFields []string,
 	}
 	tx, err := DB.Begin()
 	if err != nil {
-		return
+		return evidence, exReason, blockRemark
 	}
 	_, err = tx.Exec(`UPDATE borrow_records SET
 		latest_evidence = ?, latest_exception_reason = ?, remark = ?, updated_at = ? WHERE id = ?`,
 		evidence, exReason, blockRemark, time.Now(), r.ID)
 	if err != nil {
 		tx.Rollback()
-		return
+		return evidence, exReason, blockRemark
 	}
 	atID := "at_" + uuid.New().String()
 	fromTo := r.Status
@@ -234,9 +234,13 @@ func WriteIncompleteBlockTrace(r *model.BorrowRecord, missingFields []string,
 		fromTo, fromTo, evidence, exReason, blockRemark, time.Now(), string(missJSON))
 	if err != nil {
 		tx.Rollback()
-		return
+		return evidence, exReason, blockRemark
 	}
 	tx.Commit()
+	r.LatestEvidence = evidence
+	r.LatestExceptionReason = exReason
+	r.Remark = blockRemark
+	return evidence, exReason, blockRemark
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -271,6 +275,10 @@ func seedBorrowRecords() error {
 	of25 := 2.5
 	od18 := 18
 	of9 := 9.0
+	od25 := 25
+	of125 := 12.5
+	od40 := 40
+	of20 := 20.0
 
 	makeRecord := func(id, card, name, isbn, title, bdate, ddate string,
 		rdate *string, od *int, of *float64, paidProof string,
@@ -451,6 +459,66 @@ func seedBorrowRecords() error {
 				},
 			},
 		},
+		{
+			r: makeRecord("br009", "C2024008", "周小斌", "978711100008", "数据库系统原理",
+				"2026-01-10", "2026-02-10", nil, &od25, &of125, "",
+				model.StatusReviewed, ptr("u1"), ptr("王登记"), ptr("u2"), ptr("李审核"), nil, nil,
+				"",
+				true, []string{"return_date", "overdue_fee_paid_proof"},
+				nil, false, "",
+				"信息不齐拦截确认单_br009.txt",
+				"借阅登记、逾期处理信息不齐：return_date、overdue_fee_paid_proof",
+				now.AddDate(0, 0, -20), now.AddDate(0, 0, -2)),
+			at: model.BorrowAuditTrail{
+				ID: "at010", BorrowRecordID: "br009", ActionType: model.ActionProcess,
+				OperatorID: "u2", OperatorName: "李审核", OperatorRole: model.RoleReviewer,
+				FromStatus: model.StatusUnderReview, ToStatus: model.StatusReviewed,
+				Evidence: "核验单_br009.pdf", ExceptionReason: "",
+				Remark: "借阅审核主管办理核验通过（登记员手工标注归还日期，核验后发现未填写）",
+				Timestamp: now.AddDate(0, 0, -10),
+			},
+			ats: []model.BorrowAuditTrail{
+				{
+					ID: "at011", BorrowRecordID: "br009", ActionType: model.ActionRecheck,
+					OperatorID: "u3", OperatorName: "张复核", OperatorRole: model.RoleArchivist,
+					FromStatus: model.StatusReviewed, ToStatus: model.StatusReviewed,
+					Evidence: "信息不齐拦截确认单_br009.txt",
+					ExceptionReason: "借阅登记、逾期处理信息不齐：return_date、overdue_fee_paid_proof",
+					Remark: "[拦截留痕] 张复核 尝试 复核，因借阅登记/逾期处理信息不齐被拒绝，借阅记录停在原队列 reviewed，缺失字段：return_date、overdue_fee_paid_proof",
+					Timestamp: now.AddDate(0, 0, -2),
+				},
+			},
+		},
+		{
+			r: makeRecord("br010", "C2024009", "吴小峰", "978711100009", "计算机网络",
+				"2025-12-01", "2025-12-31", nil, &od40, &of20, "",
+				model.StatusReviewed, ptr("u1"), ptr("王登记"), ptr("u2"), ptr("李审核"), nil, nil,
+				"",
+				true, []string{"return_date", "overdue_fee_paid_proof"},
+				nil, false, "",
+				"信息不齐拦截确认单_br010.txt",
+				"借阅登记、逾期处理信息不齐：return_date、overdue_fee_paid_proof",
+				now.AddDate(0, 0, -30), now.AddDate(0, 0, -1)),
+			at: model.BorrowAuditTrail{
+				ID: "at012", BorrowRecordID: "br010", ActionType: model.ActionRecheck,
+				OperatorID: "u3", OperatorName: "张复核", OperatorRole: model.RoleArchivist,
+				FromStatus: model.StatusPendingRecheck, ToStatus: model.StatusReviewed,
+				Evidence: "复核意见书_br010.pdf", ExceptionReason: "",
+				Remark: "图书馆复核负责人复核通过（归档前检查发现缺失字段）",
+				Timestamp: now.AddDate(0, 0, -8),
+			},
+			ats: []model.BorrowAuditTrail{
+				{
+					ID: "at013", BorrowRecordID: "br010", ActionType: model.ActionArchive,
+					OperatorID: "u3", OperatorName: "张复核", OperatorRole: model.RoleArchivist,
+					FromStatus: model.StatusReviewed, ToStatus: model.StatusReviewed,
+					Evidence: "信息不齐拦截确认单_br010.txt",
+					ExceptionReason: "借阅登记、逾期处理信息不齐：return_date、overdue_fee_paid_proof",
+					Remark: "[拦截留痕] 张复核 尝试 归档，因借阅登记/逾期处理信息不齐被拒绝，借阅记录停在原队列 reviewed，缺失字段：return_date、overdue_fee_paid_proof",
+					Timestamp: now.AddDate(0, 0, -1),
+				},
+			},
+		},
 	}
 
 	for _, item := range records {
@@ -476,13 +544,14 @@ func seedBorrowRecords() error {
 			log.Printf("seed br %s err: %v", item.r.ID, err)
 			return err
 		}
+		missSnapshot, _ := json.Marshal([]string{})
 		_, err = DB.Exec(`INSERT INTO borrow_audit_trails (
 			id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
 			from_status, to_status, evidence, exception_reason, remark, timestamp, missing_fields_snapshot
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			item.at.ID, item.at.BorrowRecordID, item.at.ActionType, item.at.OperatorID,
 			item.at.OperatorName, item.at.OperatorRole, item.at.FromStatus, item.at.ToStatus,
-			item.at.Evidence, item.at.ExceptionReason, item.at.Remark, item.at.Timestamp, "")
+			item.at.Evidence, item.at.ExceptionReason, item.at.Remark, item.at.Timestamp, string(missSnapshot))
 		if err != nil {
 			log.Printf("seed at %s err: %v", item.at.ID, err)
 			return err

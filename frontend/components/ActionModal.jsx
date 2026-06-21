@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api, ACTION_LABEL, FIELD_LABEL, detectMissingFields } from '@/lib/api';
+import { api, ACTION_LABEL, FIELD_LABEL, STATUS_LABEL, detectMissingFields } from '@/lib/api';
 
 const ALL_MISSING_FIELDS = [
   { key: 'reader_card_no', label: FIELD_LABEL.reader_card_no },
@@ -22,6 +22,7 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [blockedResult, setBlockedResult] = useState(null);
   const [step, setStep] = useState(1);
 
   useEffect(() => {
@@ -44,6 +45,7 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
       });
       setStep(1);
       setError('');
+      setBlockedResult(null);
     }
   }, [open, record, mode]);
 
@@ -68,6 +70,7 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
 
   const submit = async () => {
     setError('');
+    setBlockedResult(null);
     setLoading(true);
     try {
       const payload = {
@@ -76,9 +79,10 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
         exception_reason: form.exceptionReason,
         remark: form.remark,
       };
+      let res = null;
       if (mode === 'request_correct') {
         payload.missing_fields = form.missingFields;
-        await api.requestCorrect(payload);
+        res = await api.requestCorrect(payload);
       } else if (mode === 'correct') {
         const ud = { ...form.updateData };
         if (ud.overdue_days === '') delete ud.overdue_days;
@@ -89,21 +93,30 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
         if (ud.overdue_fee_paid_proof === '') delete ud.overdue_fee_paid_proof;
         payload.update_data = ud;
         payload.missing_fields = stillMissing.length > 0 ? stillMissing : form.missingFields;
-        await api.correct(payload);
+        res = await api.correct(payload);
       } else if (mode === 'process') {
-        await api.process(payload);
+        res = await api.process(payload);
       } else if (mode === 'recheck') {
-        await api.recheck(payload);
+        res = await api.recheck(payload);
       } else if (mode === 'archive') {
-        await api.archive(payload);
+        res = await api.archive(payload);
       }
       setLoading(false);
-      onSuccess && onSuccess();
-      onClose();
+      if (res && res.blocked) {
+        setBlockedResult(res);
+      } else {
+        onSuccess && onSuccess();
+        onClose();
+      }
     } catch (err) {
       setLoading(false);
       setError(err.message);
     }
+  };
+
+  const closeAndRefresh = () => {
+    onSuccess && onSuccess();
+    onClose();
   };
 
   const toggleField = (key) => {
@@ -138,6 +151,44 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
           </div>
 
           {error && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-2.5 mb-4">{error}</div>}
+
+          {blockedResult && (
+            <div className="mb-4 p-3 rounded-lg border-2 border-amber-400 bg-amber-50">
+              <div className="text-sm font-bold text-amber-800 mb-1.5">
+                🛑 {blockedResult.block_action_label || '操作'}被拦截：借阅登记/逾期处理信息不齐，借阅记录停在原队列
+              </div>
+              <div className="text-xs text-amber-700 mb-2">{blockedResult.error}</div>
+              <div className="text-xs text-amber-700 mb-1.5">
+                <span className="font-semibold">借阅记录ID：</span><code className="bg-amber-100 px-1 rounded">{blockedResult.borrow_record_id}</code>
+                <span className="ml-3 font-semibold">当前状态：</span><code className="bg-amber-100 px-1 rounded">{STATUS_LABEL[blockedResult.status] || blockedResult.status}</code>
+                <span className="ml-3 font-semibold">缺失字段：</span>
+                <span className="inline-flex flex-wrap gap-1 ml-1 align-middle">
+                  {(blockedResult.info_missing_fields || []).map(f => (
+                    <span key={f} className="px-1.5 py-0.5 rounded text-[10px] bg-amber-100 text-amber-800 border border-amber-300 font-semibold">
+                      {FIELD_LABEL[f] || f}
+                    </span>
+                  ))}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 mt-2 text-xs">
+                <div className="p-2 rounded bg-blue-50 border border-blue-200">
+                  <div className="text-blue-600 font-semibold">证据（已回写）</div>
+                  <div className="text-blue-800 mt-0.5 break-all">{blockedResult.latest_evidence}</div>
+                </div>
+                <div className="p-2 rounded bg-rose-50 border border-rose-200">
+                  <div className="text-rose-600 font-semibold">异常原因（已回写）</div>
+                  <div className="text-rose-800 mt-0.5">{blockedResult.latest_exception_reason}</div>
+                </div>
+                <div className="p-2 rounded bg-amber-50 border border-amber-300">
+                  <div className="text-amber-700 font-semibold">拦截说明</div>
+                  <div className="text-amber-800 mt-0.5">{blockedResult.remark || '已写入审计轨迹，可在时间线查看'}</div>
+                </div>
+              </div>
+              <div className="text-[10px] text-amber-600 mt-2">
+                💡 已同步写入 borrow_records.latest_evidence / latest_exception_reason 与审计轨迹（原状态→原状态）。点击「知道了」后按钮与数据将自动刷新。
+              </div>
+            </div>
+          )}
 
           {step === 1 && (
             <div className="space-y-4">
@@ -210,17 +261,21 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
               )}
 
               {(mode === 'process' || mode === 'recheck' || mode === 'archive') && (
-                <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3">
-                  <p className="text-xs text-indigo-700">
+                <div className={`rounded-lg p-3 ${record.info_incomplete ? 'bg-amber-50 border border-amber-300' : 'bg-indigo-50 border border-indigo-200'}`}>
+                  <p className={`text-xs ${record.info_incomplete ? 'text-amber-700' : 'text-indigo-700'}`}>
                     <strong>下一步状态流转：</strong>
-                    {mode === 'process' && ' registered/under_review → reviewed；填写异常原因则 → pending_recheck（需复核）；若借阅登记/逾期处理信息不齐，将拒绝办理（停在原队列）'}
-                    {mode === 'recheck' && ' 不填异常原因：复核通过 → reviewed；填异常原因：退回 → rejected；若信息不齐，将拒绝复核（停在原队列）'}
-                    {mode === 'archive' && ' reviewed → archived；若借阅登记/逾期处理信息不齐，会拒绝归档（停在原队列）'}
+                    {mode === 'process' && ' registered/under_review → reviewed；填写异常原因则 → pending_recheck（需复核）'}
+                    {mode === 'recheck' && ' 不填异常原因：复核通过 → reviewed；填异常原因：退回 → rejected'}
+                    {mode === 'archive' && ' reviewed → archived'}
                   </p>
-                  {record.info_incomplete && (
-                    <p className="text-xs text-rose-700 mt-2 font-semibold">
-                      ⚠️ 当前借阅记录信息不齐（缺失：{(record.info_missing_fields || []).map(k => FIELD_LABEL[k] || k).join('、')}），按规则将被拦截并停在原队列。
+                  {record.info_incomplete ? (
+                    <p className="text-xs text-amber-700 mt-2 font-semibold">
+                      ⚠️ 当前借阅登记/逾期处理信息不齐（缺失：{(record.info_missing_fields || []).map(k => FIELD_LABEL[k] || k).join('、')}），
+                      按规则<span className="underline">会被拦截并停在原队列</span>。
+                      您仍可提交证据/原因，系统将写入拦截留痕审计并回写 latest_evidence / latest_exception_reason。
                     </p>
+                  ) : (
+                    <p className="text-xs text-indigo-700 mt-1">若借阅登记/逾期处理信息不齐，将拒绝{mode === 'process' ? '办理' : mode === 'recheck' ? '复核' : '归档'}（停在原队列）</p>
                   )}
                 </div>
               )}
@@ -260,15 +315,21 @@ export default function ActionModal({ open, onClose, mode, record, onSuccess }) 
           )}
         </div>
         <div className="modal-footer">
-          <button onClick={onClose} className="btn btn-secondary" disabled={loading}>取消</button>
-          {step === 1 ? (
-            <button className="btn btn-primary" onClick={() => setStep(2)} disabled={!canNext() || loading}>下一步：证据与原因 →</button>
+          {blockedResult ? (
+            <button onClick={closeAndRefresh} className="btn btn-primary">知道了，刷新数据</button>
           ) : (
             <>
-              <button className="btn btn-secondary" onClick={() => setStep(1)} disabled={loading}>← 上一步</button>
-              <button className="btn btn-success" onClick={submit} disabled={loading}>
-                {loading ? '提交中...' : `确认提交（${mode === 'correct' && stillMissing.length > 0 ? `仍缺${stillMissing.length}项·停原队列` : '写入审计轨迹'}）`}
-              </button>
+              <button onClick={onClose} className="btn btn-secondary" disabled={loading}>取消</button>
+              {step === 1 ? (
+                <button className="btn btn-primary" onClick={() => setStep(2)} disabled={!canNext() || loading}>下一步：证据与原因 →</button>
+              ) : (
+                <>
+                  <button className="btn btn-secondary" onClick={() => setStep(1)} disabled={loading}>← 上一步</button>
+                  <button className="btn btn-success" onClick={submit} disabled={loading}>
+                    {loading ? '提交中...' : `确认提交（${mode === 'correct' && stillMissing.length > 0 ? `仍缺${stillMissing.length}项·停原队列` : '写入审计轨迹'}）`}
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>

@@ -55,7 +55,7 @@ rm backend/library_trace.db
 
 ## 四、历史补录异常样例（内置种子数据）
 
-系统已预置 **br001 ~ br008** 共 8 条借阅记录，覆盖所有场景：
+系统已预置 **br001 ~ br010** 共 10 条借阅记录，覆盖所有场景：
 
 | 借阅记录ID | 场景 | 当前状态 | info_incomplete | 缺失字段 / 说明 |
 |---|---|---|---|---|
@@ -67,6 +67,8 @@ rm backend/library_trace.db
 | **br006** | 🛑 重复补录被追溯拦截 | `pending_registration`（被拦截） | ❌ 齐全 | 与 br001 的 **读者证号 C2024001 + ISBN 978711100001 + 借阅日期 2026-05-01** 三要素完全一致，触发拦截 |
 | **br007** | ⚠️ 单字段信息不齐（部分补正样例） | `pending_correction` 待补正 | ✅ 不齐 | 缺 `overdue_fee_paid_proof` 单字段；逾期 5 天 / ¥2.50，其他字段已齐，补完凭证即可流转 |
 | **br008** | 🛑 办理核验被信息不齐拦截（留痕样例） | `under_review` 核验中（停原队列） | ✅ 不齐 | 缺 `return_date` + `overdue_fee_paid_proof`；李审核尝试办理，被拦截并写入审计轨迹 at009（from/to 均为 under_review），latest_evidence=信息不齐拦截确认单_br008.txt |
+| **br009** | 🛑 复核被信息不齐拦截（留痕样例） | `reviewed` 已核验（停原队列） | ✅ 不齐 | 缺 `return_date` + `overdue_fee_paid_proof`；张复核尝试复核，被拦截并写入审计轨迹 at011（from/to 均为 reviewed） |
+| **br010** | 🛑 归档被信息不齐拦截（留痕样例） | `reviewed` 已核验（停原队列） | ✅ 不齐 | 缺 `return_date` + `overdue_fee_paid_proof`；张复核尝试归档，被拦截并写入审计轨迹 at013（from/to 均为 reviewed） |
 
 ---
 
@@ -275,7 +277,7 @@ pending_correction ◀───────────────────(
 
 ### 9.6 拦截留痕机制（办理/复核/归档被拦截时同样留痕）
 
-**核心规则**：办理 / 复核 / 归档被信息不齐拦截时，**不仅返回 HTTP 400**，还会**同步写入**：
+**核心规则**：办理 / 复核 / 归档被信息不齐拦截时，**不仅返回 HTTP 200 + blocked:true**，还会**同步写入**：
 
 | 写入位置 | 写入内容 |
 |---|---|
@@ -287,3 +289,47 @@ pending_correction ◀───────────────────(
 **种子样例 br008**：借阅登记员漏填归还日期但直接提交核验 → 借阅审核主管李审核尝试办理 → 触发拦截 → 写入 latest_evidence=`信息不齐拦截确认单_br008.txt` + 审计轨迹 at009（`under_review → under_review`）。前端时间线会用琥珀色 ring 高亮该条拦截记录，显示 `🛑 办理核验（拦截·停原队列）`，并展示操作时刻缺失字段快照。
 
 **前后端数据同源**：操作（成功 or 拦截）后，ActionModal 的 `onSuccess` 回调均调用 `load()` 重新拉取详情和审计轨迹数据；列表页 `onSuccess` 重新请求列表与统计——确保操作按钮、状态、缺失字段、证据、异常原因始终来自最新 DB 状态，与审计轨迹口径一致。
+
+### 9.7 拦截可操作闭环（信息不齐时仍可打开弹窗提交留痕）
+
+**目标**：借阅记录信息不齐时，按钮**不灰掉**，用户仍可点击打开「拦截留痕弹窗」，提交证据/原因 → 后端拦截并留痕 → 前端弹窗显示拦截结果 → 用户确认后自动刷新，形成完整可操作闭环。
+
+**前端改造**：
+
+| 组件 | 改造内容 |
+|---|---|
+| **列表页 `getPermittedActions`** | 移除 `info_incomplete` 时的 `disabled:true`；按钮文字改为「办理核验·信息不齐将拦截留痕」/「复核·信息不齐将拦截留痕」/「归档·信息不齐将拦截留痕」，样式切换为灰色 `btn-secondary` 提示风险 |
+| **详情页 ActionArea** | 三分区按钮在 `info_incomplete` 时仍可点击（非当前身份区域仍 `disabled`）；hint 文案改为「信息不齐，点击后仍可提交证据/原因，系统会拦截并写入审计轨迹（原状态→原状态），借阅记录停在原队列」 |
+| **ActionModal `submit()`** | 接收 API 返回值，检测 `blocked:true` 后**不关闭弹窗**，而是在弹窗顶部展示琥珀色拦截结果面板（含借阅记录ID、状态、缺失字段、已回写证据/异常原因、拦截说明）；底部按钮改为「知道了，刷新数据」，点击后调用 `onSuccess()` 刷新父组件数据再关闭 |
+| **API 层 `request()`** | HTTP 200 且 `blocked:true` 时**不 throw 错误**，把完整响应数据返回给调用方；确保上层组件可正常处理拦截结果 |
+| **追溯页样例** | 新增 br008（办理拦截）、br009（复核拦截）、br010（归档拦截）快捷样例；关联借阅记录表格展示最近异常、最新证据、缺失字段中文映射；审计时间线琥珀色 ring 高亮拦截记录，操作时刻 `missing_fields_snapshot` 以标签块形式展示 |
+
+**后端响应统一结构**（HTTP 200 + blocked:true）：
+
+```json
+{
+  "borrow_record_id": "br008",
+  "status": "under_review",
+  "error": "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能办理核验",
+  "info_missing_fields": ["return_date", "overdue_fee_paid_proof"],
+  "latest_evidence": "信息不齐拦截确认单_br008.txt",
+  "latest_exception_reason": "借阅登记、逾期处理信息不齐：return_date、overdue_fee_paid_proof",
+  "stay_in_queue": true,
+  "blocked": true,
+  "block_action": "process",
+  "block_action_label": "办理核验",
+  "info_incomplete": true,
+  "remark": "[拦截留痕] 李审核 尝试 办理核验，因借阅登记/逾期处理信息不齐被拒绝，借阅记录停在原队列 under_review，缺失字段：return_date、overdue_fee_paid_proof",
+  "updated_at": "2026-06-17T10:30:00Z"
+}
+```
+
+**种子样例（3 类拦截全覆盖）**：
+
+| 借阅记录ID | 拦截类型 | 当前状态 | 缺失字段 | 审计轨迹 |
+|---|---|---|---|---|
+| br008 | 办理核验拦截 | `under_review` | return_date、overdue_fee_paid_proof | at009 `under_review → under_review` |
+| br009 | 复核拦截 | `reviewed` | return_date、overdue_fee_paid_proof | at011 `reviewed → reviewed` |
+| br010 | 归档拦截 | `reviewed` | return_date、overdue_fee_paid_proof | at013 `reviewed → reviewed` |
+
+**数据同源保证**：所有拦截响应返回的 `latest_evidence` / `latest_exception_reason` / `status` / `info_missing_fields` 均来自 `WriteIncompleteBlockTrace` 事务写入后即时读取的最新值；前端 onSuccess 回调统一重新拉取，确保列表、详情、追溯、审计轨迹四方数据完全一致。

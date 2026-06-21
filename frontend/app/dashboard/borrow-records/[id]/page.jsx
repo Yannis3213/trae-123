@@ -33,32 +33,41 @@ function ActionArea({ role, record, onAction }) {
 
   const reviewerActions = [];
   if (role === 'reviewer') {
-    const canProcess = (s === 'registered' || s === 'under_review') && !infoBad;
+    const isUnderReview = (s === 'registered' || s === 'under_review');
+    const processHint = infoBad
+      ? '信息不齐，点击后仍可提交证据/原因，系统会拦截并写入审计轨迹（原状态→原状态），借阅记录停在原队列'
+      : '借阅审核主管办理核验：正常→已核验(reviewed)；异常→待复核(pending_recheck)';
     reviewerActions.push({
       key: 'process',
-      label: canProcess ? '办理核验' : '信息不齐·无法办理（借阅记录停在原队列）',
-      style: canProcess ? 'btn-primary' : 'btn-secondary',
-      disabled: !canProcess,
-      hint: canProcess
-        ? '借阅审核主管办理核验：正常→已核验(reviewed)；异常→待复核(pending_recheck)'
-        : '借阅登记/逾期处理信息不齐，按规则借阅记录停在原队列，不进入办理流程',
+      label: isUnderReview && infoBad ? '办理核验·信息不齐将拦截留痕' : '办理核验',
+      style: isUnderReview && infoBad ? 'btn-secondary' : 'btn-primary',
+      disabled: !isUnderReview,
+      hint: processHint,
     });
   }
 
   const archivistActions = [];
   if (role === 'archivist') {
-    if (s === 'pending_recheck' || s === 'reviewed')
-      archivistActions.push({ key: 'recheck', label: '复核', style: 'btn-indigo', hint: '图书馆复核负责人：填异常→退回(rejected)，不填→回为已核验(reviewed)' });
+    if (s === 'pending_recheck' || s === 'reviewed') {
+      const recheckHint = s === 'reviewed' && infoBad
+        ? '信息不齐，点击后仍可提交证据/原因，系统会拦截并写入审计轨迹（原状态→原状态），借阅记录停在原队列'
+        : '图书馆复核负责人：填异常→退回(rejected)，不填→回为已核验(reviewed)';
+      archivistActions.push({
+        key: 'recheck',
+        label: s === 'reviewed' && infoBad ? '复核·信息不齐将拦截留痕' : '复核',
+        style: s === 'reviewed' && infoBad ? 'btn-secondary' : 'btn-indigo',
+        hint: recheckHint,
+      });
+    }
     if (s === 'reviewed') {
-      const canArchive = !infoBad;
+      const archiveHint = infoBad
+        ? '信息不齐，点击后仍可提交证据/原因，系统会拦截并写入审计轨迹（原状态→原状态），借阅记录停在原队列'
+        : '图书馆复核负责人执行归档，借阅记录到终态 archived';
       archivistActions.push({
         key: 'archive',
-        label: canArchive ? '归档' : '信息不齐·无法归档（停在原队列）',
-        style: canArchive ? 'btn-success' : 'btn-secondary',
-        disabled: !canArchive,
-        hint: canArchive
-          ? '图书馆复核负责人执行归档，借阅记录到终态 archived'
-          : '信息不齐，按规则不能归档，借阅记录继续停在原队列 reviewed',
+        label: infoBad ? '归档·信息不齐将拦截留痕' : '归档',
+        style: infoBad ? 'btn-secondary' : 'btn-success',
+        hint: archiveHint,
       });
     }
   }
@@ -91,7 +100,7 @@ function ActionArea({ role, record, onAction }) {
             ) : (
               <div className="space-y-2">
                 {sec.items.map(it => (
-                  <div key={it.key} className={`flex items-start gap-3 p-3 rounded-lg border ${role === sec.key && !it.disabled ? 'border-blue-200 bg-blue-50/50' : 'border-slate-200 bg-slate-50'}`}>
+                  <div key={it.key} className={`flex items-start gap-3 p-3 rounded-lg border ${role === sec.key ? 'border-blue-200 bg-blue-50/50' : 'border-slate-200 bg-slate-50'}`}>
                     <button
                       onClick={() => !it.disabled && onAction(it.key, record)}
                       disabled={it.disabled || role !== sec.key}
