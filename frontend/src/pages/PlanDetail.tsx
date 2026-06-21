@@ -129,6 +129,8 @@ const PlanDetail: Component = () => {
       await load();
     } catch (e: any) {
       flashToast('error', e.message || '复核失败');
+      setShowReview(false);
+      await load();
     }
   };
 
@@ -140,13 +142,12 @@ const PlanDetail: Component = () => {
       '已接单': ['待院长复核', '缺料', '超时', '退回补正'],
       '缺料': ['已接单'],
       '超时': ['已接单'],
-      '待院长复核': ['已接单'],
     };
     return map[d.status] || [];
   };
 
   const canCorrect = () => detail()?.status === '退回补正' && user?.role === 'reception';
-  const canProcess = () => ['待接单', '已接单', '缺料', '超时', '待院长复核'].includes(detail()?.status || '') && user?.role === 'doctor';
+  const canProcess = () => ['待接单', '已接单', '缺料', '超时'].includes(detail()?.status || '') && user?.role === 'doctor';
   const canReview = () => detail()?.status === '待院长复核' && user?.role === 'director';
 
   return (

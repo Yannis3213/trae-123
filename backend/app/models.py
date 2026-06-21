@@ -314,6 +314,28 @@ def seed_db() -> None:
                     (Status.PENDING_ACCEPT, Status.STATUS_CONFLICT, "复核失败：口腔医生尚未处理，禁止院长复核。院长复核备注：（未填写）", Role.DIRECTOR, director_id, "张院长"),
                 ],
             },
+            {
+                "plan_no": "TP-2026-0009",
+                "patient_name": "冯矛盾",
+                "patient_gender": "男",
+                "patient_age": 44,
+                "patient_phone": "13800138009",
+                "diagnosis": "下颌第二磨牙残根",
+                "treatment_content": "微创拔除+位点保存",
+                "estimated_fee": 2200.0,
+                "next_visit_date": (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d"),
+                "status": Status.PENDING_REVIEW,
+                "current_handler_role": Role.DIRECTOR,
+                "doctor_processed": 0,
+                "created_by": reception_id,
+                "created_by_name": "李前台",
+                "trail": [
+                    (None, Status.PENDING_ACCEPT, "创建治疗计划单", Role.RECEPTION, reception_id, "李前台"),
+                    (Status.PENDING_ACCEPT, Status.ACCEPTED, "口腔医生接单", Role.DOCTOR, doctor_id, "王医生"),
+                    (Status.ACCEPTED, Status.PENDING_REVIEW, "（模拟异常：状态误流转至待院长复核，但医生处理位未置位）", Role.DOCTOR, doctor_id, "王医生"),
+                ],
+                "remark_note": "此单据演示真实的数据一致性冲突：status=待院长复核 但 doctor_processed=0。院长对本单据执行复核将触发 HTTP 409，并以独立事务写入状态冲突+异常原因+审计备注。",
+            },
         ]
 
         created_at = now
