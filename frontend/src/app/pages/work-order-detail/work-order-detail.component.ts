@@ -194,7 +194,7 @@ import {
 
             <div class="section-divider"></div>
 
-            <div class="edit-phase-section" *ngIf="isManager">
+            <div class="edit-phase-section" *ngIf="isManager || phase === 'delivery-edit'">
               <h4 class="subsection-title">📋 第三段：交车回访（经理可核验）</h4>
               <div class="form-grid">
                 <div class="form-group">
@@ -353,6 +353,9 @@ import {
                 </span>
               </div>
               <div class="phase-actions" *ngIf="isManager && workOrder.status === WorkOrderStatus.PENDING_REVIEW">
+                <button class="btn btn-sm btn-outline" (click)="setPhase('delivery-edit')">
+                  ✏️ 编辑核验
+                </button>
                 <button class="btn btn-sm btn-success" (click)="openReviewModal(true)">
                   ✅ 复核通过
                 </button>

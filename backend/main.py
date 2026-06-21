@@ -576,17 +576,16 @@ def update_appeal(
             if update.appeal_type:
                 appeal.appeal_type = update.appeal_type
                 order.abnormal_type = update.appeal_type
+                order.abnormal_reason = update.reason if update.reason else order.abnormal_reason
             order_old_status = order.status.value
             order_new_status = order.status.value
             if order.status == WorkOrderStatus.DRAFT:
                 order.status = WorkOrderStatus.PENDING_REVIEW
                 order_new_status = WorkOrderStatus.PENDING_REVIEW.value
-                order.abnormal_type = AbnormalType.NORMAL if not update.appeal_type else update.appeal_type
-                order.abnormal_reason = None if not update.appeal_type else None
             log_operation(
                 db, appeal.work_order_id, current_user.id,
                 "再次提交", order_old_status, order_new_status,
-                f"{current_user.full_name}补正后再次提交申诉，补正内容：{update.correction_content}"
+                f"{current_user.full_name}补正后再次提交申诉，补正内容：{update.correction_content}，待经理复核办结后清除异常标记"
             )
         else:
             for key, value in update_data.items():

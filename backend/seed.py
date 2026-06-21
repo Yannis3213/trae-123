@@ -111,8 +111,7 @@ def seed_data(db: Session):
             order_no=f"WO{202601003}",
             status=WorkOrderStatus.ARCHIVED,
             priority=PriorityEnum.URGENT,
-            abnormal_type=AbnormalType.OVERTIME,
-            abnormal_reason="故障诊断耗时超出预期，原预计2天实际用了4天",
+            abnormal_type=AbnormalType.NORMAL,
             plate_number="京C11111",
             vehicle_model="宝马5系2024款",
             customer_name="孙总",
@@ -420,6 +419,14 @@ def seed_data(db: Session):
     if appeal3:
         db.add(OperationLog(
             work_order_id=wo3.id,
+            user_id=tech2.id,
+            action="提交申诉",
+            old_status="待复核",
+            new_status="提交",
+            details="技师提交超时申诉：变速箱故障复杂，需要厂家技术支持，导致维修超时"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo3.id,
             user_id=manager.id,
             action="受理申诉",
             old_status="提交",
@@ -440,19 +447,35 @@ def seed_data(db: Session):
             action="再次提交",
             old_status="驳回补正",
             new_status="再次提交",
-            details="技师补充厂家技术邮件沟通记录后再次提交"
+            details="技师补充厂家技术邮件沟通记录后再次提交，待经理复核办结后清除异常标记"
         ))
         db.add(OperationLog(
             work_order_id=wo3.id,
             user_id=manager.id,
             action="申诉办结",
-            old_status="受理",
+            old_status="再次提交",
             new_status="已解决",
-            details="申诉已解决，超时原因已核实，异常标记已清除"
+            details="申诉已解决，超时原因已核实，异常标记已清除，工单异常→顺利办结"
         ))
 
     appeal6 = db.query(Appeal).filter(Appeal.work_order_id == wo6.id).first()
     if appeal6:
+        db.add(OperationLog(
+            work_order_id=wo6.id,
+            user_id=tech2.id,
+            action="提交申诉",
+            old_status="草稿",
+            new_status="提交",
+            details="技师提交缺料申诉：奔驰原厂刹车片缺货，需要从北京中心库调货，预计延迟2天"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo6.id,
+            user_id=manager.id,
+            action="受理申诉",
+            old_status="提交",
+            new_status="受理",
+            details="售后经理受理缺料申诉，联系供应商紧急调货"
+        ))
         db.add(OperationLog(
             work_order_id=wo6.id,
             user_id=manager.id,
@@ -467,11 +490,27 @@ def seed_data(db: Session):
             action="再次提交",
             old_status="驳回补正",
             new_status="再次提交",
-            details="技师补充物料到货记录后再次提交"
+            details="技师补充物料到货入库单照片和物流签收记录后再次提交"
+        ))
+        db.add(OperationLog(
+            work_order_id=wo6.id,
+            user_id=manager.id,
+            action="申诉办结",
+            old_status="再次提交",
+            new_status="已解决",
+            details="申诉已解决，缺料问题已处理，物料到位，工单草稿→待复核，异常→顺利办结"
         ))
 
     appeal5 = db.query(Appeal).filter(Appeal.work_order_id == wo5.id).first()
     if appeal5:
+        db.add(OperationLog(
+            work_order_id=wo5.id,
+            user_id=tech1.id,
+            action="提交申诉",
+            old_status="草稿",
+            new_status="提交",
+            details="技师提交状态冲突申诉：维修完成后提交复核，但工单状态仍停留在草稿"
+        ))
         db.add(OperationLog(
             work_order_id=wo5.id,
             user_id=manager.id,
@@ -494,7 +533,7 @@ def seed_data(db: Session):
             action="再次提交",
             old_status="驳回补正",
             new_status="再次提交",
-            details="技师补充维修证据后再次提交申诉"
+            details="技师补充维修证据后再次提交申诉，待经理办结后恢复正常流转"
         ))
 
     db.commit()
