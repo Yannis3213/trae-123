@@ -3,9 +3,12 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	_ "github.com/mattn/go-sqlite3"
 
 	"library-trace/internal/model"
@@ -125,6 +128,7 @@ func migrateColumns() error {
 		{"borrow_records", "overdue_fee_paid_proof", "TEXT DEFAULT ''"},
 		{"borrow_records", "latest_evidence", "TEXT DEFAULT ''"},
 		{"borrow_records", "latest_exception_reason", "TEXT DEFAULT ''"},
+		{"borrow_audit_trails", "missing_fields_snapshot", "TEXT DEFAULT ''"},
 	}
 	for _, c := range addCols {
 		DB.Exec("ALTER TABLE " + c.table + " ADD COLUMN " + c.col + " " + c.def)
@@ -193,6 +197,48 @@ func RecalcAndWriteback(r *model.BorrowRecord) []string {
 	return missing
 }
 
+func WriteIncompleteBlockTrace(r *model.BorrowRecord, missingFields []string,
+	operatorID, operatorName string, operatorRole model.Role, actionType model.ActionType,
+	evidence, exceptionReason, blockRemark string) {
+	if evidence == "" {
+		evidence = "信息不齐拦截确认单_" + r.ID + ".txt"
+	}
+	exReason := exceptionReason
+	if exReason == "" {
+		exReason = "借阅登记、逾期处理信息不齐：" + strings.Join(missingFields, "、")
+	}
+	if blockRemark == "" {
+		blockRemark = fmt.Sprintf(
+			"[拦截留痕] %s 尝试 %s，因借阅登记/逾期处理信息不齐被拒绝，借阅记录停在原队列 %s，缺失字段：%s",
+			operatorName, actionType, r.Status, strings.Join(missingFields, "、"))
+	}
+	tx, err := DB.Begin()
+	if err != nil {
+		return
+	}
+	_, err = tx.Exec(`UPDATE borrow_records SET
+		latest_evidence = ?, latest_exception_reason = ?, remark = ?, updated_at = ? WHERE id = ?`,
+		evidence, exReason, blockRemark, time.Now(), r.ID)
+	if err != nil {
+		tx.Rollback()
+		return
+	}
+	atID := "at_" + uuid.New().String()
+	fromTo := r.Status
+	missJSON, _ := json.Marshal(missingFields)
+	_, err = tx.Exec(`INSERT INTO borrow_audit_trails
+		(id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
+		 from_status, to_status, evidence, exception_reason, remark, timestamp, missing_fields_snapshot)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		atID, r.ID, string(actionType), operatorID, operatorName, string(operatorRole),
+		fromTo, fromTo, evidence, exReason, blockRemark, time.Now(), string(missJSON))
+	if err != nil {
+		tx.Rollback()
+		return
+	}
+	tx.Commit()
+}
+
 func ptr[T any](v T) *T { return &v }
 func boolToInt(b bool) int {
 	if b {
@@ -211,8 +257,9 @@ func seedBorrowRecords() error {
 	now := time.Now()
 
 	type rec struct {
-		r  model.BorrowRecord
-		at model.BorrowAuditTrail
+		r    model.BorrowRecord
+		at   model.BorrowAuditTrail
+		ats  []model.BorrowAuditTrail
 	}
 	od8 := 8
 	of4 := 4.0
@@ -222,6 +269,8 @@ func seedBorrowRecords() error {
 	of15 := 15.0
 	od5 := 5
 	of25 := 2.5
+	od18 := 18
+	of9 := 9.0
 
 	makeRecord := func(id, card, name, isbn, title, bdate, ddate string,
 		rdate *string, od *int, of *float64, paidProof string,
@@ -372,6 +421,36 @@ func seedBorrowRecords() error {
 				Timestamp: now.AddDate(0, 0, -6),
 			},
 		},
+		{
+			r: makeRecord("br008", "C2024007", "何晓娟", "978711100007", "操作系统原理",
+				"2026-02-15", "2026-03-15", nil, &od18, &of9, "",
+				model.StatusUnderReview, ptr("u1"), ptr("王登记"), ptr("u2"), ptr("李审核"), nil, nil,
+				"",
+				true, []string{"return_date", "overdue_fee_paid_proof"},
+				nil, false, "",
+				"信息不齐拦截确认单_br008.txt",
+				"借阅登记、逾期处理信息不齐：return_date、overdue_fee_paid_proof",
+				now.AddDate(0, 0, -14), now.AddDate(0, 0, -3)),
+			at: model.BorrowAuditTrail{
+				ID: "at008", BorrowRecordID: "br008", ActionType: model.ActionRegister,
+				OperatorID: "u1", OperatorName: "王登记", OperatorRole: model.RoleRegistrar,
+				FromStatus: model.StatusPendingRegistration, ToStatus: model.StatusUnderReview,
+				Evidence: "借阅登记单_br008.jpg", ExceptionReason: "归还日期与逾期凭证未提供，登记员提交核验待确认",
+				Remark: "借阅登记员登记后直接提交借阅审核主管核验（登记时漏填归还日期，未察觉）",
+				Timestamp: now.AddDate(0, 0, -14),
+			},
+			ats: []model.BorrowAuditTrail{
+				{
+					ID: "at009", BorrowRecordID: "br008", ActionType: model.ActionProcess,
+					OperatorID: "u2", OperatorName: "李审核", OperatorRole: model.RoleReviewer,
+					FromStatus: model.StatusUnderReview, ToStatus: model.StatusUnderReview,
+					Evidence: "信息不齐拦截确认单_br008.txt",
+					ExceptionReason: "借阅登记、逾期处理信息不齐：return_date、overdue_fee_paid_proof",
+					Remark: "[拦截留痕] 李审核 尝试 办理核验，因借阅登记/逾期处理信息不齐被拒绝，借阅记录停在原队列 under_review，缺失字段：return_date、overdue_fee_paid_proof",
+					Timestamp: now.AddDate(0, 0, -3),
+				},
+			},
+		},
 	}
 
 	for _, item := range records {
@@ -399,14 +478,28 @@ func seedBorrowRecords() error {
 		}
 		_, err = DB.Exec(`INSERT INTO borrow_audit_trails (
 			id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
-			from_status, to_status, evidence, exception_reason, remark, timestamp
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			from_status, to_status, evidence, exception_reason, remark, timestamp, missing_fields_snapshot
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			item.at.ID, item.at.BorrowRecordID, item.at.ActionType, item.at.OperatorID,
 			item.at.OperatorName, item.at.OperatorRole, item.at.FromStatus, item.at.ToStatus,
-			item.at.Evidence, item.at.ExceptionReason, item.at.Remark, item.at.Timestamp)
+			item.at.Evidence, item.at.ExceptionReason, item.at.Remark, item.at.Timestamp, "")
 		if err != nil {
 			log.Printf("seed at %s err: %v", item.at.ID, err)
 			return err
+		}
+		for _, at := range item.ats {
+			missSnapshot, _ := json.Marshal(item.r.InfoMissingFields)
+			_, err = DB.Exec(`INSERT INTO borrow_audit_trails (
+				id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
+				from_status, to_status, evidence, exception_reason, remark, timestamp, missing_fields_snapshot
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				at.ID, at.BorrowRecordID, at.ActionType, at.OperatorID,
+				at.OperatorName, at.OperatorRole, at.FromStatus, at.ToStatus,
+				at.Evidence, at.ExceptionReason, at.Remark, at.Timestamp, string(missSnapshot))
+			if err != nil {
+				log.Printf("seed extra at %s err: %v", at.ID, err)
+				return err
+			}
 		}
 	}
 	log.Printf("seeded %d borrow_records", len(records))

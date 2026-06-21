@@ -289,13 +289,18 @@ export default function BorrowRecordDetailPage() {
           {trails.length === 0 && (
             <div className="text-sm text-slate-400 py-6 text-center">暂无审计轨迹</div>
           )}
-          {trails.map(at => (
-            <div key={at.id} className="timeline-item">
+          {trails.map(at => {
+            const isBlocked = at.from_status === at.to_status &&
+              (at.missing_fields_snapshot && at.missing_fields_snapshot.length > 0 ||
+               /拦截/.test(at.remark || '') || /信息不齐/.test(at.exception_reason || ''));
+            return (
+            <div key={at.id} className={`timeline-item ${isBlocked ? 'ring-2 ring-amber-300 rounded-lg p-3 -m-3 my-3 bg-amber-50/40' : ''}`}>
               <div className="flex items-start gap-3">
                 <div className="flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-600 text-white">
-                      {ACTION_LABEL[at.action_type] || at.action_type}
+                    <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${isBlocked ? 'bg-amber-600 text-white' : 'bg-blue-600 text-white'}`}>
+                      {isBlocked && '🛑 '}{ACTION_LABEL[at.action_type] || at.action_type}
+                      {isBlocked && '（拦截·停原队列）'}
                     </span>
                     <span className="text-xs text-slate-500">
                       <span className="font-medium text-slate-700">{at.operator_name}</span>
@@ -308,9 +313,21 @@ export default function BorrowRecordDetailPage() {
                   <div className="mt-1.5 text-xs text-slate-600 flex items-center gap-2 flex-wrap">
                     <span>状态流转：</span>
                     <span className={`px-1.5 py-0.5 rounded ${STATUS_COLOR[at.from_status]}`}>{STATUS_LABEL[at.from_status] || at.from_status}</span>
-                    <span className="text-slate-400">→</span>
+                    <span className={`${isBlocked ? 'text-amber-600 font-bold' : 'text-slate-400'}`}>{isBlocked ? '⊘（停原队列）' : '→'}</span>
                     <span className={`px-1.5 py-0.5 rounded ${STATUS_COLOR[at.to_status]}`}>{STATUS_LABEL[at.to_status] || at.to_status}</span>
                   </div>
+                  {at.missing_fields_snapshot && at.missing_fields_snapshot.length > 0 && (
+                    <div className="mt-2">
+                      <div className="text-[11px] font-semibold text-amber-700 mb-1">操作时刻缺失字段快照（missing_fields_snapshot）：</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {at.missing_fields_snapshot.map(f => (
+                          <span key={f} className="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800 border border-amber-300 font-semibold">
+                            缺：{FIELD_LABEL[f] || f}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {(at.evidence || at.exception_reason || at.remark) && (
                     <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
                       {at.evidence && (
@@ -326,9 +343,9 @@ export default function BorrowRecordDetailPage() {
                         </div>
                       )}
                       {at.remark && (
-                        <div className="p-2 rounded bg-slate-50 border border-slate-200">
-                          <div className="text-slate-600 font-semibold">备注</div>
-                          <div className="text-slate-800 mt-0.5">{at.remark}</div>
+                        <div className={`p-2 rounded ${isBlocked ? 'bg-amber-50 border border-amber-300' : 'bg-slate-50 border border-slate-200'}`}>
+                          <div className={`font-semibold ${isBlocked ? 'text-amber-700' : 'text-slate-600'}`}>备注{isBlocked && '（拦截说明）'}</div>
+                          <div className={`mt-0.5 ${isBlocked ? 'text-amber-800' : 'text-slate-800'}`}>{at.remark}</div>
                         </div>
                       )}
                     </div>
@@ -336,7 +353,8 @@ export default function BorrowRecordDetailPage() {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

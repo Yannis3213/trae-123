@@ -55,7 +55,7 @@ rm backend/library_trace.db
 
 ## 四、历史补录异常样例（内置种子数据）
 
-系统已预置 **br001 ~ br007** 共 7 条借阅记录，覆盖所有场景：
+系统已预置 **br001 ~ br008** 共 8 条借阅记录，覆盖所有场景：
 
 | 借阅记录ID | 场景 | 当前状态 | info_incomplete | 缺失字段 / 说明 |
 |---|---|---|---|---|
@@ -66,6 +66,7 @@ rm backend/library_trace.db
 | **br005** | ✅ 全流程完成 | `archived` 已归档 | ❌ 齐全 | 已走完 登记→核验→归档 全链路 |
 | **br006** | 🛑 重复补录被追溯拦截 | `pending_registration`（被拦截） | ❌ 齐全 | 与 br001 的 **读者证号 C2024001 + ISBN 978711100001 + 借阅日期 2026-05-01** 三要素完全一致，触发拦截 |
 | **br007** | ⚠️ 单字段信息不齐（部分补正样例） | `pending_correction` 待补正 | ✅ 不齐 | 缺 `overdue_fee_paid_proof` 单字段；逾期 5 天 / ¥2.50，其他字段已齐，补完凭证即可流转 |
+| **br008** | 🛑 办理核验被信息不齐拦截（留痕样例） | `under_review` 核验中（停原队列） | ✅ 不齐 | 缺 `return_date` + `overdue_fee_paid_proof`；李审核尝试办理，被拦截并写入审计轨迹 at009（from/to 均为 under_review），latest_evidence=信息不齐拦截确认单_br008.txt |
 
 ---
 
@@ -246,11 +247,12 @@ pending_correction ◀───────────────────(
 | `overdue_fee_paid_proof` | TEXT NULL | 逾期费用缴纳凭证（文件名/收据号） | 登记 / 补正表单 |
 | `info_incomplete` | INTEGER DEFAULT 0 | 1=信息不齐（停原队列），0=齐全 | 列表 / 详情 / 统计 / 追溯 |
 | `info_missing_fields` | TEXT NULL | JSON 数组，缺失字段英文键 | 列表 / 详情 / 追溯（前端 FIELD_LABEL 映射中文） |
-| `latest_evidence` | TEXT NULL | 最新操作证据（与最后一条审计轨迹同步） | 列表 / 详情 / 追溯 |
-| `latest_exception_reason` | TEXT NULL | 最新异常原因（与最后一条审计轨迹同步） | 列表 / 详情 / 追溯 |
+| `latest_evidence` | TEXT NULL | 最新操作证据（与最后一条审计轨迹同步）—— **办理/复核/归档被拦截时也回写** | 列表 / 详情 / 追溯 |
+| `latest_exception_reason` | TEXT NULL | 最新异常原因（与最后一条审计轨迹同步）—— **办理/复核/归档被拦截时也回写** | 列表 / 详情 / 追溯 |
 | `is_duplicate_blocked` | INTEGER DEFAULT 0 | 1=三要素重复被追溯拦截 | 列表 / 详情 / 追溯 |
 | `block_reason` | TEXT NULL | 重复拦截完整说明 | 详情 / 追溯 |
 | `historical_record_id` | TEXT NULL | 被重复覆盖的历史记录 ID | 详情 / 追溯 |
+| `missing_fields_snapshot` | TEXT NULL（**borrow_audit_trails 表**） | 每次操作时刻的缺失字段 JSON 快照——用于审计轨迹时间线展示"当时缺什么"——**所有操作接口均写入** | 详情审计时间线 / 追溯审计明细 |
 
 ### 9.4 前端表单实时提示
 
@@ -270,3 +272,18 @@ pending_correction ◀───────────────────(
 | 审计轨迹时间线（详情 / 追溯） | 每条轨迹状态 from→to + 证据 + 异常原因 + 备注三栏并列展示 | `/borrow-records/:id/audit-trails` 与 borrow-trace 返回 |
 
 > ✅ 以上 5 个视图均使用 borrow_records 主表与 borrow_audit_trails 审计表的同一份字段，无额外派生口径。
+
+### 9.6 拦截留痕机制（办理/复核/归档被拦截时同样留痕）
+
+**核心规则**：办理 / 复核 / 归档被信息不齐拦截时，**不仅返回 HTTP 400**，还会**同步写入**：
+
+| 写入位置 | 写入内容 |
+|---|---|
+| `borrow_records.latest_evidence` | 前端传入证据，或默认 `信息不齐拦截确认单_{id}.txt` |
+| `borrow_records.latest_exception_reason` | 前端传入异常原因，或默认 `借阅登记、逾期处理信息不齐：缺失字段列表` |
+| `borrow_records.remark` | `[拦截留痕] {操作人} 尝试 {办理/复核/归档}，因借阅登记/逾期处理信息不齐被拒绝，借阅记录停在原队列 {status}，缺失字段：{字段}` |
+| `borrow_audit_trails` | **新增 1 条原状态→原状态轨迹**：`from_status = to_status = 当前状态`，`action_type = process/recheck/archive`，附带 `missing_fields_snapshot` 快照 |
+
+**种子样例 br008**：借阅登记员漏填归还日期但直接提交核验 → 借阅审核主管李审核尝试办理 → 触发拦截 → 写入 latest_evidence=`信息不齐拦截确认单_br008.txt` + 审计轨迹 at009（`under_review → under_review`）。前端时间线会用琥珀色 ring 高亮该条拦截记录，显示 `🛑 办理核验（拦截·停原队列）`，并展示操作时刻缺失字段快照。
+
+**前后端数据同源**：操作（成功 or 拦截）后，ActionModal 的 `onSuccess` 回调均调用 `load()` 重新拉取详情和审计轨迹数据；列表页 `onSuccess` 重新请求列表与统计——确保操作按钮、状态、缺失字段、证据、异常原因始终来自最新 DB 状态，与审计轨迹口径一致。

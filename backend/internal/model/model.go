@@ -75,18 +75,19 @@ type BorrowRecord struct {
 }
 
 type BorrowAuditTrail struct {
-	ID              string              `json:"id"`
-	BorrowRecordID  string              `json:"borrow_record_id"`
-	ActionType      ActionType          `json:"action_type"`
-	OperatorID      string              `json:"operator_id"`
-	OperatorName    string              `json:"operator_name"`
-	OperatorRole    Role                `json:"operator_role"`
-	FromStatus      BorrowRecordStatus  `json:"from_status"`
-	ToStatus        BorrowRecordStatus  `json:"to_status"`
-	Evidence        string              `json:"evidence"`
-	ExceptionReason string              `json:"exception_reason"`
-	Remark          string              `json:"remark"`
-	Timestamp       time.Time           `json:"timestamp"`
+	ID                    string              `json:"id"`
+	BorrowRecordID        string              `json:"borrow_record_id"`
+	ActionType            ActionType          `json:"action_type"`
+	OperatorID            string              `json:"operator_id"`
+	OperatorName          string              `json:"operator_name"`
+	OperatorRole          Role                `json:"operator_role"`
+	FromStatus            BorrowRecordStatus  `json:"from_status"`
+	ToStatus              BorrowRecordStatus  `json:"to_status"`
+	Evidence              string              `json:"evidence"`
+	ExceptionReason       string              `json:"exception_reason"`
+	Remark                string              `json:"remark"`
+	Timestamp             time.Time           `json:"timestamp"`
+	MissingFieldsSnapshot []string            `json:"missing_fields_snapshot,omitempty"`
 }
 
 type BorrowEvidence struct {

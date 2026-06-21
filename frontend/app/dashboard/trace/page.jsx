@@ -266,11 +266,16 @@ export default function TracePage() {
             <div className="card p-5">
               <div className="text-sm font-bold text-slate-800 mb-3">④ 借阅记录审计轨迹明细（borrow_audit_trails · 可追溯状态变化、证据、异常原因）</div>
               <div className="timeline">
-                {result.borrow_audit_trails.map(at => (
-                  <div key={at.id} className="timeline-item">
+                {result.borrow_audit_trails.map(at => {
+                  const isBlocked = at.from_status === at.to_status &&
+                    (at.missing_fields_snapshot && at.missing_fields_snapshot.length > 0 ||
+                     /拦截/.test(at.remark || '') || /信息不齐/.test(at.exception_reason || ''));
+                  return (
+                  <div key={at.id} className={`timeline-item ${isBlocked ? 'ring-2 ring-amber-300 rounded-lg p-3 -m-3 my-3 bg-amber-50/40' : ''}`}>
                     <div className="flex items-center gap-2 flex-wrap mb-1.5">
-                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-600 text-white">
-                        {ACTION_LABEL[at.action_type] || at.action_type}
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${isBlocked ? 'bg-amber-600 text-white' : 'bg-blue-600 text-white'}`}>
+                        {isBlocked && '🛑 '}{ACTION_LABEL[at.action_type] || at.action_type}
+                        {isBlocked && '（拦截·停原队列）'}
                       </span>
                       <span className="text-xs"><strong>{at.operator_name}</strong> · {ROLE_LABEL[at.operator_role]}</span>
                       <span className="text-[11px] font-mono text-slate-400">{at.id}</span>
@@ -279,9 +284,21 @@ export default function TracePage() {
                     <div className="text-xs text-slate-600 flex items-center gap-2 flex-wrap mb-1">
                       <span>状态：</span>
                       <span className={`px-1.5 py-0.5 rounded ${STATUS_COLOR[at.from_status]}`}>{STATUS_LABEL[at.from_status] || at.from_status}</span>
-                      <span className="text-slate-400">→</span>
+                      <span className={`${isBlocked ? 'text-amber-600 font-bold' : 'text-slate-400'}`}>{isBlocked ? '⊘（停原队列）' : '→'}</span>
                       <span className={`px-1.5 py-0.5 rounded ${STATUS_COLOR[at.to_status]}`}>{STATUS_LABEL[at.to_status] || at.to_status}</span>
                     </div>
+                    {at.missing_fields_snapshot && at.missing_fields_snapshot.length > 0 && (
+                      <div className="mb-2">
+                        <div className="text-[11px] font-semibold text-amber-700 mb-1">操作时刻缺失字段快照：</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {at.missing_fields_snapshot.map(f => (
+                            <span key={f} className="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800 border border-amber-300 font-semibold">
+                              缺：{FIELD_LABEL[f] || f}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <div className="grid grid-cols-3 gap-2 text-xs mt-2">
                       <div className="p-2 bg-blue-50 rounded border border-blue-200">
                         <div className="text-blue-600 font-semibold">证据</div>
@@ -291,13 +308,14 @@ export default function TracePage() {
                         <div className="text-rose-600 font-semibold">异常原因</div>
                         <div className="text-rose-800 mt-0.5">{at.exception_reason || '—'}</div>
                       </div>
-                      <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                        <div className="text-slate-600 font-semibold">备注</div>
-                        <div className="text-slate-800 mt-0.5">{at.remark || '—'}</div>
+                      <div className={`p-2 rounded border ${isBlocked ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200'}`}>
+                        <div className={`font-semibold ${isBlocked ? 'text-amber-700' : 'text-slate-600'}`}>备注{isBlocked && '（拦截说明）'}</div>
+                        <div className={`mt-0.5 ${isBlocked ? 'text-amber-800' : 'text-slate-800'}`}>{at.remark || '—'}</div>
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

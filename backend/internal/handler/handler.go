@@ -256,10 +256,10 @@ func CreateBorrowRecord(c echo.Context) error {
 	}
 	_, err = db.DB.Exec(`INSERT INTO borrow_audit_trails (
 		id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
-		from_status, to_status, evidence, exception_reason, remark, timestamp
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		from_status, to_status, evidence, exception_reason, remark, timestamp, missing_fields_snapshot
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		atID, id, action, claims.UserID, claims.Name, claims.Role,
-		fromStatus, toStatus, evidence, exceptionReason, remark, now)
+		fromStatus, toStatus, evidence, exceptionReason, remark, now, string(missingFields))
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
@@ -295,14 +295,16 @@ func boolToInt(b bool) int {
 }
 
 func writeAudit(tx *sql.Tx, borrowID string, action model.ActionType, claims *auth.Claims,
-	from, to model.BorrowRecordStatus, evidence, exReason, remark string) (string, error) {
+	from, to model.BorrowRecordStatus, evidence, exReason, remark string,
+	missingFields []string) (string, error) {
 	atID := "at" + uuid.New().String()[:8]
+	missJSON, _ := json.Marshal(missingFields)
 	_, err := tx.Exec(`INSERT INTO borrow_audit_trails (
 		id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
-		from_status, to_status, evidence, exception_reason, remark, timestamp
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		from_status, to_status, evidence, exception_reason, remark, timestamp, missing_fields_snapshot
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		atID, borrowID, action, claims.UserID, claims.Name, claims.Role,
-		from, to, evidence, exReason, remark, time.Now())
+		from, to, evidence, exReason, remark, time.Now(), string(missJSON))
 	return atID, err
 }
 
@@ -365,7 +367,7 @@ func RequestCorrect(c echo.Context) error {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	writeAudit(tx, r.ID, model.ActionRequestCorrect, claims, fromStatus, toStatus, evidence, exReason, remark)
+	writeAudit(tx, r.ID, model.ActionRequestCorrect, claims, fromStatus, toStatus, evidence, exReason, remark, req.MissingFields)
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"borrow_record_id":        r.ID,
@@ -463,7 +465,7 @@ func Correct(c echo.Context) error {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	writeAudit(tx, r.ID, model.ActionCorrect, claims, fromStatus, toStatus, evidence, exReason, remark)
+	writeAudit(tx, r.ID, model.ActionCorrect, claims, fromStatus, toStatus, evidence, exReason, remark, missing)
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"borrow_record_id":        r.ID,
@@ -488,11 +490,24 @@ func Process(c echo.Context) error {
 	}
 	missing := db.RecalcAndWriteback(r)
 	if r.InfoIncomplete {
+		evidence := req.Evidence
+		if evidence == "" {
+			evidence = "信息不齐拦截确认单_" + r.ID + ".txt"
+		}
+		exReason := req.ExceptionReason
+		if exReason == "" {
+			exReason = "借阅登记、逾期处理信息不齐：" + strings.Join(missing, "、")
+		}
+		db.WriteIncompleteBlockTrace(r, missing,
+			claims.UserID, claims.Name, claims.Role, model.ActionProcess,
+			req.Evidence, req.ExceptionReason, "")
 		return c.JSON(http.StatusBadRequest, map[string]interface{}{
 			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能办理核验",
 			"info_missing_fields":     missing,
-			"latest_exception_reason": r.LatestExceptionReason,
+			"latest_evidence":         evidence,
+			"latest_exception_reason": exReason,
 			"stay_in_queue":           true,
+			"blocked":                 true,
 		})
 	}
 	if r.Status != model.StatusRegistered && r.Status != model.StatusUnderReview {
@@ -525,7 +540,7 @@ func Process(c echo.Context) error {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	writeAudit(tx, r.ID, model.ActionProcess, claims, fromStatus, toStatus, evidence, req.ExceptionReason, remark)
+	writeAudit(tx, r.ID, model.ActionProcess, claims, fromStatus, toStatus, evidence, req.ExceptionReason, remark, db.DetectMissingFields(r))
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"borrow_record_id":        r.ID,
@@ -551,11 +566,24 @@ func Recheck(c echo.Context) error {
 	}
 	missing := db.RecalcAndWriteback(r)
 	if r.InfoIncomplete {
+		evidence := req.Evidence
+		if evidence == "" {
+			evidence = "信息不齐拦截确认单_" + r.ID + ".txt"
+		}
+		exReason := req.ExceptionReason
+		if exReason == "" {
+			exReason = "借阅登记、逾期处理信息不齐：" + strings.Join(missing, "、")
+		}
+		db.WriteIncompleteBlockTrace(r, missing,
+			claims.UserID, claims.Name, claims.Role, model.ActionRecheck,
+			req.Evidence, req.ExceptionReason, "")
 		return c.JSON(http.StatusBadRequest, map[string]interface{}{
 			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列，不能复核",
 			"info_missing_fields":     missing,
-			"latest_exception_reason": r.LatestExceptionReason,
+			"latest_evidence":         evidence,
+			"latest_exception_reason": exReason,
 			"stay_in_queue":           true,
+			"blocked":                 true,
 		})
 	}
 	fromStatus := r.Status
@@ -587,7 +615,7 @@ func Recheck(c echo.Context) error {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	writeAudit(tx, r.ID, action, claims, fromStatus, toStatus, evidence, req.ExceptionReason, remark)
+	writeAudit(tx, r.ID, action, claims, fromStatus, toStatus, evidence, req.ExceptionReason, remark, db.DetectMissingFields(r))
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"borrow_record_id":        r.ID,
@@ -612,11 +640,24 @@ func Archive(c echo.Context) error {
 	}
 	missing := db.RecalcAndWriteback(r)
 	if r.InfoIncomplete {
+		evidence := req.Evidence
+		if evidence == "" {
+			evidence = "信息不齐拦截确认单_" + r.ID + ".txt"
+		}
+		exReason := req.ExceptionReason
+		if exReason == "" {
+			exReason = "借阅登记、逾期处理信息不齐：" + strings.Join(missing, "、")
+		}
+		db.WriteIncompleteBlockTrace(r, missing,
+			claims.UserID, claims.Name, claims.Role, model.ActionArchive,
+			req.Evidence, req.ExceptionReason, "")
 		return c.JSON(http.StatusBadRequest, map[string]interface{}{
 			"error":                   "借阅登记、逾期处理信息不齐，借阅记录停在原队列 reviewed，不能归档",
 			"info_missing_fields":     missing,
-			"latest_exception_reason": r.LatestExceptionReason,
+			"latest_evidence":         evidence,
+			"latest_exception_reason": exReason,
 			"stay_in_queue":           true,
+			"blocked":                 true,
 		})
 	}
 	fromStatus := r.Status
@@ -639,7 +680,7 @@ func Archive(c echo.Context) error {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	writeAudit(tx, r.ID, model.ActionArchive, claims, fromStatus, toStatus, evidence, req.ExceptionReason, remark)
+	writeAudit(tx, r.ID, model.ActionArchive, claims, fromStatus, toStatus, evidence, req.ExceptionReason, remark, db.DetectMissingFields(r))
 	tx.Commit()
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"borrow_record_id":        r.ID,
@@ -652,7 +693,7 @@ func Archive(c echo.Context) error {
 func ListAuditTrails(c echo.Context) error {
 	borrowID := c.Param("id")
 	rows, err := db.DB.Query(`SELECT id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
-		from_status, to_status, evidence, exception_reason, remark, timestamp
+		from_status, to_status, evidence, exception_reason, remark, timestamp, COALESCE(missing_fields_snapshot, '')
 		FROM borrow_audit_trails WHERE borrow_record_id = ? ORDER BY timestamp ASC`, borrowID)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -661,10 +702,14 @@ func ListAuditTrails(c echo.Context) error {
 	list := []model.BorrowAuditTrail{}
 	for rows.Next() {
 		var at model.BorrowAuditTrail
+		var missJSON string
 		err := rows.Scan(&at.ID, &at.BorrowRecordID, &at.ActionType, &at.OperatorID,
 			&at.OperatorName, &at.OperatorRole, &at.FromStatus, &at.ToStatus,
-			&at.Evidence, &at.ExceptionReason, &at.Remark, &at.Timestamp)
+			&at.Evidence, &at.ExceptionReason, &at.Remark, &at.Timestamp, &missJSON)
 		if err == nil {
+			if missJSON != "" && missJSON != "[]" {
+				json.Unmarshal([]byte(missJSON), &at.MissingFieldsSnapshot)
+			}
 			list = append(list, at)
 		}
 	}
@@ -785,15 +830,19 @@ func TraceHistory(c echo.Context) error {
 			"block_reason":               validRecord.BlockReason,
 		}
 		atRows, _ := db.DB.Query(`SELECT id, borrow_record_id, action_type, operator_id, operator_name, operator_role,
-			from_status, to_status, evidence, exception_reason, remark, timestamp
+			from_status, to_status, evidence, exception_reason, remark, timestamp, COALESCE(missing_fields_snapshot, '')
 			FROM borrow_audit_trails WHERE borrow_record_id = ? ORDER BY timestamp ASC`, validRecord.ID)
 		defer atRows.Close()
 		trails := []model.BorrowAuditTrail{}
 		for atRows.Next() {
 			var at model.BorrowAuditTrail
+			var missJSON string
 			atRows.Scan(&at.ID, &at.BorrowRecordID, &at.ActionType, &at.OperatorID,
 				&at.OperatorName, &at.OperatorRole, &at.FromStatus, &at.ToStatus,
-				&at.Evidence, &at.ExceptionReason, &at.Remark, &at.Timestamp)
+				&at.Evidence, &at.ExceptionReason, &at.Remark, &at.Timestamp, &missJSON)
+			if missJSON != "" && missJSON != "[]" {
+				json.Unmarshal([]byte(missJSON), &at.MissingFieldsSnapshot)
+			}
 			trails = append(trails, at)
 		}
 		result["borrow_audit_trails"] = trails
