@@ -108,8 +108,9 @@ function AppealList() {
               <th>关联订单</th>
               <th>申诉原因</th>
               <th>状态</th>
+              <th>当前阶段</th>
+              <th>责任人</th>
               <th>提交人</th>
-              <th>处理人</th>
               <th>提交时间</th>
               <th>操作</th>
             </tr>
@@ -129,8 +130,13 @@ function AppealList() {
                     {appeal.status}
                   </span>
                 </td>
+                <td style={{ fontSize: '13px', color: '#059669' }}>
+                  {appeal.current_stage}
+                </td>
+                <td style={{ fontSize: '13px' }}>
+                  {appeal.responsible_person}
+                </td>
                 <td>{appeal.submitter}</td>
-                <td>{appeal.handler || '-'}</td>
                 <td style={{ fontSize: '13px', color: '#6b7280' }}>
                   {dayjs(appeal.created_at).format('YYYY-MM-DD HH:mm')}
                 </td>
@@ -145,7 +151,7 @@ function AppealList() {
               </tr>
             ))}
             {appeals.length === 0 && (
-              <tr><td colSpan={8} className="empty-state">暂无数据</td></tr>
+              <tr><td colSpan={9} className="empty-state">暂无数据</td></tr>
             )}
           </tbody>
         </table>

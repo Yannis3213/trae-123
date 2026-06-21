@@ -325,7 +325,23 @@ function AppealDetail() {
                 </div>
                 <div className="detail-item">
                   <span className="detail-label">记录类型</span>
-                  <span className="detail-value">{order.record_type}</span>
+                  <span className="detail-value">
+                    <span className={`status-tag ${order.record_type === '正常' ? 'status-completed' : 'status-exception'}`} title={order.record_type}>
+                      {order.record_type_summary || order.record_type}
+                    </span>
+                  </span>
+                </div>
+                <div className="detail-item">
+                  <span className="detail-label">当前阶段</span>
+                  <span className="detail-value" style={{ fontSize: '13px', color: '#059669' }}>
+                    {order.current_stage}
+                  </span>
+                </div>
+                <div className="detail-item">
+                  <span className="detail-label">责任人</span>
+                  <span className="detail-value" style={{ fontSize: '13px' }}>
+                    {order.responsible_person}
+                  </span>
                 </div>
                 <div className="detail-item">
                   <span className="detail-label">提交人</span>

@@ -100,6 +100,17 @@ function OrderList() {
 
   const totalPages = Math.ceil(total / pageSize);
 
+  const currentUser = JSON.parse(localStorage.getItem('crossBorderUser') || '{}');
+  const userRole = currentUser.role || '';
+
+  const canGoCorrection = (order) => {
+    return order.record_type === '退回补正' && userRole === '运营专员';
+  };
+
+  const handleGoCorrection = (order) => {
+    navigate(`/orders/${order.id}`);
+  };
+
   return (
     <div>
       <h2 className="page-title">跨境订单列表</h2>
@@ -183,9 +194,10 @@ function OrderList() {
               <th>订单号</th>
               <th>商品名称</th>
               <th>目的国</th>
-              <th>运单号</th>
-              <th>状态</th>
+              <th>订单状态</th>
               <th>记录类型</th>
+              <th>当前阶段</th>
+              <th>责任人</th>
               <th>创建时间</th>
               <th>操作</th>
             </tr>
@@ -205,34 +217,47 @@ function OrderList() {
                 </td>
                 <td>{order.product_name}</td>
                 <td>{order.destination_country}</td>
-                <td style={{ fontFamily: 'monospace', fontSize: '12px' }}>
-                  {order.tracking_no}
-                </td>
                 <td>
                   <span className={`status-tag ${getStatusClass(order.status)}`}>
                     {order.status}
                   </span>
                 </td>
-                <td>
+                <td title={order.record_type}>
                   <span className={`status-tag ${getTypeClass(order.record_type)}`}>
-                    {order.record_type}
+                    {order.record_type_summary || order.record_type}
                   </span>
+                </td>
+                <td style={{ fontSize: '13px', color: '#4b5563' }}>
+                  {order.current_stage}
+                </td>
+                <td style={{ fontSize: '13px', color: '#6b7280' }}>
+                  {order.responsible_person}
                 </td>
                 <td style={{ fontSize: '13px', color: '#6b7280' }}>
                   {dayjs(order.created_at).format('YYYY-MM-DD HH:mm')}
                 </td>
                 <td>
-                  <button
-                    className="btn btn-sm btn-primary"
-                    onClick={() => navigate(`/orders/${order.id}`)}
-                  >
-                    详情
-                  </button>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={() => navigate(`/orders/${order.id}`)}
+                    >
+                      详情
+                    </button>
+                    {canGoCorrection(order) && (
+                      <button
+                        className="btn btn-sm btn-warning"
+                        onClick={() => navigate(`/orders/${order.id}`)}
+                      >
+                        🔄 补正
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
             {orders.length === 0 && (
-              <tr><td colSpan={9} className="empty-state">暂无数据</td></tr>
+              <tr><td colSpan={10} className="empty-state">暂无数据</td></tr>
             )}
           </tbody>
         </table>

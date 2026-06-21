@@ -34,6 +34,64 @@ const RECORD_TYPE_MAPPING = {
   },
 };
 
+function getOrderStage(order) {
+  if (order.status === '签收完成') {
+    return '已归档';
+  }
+  if (order.record_type === '退回补正') {
+    return '待补正重提';
+  }
+  if (order.status === '异常回传') {
+    return '异常待处理';
+  }
+  if (order.status === '待签收') {
+    if (order.verified_by) {
+      return '待复核归档';
+    }
+    return '待过程核验';
+  }
+  return '待登记';
+}
+
+function getResponsiblePerson(order) {
+  if (order.status === '签收完成') {
+    return order.reviewed_by || order.verified_by || order.created_by;
+  }
+  if (order.record_type === '退回补正') {
+    return order.created_by || '运营专员';
+  }
+  if (order.status === '异常回传') {
+    return order.verified_by || '仓配主管';
+  }
+  if (order.status === '待签收') {
+    if (order.verified_by) {
+      return order.reviewed_by || '店铺负责人';
+    }
+    return order.verified_by || '仓配主管';
+  }
+  return order.created_by || '运营专员';
+}
+
+function getRecordTypeSummary(record_type) {
+  const summaryMap = {
+    '正常': '正常流转',
+    '缺材料': '缺少清关材料',
+    '逾期': '物流配送逾期',
+    '退回补正': '退回待补正',
+    '状态冲突': '系统状态冲突',
+  };
+  return summaryMap[record_type] || record_type;
+}
+
+function decorateOrder(order) {
+  return {
+    ...order,
+    current_stage: getOrderStage(order),
+    responsible_person: getResponsiblePerson(order),
+    record_type_summary: getRecordTypeSummary(order.record_type),
+  };
+}
+
 function validateRolePermission(operator_role, operation_type) {
   const allowedOps = ROLE_OPERATIONS[operator_role];
   if (!allowedOps || !allowedOps.includes(operation_type)) {
@@ -104,7 +162,7 @@ router.get('/', async (ctx) => {
   const list = query(
     `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
     [...params, parseInt(pageSize), offset]
-  );
+  ).map(decorateOrder);
 
   ctx.body = {
     success: true,
@@ -119,13 +177,15 @@ router.get('/', async (ctx) => {
 
 router.get('/:id', async (ctx) => {
   const { id } = ctx.params;
-  const order = queryOne('SELECT * FROM orders WHERE id = ?', [id]);
+  let order = queryOne('SELECT * FROM orders WHERE id = ?', [id]);
 
   if (!order) {
     ctx.status = 404;
     ctx.body = { success: false, message: '订单不存在' };
     return;
   }
+
+  order = decorateOrder(order);
 
   const logs = query(
     'SELECT * FROM operation_logs WHERE order_id = ? ORDER BY created_at ASC',
@@ -135,7 +195,10 @@ router.get('/:id', async (ctx) => {
   const appeals = query(
     'SELECT * FROM appeals WHERE order_id = ? ORDER BY created_at DESC',
     [id]
-  );
+  ).map(appeal => {
+    const { decorateAppeal } = require('./appeals');
+    return decorateAppeal(appeal);
+  });
 
   ctx.body = {
     success: true,
@@ -475,3 +538,7 @@ router.post('/batch-status', async (ctx) => {
 });
 
 module.exports = router;
+module.exports.decorateOrder = decorateOrder;
+module.exports.getOrderStage = getOrderStage;
+module.exports.getResponsiblePerson = getResponsiblePerson;
+module.exports.getRecordTypeSummary = getRecordTypeSummary;

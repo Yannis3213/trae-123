@@ -6,6 +6,40 @@ const router = new Router({ prefix: '/api/appeals' });
 const APPEAL_STATUSES = ['待受理', '受理中', '驳回补正', '已完成'];
 const ORDER_STATUSES = ['待签收', '异常回传', '签收完成'];
 
+function getAppealStage(appeal) {
+  const stageMap = {
+    '待受理': '待仓配主管受理',
+    '受理中': '待店铺负责人审批',
+    '驳回补正': '待运营专员补正',
+    '已完成': '申诉已完成',
+  };
+  return stageMap[appeal.status] || appeal.status;
+}
+
+function getAppealResponsible(appeal) {
+  if (appeal.status === '待受理') {
+    return '仓配主管';
+  }
+  if (appeal.status === '受理中') {
+    return '店铺负责人';
+  }
+  if (appeal.status === '驳回补正') {
+    return appeal.submitter || '运营专员';
+  }
+  if (appeal.status === '已完成') {
+    return appeal.handler || appeal.submitter;
+  }
+  return appeal.submitter;
+}
+
+function decorateAppeal(appeal) {
+  return {
+    ...appeal,
+    current_stage: getAppealStage(appeal),
+    responsible_person: getAppealResponsible(appeal),
+  };
+}
+
 const APPEAL_ROLE_PERMISSIONS = {
   '运营专员': ['submit', 'resubmit'],
   '仓配主管': ['accept'],
@@ -72,7 +106,7 @@ router.get('/', async (ctx) => {
   const list = query(
     `SELECT * FROM appeals ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
     [...params, parseInt(pageSize), offset]
-  );
+  ).map(decorateAppeal);
 
   ctx.body = {
     success: true,
@@ -88,7 +122,7 @@ router.get('/', async (ctx) => {
 router.get('/:id', async (ctx) => {
   const { id } = ctx.params;
 
-  const appeal = queryOne('SELECT * FROM appeals WHERE id = ?', [id]);
+  let appeal = queryOne('SELECT * FROM appeals WHERE id = ?', [id]);
 
   if (!appeal) {
     ctx.status = 404;
@@ -96,12 +130,18 @@ router.get('/:id', async (ctx) => {
     return;
   }
 
+  appeal = decorateAppeal(appeal);
+
   const logs = query(
     'SELECT * FROM appeal_logs WHERE appeal_id = ? ORDER BY created_at ASC',
     [id]
   );
 
-  const order = queryOne('SELECT * FROM orders WHERE id = ?', [appeal.order_id]);
+  let order = queryOne('SELECT * FROM orders WHERE id = ?', [appeal.order_id]);
+  if (order) {
+    const { decorateOrder } = require('./orders');
+    order = decorateOrder(order);
+  }
 
   ctx.body = {
     success: true,
@@ -506,3 +546,6 @@ router.put('/:id/complete', async (ctx) => {
 });
 
 module.exports = router;
+module.exports.decorateAppeal = decorateAppeal;
+module.exports.getAppealStage = getAppealStage;
+module.exports.getAppealResponsible = getAppealResponsible;

@@ -266,13 +266,16 @@ function OrderDetail() {
           )}
         </div>
         <div>
-          {order.status === '异常回传' && (
+          {order.status === '异常回传' && order.record_type !== '退回补正' && (
             <button className="btn btn-warning" onClick={() => setShowAppealModal(true)}>
               📝 发起异常申诉
             </button>
           )}
-          {order.record_type === '退回补正' && (
-            <button className="btn btn-warning" onClick={() => setActiveTab(ROLE_TAB_MAPPING[userRole] || 'verify')}>
+          {appeals.some(a => a.status === '驳回补正') && currentUser.role === '运营专员' && (
+            <button className="btn btn-warning" onClick={() => {
+              const pendingAppeal = appeals.find(a => a.status === '驳回补正');
+              if (pendingAppeal) navigate(`/appeals/${pendingAppeal.id}`);
+            }}>
               🔄 补正入口
             </button>
           )}
@@ -661,7 +664,21 @@ function OrderDetail() {
               <div className="detail-item">
                 <span className="detail-label">记录类型</span>
                 <span className="detail-value">
-                  <span className={`status-tag ${getTypeClass(order.record_type)}`}>{order.record_type}</span>
+                  <span className={`status-tag ${getTypeClass(order.record_type)}`} title={order.record_type}>
+                    {order.record_type_summary || order.record_type}
+                  </span>
+                </span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">当前阶段</span>
+                <span className="detail-value" style={{ fontSize: '13px', color: '#059669' }}>
+                  {order.current_stage}
+                </span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">责任人</span>
+                <span className="detail-value" style={{ fontSize: '13px' }}>
+                  {order.responsible_person}
                 </span>
               </div>
               <div className="detail-item">
