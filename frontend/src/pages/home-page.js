@@ -1,5 +1,5 @@
 import { LitElement, html, css } from 'lit'
-import { api, ROLES, STATUSES } from '../api.js'
+import { api, ROLES, STATUSES, REJECT_SOURCE_LABELS } from '../api.js'
 
 class HomePage extends LitElement {
   static properties = {
@@ -142,6 +142,16 @@ class HomePage extends LitElement {
       font-size: 11px;
       margin-left: 6px;
     }
+
+    .reject-source-tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      margin-left: 6px;
+    }
+    .reject-source-creative_return { background: #fed7aa; color: #9a3412; }
+    .reject-source-director_reject { background: #feb2b2; color: #9b2c2c; }
 
     .side-section { padding: 14px 18px; border-bottom: 1px solid #f0f0f0; cursor: pointer; }
     .side-section:hover { background: #f9fbff; }
@@ -404,6 +414,7 @@ class HomePage extends LitElement {
                           <button class="link-btn" @click=${() => this.viewPlan(p.id)}>${p.title}</button>
                           ${p.is_overdue ? html`<span class="badge-overdue">逾期</span>` : ''}
                           ${p.need_correction ? html`<span class="badge-correction">待补正</span>` : ''}
+                          ${p.reject_source ? html`<span class="reject-source-tag reject-source-${p.reject_source}">${REJECT_SOURCE_LABELS[p.reject_source]}</span>` : ''}
                         </td>
                         <td>${p.client_name}</td>
                         <td><span class="status-tag status-${p.status}">${p.status}</span></td>

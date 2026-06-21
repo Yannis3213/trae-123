@@ -52,16 +52,16 @@ func SeedData(db *sql.DB) {
 		deadline                                            time.Time
 		createdBy, assignee, reviewer                       string
 		isOverdue, needCorrection                           bool
-		lastCorrection                                      string
+		lastCorrection, rejectSource                        string
 		createdAt, updatedAt                                time.Time
 		tracks                                              []struct {
 			operatorID, operatorName, action, remark, fromStatus, toStatus string
 			offsetDays                                                     int
 		}
 		corrections []struct {
-			operatorID, operatorName, reason, content string
-			isFinal                                   bool
-			offsetDays                                int
+			operatorID, operatorName, reason, content, rejectSource string
+			isFinal                                                 bool
+			offsetDays                                              int
 		}
 	}
 
@@ -118,7 +118,8 @@ func SeedData(db *sql.DB) {
 			status:      "待派发", outcome: "退回补正", totalBudget: 450000.0,
 			deadline: now.AddDate(0, 0, 20), createdBy: userIDs["client_exec"],
 			needCorrection: true, lastCorrection: "预算分配明细不清晰，请补充各平台具体金额",
-			createdAt: now.AddDate(0, 0, -8), updatedAt: now.AddDate(0, 0, -3),
+			rejectSource: "creative_return",
+			createdAt:    now.AddDate(0, 0, -8), updatedAt: now.AddDate(0, 0, -3),
 			tracks: []struct {
 				operatorID, operatorName, action, remark, fromStatus, toStatus string
 				offsetDays                                                     int
@@ -128,11 +129,11 @@ func SeedData(db *sql.DB) {
 				{userIDs["creative_director"], "李创意", "退回补正", "预算分配明细不清晰，请补充各平台具体金额", "处理中", "待派发", -3},
 			},
 			corrections: []struct {
-				operatorID, operatorName, reason, content string
-				isFinal                                   bool
-				offsetDays                                int
+				operatorID, operatorName, reason, content, rejectSource string
+				isFinal                                                 bool
+				offsetDays                                              int
 			}{
-				{userIDs["creative_director"], "李创意", "预算分配不清晰", "各平台预算占比需要补充明细，请补正", false, -3},
+				{userIDs["creative_director"], "李创意", "预算分配不清晰", "各平台预算占比需要补充明细，请补正", "creative_return", false, -3},
 			},
 		},
 		{
@@ -171,12 +172,12 @@ func SeedData(db *sql.DB) {
 				{userIDs["account_director"], "张总监", "复核通过并归档", "客户总监复核通过（含状态冲突标注）", "处理中", "已关闭", -8},
 			},
 			corrections: []struct {
-				operatorID, operatorName, reason, content string
-				isFinal                                   bool
-				offsetDays                                int
+				operatorID, operatorName, reason, content, rejectSource string
+				isFinal                                                 bool
+				offsetDays                                              int
 			}{
-				{userIDs["account_director"], "张总监", "复核驳回-数据来源不一致", "不同渠道的曝光数据统计口径存在差异，需要统一后重新提交", false, -12},
-				{userIDs["creative_director"], "李创意", "修正数据冲突", "已统一统计口径，修正后数据标记为状态冲突", true, -10},
+				{userIDs["account_director"], "张总监", "复核驳回", "数据来源不一致，需要重新核实后提交", "director_reject", false, -12},
+				{userIDs["creative_director"], "李创意", "重新处理", "已修正数据冲突，标记状态冲突", "director_reject", true, -10},
 			},
 		},
 	}
@@ -189,12 +190,12 @@ func SeedData(db *sql.DB) {
 		}
 		_, err = tx.Exec(`INSERT OR IGNORE INTO media_plans
 			(id, title, client_name, description, status, outcome, total_budget, deadline,
-			 created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			 created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 			 created_at, updated_at, closed_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			p.id, p.title, p.clientName, p.description, p.status, p.outcome,
 			p.totalBudget, p.deadline, p.createdBy, p.assignee, p.reviewer,
-			p.isOverdue, p.needCorrection, p.lastCorrection,
+			p.isOverdue, p.needCorrection, p.lastCorrection, p.rejectSource,
 			p.createdAt, p.updatedAt, closedAt)
 		if err != nil {
 			tx.Rollback()
@@ -217,9 +218,9 @@ func SeedData(db *sql.DB) {
 		for _, c := range p.corrections {
 			corrID := uuid.New().String()
 			_, err = tx.Exec(`INSERT OR IGNORE INTO correction_records
-				(id, media_plan_id, operator_id, operator_name, reason, content, is_final, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				corrID, p.id, c.operatorID, c.operatorName, c.reason, c.content, c.isFinal,
+				(id, media_plan_id, operator_id, operator_name, reason, content, reject_source, is_final, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				corrID, p.id, c.operatorID, c.operatorName, c.reason, c.content, c.rejectSource, c.isFinal,
 				now.AddDate(0, 0, c.offsetDays))
 			if err != nil {
 				tx.Rollback()

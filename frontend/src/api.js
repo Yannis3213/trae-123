@@ -79,6 +79,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  reprocessPlan: (id, remark) =>
+    request(`/media-plans/${id}/reprocess`, {
+      method: 'POST',
+      body: JSON.stringify({ remark: remark || '' }),
+    }),
+
   reviewPlan: (id, action, remark) =>
     request(`/media-plans/${id}/review/${action}`, {
       method: 'POST',
@@ -111,3 +117,14 @@ export const ROLE_LABELS = {
 export const STATUSES = ['待派发', '处理中', '已关闭']
 
 export const OUTCOMES = ['顺利', '缺证据', '逾期', '退回补正', '状态冲突']
+
+export const REJECT_SOURCE = {
+  NONE: '',
+  CREATIVE_RETURN: 'creative_return',
+  DIRECTOR_REJECT: 'director_reject',
+}
+
+export const REJECT_SOURCE_LABELS = {
+  creative_return: '创意主管退回补正',
+  director_reject: '客户总监复核驳回',
+}

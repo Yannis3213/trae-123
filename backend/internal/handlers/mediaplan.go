@@ -19,14 +19,14 @@ func scanMediaPlan(row interface {
 }) (*models.MediaPlan, error) {
 	var p models.MediaPlan
 	var closedAt sql.NullTime
-	var assignee, reviewer, outcome, lastCorrection sql.NullString
+	var assignee, reviewer, outcome, lastCorrection, rejectSource sql.NullString
 	var isOverdue, needCorrection sql.NullBool
 
 	err := row.Scan(
 		&p.ID, &p.Title, &p.ClientName, &p.Description,
 		&p.Status, &outcome, &p.TotalBudget, &p.Deadline,
 		&p.CreatedBy, &assignee, &reviewer, &isOverdue, &needCorrection,
-		&lastCorrection, &p.CreatedAt, &p.UpdatedAt, &closedAt,
+		&lastCorrection, &rejectSource, &p.CreatedAt, &p.UpdatedAt, &closedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -43,6 +43,9 @@ func scanMediaPlan(row interface {
 	}
 	if lastCorrection.Valid {
 		p.LastCorrection = lastCorrection.String
+	}
+	if rejectSource.Valid {
+		p.RejectSource = rejectSource.String
 	}
 	p.IsOverdue = isOverdue.Valid && isOverdue.Bool
 	p.NeedCorrection = needCorrection.Valid && needCorrection.Bool
@@ -122,24 +125,24 @@ func ListMediaPlans(w http.ResponseWriter, r *http.Request) {
 	switch user.Role {
 	case models.RoleClientExec:
 		query = `SELECT id, title, client_name, description, status, outcome, total_budget, deadline,
-			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 			created_at, updated_at, closed_at
 			FROM media_plans WHERE created_by = ?`
 		args = append(args, user.UserID)
 	case models.RoleCreativeDir:
 		query = `SELECT id, title, client_name, description, status, outcome, total_budget, deadline,
-			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 			created_at, updated_at, closed_at
 			FROM media_plans WHERE (assignee = ? OR status = '待派发')`
 		args = append(args, user.UserID)
 	case models.RoleAccountDir:
 		query = `SELECT id, title, client_name, description, status, outcome, total_budget, deadline,
-			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 			created_at, updated_at, closed_at
 			FROM media_plans WHERE status IN ('处理中','已关闭')`
 	default:
 		query = `SELECT id, title, client_name, description, status, outcome, total_budget, deadline,
-			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 			created_at, updated_at, closed_at FROM media_plans`
 	}
 
@@ -173,7 +176,7 @@ func GetMediaPlan(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
 	row := database.DB.QueryRow(`SELECT id, title, client_name, description, status, outcome, total_budget, deadline,
-		created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+		created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 		created_at, updated_at, closed_at FROM media_plans WHERE id = ?`, id)
 
 	p, err := scanMediaPlan(row)
@@ -245,14 +248,14 @@ func GetMediaPlan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	corrRows, _ := database.DB.Query(`SELECT id, media_plan_id, operator_id, operator_name, reason, content, is_final, created_at
+	corrRows, _ := database.DB.Query(`SELECT id, media_plan_id, operator_id, operator_name, reason, content, reject_source, is_final, created_at
 		FROM correction_records WHERE media_plan_id = ? ORDER BY created_at DESC`, id)
 	corrections := make([]*models.CorrectionRecord, 0)
 	defer corrRows.Close()
 	for corrRows.Next() {
 		var c models.CorrectionRecord
 		if corrRows.Scan(&c.ID, &c.MediaPlanID, &c.OperatorID, &c.OperatorName,
-			&c.Reason, &c.Content, &c.IsFinal, &c.CreatedAt) == nil {
+			&c.Reason, &c.Content, &c.RejectSource, &c.IsFinal, &c.CreatedAt) == nil {
 			corrections = append(corrections, &c)
 		}
 	}
@@ -375,17 +378,17 @@ func ProcessPlan(w http.ResponseWriter, r *http.Request) {
 
 	if req.Action == "return_correction" {
 		_, err = database.DB.Exec(`UPDATE media_plans
-			SET status = ?, need_correction = 1, last_correction = ?, updated_at = ? WHERE id = ?`,
-			models.StatusPendingDispatch, req.Remark, now, id)
+			SET status = ?, need_correction = 1, last_correction = ?, reject_source = ?, updated_at = ? WHERE id = ?`,
+			models.StatusPendingDispatch, req.Remark, models.RejectSourceCreativeReturn, now, id)
 
 		addTrack(id, user.UserID, user.Name, "退回补正", req.Remark,
 			models.StatusProcessing, models.StatusPendingDispatch)
 
 		corrID := uuid.New().String()
 		database.DB.Exec(`INSERT INTO correction_records
-			(id, media_plan_id, operator_id, operator_name, reason, content, is_final, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			corrID, id, user.UserID, user.Name, "退回补正", req.Remark, false, now)
+			(id, media_plan_id, operator_id, operator_name, reason, content, reject_source, is_final, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			corrID, id, user.UserID, user.Name, "退回补正", req.Remark, models.RejectSourceCreativeReturn, false, now)
 
 	} else if req.Action == "submit_review" {
 		_, err = database.DB.Exec(`UPDATE media_plans
@@ -424,8 +427,9 @@ func SubmitCorrection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var createdBy string
-	row := database.DB.QueryRow("SELECT created_by FROM media_plans WHERE id = ?", id)
-	err := row.Scan(&createdBy)
+	var rejectSource sql.NullString
+	row := database.DB.QueryRow("SELECT created_by, reject_source FROM media_plans WHERE id = ?", id)
+	err := row.Scan(&createdBy, &rejectSource)
 	if err != nil {
 		http.Error(w, "单据不存在", http.StatusNotFound)
 		return
@@ -434,9 +438,13 @@ func SubmitCorrection(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "只能补正自己创建的单据", http.StatusForbidden)
 		return
 	}
+	if rejectSource.Valid && rejectSource.String == models.RejectSourceDirectorReject {
+		http.Error(w, "该单据为客户总监复核驳回，需由创意主管重新处理", http.StatusForbidden)
+		return
+	}
 
 	now := time.Now()
-	_, err = database.DB.Exec(`UPDATE media_plans SET need_correction = 0, last_correction = '', updated_at = ? WHERE id = ?`,
+	_, err = database.DB.Exec(`UPDATE media_plans SET need_correction = 0, last_correction = '', reject_source = '', updated_at = ? WHERE id = ?`,
 		now, id)
 	if err != nil {
 		http.Error(w, "补正失败", http.StatusInternalServerError)
@@ -445,14 +453,75 @@ func SubmitCorrection(w http.ResponseWriter, r *http.Request) {
 
 	corrID := uuid.New().String()
 	database.DB.Exec(`INSERT INTO correction_records
-		(id, media_plan_id, operator_id, operator_name, reason, content, is_final, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		corrID, id, user.UserID, user.Name, req.Reason, req.Content, true, now)
+		(id, media_plan_id, operator_id, operator_name, reason, content, reject_source, is_final, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		corrID, id, user.UserID, user.Name, req.Reason, req.Content, models.RejectSourceCreativeReturn, true, now)
 
 	addTrack(id, user.UserID, user.Name, "补正提交", req.Reason+": "+req.Content, "", "")
 
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(`{"message":"补正成功"}`))
+}
+
+func ReProcessPlan(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetCurrentUser(r)
+	if user.Role != models.RoleCreativeDir {
+		http.Error(w, "只有创意主管可以重新处理", http.StatusForbidden)
+		return
+	}
+
+	id := chi.URLParam(r, "id")
+	var req models.ProcessPlanRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "参数错误", http.StatusBadRequest)
+		return
+	}
+	if req.Remark == "" {
+		req.Remark = "创意主管重新处理"
+	}
+
+	var status, assignee string
+	var rejectSource sql.NullString
+	var needCorrection sql.NullBool
+	row := database.DB.QueryRow("SELECT status, assignee, reject_source, need_correction FROM media_plans WHERE id = ?", id)
+	err := row.Scan(&status, &assignee, &rejectSource, &needCorrection)
+	if err != nil {
+		http.Error(w, "单据不存在", http.StatusNotFound)
+		return
+	}
+	if status != models.StatusProcessing || assignee != user.UserID {
+		http.Error(w, "无权处理该单据", http.StatusForbidden)
+		return
+	}
+	if !rejectSource.Valid || rejectSource.String != models.RejectSourceDirectorReject {
+		http.Error(w, "该单据不是客户总监复核驳回，无需重新处理", http.StatusBadRequest)
+		return
+	}
+	if !needCorrection.Valid || !needCorrection.Bool {
+		http.Error(w, "该单据无需重新处理", http.StatusBadRequest)
+		return
+	}
+
+	now := time.Now()
+	_, err = database.DB.Exec(`UPDATE media_plans
+		SET need_correction = 0, last_correction = '', reject_source = '', updated_at = ? WHERE id = ?`,
+		now, id)
+	if err != nil {
+		http.Error(w, "重新处理失败", http.StatusInternalServerError)
+		return
+	}
+
+	corrID := uuid.New().String()
+	database.DB.Exec(`INSERT INTO correction_records
+		(id, media_plan_id, operator_id, operator_name, reason, content, reject_source, is_final, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		corrID, id, user.UserID, user.Name, "重新处理", req.Remark, models.RejectSourceDirectorReject, true, now)
+
+	addTrack(id, user.UserID, user.Name, "重新处理", req.Remark,
+		models.StatusProcessing, models.StatusProcessing)
+
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(`{"message":"重新处理成功"}`))
 }
 
 func ReviewPlan(w http.ResponseWriter, r *http.Request) {
@@ -498,18 +567,17 @@ func ReviewPlan(w http.ResponseWriter, r *http.Request) {
 			models.StatusProcessing, models.StatusClosed)
 	} else if action == "reject" {
 		_, err = database.DB.Exec(`UPDATE media_plans
-			SET need_correction = 1, last_correction = ?, updated_at = ? WHERE id = ?`,
-			rejectReason, now, id)
+			SET need_correction = 1, last_correction = ?, reject_source = ?, updated_at = ? WHERE id = ?`,
+			rejectReason, models.RejectSourceDirectorReject, now, id)
 
 		addTrack(id, user.UserID, user.Name, "复核驳回", rejectReason,
 			models.StatusProcessing, models.StatusProcessing)
 
 		corrID := uuid.New().String()
 		database.DB.Exec(`INSERT INTO correction_records
-			(id, media_plan_id, operator_id, operator_name, reason, content, is_final, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			corrID, id, user.UserID, user.Name, "复核驳回-"+rejectReason,
-			"客户总监驳回原因："+rejectReason, false, now)
+			(id, media_plan_id, operator_id, operator_name, reason, content, reject_source, is_final, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			corrID, id, user.UserID, user.Name, "复核驳回", rejectReason, models.RejectSourceDirectorReject, false, now)
 	}
 
 	if err != nil {
@@ -631,24 +699,24 @@ func GetPlanSummaries(w http.ResponseWriter, r *http.Request) {
 	switch user.Role {
 	case models.RoleClientExec:
 		query = `SELECT id, title, client_name, status, outcome, total_budget, deadline,
-			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 			created_at, updated_at, closed_at
 			FROM media_plans WHERE created_by = ? ORDER BY updated_at DESC LIMIT 6`
 		args = append(args, user.UserID)
 	case models.RoleCreativeDir:
 		query = `SELECT id, title, client_name, status, outcome, total_budget, deadline,
-			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 			created_at, updated_at, closed_at
 			FROM media_plans WHERE (assignee = ? OR status = '待派发') ORDER BY updated_at DESC LIMIT 6`
 		args = append(args, user.UserID)
 	case models.RoleAccountDir:
 		query = `SELECT id, title, client_name, status, outcome, total_budget, deadline,
-			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 			created_at, updated_at, closed_at
 			FROM media_plans WHERE status IN ('处理中','已关闭') ORDER BY updated_at DESC LIMIT 6`
 	default:
 		query = `SELECT id, title, client_name, status, outcome, total_budget, deadline,
-			created_by, assignee, reviewer, is_overdue, need_correction, last_correction,
+			created_by, assignee, reviewer, is_overdue, need_correction, last_correction, reject_source,
 			created_at, updated_at, closed_at
 			FROM media_plans ORDER BY updated_at DESC LIMIT 6`
 	}

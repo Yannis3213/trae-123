@@ -82,12 +82,12 @@ Seed 脚本：`backend/internal/seed/seed.go`
    - ✅ **顺利**：「Q3季度品牌曝光计划-运动品类」—— 已关闭，4条完整轨迹（创建→派发→处理→复核通过归档）
    - ⚠️ **缺证据**：「新品上市媒介推广计划-护肤系列」—— 处理中，3条轨迹
    - 🔴 **逾期**：「双11预热媒介计划-家电品类」—— 处理中（逾期单据不能整批放行），3条轨迹
-   - 📝 **退回补正**：「品牌升级媒介传播计划」—— 待派发（客户执行需要补正），3条轨迹 + 1条补正记录
-   - ❗ **状态冲突**：「母婴产品公益活动媒介计划」—— 已关闭，6条轨迹（含复核驳回→重新处理→复核通过全链路）+ 2条补正/驳回留痕
+   - 📝 **退回补正**：「品牌升级媒介传播计划」—— 待派发（创意主管退回补正，reject_source=creative_return），3条轨迹 + 1条补正记录，**客户执行可补正**
+   - ❗ **状态冲突**：「母婴产品公益活动媒介计划」—— 已关闭，6条轨迹（含复核驳回→重新处理→复核通过全链路）+ 2条补正/驳回留痕（reject_source=director_reject，**创意主管重新处理**）
    - 🆕 **正常待派发**：「某品牌618大促媒介投放计划」—— 待派发，1条创建轨迹
-3. **关联数据**：每一张媒介计划单都附带媒介排期、预算核对（含差异百分比摘要）、效果复盘（含格式化摘要）、附件、多步处理轨迹；退回补正和复核驳回的单据额外带有补正/驳回记录（原因和内容均入库）。
+3. **关联数据**：每一张媒介计划单都附带媒介排期、预算核对（含差异百分比摘要）、效果复盘（含格式化摘要）、附件、多步处理轨迹；退回补正和复核驳回的单据额外带有补正/驳回记录（原因、内容和 reject_source 标记均入库）。
 
-> 数据统计口径与详情显示完全一致：首页统计卡片、队列过滤、详情页 Tab 均基于同一数据源。
+> 数据统计口径与详情显示完全一致：首页统计卡片、队列过滤、详情页 Tab 均基于同一数据源，驳回来源标记在队列和详情中同步显示。
 
 ---
 
@@ -101,17 +101,22 @@ Seed 脚本：`backend/internal/seed/seed.go`
 | 缺证据 | 新品上市媒介推广计划-护肤系列 | 详情页「处理操作」→ 选择结果并提交复核 |
 | 逾期 | 双11预热媒介计划-家电品类 | 勾选批量派发时会被自动过滤，提示「逾期单据不能整批放行」 |
 | 退回补正 | 品牌升级媒介传播计划 | 客户执行登录 → 详情页「补正提交」按钮；或创意主管先派发再退回补正 |
-| 状态冲突 | 母婴产品公益活动媒介计划 | 查看完整驳回→重新处理→归档链路（6步轨迹 + 2条留痕） |
+| 状态冲突 | 母婴产品公益活动媒介计划 | 查看完整驳回→重新处理→归档链路（6步轨迹 + 2条留痕）；可模拟总监驳回→创意主管重新处理流程 |
 
-**补正入口位置**：
-1. 客户执行登录 → 单据列表中带橙色「待补正」徽标
+**补正入口位置（reject_source = creative_return）**：
+1. 客户执行登录 → 单据列表中带橙色「待补正」+「创意主管退回补正」徽标
 2. 点「查看详情」 → 详情页头部出现黄色补正提示（含具体原因）
 3. 点击「补正提交」按钮 → 填写原因和内容 → 提交后列表和详情自动刷新
 
-**复核驳回入口**：
+**复核驳回入口（reject_source = director_reject）**：
 1. 客户总监登录 → 点击处理中的单据 → 「复核驳回」按钮
 2. 弹窗中填写驳回原因（必填）→ 提交后原因写入 correction_records 和 processing_tracks 双留痕
-3. 创意主管重新处理后再提交复核
+3. 单据状态保持「处理中」，由原创意主管重新处理
+
+**重新处理入口（reject_source = director_reject）**：
+1. 创意主管登录 → 单据列表中带橙色「待补正」+「客户总监复核驳回」徽标
+2. 点「查看详情」 → 详情页头部出现红色驳回提示（含具体原因）
+3. 点击「重新处理」按钮 → 填写处理说明 → 提交后可再次提交复核，列表和详情自动刷新
 
 ---
 
@@ -154,6 +159,7 @@ Authorization: Bearer <token>
 | POST | `/api/media-plans/{id}/dispatch` | 派发（创意主管） |
 | POST | `/api/media-plans/{id}/process` | 处理 / 退回补正（创意主管） |
 | POST | `/api/media-plans/{id}/correction` | 补正提交（客户执行） |
+| POST | `/api/media-plans/{id}/reprocess` | 重新处理（创意主管，总监驳回后） |
 | POST | `/api/media-plans/{id}/review/approve` | 复核通过归档（客户总监） |
 | POST | `/api/media-plans/{id}/review/reject` | 复核驳回（客户总监，需传 remark 原因） |
 | POST | `/api/media-plans/batch-dispatch` | 批量派发（自动过滤逾期） |
@@ -165,16 +171,24 @@ Authorization: Bearer <token>
 
 ## 三态流转规则
 
+**驳回来源标记（reject_source）**：
+- `creative_return`：创意主管退回补正 → 由 **客户执行** 补正提交
+- `director_reject`：客户总监复核驳回 → 由 **创意主管** 重新处理
+
 ```
 客户执行创建 → [待派发]
 创意主管派发 → [处理中]
 创意主管处理 → [处理中]（提交复核/退回补正）
-  └ 退回补正 → [待派发]（need_correction=1，写 correction_record）
-  └ 客户执行补正 → [待派发]（need_correction=0，last_correction 清空，写 correction_record）
-客户总监复核 → [已关闭] / [处理中]（驳回 → need_correction=1，写 correction_record 留痕）
+  └ 退回补正 → [待派发]（need_correction=1，reject_source=creative_return，写 correction_record）
+  └ 客户执行补正 → [待派发]（need_correction=0，reject_source 清空，写 correction_record）
+客户总监复核 → 
+  └ 复核通过 → [已关闭]
+  └ 复核驳回 → [处理中]（need_correction=1，reject_source=director_reject，写 correction_record 留痕）
+    └ 创意主管重新处理 → [处理中]（need_correction=0，reject_source 清空，写 correction_record）
+      └ 可再次提交复核
 ```
 
-所有状态变更均写入 processing_tracks（含 from_status → to_status），补正/驳回均写入 correction_records（含原因和内容）。
+所有状态变更均写入 processing_tracks（含 from_status → to_status），补正/驳回/重新处理均写入 correction_records（含原因、内容和 reject_source 标记）。
 
 ---
 

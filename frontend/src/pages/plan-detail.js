@@ -1,5 +1,5 @@
 import { LitElement, html, css } from 'lit'
-import { api, ROLES, OUTCOMES } from '../api.js'
+import { api, ROLES, OUTCOMES, REJECT_SOURCE, REJECT_SOURCE_LABELS } from '../api.js'
 
 class PlanDetail extends LitElement {
   static properties = {
@@ -12,6 +12,7 @@ class PlanDetail extends LitElement {
     showProcess: { type: Boolean },
     showCorrection: { type: Boolean },
     showReject: { type: Boolean },
+    showReprocess: { type: Boolean },
   }
 
   static styles = css`
@@ -282,6 +283,16 @@ class PlanDetail extends LitElement {
     }
     .alert-correction strong { color: #c05621; }
 
+    .reject-source-tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 8px;
+      font-size: 11px;
+      margin-left: 6px;
+    }
+    .reject-source-creative_return { background: #fed7aa; color: #9a3412; }
+    .reject-source-director_reject { background: #feb2b2; color: #9b2c2c; }
+
     .role-hint {
       font-size: 12px;
       color: #999;
@@ -297,6 +308,7 @@ class PlanDetail extends LitElement {
     this.showProcess = false
     this.showCorrection = false
     this.showReject = false
+    this.showReprocess = false
   }
 
   async connectedCallback() {
@@ -328,18 +340,29 @@ class PlanDetail extends LitElement {
   canProcess() {
     return this.user.role === ROLES.CREATIVE_DIR &&
       this.data?.plan?.status === '处理中' &&
-      this.data?.plan?.assignee === this.user.id
+      this.data?.plan?.assignee === this.user.id &&
+      !this.data?.plan?.need_correction
+  }
+
+  canReprocess() {
+    return this.user.role === ROLES.CREATIVE_DIR &&
+      this.data?.plan?.status === '处理中' &&
+      this.data?.plan?.assignee === this.user.id &&
+      this.data?.plan?.need_correction &&
+      this.data?.plan?.reject_source === REJECT_SOURCE.DIRECTOR_REJECT
   }
 
   canCorrection() {
     return this.user.role === ROLES.CLIENT_EXEC &&
       this.data?.plan?.need_correction &&
-      this.data?.plan?.created_by === this.user.id
+      this.data?.plan?.created_by === this.user.id &&
+      this.data?.plan?.reject_source === REJECT_SOURCE.CREATIVE_RETURN
   }
 
   canReview() {
     return this.user.role === ROLES.ACCOUNT_DIR &&
-      this.data?.plan?.status === '处理中'
+      this.data?.plan?.status === '处理中' &&
+      !this.data?.plan?.need_correction
   }
 
   async handleDispatch() {
@@ -415,8 +438,29 @@ class PlanDetail extends LitElement {
     }
     try {
       await api.reviewPlan(this.planId, 'reject', this._rejectRemark)
-      alert('已驳回，退回重新处理')
+      alert('已驳回，创意主管将重新处理')
       this.showReject = false
+      this.notifyDataChanged()
+      await this.loadDetail()
+    } catch (e) {
+      alert(e.message)
+    }
+  }
+
+  openReprocess() {
+    this.showReprocess = true
+    this._reprocessRemark = ''
+  }
+
+  async handleReprocess() {
+    if (!this._reprocessRemark || this._reprocessRemark.trim() === '') {
+      alert('请填写重新处理说明')
+      return
+    }
+    try {
+      await api.reprocessPlan(this.planId, this._reprocessRemark)
+      alert('重新处理成功')
+      this.showReprocess = false
       this.notifyDataChanged()
       await this.loadDetail()
     } catch (e) {
@@ -444,11 +488,13 @@ class PlanDetail extends LitElement {
           ${plan.outcome ? html`<span class="outcome-tag outcome-${plan.outcome}">${plan.outcome}</span>` : ''}
           ${plan.is_overdue ? html`<span class="badge-overdue">逾期</span>` : ''}
           ${plan.need_correction ? html`<span class="badge-correction">待补正</span>` : ''}
+          ${plan.reject_source ? html`<span class="reject-source-tag reject-source-${plan.reject_source}">${REJECT_SOURCE_LABELS[plan.reject_source]}</span>` : ''}
         </h2>
 
         ${plan.need_correction && plan.last_correction ? html`
           <div class="alert-correction">
-            <strong>补正提示：</strong>${plan.last_correction}
+            <strong>${plan.reject_source === REJECT_SOURCE.DIRECTOR_REJECT ? '驳回提示：' : '补正提示：'}</strong>${plan.last_correction}
+            ${plan.reject_source === REJECT_SOURCE.DIRECTOR_REJECT ? html`<br><em style="font-size:12px;">（需由创意主管重新处理）</em>` : ''}
           </div>
         ` : ''}
 
@@ -483,6 +529,10 @@ class PlanDetail extends LitElement {
           <button class="action-btn success" @click=${this.openProcess}>处理操作</button>
           <span class="role-hint">当前由您处理中</span>
         ` : ''}
+        ${this.canReprocess() ? html`
+          <button class="action-btn warning" @click=${this.openReprocess}>重新处理</button>
+          <span class="role-hint">客户总监已驳回，需要您重新处理</span>
+        ` : ''}
         ${this.canCorrection() ? html`
           <button class="action-btn warning" @click=${this.openCorrection}>补正提交</button>
           <span class="role-hint">此单据需要您补正</span>
@@ -495,7 +545,13 @@ class PlanDetail extends LitElement {
         ${plan.status === '已关闭' ? html`
           <span style="color:#38a169;font-size:13px;">✓ 已完成复核归档</span>
         ` : ''}
-        ${!this.canDispatch() && !this.canProcess() && !this.canCorrection() && !this.canReview() && plan.status !== '已关闭' ? html`
+        ${plan.need_correction && plan.reject_source === REJECT_SOURCE.DIRECTOR_REJECT && !this.canReprocess() ? html`
+          <span class="role-hint">该单据为客户总监复核驳回，需由创意主管重新处理</span>
+        ` : ''}
+        ${plan.need_correction && plan.reject_source === REJECT_SOURCE.CREATIVE_RETURN && !this.canCorrection() ? html`
+          <span class="role-hint">该单据为创意主管退回补正，需由客户执行补正</span>
+        ` : ''}
+        ${!this.canDispatch() && !this.canProcess() && !this.canReprocess() && !this.canCorrection() && !this.canReview() && plan.status !== '已关闭' && !plan.need_correction ? html`
           <span class="role-hint">当前角色无操作权限</span>
         ` : ''}
       </div>
@@ -526,6 +582,7 @@ class PlanDetail extends LitElement {
           <div class="info-row"><div class="k">创建时间</div><div class="v">${plan.created_at ? new Date(plan.created_at).toLocaleString('zh-CN') : '-'}</div></div>
           <div class="info-row"><div class="k">更新时间</div><div class="v">${plan.updated_at ? new Date(plan.updated_at).toLocaleString('zh-CN') : '-'}</div></div>
           <div class="info-row"><div class="k">归档时间</div><div class="v">${plan.closed_at ? new Date(plan.closed_at).toLocaleString('zh-CN') : '-'}</div></div>
+          ${plan.reject_source ? html`<div class="info-row"><div class="k">驳回来源</div><div class="v"><span class="reject-source-tag reject-source-${plan.reject_source}">${REJECT_SOURCE_LABELS[plan.reject_source]}</span></div></div>` : ''}
           ${plan.need_correction ? html`<div class="info-row"><div class="k">待补正</div><div class="v" style="color:#dd6b20;">是 — ${plan.last_correction || ''}</div></div>` : ''}
         </div>
       ` : ''}
@@ -607,7 +664,11 @@ class PlanDetail extends LitElement {
           ${this.data.corrections?.length ? html`
             ${this.data.corrections.map(c => html`
               <div class="corr-item ${c.is_final ? 'final' : ''}">
-                <h4>${c.is_final ? '✓ 补正提交' : '⚠ 退回补正/驳回'} — ${c.operator_name} · ${new Date(c.created_at).toLocaleString('zh-CN')}</h4>
+                <h4>
+                  ${c.is_final ? '✓ 补正提交' : '⚠ 退回补正/驳回'} — ${c.operator_name}
+                  ${c.reject_source ? html`<span class="reject-source-tag reject-source-${c.reject_source}">${REJECT_SOURCE_LABELS[c.reject_source]}</span>` : ''}
+                  · ${new Date(c.created_at).toLocaleString('zh-CN')}
+                </h4>
                 <p><strong>原因：</strong>${c.reason}</p>
                 ${c.content ? html`<p><strong>内容：</strong>${c.content}</p>` : ''}
               </div>
@@ -695,6 +756,29 @@ class PlanDetail extends LitElement {
             <div class="modal-footer">
               <button class="cancel-btn" @click=${() => this.showReject = false}>取消</button>
               <button class="action-btn danger" @click=${this.handleReject}>确认驳回</button>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      ${this.showReprocess ? html`
+        <div class="modal-mask" @click=${e => { if (e.target === e.currentTarget) this.showReprocess = false }}>
+          <div class="modal">
+            <div class="modal-header"><h3>重新处理</h3><button class="cancel-btn" @click=${() => this.showReprocess = false}>×</button></div>
+            <div class="modal-body">
+              <p style="font-size:13px;color:#555;line-height:1.7;margin-bottom:14px;">
+                客户总监已驳回该媒介计划单，请根据驳回原因重新处理。处理内容将留痕入库。
+              </p>
+              <div class="form-field">
+                <label>重新处理说明 *</label>
+                <textarea .value=${this._reprocessRemark || ''}
+                  @input=${e => this._reprocessRemark = e.target.value}
+                  placeholder="请详细说明重新处理的内容，如：已修正数据冲突、已补充证据等..."></textarea>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="cancel-btn" @click=${() => this.showReprocess = false}>取消</button>
+              <button class="action-btn warning" @click=${this.handleReprocess}>确认重新处理</button>
             </div>
           </div>
         </div>

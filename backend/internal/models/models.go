@@ -18,6 +18,10 @@ const (
 	OutcomeOverdue        = "逾期"
 	OutcomeReturnedFix    = "退回补正"
 	OutcomeStatusConflict = "状态冲突"
+
+	RejectSourceNone           = ""
+	RejectSourceCreativeReturn = "creative_return"
+	RejectSourceDirectorReject = "director_reject"
 )
 
 type User struct {
@@ -43,6 +47,7 @@ type MediaPlan struct {
 	IsOverdue      bool       `json:"is_overdue"`
 	NeedCorrection bool       `json:"need_correction"`
 	LastCorrection string     `json:"last_correction"`
+	RejectSource   string     `json:"reject_source"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 	ClosedAt       *time.Time `json:"closed_at,omitempty"`
@@ -105,6 +110,7 @@ type CorrectionRecord struct {
 	OperatorName string    `json:"operator_name"`
 	Reason       string    `json:"reason"`
 	Content      string    `json:"content"`
+	RejectSource string    `json:"reject_source"`
 	IsFinal      bool      `json:"is_final"`
 	CreatedAt    time.Time `json:"created_at"`
 }

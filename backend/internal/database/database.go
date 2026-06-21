@@ -49,6 +49,7 @@ func createTables() {
 		is_overdue INTEGER DEFAULT 0,
 		need_correction INTEGER DEFAULT 0,
 		last_correction TEXT,
+		reject_source TEXT DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		closed_at DATETIME
@@ -111,6 +112,7 @@ func createTables() {
 		operator_name TEXT NOT NULL,
 		reason TEXT NOT NULL,
 		content TEXT,
+		reject_source TEXT DEFAULT '',
 		is_final INTEGER DEFAULT 0,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);

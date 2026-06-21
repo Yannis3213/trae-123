@@ -65,6 +65,7 @@ func main() {
 		r.Post("/media-plans/{id}/dispatch", handlers.DispatchPlan)
 		r.Post("/media-plans/{id}/process", handlers.ProcessPlan)
 		r.Post("/media-plans/{id}/correction", handlers.SubmitCorrection)
+		r.Post("/media-plans/{id}/reprocess", handlers.ReProcessPlan)
 		r.Post("/media-plans/{id}/review/{action}", handlers.ReviewPlan)
 		r.Post("/media-plans/batch-dispatch", handlers.BatchDispatch)
 
