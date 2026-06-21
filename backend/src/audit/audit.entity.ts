@@ -2,7 +2,7 @@ import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, ManyToOne, Jo
 import { KnowledgeOrder } from '../orders/order.entity';
 import { User } from '../auth/user.entity';
 
-export type AuditAction = 'CREATE' | 'UPDATE' | 'ADVANCE' | 'ARCHIVE' | 'REJECT' | 'BATCH_ADVANCE' | 'NOTE' | 'UPLOAD_EVIDENCE';
+export type AuditAction = 'CREATE' | 'UPDATE' | 'ADVANCE' | 'ADVANCE_FAILED' | 'ARCHIVE' | 'REJECT' | 'BATCH_ADVANCE' | 'NOTE' | 'UPLOAD_EVIDENCE';
 
 @Entity('audit_trails')
 export class AuditTrail {

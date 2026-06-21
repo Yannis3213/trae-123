@@ -45,46 +45,52 @@ export class KnowledgeOrder {
   stage: OrderStage;
 
   @Column({ length: 128, nullable: true })
-  knowledgeCategory: string;
+  knowledgeCategory: string | null;
 
   @Column({ default: false })
   hasEvidence: boolean;
 
   @Column({ type: 'text', nullable: true })
-  anomalyNote: string;
+  anomalyNote: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  lastFailureReason: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  lastFailureMessage: string | null;
 
   @Column({ type: 'varchar', length: 32, default: 'NORMAL' })
   warningLevel: WarningLevel;
 
   @Column({ type: 'date', nullable: true })
-  deadline: string;
+  deadline: string | null;
 
   @Column({ nullable: true })
-  registeredById: string;
+  registeredById: string | null;
   @ManyToOne(() => User, { nullable: true, eager: false })
   @JoinColumn({ name: 'registeredById' })
   registeredBy?: User;
 
   @Column({ nullable: true })
-  verifiedById: string;
+  verifiedById: string | null;
   @ManyToOne(() => User, { nullable: true, eager: false })
   @JoinColumn({ name: 'verifiedById' })
   verifiedBy?: User;
 
   @Column({ nullable: true })
-  archivedById: string;
+  archivedById: string | null;
   @ManyToOne(() => User, { nullable: true, eager: false })
   @JoinColumn({ name: 'archivedById' })
   archivedBy?: User;
 
   @Column({ nullable: true })
-  nextHandlerId: string;
+  nextHandlerId: string | null;
   @ManyToOne(() => User, { nullable: true, eager: false })
   @JoinColumn({ name: 'nextHandlerId' })
   nextHandler?: User;
 
   @Column({ nullable: true })
-  ownerId: string;
+  ownerId: string | null;
   @ManyToOne(() => User, { nullable: true, eager: false })
   @JoinColumn({ name: 'ownerId' })
   owner?: User;
@@ -93,13 +99,13 @@ export class KnowledgeOrder {
   evidences?: EvidenceFile[];
 
   @Column({ type: 'datetime', nullable: true })
-  registeredAt: Date;
+  registeredAt: Date | null;
 
   @Column({ type: 'datetime', nullable: true })
-  verifiedAt: Date;
+  verifiedAt: Date | null;
 
   @Column({ type: 'datetime', nullable: true })
-  archivedAt: Date;
+  archivedAt: Date | null;
 
   @VersionColumn({ default: 1 })
   version: number;

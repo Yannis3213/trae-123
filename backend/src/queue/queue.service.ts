@@ -41,7 +41,7 @@ export class QueueService {
     return { count: results.length, items: results };
   }
 
-  private computeQueueStatus(orderStatus: string, deadline?: string): QueueStatus {
+  private computeQueueStatus(orderStatus: string, deadline: string | null | undefined): QueueStatus {
     if (orderStatus === 'SYNCED') return 'DONE';
     if (deadline) {
       const d = new Date(deadline).getTime();

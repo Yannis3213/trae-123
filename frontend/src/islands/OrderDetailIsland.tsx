@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { useAppStore } from '../lib/store';
 import {
-  STATUS_LABEL, STAGE_LABEL, LEVEL_LABEL, ROLE_LABEL,
-  type KnowledgeOrder, type AuditTrail, type EvidenceFile, type EvidenceType, type User
+  STATUS_LABEL, STAGE_LABEL, LEVEL_LABEL, ROLE_LABEL, REASON_LABEL,
+  type KnowledgeOrder, type AuditTrail, type EvidenceFile, type EvidenceType, type User, type UserRole
 } from '../types';
 import dayjs from 'dayjs';
 
@@ -11,11 +11,23 @@ const EVIDENCE_TYPE_LABEL: Record<EvidenceType, string> = {
   SCREENSHOT: '截图', LOG: '日志', AUDIO: '录音', DOCUMENT: '文档', OTHER: '其他',
 };
 
-const STAGE_FLOW: { stage: string; label: string; role: string }[] = [
-  { stage: 'REGISTER', label: '登记（待审核）', role: '客服坐席' },
-  { stage: 'VERIFY', label: '过程核验（审核通过）', role: '质检主管' },
-  { stage: 'ARCHIVE', label: '复核归档（已同步）', role: '客服经理' },
+const STAGE_FLOW: { stage: string; label: string; role: UserRole; roleLabel: string; targetStatus: string }[] = [
+  { stage: 'REGISTER', label: '登记', role: 'CS_AGENT', roleLabel: '客服坐席', targetStatus: 'PENDING_AUDIT' },
+  { stage: 'VERIFY', label: '过程核验', role: 'QC_SUPERVISOR', roleLabel: '质检主管', targetStatus: 'AUDIT_PASSED' },
+  { stage: 'ARCHIVE', label: '复核归档', role: 'CS_MANAGER', roleLabel: '客服经理', targetStatus: 'SYNCED' },
 ];
+
+const NEXT_STAGE_ROLE: Record<string, UserRole> = {
+  REGISTER: 'QC_SUPERVISOR',
+  VERIFY: 'CS_MANAGER',
+};
+
+const ROLE_ALLOWED_STAGE: Record<UserRole, string[]> = {
+  CS_AGENT: ['REGISTER'],
+  QC_SUPERVISOR: ['VERIFY'],
+  CS_MANAGER: ['ARCHIVE'],
+  ADMIN: ['REGISTER', 'VERIFY', 'ARCHIVE'],
+};
 
 export default function OrderDetailIsland({ orderId }: { orderId: string }) {
   const user = useAppStore(s => s.user);
@@ -70,19 +82,49 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
 
   const nameOf = (id?: string) => users.find(u => u.id === id)?.displayName || id?.slice(0, 8) || '-';
 
-  const canAdvance = () => {
+  const canAdvance = useMemo(() => {
     if (!user) return false;
-    const allowMap: Record<string, string[]> = {
-      CS_AGENT: ['REGISTER'],
-      QC_SUPERVISOR: ['VERIFY'],
-      CS_MANAGER: ['ARCHIVE', 'VERIFY'],
-      ADMIN: ['REGISTER', 'VERIFY', 'ARCHIVE'],
-    };
-    return (allowMap[user.role] || []).includes(order.stage);
-  };
+    if (order.status === 'SYNCED') return false;
+    return (ROLE_ALLOWED_STAGE[user.role] || []).includes(order.stage);
+  }, [user, order.status, order.stage]);
+
+  const recommendedNext = useMemo(() => {
+    if (!order.stage) return [] as User[];
+    const nextRole = NEXT_STAGE_ROLE[order.stage];
+    if (!nextRole) return [] as User[];
+    return users.filter(u => u.role === nextRole && u.active !== false);
+  }, [order.stage, users]);
+
+  useEffect(() => {
+    if (!canAdvance) return;
+    const nextRole = NEXT_STAGE_ROLE[order.stage];
+    if (!nextRole) {
+      setAdvNextHandler('');
+      return;
+    }
+    if (advNextHandler) {
+      const curUser = users.find(u => u.id === advNextHandler);
+      if (!curUser || curUser.role !== nextRole) {
+        const def = users.find(u => u.role === nextRole);
+        setAdvNextHandler(def?.id || '');
+      }
+    } else {
+      const def = users.find(u => u.role === nextRole);
+      if (def) setAdvNextHandler(def.id);
+    }
+    // eslint-disable-next-line
+  }, [order.stage, canAdvance, users.length]);
+
+  const nextHandlerOptions = useMemo(() => {
+    if (!order.stage) return users;
+    const nextRole = NEXT_STAGE_ROLE[order.stage];
+    if (!nextRole) return [] as User[];
+    return users.filter(u => u.role === nextRole);
+  }, [order.stage, users]);
 
   const nextStageLabel = () => {
-    if (order.status === 'PENDING_AUDIT') return '推进至 审核通过（质检主管核验）';
+    if (order.status === 'PENDING_AUDIT' && order.stage === 'REGISTER') return '推进至 审核通过（质检主管核验）';
+    if (order.status === 'PENDING_AUDIT' && order.stage === 'VERIFY') return '推进至 审核通过（流转到客服经理待归档）';
     if (order.status === 'AUDIT_PASSED') return '推进至 已同步（客服经理归档）';
     return '已完成，无需推进';
   };
@@ -92,7 +134,6 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
     setAdvancing(true);
     try {
       const evidences: any[] = [];
-      // 如有待提交的证据，带过去
       if (evidenceOpen && evForm.fileName && evForm.storedName) {
         evidences.push({ ...evForm });
       }
@@ -106,13 +147,15 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
       setOrder(r);
       upsertOrder(r);
       setAudit(prev => [
-        { id: 'local', orderId: r.id, action: 'ADVANCE', before: null, after: { status: r.status }, note: `【${user?.displayName}】手动刷新前显示的本地状态`, actorName: user?.displayName, actorRole: user?.role, createdAt: new Date().toISOString() } as any,
+        { id: 'local', orderId: r.id, action: 'ADVANCE', before: { status: order.status, stage: order.stage }, after: { status: r.status, stage: r.stage, nextHandlerId: r.nextHandlerId, verifiedById: r.verifiedById, archivedById: r.archivedById }, note: `【${user?.displayName}】将【${order.stage}】推进到【${r.status}】`, actorName: user?.displayName, actorRole: user?.role, createdAt: new Date().toISOString() } as any,
         ...prev,
       ]);
-      showToast('success', `状态已推进：${STATUS_LABEL[r.status]}（下一处理人已同步写回）`);
-      setAdvNote(''); setAdvAnomaly(''); setAdvNextHandler(''); setEvidenceOpen(false);
+      const msg = r.stage === 'ARCHIVE'
+        ? `已推进到复核归档环节（下一处理人：${nameOf(r.nextHandlerId)}），月底队列已同步`
+        : (r.status === 'SYNCED' ? `已完成归档（${nameOf(r.archivedById)}），月底队列已标记完成` : `已推进到核验环节（核验人：${nameOf(r.verifiedById)}，下一处理人：${nameOf(r.nextHandlerId)}）`);
+      showToast('success', msg);
+      setAdvNote(''); setAdvAnomaly(''); setEvidenceOpen(false);
       bumpTick();
-      // 异步刷新审计轨迹
       setTimeout(async () => {
         try {
           const a = await api.orders.audit(order.id) as AuditTrail[];
@@ -121,6 +164,7 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
       }, 200);
     } catch (e: any) {
       showToast('error', `推进失败：${e.message || '未知错误'}`);
+      setTimeout(() => load(), 300);
     } finally {
       setAdvancing(false);
     }
@@ -149,7 +193,7 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
       const r = await api.orders.update(order.id, editForm);
       setOrder(r);
       upsertOrder(r);
-      showToast('success', '修订单信息已更新，列表将同步刷新');
+      showToast('success', '修订单信息已更新，列表、月底队列已同步刷新');
       setEditOpen(false);
       bumpTick();
     } catch (e: any) {
@@ -170,7 +214,7 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
       });
       setOrder(r);
       upsertOrder(r);
-      showToast('success', '证据已补齐并同步至列表');
+      showToast('success', '证据已补齐，可继续推进（月底队列同步）');
       setEvForm({ fileName: '', storedName: '', evidenceType: 'SCREENSHOT', description: '' });
       setEvidenceOpen(false);
       bumpTick();
@@ -181,11 +225,13 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
     }
   };
 
+  const currentStageFlow = STAGE_FLOW.find(s => s.stage === order.stage);
+
   return (
     <div>
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, marginBottom: 18, flexWrap: 'wrap' }}>
-          <div>
+          <div style={{ flex: 1, minWidth: 320 }}>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
               <code style={{ background: '#f1f5f9', padding: '2px 8px', borderRadius: 4 }}>{order.orderNo}</code>
               <span className={`tag status-${order.status}`}>{STATUS_LABEL[order.status]}</span>
@@ -193,27 +239,46 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
               <span className={`tag level-${order.warningLevel}`}>{LEVEL_LABEL[order.warningLevel]}</span>
               {order.hasEvidence || order.evidences?.length ? <span className="tag green">证据已提交</span> : <span className="tag red">缺证据</span>}
               <span className="tag gray">v{order.version}</span>
+              {user && <span className="tag cyan">我的角色：{ROLE_LABEL[user.role]}</span>}
             </div>
             <h2 style={{ margin: 0 }}>{order.title}</h2>
             <div className="card-sub" style={{ marginTop: 6 }}>
               登记于 {dayjs(order.createdAt).format('YYYY-MM-DD HH:mm')} · 最后更新 {dayjs(order.updatedAt).format('YYYY-MM-DD HH:mm')}
               {order.deadline && <> · 截止 <strong style={{ color: order.deadline < new Date().toISOString().slice(0, 10) ? '#991b1b' : '#1f2937' }}>{order.deadline}</strong></>}
             </div>
+            {order.lastFailureReason && (
+              <div className="banner error" style={{ marginTop: 10 }}>
+                <div>
+                  <strong>上次推进失败：</strong>
+                  <span className="tag red" style={{ marginRight: 6 }}>{REASON_LABEL[order.lastFailureReason] || order.lastFailureReason}</span>
+                  {order.lastFailureMessage}
+                </div>
+              </div>
+            )}
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button onClick={load}>🔄 刷新</button>
             <button onClick={openEdit}>✏️ 编辑信息</button>
-            <button className="primary" disabled={!canAdvance()} onClick={advance} title={!canAdvance() ? `当前岗位${ROLE_LABEL[user?.role as any] || ''}无权在${STAGE_LABEL[order.stage]}环节推进` : ''}>
-              {order.status === 'SYNCED' ? '已归档' : `▶️ ${nextStageLabel()}`}
+            <button className="primary" disabled={!canAdvance() as any} onClick={advance} title={!canAdvance() ? (order.status === 'SYNCED' ? '已完成，无需推进' : `当前岗位【${ROLE_LABEL[user?.role as any] || ''}】只可操作【${(ROLE_ALLOWED_STAGE[user?.role as any] || []).map(x => STAGE_LABEL[x as any]).join('/') || '-'}】环节，当前为【${STAGE_LABEL[order.stage]}】`) : ''}>
+              {order.status === 'SYNCED' ? '✅ 已归档' : `▶️ ${nextStageLabel()}`}
             </button>
           </div>
         </div>
 
         <div style={{ marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-            {STAGE_FLOW.map(s => (
-              <div key={s.stage} style={{ flex: 1, textAlign: 'center', fontSize: 12, color: '#6b7280' }}>{s.label}<br /><span style={{ fontSize: 10 }}>{s.role}</span></div>
-            ))}
+            {STAGE_FLOW.map((s, idx) => {
+              const done = (idx < curStageIdx) || order.status === 'SYNCED';
+              const active = idx === curStageIdx && order.status !== 'SYNCED';
+              return (
+                <div key={s.stage} style={{ flex: 1, textAlign: 'center', fontSize: 12, color: done ? '#065f46' : (active ? '#1d4ed8' : '#6b7280'), fontWeight: active ? 600 : 400 }}>
+                  {done ? '✅' : active ? '🔄' : '⏳'} {s.label}
+                  <span style={{ display: 'block', fontSize: 11, marginTop: 2, color: active ? '#1d4ed8' : '#6b7280' }}>
+                    {s.roleLabel}{s === currentStageFlow && active && <> · 您可操作</>}
+                  </span>
+                </div>
+              );
+            })}
           </div>
           <div className="progress" style={{ height: 10 }}>
             <div className="bar" style={{ width: `${order.status === 'SYNCED' ? 100 : (curStageIdx < 0 ? 0 : (curStageIdx + 1) / 3 * 100)}%` }} />
@@ -223,10 +288,18 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
         <div className="meta-row">
           <div className="meta-item"><div className="k">分类</div><div className="v">{order.knowledgeCategory || '-'}</div></div>
           <div className="meta-item"><div className="k">责任人</div><div className="v">{nameOf(order.ownerId)}</div></div>
-          <div className="meta-item"><div className="k">下一处理人</div><div className="v">{nameOf(order.nextHandlerId)}</div></div>
-          <div className="meta-item"><div className="k">登记人</div><div className="v">{nameOf(order.registeredById)}</div></div>
-          <div className="meta-item"><div className="k">核验人</div><div className="v">{order.verifiedAt ? `${nameOf(order.verifiedById)} @ ${dayjs(order.verifiedAt).format('MM-DD')}` : '-'}</div></div>
-          <div className="meta-item"><div className="k">归档人</div><div className="v">{order.archivedAt ? `${nameOf(order.archivedById)} @ ${dayjs(order.archivedAt).format('MM-DD')}` : '-'}</div></div>
+          <div className="meta-item"><div className="k">下一处理人</div><div className="v" style={{ fontWeight: canAdvance ? 600 : 400, color: nextHandlerOptions.length ? '#1d4ed8' : '#374151' }}>
+            {nameOf(order.nextHandlerId)}
+            {nextHandlerOptions.length > 0 && order.nextHandlerId && <span className="tag blue" style={{ marginLeft: 6, fontSize: 10 }}>待处理</span>}
+            {!nextHandlerOptions.length && order.status === 'SYNCED' && <span className="tag green" style={{ marginLeft: 6, fontSize: 10 }}>已完成</span>}
+          </div></div>
+          <div className="meta-item"><div className="k">登记人</div><div className="v">{nameOf(order.registeredById)} {order.registeredAt && <span style={{ fontSize: 11, color: '#6b7280' }}>@ {dayjs(order.registeredAt).format('MM-DD')}</span>}</div></div>
+          <div className="meta-item"><div className="k">核验人(verifiedBy)</div><div className="v" style={{ color: order.verifiedById ? '#065f46' : '#9ca3af' }}>
+            {order.verifiedAt ? `${nameOf(order.verifiedById)} @ ${dayjs(order.verifiedAt).format('MM-DD')}` : <span style={{ color: '#9ca3af' }}>待核验人写入</span>}
+          </div></div>
+          <div className="meta-item"><div className="k">归档人(archivedBy)</div><div className="v" style={{ color: order.archivedById ? '#065f46' : '#9ca3af' }}>
+            {order.archivedAt ? `${nameOf(order.archivedById)} @ ${dayjs(order.archivedAt).format('MM-DD')}` : <span style={{ color: '#9ca3af' }}>待归档人写入</span>}
+          </div></div>
           <div className="meta-item"><div className="k">预警等级</div><div className="v"><span className={`tag level-${order.warningLevel}`}>{LEVEL_LABEL[order.warningLevel]}</span></div></div>
           <div className="meta-item"><div className="k">当前环节</div><div className="v"><span className={`tag stage-${order.stage}`}>{STAGE_LABEL[order.stage]}</span></div></div>
         </div>
@@ -305,55 +378,79 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
         <div className="card">
           <div className="card-title">
             推进 / 流转操作
-            <span className="card-sub">按岗位权限：登记→核验→归档</span>
+            <span className="card-sub">按岗位权限：登记(客服坐席) → 核验(质检主管) → 归档(客服经理)</span>
           </div>
           {order.status === 'SYNCED' ? (
-            <div className="banner success"><div>✅ 该知识修订单已归档（已同步）。如需修改请通过申诉流程重新登记。</div></div>
+            <div className="banner success"><div>✅ 该知识修订单已归档（已同步）。月底队列已标记为 <strong>DONE</strong>（完成）。如需修改请通过申诉流程重新登记。</div></div>
           ) : (
             <>
               <div className="banner info">
                 <div>
-                  当前环节：<strong>{STAGE_LABEL[order.stage]}</strong>（{canAdvance() ? <span style={{ color: '#065f46' }}>您可操作</span> : <span style={{ color: '#991b1b' }}>当前岗位无权操作</span>}）<br />
-                  下一步：{nextStageLabel()}
+                  当前环节：<strong>{STAGE_LABEL[order.stage]}</strong>（应处理岗位：<strong style={{ color: '#1d4ed8' }}>{currentStageFlow?.roleLabel || '-'}</strong>）<br />
+                  {canAdvance()
+                    ? <span style={{ color: '#065f46' }}>✅ 您的岗位【{ROLE_LABEL[user?.role as any]}】有权在本环节操作</span>
+                    : <span style={{ color: '#991b1b' }}>❌ 您的岗位【{ROLE_LABEL[user?.role as any] || '未登录'}】无权在【{STAGE_LABEL[order.stage]}】环节操作；请找相应岗位处理（{currentStageFlow?.roleLabel}）</span>}
+                  <br />
+                  下一目标状态：{nextStageLabel()}
                 </div>
               </div>
-              <label>操作备注（将写入审计轨迹）</label>
+              <label>操作备注（将写入审计轨迹 before/after）</label>
               <textarea value={advNote} onChange={e => setAdvNote(e.target.value)} placeholder={`例如：【${STAGE_LABEL[order.stage]}】环节核查通过，资料齐全`} />
               <div className="form-row">
                 <div>
-                  <label>下一处理人（同步写回列表和月底队列）</label>
-                  <select value={advNextHandler} onChange={e => setAdvNextHandler(e.target.value)}>
-                    <option value="">按流程自动流转</option>
-                    {users.map(u => <option key={u.id} value={u.id}>{u.displayName} - {ROLE_LABEL[u.role]}</option>)}
+                  <label>下一处理人（按岗位自动推荐，同步写回月底队列责任人）</label>
+                  <select value={advNextHandler} onChange={e => setAdvNextHandler(e.target.value)} disabled={!nextHandlerOptions.length}>
+                    {nextHandlerOptions.length === 0
+                      ? <option value="">（本操作后将完成归档，无下一处理人）</option>
+                      : nextHandlerOptions.map(u => <option key={u.id} value={u.id}>⭐ {u.displayName} - {ROLE_LABEL[u.role]}（推荐）</option>)}
+                    {nextHandlerOptions.length > 0 && users.filter(u => !nextHandlerOptions.find(x => x.id === u.id)).map(u => <option key={u.id} value={u.id}>{u.displayName} - {ROLE_LABEL[u.role]}</option>)}
                   </select>
+                  {nextHandlerOptions.length > 0 && (
+                    <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>⭐ 星标 = 根据流程自动推荐的下一处理角色（{nextHandlerOptions.length > 0 && ROLE_LABEL[nextHandlerOptions[0].role]}）</div>
+                  )}
                 </div>
                 <div>
-                  <label>异常说明（将同步到列表）</label>
-                  <input value={advAnomaly} onChange={e => setAdvAnomaly(e.target.value)} placeholder={order.anomalyNote || '例如：客户资料少一页'} />
+                  <label>异常说明（将同步到列表和月底队列）</label>
+                  <input value={advAnomaly} onChange={e => setAdvAnomaly(e.target.value)} placeholder={order.anomalyNote || '例如：客户资料少一页，已电话确认补齐'} />
                 </div>
               </div>
-              <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button disabled={!canAdvance() || advancing} onClick={advance} className="primary">
-                  {advancing ? '提交中…' : `提交并推进 → ${nextStageLabel()}`}
-                </button>
+              <div style={{ marginTop: 16, display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ fontSize: 12, color: '#6b7280' }}>
+                  提交后将：① 写入 <code>verifiedBy</code> / <code>archivedBy</code> ② 更新 <code>nextHandlerId</code> ③ 同步月底队列状态/责任人/预警 ④ 写审计轨迹
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button disabled={!canAdvance() || advancing} onClick={advance} className="primary">
+                    {advancing ? '提交中…' : `提交并推进 → ${STATUS_LABEL[currentStageFlow?.targetStatus as any] || nextStageLabel()}`}
+                  </button>
+                </div>
               </div>
             </>
           )}
         </div>
 
         <div className="card">
-          <div className="card-title">审计轨迹</div>
+          <div className="card-title">审计轨迹（前后状态 / 异常说明 / 失败原因）</div>
           {audit.length === 0 ? <div className="empty" style={{ padding: 16 }}>暂无操作记录</div> : (
             <div className="timeline">
               {audit.map(t => (
                 <div key={t.id} className="timeline-item">
                   <div className="t">{dayjs(t.createdAt).format('YYYY-MM-DD HH:mm:ss')}</div>
                   <div className="n">
-                    <span className="tag blue">{t.action}</span>
+                    <span className={`tag ${t.action === 'ADVANCE_FAILED' ? 'red' : (t.action === 'ADVANCE' ? 'green' : (t.action === 'BATCH_ADVANCE' ? 'cyan' : 'blue'))}`}>{t.action}</span>
                     {t.actorName && <span style={{ marginLeft: 6 }}>{t.actorName}</span>}
                     {t.actorRole && <span className="tag gray" style={{ marginLeft: 6 }}>{ROLE_LABEL[t.actorRole as any] || t.actorRole}</span>}
                   </div>
                   <div className="d">{t.note}</div>
+                  {t.before && typeof t.before === 'object' && Object.keys(t.before).length > 0 && (
+                    <div style={{ marginTop: 4, padding: '4px 8px', background: '#fef2f2', borderRadius: 4, fontSize: 11, color: '#991b1b' }}>
+                      <strong>Before：</strong>{JSON.stringify(t.before)}
+                    </div>
+                  )}
+                  {t.after && typeof t.after === 'object' && Object.keys(t.after).length > 0 && (
+                    <div style={{ marginTop: 4, padding: '4px 8px', background: '#f0fdf4', borderRadius: 4, fontSize: 11, color: '#065f46' }}>
+                      <strong>After：</strong>{JSON.stringify(t.after)}
+                    </div>
+                  )}
                   {t.detail && typeof t.detail === 'object' && Object.keys(t.detail).length > 0 && (
                     <div style={{ marginTop: 4, padding: 6, background: '#f8fafc', borderRadius: 4, fontSize: 11 }}>
                       {JSON.stringify(t.detail)}
@@ -367,7 +464,7 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
       </div>
 
       {editOpen && (
-        <Modal title="✏️ 编辑修订单信息" onClose={() => setEditOpen(false)}>
+        <Modal title="✏️ 编辑修订单信息（将同步月底队列）" onClose={() => setEditOpen(false)}>
           <div className="form-row">
             <div>
               <label>分类</label>

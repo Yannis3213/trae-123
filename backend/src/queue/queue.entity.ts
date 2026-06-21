@@ -21,13 +21,13 @@ export class MonthlyQueue {
   monthTag: string;
 
   @Column({ nullable: true })
-  ownerId: string;
+  ownerId: string | null;
   @ManyToOne(() => User, { nullable: true })
   @JoinColumn({ name: 'ownerId' })
   owner?: User;
 
   @Column({ type: 'date', nullable: true })
-  deadline: string;
+  deadline: string | null;
 
   @Column({ type: 'varchar', length: 32, default: 'NORMAL' })
   warningLevel: WarningLevel;

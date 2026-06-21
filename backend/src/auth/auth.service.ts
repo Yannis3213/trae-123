@@ -47,6 +47,10 @@ export class AuthService {
     return this.userRepo.find({ order: { createdAt: 'ASC' } }) as unknown as Omit<User, 'passwordHash'>[];
   }
 
+  async listByRole(role: string): Promise<Omit<User, 'passwordHash'>[]> {
+    return this.userRepo.find({ where: { role: role as any, active: true }, order: { createdAt: 'ASC' } }) as unknown as Omit<User, 'passwordHash'>[];
+  }
+
   findById(id: string) {
     return this.userRepo.findOne({ where: { id } });
   }

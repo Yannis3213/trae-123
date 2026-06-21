@@ -22,7 +22,7 @@ export type OrderStage = 'REGISTER' | 'VERIFY' | 'ARCHIVE';
 export type WarningLevel = 'NORMAL' | 'WARNING' | 'DANGER';
 export type EvidenceType = 'SCREENSHOT' | 'LOG' | 'AUDIO' | 'DOCUMENT' | 'OTHER';
 export type QueueStatus = 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'OVERDUE';
-export type AuditAction = 'CREATE' | 'UPDATE' | 'ADVANCE' | 'ARCHIVE' | 'REJECT' | 'BATCH_ADVANCE' | 'NOTE' | 'UPLOAD_EVIDENCE';
+export type AuditAction = 'CREATE' | 'UPDATE' | 'ADVANCE' | 'ADVANCE_FAILED' | 'ARCHIVE' | 'REJECT' | 'BATCH_ADVANCE' | 'NOTE' | 'UPLOAD_EVIDENCE';
 
 export interface EvidenceFile {
   id: string;
@@ -47,6 +47,8 @@ export interface KnowledgeOrder {
   knowledgeCategory?: string;
   hasEvidence: boolean;
   anomalyNote?: string;
+  lastFailureReason?: BatchFailureReason;
+  lastFailureMessage?: string;
   warningLevel: WarningLevel;
   deadline?: string;
   registeredById?: string;
