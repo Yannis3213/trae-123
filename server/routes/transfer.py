@@ -44,6 +44,12 @@ def get_next_handler_role(current_role: str) -> Optional[str]:
     return flow.get(current_role)
 
 
+def get_accept_handler_role(accepting_role: str) -> str:
+    if accepting_role == "registrar":
+        return "auditor"
+    return accepting_role
+
+
 async def check_status_conflict(
     db: Connection,
     transfer_id: int,
@@ -386,14 +392,15 @@ async def batch_operation(
 
             if batch_request.operation == "accept":
                 new_version = row["version"] + 1
+                next_role = get_accept_handler_role(user_role)
                 await db.execute(
                     """
                     UPDATE transfer_orders
-                    SET status = ?, current_handler_id = ?, version = ?,
-                        updated_at = CURRENT_TIMESTAMP
+                    SET status = ?, current_handler_id = ?, current_handler_role = ?,
+                        version = ?, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                     """,
-                    (TransferStatus.ACCEPTED.value, current_user["id"], new_version, transfer_id)
+                    (TransferStatus.ACCEPTED.value, current_user["id"], next_role, new_version, transfer_id)
                 )
                 await create_version_record(
                     db, transfer_id, new_version, TransferStatus.ACCEPTED.value,
@@ -407,16 +414,25 @@ async def batch_operation(
                     remark="批量接单",
                     request=request
                 )
+                await db.execute(
+                    """
+                    UPDATE abnormal_ledger
+                    SET status = ?, audit_remark = COALESCE(audit_remark, ?)
+                    WHERE transfer_order_id = ? AND status != ?
+                    """,
+                    (TransferStatus.ACCEPTED.value, "批量接单", transfer_id, TransferStatus.PASSED.value)
+                )
 
             elif batch_request.operation == "archive":
                 new_version = row["version"] + 1
                 await db.execute(
                     """
                     UPDATE transfer_orders
-                    SET status = ?, version = ?, updated_at = CURRENT_TIMESTAMP
+                    SET status = ?, current_handler_id = ?, version = ?,
+                        updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                     """,
-                    (TransferStatus.PASSED.value, new_version, transfer_id)
+                    (TransferStatus.PASSED.value, current_user["id"], new_version, transfer_id)
                 )
                 await create_version_record(
                     db, transfer_id, new_version, TransferStatus.PASSED.value,
@@ -525,28 +541,29 @@ async def accept_transfer_order(
         )
 
     new_version = row["version"] + 1
+    next_role = get_accept_handler_role(user_role)
 
     await db.execute(
         """
         UPDATE transfer_orders
-        SET status = ?, current_handler_id = ?, version = ?,
-            updated_at = CURRENT_TIMESTAMP
+        SET status = ?, current_handler_id = ?, current_handler_role = ?,
+            version = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
         """,
-        (TransferStatus.ACCEPTED.value, current_user["id"], new_version, transfer_id)
+        (TransferStatus.ACCEPTED.value, current_user["id"], next_role, new_version, transfer_id)
     )
 
     await create_version_record(
         db, transfer_id, new_version, TransferStatus.ACCEPTED.value,
         user_role, current_user["id"], "accept",
-        remark=f"{get_role_display_name(user_role)}接单"
+        remark=f"{get_role_display_name(user_role)}接单，流转至{get_role_display_name(next_role)}"
     )
 
     await write_audit_trail(
         db, transfer_id, "accept", current_user["id"], user_role,
         old_status=TransferStatus.PENDING.value,
         new_status=TransferStatus.ACCEPTED.value,
-        remark=f"{get_role_display_name(user_role)}接单",
+        remark=f"{get_role_display_name(user_role)}接单，流转至{get_role_display_name(next_role)}",
         request=request
     )
 
@@ -561,7 +578,11 @@ async def accept_transfer_order(
 
     await db.commit()
 
-    return {"message": "接单成功", "status": TransferStatus.ACCEPTED.value}
+    return {
+        "message": f"接单成功，流转至{get_role_display_name(next_role)}",
+        "status": TransferStatus.ACCEPTED.value,
+        "current_handler_role": next_role
+    }
 
 
 @router.put("/{transfer_id}/supplement")
@@ -587,6 +608,7 @@ async def supplement_transfer_order(
         )
 
     new_version = row["version"] + 1
+    next_role = get_next_handler_role("registrar")
 
     update_fields = []
     update_params = []
@@ -601,6 +623,11 @@ async def supplement_transfer_order(
         update_fields.append("supplement_content = ?")
         update_params.append(update.supplement_content)
 
+    update_fields.append("current_handler_role = ?")
+    update_params.append(next_role)
+    update_fields.append("current_handler_id = NULL")
+    update_fields.append("is_returned = 0")
+    update_fields.append("returned_reason = NULL")
     update_fields.append("version = ?")
     update_params.append(new_version)
     update_fields.append("updated_at = CURRENT_TIMESTAMP")
@@ -618,7 +645,7 @@ async def supplement_transfer_order(
     await create_version_record(
         db, transfer_id, new_version, row["status"],
         "registrar", current_user["id"], "supplement",
-        remark=update.remark or "登记员补正材料",
+        remark=update.remark or "登记员补正完成，提交审核主管",
         abnormal_reason=update.abnormal_reason,
         evidence=update.evidence,
         supplement_content=update.supplement_content
@@ -628,12 +655,22 @@ async def supplement_transfer_order(
         db, transfer_id, "supplement", current_user["id"], "registrar",
         old_status=row["status"],
         new_status=row["status"],
-        remark=update.remark or "登记员补正材料",
+        remark=update.remark or "登记员补正完成，提交审核主管",
         request=request
     )
+
+    await db.execute(
+        """
+        UPDATE abnormal_ledger
+        SET status = ?, audit_remark = COALESCE(audit_remark, ?)
+        WHERE transfer_order_id = ? AND status != ?
+        """,
+        (TransferStatus.ACCEPTED.value, "登记员补正完成，提交审核主管", transfer_id, TransferStatus.PASSED.value)
+    )
+
     await db.commit()
 
-    return {"message": "补正成功"}
+    return {"message": "补正成功，已提交审核主管"}
 
 
 @router.put("/{transfer_id}/handle")
@@ -674,19 +711,29 @@ async def handle_transfer_order(
     await create_version_record(
         db, transfer_id, new_version, row["status"],
         "auditor", current_user["id"], "handle",
-        remark=update.remark or "审核主管办理完成，提交复核"
+        remark=update.remark or f"审核主管办理完成，提交{get_role_display_name(next_role)}复核"
     )
 
     await write_audit_trail(
         db, transfer_id, "handle", current_user["id"], "auditor",
         old_status=row["status"],
         new_status=row["status"],
-        remark=update.remark or "审核主管办理完成，提交复核",
+        remark=update.remark or f"审核主管办理完成，提交{get_role_display_name(next_role)}复核",
         request=request
     )
+
+    await db.execute(
+        """
+        UPDATE abnormal_ledger
+        SET status = ?, audit_remark = COALESCE(audit_remark, ?)
+        WHERE transfer_order_id = ? AND status != ?
+        """,
+        (TransferStatus.ACCEPTED.value, f"审核主管办理完成，提交复核", transfer_id, TransferStatus.PASSED.value)
+    )
+
     await db.commit()
 
-    return {"message": "办理成功，已提交中医馆复核负责人"}
+    return {"message": f"办理成功，已提交{get_role_display_name(next_role)}复核"}
 
 
 @router.put("/{transfer_id}/return")
@@ -729,16 +776,26 @@ async def return_transfer_order(
     await create_version_record(
         db, transfer_id, new_version, row["status"],
         user_role, current_user["id"], "return",
-        remark=update.returned_reason or "材料不足，退回补正"
+        remark=update.returned_reason or f"退回{get_role_display_name(return_to_role)}补正"
     )
 
     await write_audit_trail(
         db, transfer_id, "return", current_user["id"], user_role,
         old_status=row["status"],
         new_status=row["status"],
-        remark=update.returned_reason or "材料不足，退回补正",
+        remark=update.returned_reason or f"退回{get_role_display_name(return_to_role)}补正",
         request=request
     )
+
+    await db.execute(
+        """
+        UPDATE abnormal_ledger
+        SET status = ?, audit_remark = COALESCE(audit_remark, ?)
+        WHERE transfer_order_id = ? AND status != ?
+        """,
+        (TransferStatus.ACCEPTED.value, f"{get_role_display_name(user_role)}退回补正", transfer_id, TransferStatus.PASSED.value)
+    )
+
     await db.commit()
 
     return {"message": f"已退回{get_role_display_name(return_to_role)}补正"}
@@ -771,10 +828,11 @@ async def archive_transfer_order(
     await db.execute(
         """
         UPDATE transfer_orders
-        SET status = ?, version = ?, updated_at = CURRENT_TIMESTAMP
+        SET status = ?, current_handler_id = ?, version = ?,
+            updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
         """,
-        (TransferStatus.PASSED.value, new_version, transfer_id)
+        (TransferStatus.PASSED.value, current_user["id"], new_version, transfer_id)
     )
 
     await create_version_record(
@@ -801,7 +859,7 @@ async def archive_transfer_order(
     )
     await db.commit()
 
-    return {"message": "归档成功，处方流转单已验收通过"}
+    return {"message": "归档成功，处方流转单已验收通过", "status": TransferStatus.PASSED.value}
 
 
 @router.get("/{transfer_id}/versions", response_model=List[dict])

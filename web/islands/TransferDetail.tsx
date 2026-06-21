@@ -86,6 +86,7 @@ export default function TransferDetail({ id }: { id: number }) {
   const [activeTab, setActiveTab] = useState<"info" | "versions" | "audit">("info");
   const [showSupplementModal, setShowSupplementModal] = useState(false);
   const [showReturnModal, setShowReturnModal] = useState(false);
+  const [showArchiveModal, setShowArchiveModal] = useState(false);
   const [formData, setFormData] = useState({
     abnormal_reason: "",
     evidence: "",
@@ -142,7 +143,10 @@ export default function TransferDetail({ id }: { id: number }) {
     try {
       const resp = await api.acceptTransfer(id);
       if (resp.success) {
-        showMessage("success", "接单成功");
+        const data = resp.data as { current_handler_role?: string } | undefined;
+        const nextRole = data?.current_handler_role;
+        const nextRoleName = nextRole ? getRoleName(nextRole) : "下一环节";
+        showMessage("success", `接单成功，已流转至${nextRoleName}`);
         loadData();
       } else {
         showMessage("error", resp.error || "操作失败");
@@ -161,7 +165,7 @@ export default function TransferDetail({ id }: { id: number }) {
         remark: formData.remark || undefined,
       });
       if (resp.success) {
-        showMessage("success", "补正成功");
+        showMessage("success", "补正成功，已提交审核主管");
         setShowSupplementModal(false);
         loadData();
       } else {
@@ -178,7 +182,7 @@ export default function TransferDetail({ id }: { id: number }) {
         remark: formData.remark || undefined,
       });
       if (resp.success) {
-        showMessage("success", "办理成功，已提交复核");
+        showMessage("success", "办理成功，已提交复核负责人");
         loadData();
       } else {
         showMessage("error", resp.error || "操作失败");
@@ -213,6 +217,7 @@ export default function TransferDetail({ id }: { id: number }) {
       });
       if (resp.success) {
         showMessage("success", "归档成功，处方流转单已验收通过");
+        setShowArchiveModal(false);
         loadData();
       } else {
         showMessage("error", resp.error || "操作失败");
@@ -247,7 +252,7 @@ export default function TransferDetail({ id }: { id: number }) {
   const canSupplement = () => {
     if (!transfer || !user) return false;
     return (
-      transfer.status === "已接单" &&
+      (transfer.status === "已接单" || transfer.is_returned === 1) &&
       transfer.current_handler_role === "registrar" &&
       user.role === "registrar"
     );
@@ -266,7 +271,8 @@ export default function TransferDetail({ id }: { id: number }) {
     if (!transfer || !user) return false;
     return (
       transfer.status === "已接单" &&
-      ["auditor", "reviewer"].includes(user.role)
+      ((transfer.current_handler_role === "auditor" && user.role === "auditor") ||
+       (transfer.current_handler_role === "reviewer" && user.role === "reviewer"))
     );
   };
 
@@ -570,7 +576,7 @@ export default function TransferDetail({ id }: { id: number }) {
                         </span>
                         <div>
                           <p class="font-medium text-gray-800">
-                            {getOperationName(version.operation)} - {getStatusColor(version.status).includes("yellow") ? "待接单" : getStatusColor(version.status).includes("blue") ? "已接单" : "验收通过"}
+                            {getOperationName(version.operation)} - {version.status}
                           </p>
                           <p class="text-sm text-gray-500">
                             {version.handler_name || getRoleName(version.handler_role)} · {new Date(version.created_at).toLocaleString()}
@@ -696,7 +702,7 @@ export default function TransferDetail({ id }: { id: number }) {
               )}
               {canArchive() && (
                 <button
-                  onClick={handleArchive}
+                  onClick={() => setShowArchiveModal(true)}
                   class="w-full px-4 py-3 bg-green-700 text-white rounded-lg font-medium hover:bg-green-800 transition"
                 >
                   归档（验收通过）
@@ -872,6 +878,55 @@ export default function TransferDetail({ id }: { id: number }) {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {showArchiveModal && (
+        <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div class="bg-white rounded-xl p-6 w-full max-w-md mx-4">
+            <h3 class="text-lg font-semibold text-gray-800 mb-4">确认归档</h3>
+            <p class="text-gray-600 mb-4">归档后处方流转单将变为「验收通过」状态，此操作不可撤销。</p>
+            <div class="space-y-4">
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">归档备注</label>
+                <textarea
+                  value={formData.remark}
+                  onChange={(e) => setFormData({ ...formData, remark: (e.target as HTMLTextAreaElement).value })}
+                  rows={3}
+                  placeholder="请输入归档备注（可选）"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none resize-none"
+                />
+              </div>
+            </div>
+            <div class="flex gap-3 mt-6">
+              <button
+                onClick={() => setShowArchiveModal(false)}
+                class="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleArchive}
+                class="flex-1 px-4 py-2 bg-green-700 text-white rounded-lg hover:bg-green-800 transition"
+              >
+                确认归档
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {transfer.status === "验收通过" && (
+        <div class="fixed bottom-6 right-6">
+          <a
+            href="/transfers"
+            class="inline-flex items-center gap-2 px-5 py-3 bg-green-600 text-white rounded-full shadow-lg hover:bg-green-700 transition font-medium"
+          >
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+            </svg>
+            返回列表
+          </a>
         </div>
       )}
     </Layout>

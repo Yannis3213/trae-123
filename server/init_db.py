@@ -133,7 +133,7 @@ async def init_demo_data():
                 "status": "验收通过",
                 "current_handler_role": "reviewer",
                 "current_handler_id": user_map["reviewer"]["id"],
-                "version": 3,
+                "version": 4,
                 "abnormal_type": None,
                 "abnormal_reason": None,
                 "evidence": None,
@@ -144,7 +144,7 @@ async def init_demo_data():
                 "returned_reason": None,
                 "created_by": user_map["registrar"]["id"],
                 "created_at": base_date - timedelta(days=30),
-                "type": "正常流程",
+                "type": "正常流程（已归档）",
             },
             {
                 "transfer_no": "ZF202402200001",
@@ -153,7 +153,7 @@ async def init_demo_data():
                 "status": "已接单",
                 "current_handler_role": "registrar",
                 "current_handler_id": user_map["registrar"]["id"],
-                "version": 2,
+                "version": 3,
                 "abnormal_type": "材料缺失",
                 "abnormal_reason": "缺少患者身份证复印件，处方签字不清晰",
                 "evidence": "处方扫描件第2页签字模糊，身份证附件缺失",
@@ -164,16 +164,16 @@ async def init_demo_data():
                 "returned_reason": "材料不全，退回补正，请补充身份证复印件和处方原件",
                 "created_by": user_map["registrar"]["id"],
                 "created_at": base_date - timedelta(days=15),
-                "type": "退回补正/缺材料",
+                "type": "退回补正→待登记员补正",
             },
             {
                 "transfer_no": "ZF202403100001",
                 "prescription_id": prescription_ids[2],
                 "consultation_id": consultation_ids[2],
                 "status": "已接单",
-                "current_handler_role": "auditor",
-                "current_handler_id": user_map["auditor"]["id"],
-                "version": 2,
+                "current_handler_role": "reviewer",
+                "current_handler_id": None,
+                "version": 3,
                 "abnormal_type": "剂量异常",
                 "abnormal_reason": "附子用量30g超出常规剂量范围（3-15g）",
                 "evidence": "处方第1行附子剂量标注30g，常规剂量为3-15g",
@@ -184,7 +184,7 @@ async def init_demo_data():
                 "returned_reason": None,
                 "created_by": user_map["registrar"]["id"],
                 "created_at": base_date - timedelta(days=10),
-                "type": "逾期",
+                "type": "逾期→审核主管已办理→待复核归档",
             },
             {
                 "transfer_no": "ZF202404050001",
@@ -204,7 +204,7 @@ async def init_demo_data():
                 "returned_reason": None,
                 "created_by": user_map["registrar"]["id"],
                 "created_at": base_date - timedelta(days=5),
-                "type": "待接单",
+                "type": "待接单→待审核主管接单",
             },
             {
                 "transfer_no": "ZF202405120001",
@@ -224,7 +224,7 @@ async def init_demo_data():
                 "returned_reason": None,
                 "created_by": user_map["registrar"]["id"],
                 "created_at": base_date - timedelta(days=2),
-                "type": "待补正",
+                "type": "待接单→待登记员接单",
             },
         ]
 
@@ -268,6 +268,16 @@ async def init_demo_data():
                 "transfer_id": transfer_ids[0],
                 "version": 2,
                 "status": "已接单",
+                "handler_role": "registrar",
+                "handler_id": user_map["registrar"]["id"],
+                "operation": "accept",
+                "remark": "登记员接单，流转至审核主管",
+                "created_at": base_date - timedelta(days=29),
+            },
+            {
+                "transfer_id": transfer_ids[0],
+                "version": 3,
+                "status": "已接单",
                 "handler_role": "auditor",
                 "handler_id": user_map["auditor"]["id"],
                 "operation": "handle",
@@ -276,7 +286,7 @@ async def init_demo_data():
             },
             {
                 "transfer_id": transfer_ids[0],
-                "version": 3,
+                "version": 4,
                 "status": "验收通过",
                 "handler_role": "reviewer",
                 "handler_id": user_map["reviewer"]["id"],
@@ -298,17 +308,17 @@ async def init_demo_data():
             },
             {
                 "transfer_id": transfer_ids[1],
-                "version": 1,
+                "version": 2,
                 "status": "已接单",
                 "handler_role": "registrar",
                 "handler_id": user_map["registrar"]["id"],
                 "operation": "accept",
-                "remark": "登记员接单，准备补充材料",
+                "remark": "登记员接单，流转至审核主管",
                 "created_at": base_date - timedelta(days=14),
             },
             {
                 "transfer_id": transfer_ids[1],
-                "version": 2,
+                "version": 3,
                 "status": "已接单",
                 "handler_role": "auditor",
                 "handler_id": user_map["auditor"]["id"],
@@ -331,22 +341,22 @@ async def init_demo_data():
             },
             {
                 "transfer_id": transfer_ids[2],
-                "version": 1,
+                "version": 2,
                 "status": "已接单",
                 "handler_role": "registrar",
                 "handler_id": user_map["registrar"]["id"],
                 "operation": "accept",
-                "remark": "登记员接单，已联系医生确认剂量",
+                "remark": "登记员接单，流转至审核主管，已联系医生确认剂量",
                 "created_at": base_date - timedelta(days=9),
             },
             {
                 "transfer_id": transfer_ids[2],
-                "version": 2,
+                "version": 3,
                 "status": "已接单",
                 "handler_role": "auditor",
                 "handler_id": user_map["auditor"]["id"],
                 "operation": "handle",
-                "remark": "审核主管接单办理，正在复核医生说明",
+                "remark": "审核主管办理完成，提交复核负责人",
                 "supplement_content": "医生确认：患者属沉寒痼冷，需大剂量温阳",
                 "created_at": base_date - timedelta(days=8),
             },
@@ -354,10 +364,10 @@ async def init_demo_data():
                 "transfer_id": transfer_ids[3],
                 "version": 1,
                 "status": "待接单",
-                "handler_role": "auditor",
+                "handler_role": "registrar",
                 "handler_id": user_map["registrar"]["id"],
                 "operation": "create",
-                "remark": "创建处方流转单，发现记录不完整",
+                "remark": "创建处方流转单，发现记录不完整，流转至审核主管",
                 "abnormal_reason": "舌象脉象记录缺失，诊断依据不足",
                 "created_at": base_date - timedelta(days=5),
             },
@@ -407,10 +417,20 @@ async def init_demo_data():
             },
             {
                 "transfer_id": transfer_ids[0],
+                "operation_type": "accept",
+                "operator_id": user_map["registrar"]["id"],
+                "operator_role": "registrar",
+                "old_status": "待接单",
+                "new_status": "已接单",
+                "remark": "登记员接单，流转至审核主管",
+                "created_at": base_date - timedelta(days=29),
+            },
+            {
+                "transfer_id": transfer_ids[0],
                 "operation_type": "handle",
                 "operator_id": user_map["auditor"]["id"],
                 "operator_role": "auditor",
-                "old_status": "待接单",
+                "old_status": "已接单",
                 "new_status": "已接单",
                 "remark": "审核主管办理，确认无误，提交复核",
                 "created_at": base_date - timedelta(days=28),
@@ -441,7 +461,7 @@ async def init_demo_data():
                 "operator_role": "registrar",
                 "old_status": "待接单",
                 "new_status": "已接单",
-                "remark": "登记员接单，准备补正材料",
+                "remark": "登记员接单，流转至审核主管",
                 "created_at": base_date - timedelta(days=14),
             },
             {
@@ -470,7 +490,7 @@ async def init_demo_data():
                 "operator_role": "registrar",
                 "old_status": "待接单",
                 "new_status": "已接单",
-                "remark": "登记员接单，已联系医生确认",
+                "remark": "登记员接单，流转至审核主管",
                 "created_at": base_date - timedelta(days=9),
             },
             {
@@ -481,7 +501,7 @@ async def init_demo_data():
                 "old_status": "已接单",
                 "new_status": "已接单",
                 "remark": "补正：补充医生确认说明",
-                "created_at": base_date - timedelta(days=8),
+                "created_at": base_date - timedelta(days=8.5),
             },
             {
                 "transfer_id": transfer_ids[2],
@@ -490,7 +510,7 @@ async def init_demo_data():
                 "operator_role": "auditor",
                 "old_status": "已接单",
                 "new_status": "已接单",
-                "remark": "审核主管接单办理，正在复核",
+                "remark": "审核主管办理完成，提交复核负责人",
                 "created_at": base_date - timedelta(days=8),
             },
             {
@@ -612,11 +632,11 @@ async def init_demo_data():
         print("  处方流转审核主管：auditor1 / 123456")
         print("  中医馆复核负责人：reviewer1 / 123456")
         print("\n流转单状态覆盖：")
-        print("  ✓ 正常流程（待接单→已接单→验收通过）")
-        print("  ✓ 缺材料（材料缺失，退回补正）")
-        print("  ✓ 逾期（处理超时标记）")
-        print("  ✓ 退回补正（审核主管退回登记员）")
-        print("  ✓ 状态冲突校验（接口层状态检查）")
+        print("  ✓ 已归档（待接单→登记员接单→审核主管办理→复核负责人归档）")
+        print("  ✓ 退回补正→待登记员补正（审核主管退回登记员）")
+        print("  ✓ 逾期→审核主管已办理→待复核归档（reviewer可归档）")
+        print("  ✓ 待接单→待审核主管接单（auditor待接单）")
+        print("  ✓ 待接单→待登记员接单（registrar待接单）")
 
 
 if __name__ == "__main__":
