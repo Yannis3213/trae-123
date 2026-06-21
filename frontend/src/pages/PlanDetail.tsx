@@ -212,7 +212,7 @@ const PlanDetail: Component = () => {
                 <div class="item"><span class="label">预估费用：</span><span class="value">¥{d().estimated_fee.toFixed(2)}</span></div>
                 <div class="item"><span class="label">下次复诊：</span><span class="value">{d().next_visit_date || '—'}</span></div>
                 <div class="item"><span class="label">创建人：</span><span class="value">{d().created_by_name}</span></div>
-                <div class="item"><span class="label">当前处理角色：</span><span class="value">{d().current_handler_role ? ROLE_LABEL[d().current_handler_role as keyof typeof ROLE_LABEL] : '已完成'}</span></div>
+                <div class="item"><span class="label">当前处理角色：</span><span class="value">{d().status === '状态冲突' ? '已停止队列' : d().current_handler_role ? ROLE_LABEL[d().current_handler_role as keyof typeof ROLE_LABEL] : '已完成'}</span></div>
                 <div class="item"><span class="label">创建时间：</span><span class="value">{d().created_at.replace('T', ' ').slice(0, 16)}</span></div>
               </div>
 

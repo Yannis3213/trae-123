@@ -308,10 +308,12 @@ def seed_db() -> None:
                 "doctor_processed": 0,
                 "created_by": reception_id,
                 "created_by_name": "李前台",
-                "exception": "复核失败：口腔医生尚未处理，禁止院长复核；复核备注：（未填写）",
+                "exception": "数据一致性异常：单据状态为待院长复核，但 doctor_processed 标记为未处理；请管理员核查。复核备注：无",
                 "trail": [
                     (None, Status.PENDING_ACCEPT, "创建治疗计划单", Role.RECEPTION, reception_id, "李前台"),
-                    (Status.PENDING_ACCEPT, Status.STATUS_CONFLICT, "复核失败：口腔医生尚未处理，禁止院长复核。院长复核备注：（未填写）", Role.DIRECTOR, director_id, "张院长"),
+                    (Status.PENDING_ACCEPT, Status.ACCEPTED, "口腔医生接单", Role.DOCTOR, doctor_id, "王医生"),
+                    (Status.ACCEPTED, Status.PENDING_REVIEW, "口腔医生处理完成，提交院长复核", Role.DOCTOR, doctor_id, "王医生"),
+                    (Status.PENDING_REVIEW, Status.STATUS_CONFLICT, "数据一致性冲突：status=待院长复核 但 doctor_processed=0。复核备注：无。流程已停止原队列", Role.DIRECTOR, director_id, "张院长"),
                 ],
             },
             {

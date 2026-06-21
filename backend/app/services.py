@@ -264,7 +264,7 @@ def director_review(plan_id: int, data: ReviewIn, user: UserOut) -> TreatmentPla
         now = datetime.now().isoformat()
         with transaction() as conn:
             conn.execute(
-                "UPDATE treatment_plans SET status = ?, updated_at = ? WHERE id = ?",
+                "UPDATE treatment_plans SET status = ?, current_handler_role = NULL, updated_at = ? WHERE id = ?",
                 (Status.STATUS_CONFLICT, now, plan_id),
             )
             conn.execute(
