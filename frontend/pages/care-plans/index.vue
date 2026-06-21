@@ -34,7 +34,7 @@
       </button>
     </div>
 
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+    <div :class="['grid gap-4', planGridCols]">
       <div
         v-for="s in statCards"
         :key="s.key"
@@ -65,14 +65,11 @@
             <option v-for="opt in statusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
         </div>
-        <div class="w-40" v-if="viewType !== 'review'">
+        <div class="w-40">
           <label class="form-label">护理级别</label>
           <select v-model="filters.nursing_level" class="form-input" @change="page = 1; fetchList()">
             <option value="">全部级别</option>
-            <option value="特护">特护</option>
-            <option value="一级护理">一级护理</option>
-            <option value="二级护理">二级护理</option>
-            <option value="三级护理">三级护理</option>
+            <option v-for="opt in nursingLevelOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
         </div>
         <button @click="fetchList" class="btn btn-primary btn-sm">查询</button>
@@ -402,44 +399,48 @@ const viewSubtitle = computed(() => {
   return '';
 });
 
+const PLAN_STATUS_META: Record<string, { label: string; color: string }> = {
+  all: { label: '全部', color: 'text-gray-700' },
+  pending_verification: { label: '待核验', color: 'text-yellow-600' },
+  verification_failed: { label: '核验失败', color: 'text-red-600' },
+  verifying: { label: '核验中', color: 'text-blue-600' },
+  verification_completed: { label: '核验完成', color: 'text-green-600' },
+};
+
+const NURSING_LEVEL_OPTIONS = [
+  { value: '特护', label: '特护' },
+  { value: '一级护理', label: '一级护理' },
+  { value: '二级护理', label: '二级护理' },
+  { value: '三级护理', label: '三级护理' },
+];
+
 const statusOptions = computed(() => {
-  const opts: { value: string; label: string }[] = [];
-  if (viewType.value === 'initiate') {
-    opts.push({ value: 'pending_verification', label: '待核验' });
-    opts.push({ value: 'verification_failed', label: '核验失败' });
-  } else if (viewType.value === 'handle') {
-    opts.push({ value: 'pending_verification', label: '待核验' });
-    opts.push({ value: 'verification_failed', label: '核验失败' });
-    opts.push({ value: 'verifying', label: '核验中' });
-  } else if (viewType.value === 'review') {
-    opts.push({ value: 'verifying', label: '核验中' });
-    opts.push({ value: 'verification_completed', label: '核验完成' });
-  }
-  return opts;
+  const allowed = roleScope.value?.allowed_statuses || [];
+  return allowed.map((s: string) => ({
+    value: s,
+    label: PLAN_STATUS_META[s]?.label || s,
+  }));
 });
 
 const statCards = computed(() => {
-  if (viewType.value === 'initiate') {
-    return [
-      { key: 'all', label: '全部', color: 'text-gray-700' },
-      { key: 'pending_verification', label: '待核验', color: 'text-yellow-600' },
-      { key: 'verification_failed', label: '核验失败', color: 'text-red-600' },
-    ];
-  }
-  if (viewType.value === 'handle') {
-    return [
-      { key: 'all', label: '全部', color: 'text-gray-700' },
-      { key: 'pending_verification', label: '待核验', color: 'text-yellow-600' },
-      { key: 'verification_failed', label: '核验失败', color: 'text-red-600' },
-      { key: 'verifying', label: '核验中', color: 'text-blue-600' },
-    ];
-  }
-  return [
-    { key: 'all', label: '全部', color: 'text-gray-700' },
-    { key: 'verifying', label: '核验中', color: 'text-blue-600' },
-    { key: 'verification_completed', label: '核验完成', color: 'text-green-600' },
-  ];
+  const allowed = roleScope.value?.allowed_statuses || [];
+  const cards = [{ key: 'all', ...PLAN_STATUS_META.all }];
+  allowed.forEach((s: string) => {
+    if (PLAN_STATUS_META[s]) {
+      cards.push({ key: s, ...PLAN_STATUS_META[s] });
+    }
+  });
+  return cards;
 });
+
+const planGridCols = computed(() => {
+  const n = statCards.value.length;
+  if (n <= 3) return 'grid-cols-2 md:grid-cols-3';
+  if (n <= 4) return 'grid-cols-2 md:grid-cols-4';
+  return 'grid-cols-2 md:grid-cols-5';
+});
+
+const nursingLevelOptions = computed(() => NURSING_LEVEL_OPTIONS);
 
 const tableColspan = computed(() => {
   if (viewType.value === 'handle') return 10;

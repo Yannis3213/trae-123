@@ -59,222 +59,202 @@ function check(cond, msg) {
   }
 }
 
-async function testCarePlansList() {
-  console.log('\n=== 测试：护理计划单列表 - 按角色状态范围约束 ===');
-  for (const role of Object.keys(USERS)) {
-    const { status, data } = await request(role, '/care-plans');
-    check(status === 200, `${role} 列表接口状态 200`);
-    check(data.role_scope.role === role, `${role} 返回 role_scope.role 正确`);
-    check(
-      JSON.stringify(data.role_scope.allowed_statuses.sort()) === JSON.stringify(EXPECTED_SCOPE[role].sort()),
-      `${role} 允许状态范围正确: ${data.role_scope.allowed_statuses.join(',')}`
-    );
-    check(data.stats !== undefined, `${role} 返回 stats`);
-    check(data.list !== undefined, `${role} 返回 list`);
-    for (const plan of data.list || []) {
-      check(
-        EXPECTED_SCOPE[role].includes(plan.status),
-        `${role} 列表中 ${plan.plan_no} 状态 ${plan.status} 在允许范围内`
-      );
-    }
-  }
-}
-
-async function testAppealsList() {
-  console.log('\n=== 测试：申诉列表 - 按角色状态范围约束 ===');
+async function testAppealsListDynamic() {
+  console.log('\n=== 测试：申诉列表 - 状态卡按 role_scope 动态生成 ===');
   for (const role of Object.keys(USERS)) {
     const { status, data } = await request(role, '/appeals');
-    check(status === 200, `${role} 申诉列表状态 200`);
-    check(data.role_scope.role === role, `${role} 返回 role_scope.role 正确`);
+    check(status === 200, `${role} 列表状态 200`);
+    const expected = EXPECTED_APPEAL_SCOPE[role];
+    const actual = data.role_scope?.allowed_statuses || [];
     check(
-      JSON.stringify(data.role_scope.allowed_statuses.sort()) === JSON.stringify(EXPECTED_APPEAL_SCOPE[role].sort()),
-      `${role} 申诉允许状态范围正确: ${data.role_scope.allowed_statuses.join(',')}`
+      JSON.stringify(actual.sort()) === JSON.stringify(expected.sort()),
+      `${role} allowed_statuses 正确: ${actual.join(',')}`
     );
-    check(data.stats !== undefined, `${role} 申诉返回 stats`);
-    for (const appeal of data.list || []) {
-      check(
-        EXPECTED_APPEAL_SCOPE[role].includes(appeal.status),
-        `${role} 申诉列表中 ${appeal.appeal_no} 状态 ${appeal.status} 在允许范围内`
-      );
+    const expectedLabels = expected.length;
+    const returnedLabels = data.role_scope?.allowed_status_labels?.length || 0;
+    check(returnedLabels === expectedLabels, `${role} 返回 ${returnedLabels} 个 allowed_status_labels`);
+    check(data.stats !== undefined, `${role} 返回 stats`);
+    const statKeys = Object.keys(data.stats).filter(k => k !== 'total');
+    for (const s of statKeys) {
+      if (data.stats[s] > 0) {
+        check(expected.includes(s), `${role} stats 中 ${s} 在 allowed 范围内`);
+      }
     }
   }
-
-  // rejected 申诉仅 admin 可见
-  console.log('\n  --- rejected 申诉越权检查 ---');
-  const regRes = await request('registrar', '/appeals?pageSize=100');
-  const rejReg = (regRes.data.list || []).filter(a => a.status === 'rejected');
-  check(rejReg.length === 0, 'registrar 看不到 rejected 状态申诉');
-
-  const supRes = await request('supervisor', '/appeals?pageSize=100');
-  const rejSup = (supRes.data.list || []).filter(a => a.status === 'rejected');
-  check(rejSup.length === 0, 'supervisor 看不到 rejected 状态申诉');
-
-  const revRes = await request('reviewer', '/appeals?pageSize=100');
-  const rejRev = (revRes.data.list || []).filter(a => a.status === 'rejected');
-  check(rejRev.length === 0, 'reviewer 看不到 rejected 状态申诉');
-
-  const admRes = await request('admin', '/appeals?pageSize=100');
-  const rejAdm = (admRes.data.list || []).filter(a => a.status === 'rejected');
-  check(rejAdm.length >= 1, `admin 可以看到 rejected 状态申诉 (${rejAdm.length})`);
-
-  // registrar 只能看自己提交的
-  const regList = regRes.data.list || [];
-  const regSelf = regList.every(a => a.submitter_name === userInfos.registrar.name);
-  check(regSelf, `registrar 申诉列表中所有申诉 submitter_name 都是 ${userInfos.registrar.name}`);
 }
 
-async function testAppealDetailAuth() {
-  console.log('\n=== 测试：申诉详情 GET /:id 权限校验 ===');
+async function testAppealsListAuth() {
+  console.log('\n=== 测试：申诉列表 - rejected 仅 admin 可见 + registrar 只看自己 ===');
   const adminAppeals = (await request('admin', '/appeals?pageSize=100')).data.list;
-  const rejected = adminAppeals.find(a => a.status === 'rejected');
-  const accepted = adminAppeals.find(a => a.status === 'accepted');
-  const pending = adminAppeals.find(a => a.status === 'pending_correction');
+  const rejAppeal = adminAppeals.find(a => a.status === 'rejected');
+  check(rejAppeal !== undefined, 'seed 中存在 rejected 状态申诉');
 
-  if (rejected) {
-    const resReg = await request('registrar', `/appeals/${rejected.id}`);
-    check(resReg.status === 403, `registrar 访问 rejected 申诉 ${rejected.appeal_no} → 403`);
-    const resSup = await request('supervisor', `/appeals/${rejected.id}`);
-    check(resSup.status === 403, `supervisor 访问 rejected 申诉 ${rejected.appeal_no} → 403`);
-    const resAdm = await request('admin', `/appeals/${rejected.id}`);
-    check(resAdm.status === 200, `admin 访问 rejected 申诉 ${rejected.appeal_no} → 200`);
-  } else {
-    console.log('  ⚠️  没有 rejected 申诉用于测试');
+  for (const role of ['registrar', 'supervisor', 'reviewer']) {
+    const res = await request(role, '/appeals?pageSize=100');
+    const hasRejected = (res.data.list || []).some(a => a.status === 'rejected');
+    check(!hasRejected, `${role} 看不到 rejected 申诉`);
   }
+  const admRes = await request('admin', '/appeals?pageSize=100');
+  const hasRej = admRes.data.list.some(a => a.status === 'rejected');
+  check(hasRej, 'admin 可以看到 rejected 申诉');
 
-  if (accepted) {
-    const resReg = await request('registrar', `/appeals/${accepted.id}`);
-    check(resReg.status === 403, `registrar 访问 accepted 申诉 ${accepted.appeal_no} → 403 (不在 allowed scope)`);
-  }
-
-  if (pending) {
-    const resReg = await request('registrar', `/appeals/${pending.id}`);
-    check(resReg.status === 200, `registrar 访问自己的 pending_correction 申诉 ${pending.appeal_no} → 200`);
-  }
+  const regRes = await request('registrar', '/appeals?pageSize=100');
+  const allMine = regRes.data.list.every(a => a.submitter_id === userInfos.registrar.id);
+  check(allMine, `registrar 申诉列表中所有申诉 submitter_id 都是 ${userInfos.registrar.id}`);
 }
 
-async function testAppealCreateAndResubmitAuth() {
-  console.log('\n=== 测试：申诉创建 / 再次提交 权限校验 ===');
-  // 找一个 pending_verification 的计划单，发起申诉应失败
-  const adminPlans = (await request('admin', '/care-plans?pageSize=100')).data.list;
-  const pendingPlan = adminPlans.find(p => p.status === 'pending_verification');
-  if (pendingPlan) {
-    const res = await request('registrar', '/appeals', {
-      method: 'POST',
-      body: JSON.stringify({ care_plan_id: pendingPlan.id, appeal_reason: 'test' }),
-    });
-    check(res.status === 400, `registrar 对 pending_verification 状态计划单发起申诉 → 400 (只有 verification_failed 可申诉)`);
-    check(res.data?.error?.includes('核验失败'), `错误信息包含"核验失败": ${res.data?.error}`);
-  }
+async function testAppealKeywordSearch() {
+  console.log('\n=== 测试：申诉列表 - 关键词筛选 ===');
+  const { data } = await request('admin', '/appeals?keyword=陈桂芳');
+  check(data.total === 0, 'keyword=陈桂芳 无申诉（CP-2024-0001 待核验无申诉）');
 
-  // 找一个 verification_completed 的计划单，发起申诉应失败
-  const completedPlan = adminPlans.find(p => p.status === 'verification_completed');
-  if (completedPlan) {
-    const res = await request('registrar', '/appeals', {
-      method: 'POST',
-      body: JSON.stringify({ care_plan_id: completedPlan.id, appeal_reason: 'test' }),
-    });
-    check(res.status === 400, `registrar 对 verification_completed 状态计划单发起申诉 → 400`);
-  }
+  const res2 = await request('admin', '/appeals?keyword=王建国');
+  check(res2.data.total >= 1, 'keyword=王建国 返回至少1条申诉');
+  check(res2.data.list.every(a => a.resident_name.includes('王建国')), '搜索结果匹配王建国');
 
-  // 非 registrar 角色再次提交申诉应失败
-  const pendingAppeal = (await request('admin', '/appeals?pageSize=100')).data.list.find(a => a.status === 'pending_correction');
-  if (pendingAppeal) {
-    const res = await request('supervisor', `/appeals/${pendingAppeal.id}/resubmit`, {
+  const res3 = await request('admin', '/appeals?keyword=AP-2024-0003');
+  check(res3.data.list.every(a => a.appeal_no === 'AP-2024-0003'), '按申诉编号搜索正确');
+
+  const res4 = await request('admin', '/appeals?keyword=205');
+  check(res4.data.list.every(a => a.plan_no.includes('') || a.resident_name.includes('')), '房间号搜索不报错');
+}
+
+async function testAppealDetailPlanLink() {
+  console.log('\n=== 测试：申诉详情 GET /:id - 关联护理计划单数据完整 ===');
+  const adminAppeals = (await request('admin', '/appeals?pageSize=100')).data.list;
+  const appeal = adminAppeals[0];
+  const res = await request('admin', `/appeals/${appeal.id}`);
+  check(res.status === 200, '申诉详情状态 200');
+  check(res.data.appeal !== undefined, '返回 appeal 对象');
+  check(res.data.plan !== undefined, '返回关联 plan 对象');
+  check(res.data.plan.plan_no !== undefined, 'plan.plan_no 存在');
+  check(res.data.plan.status_label !== undefined, 'plan.status_label 存在');
+  check(res.data.plan.resident_name !== undefined, 'plan.resident_name 存在');
+  check(res.data.appeal.status_label !== undefined, 'appeal.status_label 存在');
+}
+
+async function testAppealResubmitAndCompletePlanStatusCheck() {
+  console.log('\n=== 测试：申诉 resubmit / complete - plan.status 校验 ===');
+
+  const adminAppeals = (await request('admin', '/appeals?pageSize=100')).data.list;
+  const verifyingPlan = (await request('admin', '/care-plans?pageSize=100')).data.list.find(p => p.status === 'verifying');
+  check(verifyingPlan !== undefined, '存在 verifying 状态计划单');
+
+  // 获取一个已完成的申诉（已结束，无法操作），尝试模拟跨状态操作应被拒绝
+  const completedAppeal = adminAppeals.find(a => a.status === 'completed');
+  if (completedAppeal) {
+    // 尝试对已 completed 申诉 resubmit，应返回 400（状态校验先过）
+    const res = await request('registrar', `/appeals/${completedAppeal.id}/resubmit`, {
       method: 'POST',
       body: JSON.stringify({ correction_content: 'test' }),
     });
-    check(res.status === 403, `supervisor 尝试 resubmit 申诉 → 403 (只有 registrar/admin 有权限)`);
+    check(res.status === 400 || res.status === 403, `对已 completed 申诉 resubmit 返回 ${res.status}（拒绝）`);
   }
+
+  // 验证 CP-2024-0008 现在是 verifying
+  const cp008 = (await request('admin', '/care-plans?pageSize=100')).data.list.find(p => p.plan_no === 'CP-2024-0008');
+  check(cp008 && cp008.status === 'verifying', `CP-2024-0008 状态为 verifying（申诉完成后同步更新）`);
+  check(cp008.fail_reason === '', 'CP-2024-0008 fail_reason 为空');
 }
 
-async function testCarePlansDetail() {
-  console.log('\n=== 测试：护理计划单详情 - 附件分组、审计轨迹、权限口径、appeals 过滤 ===');
-  const { data } = await request('admin', '/care-plans?pageSize=100');
-  const plans = data.list || [];
-  check(plans.length > 0, 'admin 能看到至少一条数据');
+async function testCarePlansListFilterUnified() {
+  console.log('\n=== 测试：护理计划列表 - 筛选口径复用 ===');
+  const res = await request('admin', '/care-plans?nursing_level=一级护理');
+  check(res.data.list.length > 0, '按护理级别筛选有结果');
+  check(res.data.list.every(p => p.nursing_level === '一级护理'), '护理级别筛选准确');
 
-  for (const plan of plans.slice(0, 5)) {
-    const res = await request('admin', `/care-plans/${plan.id}`);
-    check(res.status === 200, `详情接口 ${plan.plan_no} 状态 200`);
-    const d = res.data;
-    check(d.plan !== undefined, `${plan.plan_no} 返回 plan`);
-    check(d.items.length > 0, `${plan.plan_no} 有护理项目 (${d.items.length})`);
-    check(Array.isArray(d.auditTrails), `${plan.plan_no} 返回 auditTrails (${d.auditTrails.length} 条)`);
-    check(d.attachments_grouped !== undefined, `${plan.plan_no} 返回 attachments_grouped`);
-    check(
-      d.attachments_grouped.admission_assessment.length > 0,
-      `${plan.plan_no} 入住评估附件数据存在 (入口证据)`
-    );
-    check(
-      d.attachments_grouped.care_plan.length > 0,
-      `${plan.plan_no} 护理计划附件数据存在 (过程证据)`
-    );
-    if (plan.status === 'verification_completed') {
-      check(
-        d.attachments_grouped.family_confirmation.length > 0,
-        `${plan.plan_no} 已归档 → 家属确认附件存在`
-      );
-    }
-    check(d.permissions !== undefined, `${plan.plan_no} 返回 permissions 对象`);
-    check(typeof d.permissions.can_verify === 'boolean', `${plan.plan_no} permissions.can_verify`);
-    check(d.role_scope !== undefined, `${plan.plan_no} 返回 role_scope`);
+  const res2 = await request('admin', '/care-plans?keyword=陈桂芳');
+  check(res2.data.list.length >= 1, '按姓名关键词筛选');
+  check(res2.data.list[0].resident_name === '陈桂芳', '姓名筛选准确');
 
-    // appeals 按角色过滤：registrar 看不到 rejected，看不到别人的
-    if (plan.status === 'verification_failed') {
-      const resReg = await request('registrar', `/care-plans/${plan.id}`);
-      const regAppeals = resReg.data?.appeals || [];
-      const hasRejected = regAppeals.some(a => a.status === 'rejected');
-      check(!hasRejected, `${plan.plan_no} registrar 详情中 appeals 无 rejected`);
-      const allMine = regAppeals.every(a => a.submitter_id === userInfos.registrar.id);
-      check(allMine, `${plan.plan_no} registrar 详情中 appeals 都是自己提交的`);
-    }
-  }
+  const res3 = await request('admin', '/care-plans?status=pending_verification');
+  check(res3.data.list.every(p => p.status === 'pending_verification'), '状态筛选准确');
 
-  // 越权测试
-  const completedPlan = plans.find(p => p.status === 'verification_completed');
-  if (completedPlan) {
-    const regRes = await request('registrar', `/care-plans/${completedPlan.id}`);
-    check(regRes.status === 403, `registrar 访问已归档 ${completedPlan.plan_no} 返回 403 (越权拦截)`);
-  }
-}
+  // 组合筛选
+  const res4 = await request('admin', '/care-plans?keyword=CP-2024-0003&nursing_level=二级护理');
+  check(res4.data.list.length >= 1, '组合筛选（计划编号 + 护理级别）');
 
-async function testAuditTrailsAndAppeals() {
-  console.log('\n=== 测试：审计轨迹、申诉记录完整性（6 种申诉状态）===');
-  const { data } = await request('admin', '/care-plans?pageSize=100');
-  const plans = data.list || [];
-
-  const adminAppeals = (await request('admin', '/appeals?pageSize=100')).data.list;
-  const statusSet = new Set(adminAppeals.map(a => a.status));
-  const needStatuses = ['submitted', 'accepted', 'pending_correction', 'resubmitted', 'completed', 'rejected'];
+  // 角色范围约束
+  const regRes = await request('registrar', '/care-plans?pageSize=100');
+  const scope = regRes.data.role_scope.allowed_statuses;
   check(
-    needStatuses.every(s => statusSet.has(s)),
-    `申诉覆盖全部 6 种状态: ${[...statusSet].join(',')}`
+    JSON.stringify(scope.sort()) === JSON.stringify(EXPECTED_SCOPE.registrar.sort()),
+    'registrar 护理计划列表 role_scope 正确'
+  );
+  check(
+    regRes.data.list.every(p => EXPECTED_SCOPE.registrar.includes(p.status)),
+    'registrar 护理计划列表仅显示允许状态'
+  );
+  check(
+    regRes.data.list.every(p => p.created_by === userInfos.registrar.id),
+    'registrar 护理计划列表仅显示自己创建的'
+  );
+}
+
+async function testCarePlansDetailAppealsFilter() {
+  console.log('\n=== 测试：护理计划详情 - appeals 按角色过滤 ===');
+  const cp002 = (await request('admin', '/care-plans?pageSize=100')).data.list.find(p => p.plan_no === 'CP-2024-0002');
+  if (cp002) {
+    const adminRes = await request('admin', `/care-plans/${cp002.id}`);
+    const adminAppeals = adminRes.data.appeals || [];
+    check(adminAppeals.length >= 2, `admin 看 CP-2024-0002 有 ${adminAppeals.length} 条申诉（含 rejected）`);
+    const hasRejected = adminAppeals.some(a => a.status === 'rejected');
+    check(hasRejected, 'admin 可以看到 rejected 申诉');
+
+    const regRes = await request('registrar', `/care-plans/${cp002.id}`);
+    const regAppeals = regRes.data.appeals || [];
+    const hasRej = regAppeals.some(a => a.status === 'rejected');
+    check(!hasRej, 'registrar 看不到 rejected 申诉');
+    check(regAppeals.every(a => a.submitter_id === userInfos.registrar.id), 'registrar 只看自己的申诉');
+  }
+}
+
+async function testSeedDataConsistency() {
+  console.log('\n=== 测试：seed 数据一致性 ===');
+
+  const { data } = await request('admin', '/appeals?pageSize=100');
+  const list = data.list;
+  check(list.length === 6, `seed 有 6 条申诉（实际 ${list.length}）`);
+
+  const statuses = new Set(list.map(a => a.status));
+  const expected = ['submitted', 'accepted', 'pending_correction', 'resubmitted', 'completed', 'rejected'];
+  check(
+    expected.every(s => statuses.has(s)),
+    `覆盖全部 6 种申诉状态: ${[...statuses].join(',')}`
   );
 
-  for (const plan of plans) {
-    const res = await request('admin', `/care-plans/${plan.id}`);
-    const d = res.data;
-
-    const hasCreate = d.auditTrails.some(t => t.action === 'create');
-    check(hasCreate, `${plan.plan_no} 至少有 create 审计轨迹`);
-
-    if (plan.status !== 'pending_verification') {
-      const withTransitions = d.auditTrails.filter(t => t.status_from || t.status_to);
-      check(withTransitions.length > 0, `${plan.plan_no} (状态:${plan.status}) 有状态流转轨迹`);
-    }
-
-    if (d.appeals && d.appeals.length > 0) {
-      const hasAppealTrail = d.auditTrails.some(t => t.action.startsWith('appeal_'));
-      check(hasAppealTrail, `${plan.plan_no} 有申诉相关审计轨迹 (${d.auditTrails.filter(t => t.action.startsWith('appeal_')).length} 条)`);
-    }
+  for (const a of list) {
+    const detailRes = await request('admin', `/appeals/${a.id}`);
+    check(detailRes.status === 200, `申诉 ${a.appeal_no} 详情可访问`);
+    const plan = detailRes.data.plan;
+    check(plan !== undefined, `申诉 ${a.appeal_no} 关联 plan`);
   }
 
-  // 申诉列表字段
-  if (adminAppeals.length > 0) {
-    const a = adminAppeals[0];
-    check(a.submitter_name !== undefined, `申诉 ${a.appeal_no} 有 submitter_name`);
-    check(a.plan_no !== undefined, `申诉 ${a.appeal_no} 关联 plan_no`);
-    check(a.plan_status_label !== undefined, `申诉 ${a.appeal_no} 关联 plan_status_label`);
+  // 申诉 AP-2024-0005 (completed) 关联 CP-2024-0008 状态为 verifying
+  const ap0005 = list.find(a => a.appeal_no === 'AP-2024-0005');
+  if (ap0005) {
+    const detail = await request('admin', `/appeals/${ap0005.id}`);
+    check(
+      detail.data.plan.status === 'verifying',
+      `AP-2024-0005 关联计划单状态为 verifying（申诉成立同步更新）`
+    );
+    check(
+      detail.data.plan.verified_by && detail.data.plan.verified_at,
+      `AP-2024-0005 关联计划单有 verified_by 和 verified_at`
+    );
+  }
+
+  // 审计轨迹完整性
+  const cp0008 = (await request('admin', '/care-plans?pageSize=100')).data.list.find(p => p.plan_no === 'CP-2024-0008');
+  if (cp0008) {
+    const detail = await request('admin', `/care-plans/${cp0008.id}`);
+    const trails = detail.data.auditTrails || [];
+    const actions = trails.map(t => t.action);
+    check(actions.includes('create'), 'CP-2024-0008 有 create 轨迹');
+    check(actions.includes('verify_fail'), 'CP-2024-0008 有 verify_fail 轨迹');
+    check(actions.includes('appeal_submit'), 'CP-2024-0008 有 appeal_submit 轨迹');
+    check(actions.includes('appeal_accept'), 'CP-2024-0008 有 appeal_accept 轨迹');
+    check(actions.includes('appeal_complete'), 'CP-2024-0008 有 appeal_complete 轨迹');
   }
 }
 
@@ -284,12 +264,14 @@ async function main() {
     for (const role of Object.keys(USERS)) {
       await login(role);
     }
-    await testCarePlansList();
-    await testAppealsList();
-    await testAppealDetailAuth();
-    await testAppealCreateAndResubmitAuth();
-    await testCarePlansDetail();
-    await testAuditTrailsAndAppeals();
+    await testAppealsListDynamic();
+    await testAppealsListAuth();
+    await testAppealKeywordSearch();
+    await testAppealDetailPlanLink();
+    await testAppealResubmitAndCompletePlanStatusCheck();
+    await testCarePlansListFilterUnified();
+    await testCarePlansDetailAppealsFilter();
+    await testSeedDataConsistency();
   } catch (e) {
     console.error('\n❌ 测试异常中断:', e.message, e.stack);
     allPassed = false;

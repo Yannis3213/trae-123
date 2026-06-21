@@ -12,7 +12,7 @@
       </div>
     </div>
 
-    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+    <div :class="['grid gap-4', gridCols]">
       <div
         v-for="s in statCards"
         :key="s.key"
@@ -27,8 +27,12 @@
     <div class="card p-4">
       <div class="flex flex-wrap gap-4 items-end">
         <div class="w-48">
+          <label class="form-label">关键词</label>
+          <input v-model="filters.keyword" class="form-input" placeholder="姓名/编号/房间" />
+        </div>
+        <div class="w-48">
           <label class="form-label">状态</label>
-          <select v-model="filters.status" class="form-input" @change="fetchList">
+          <select v-model="filters.status" class="form-input">
             <option value="">全部状态</option>
             <option v-for="opt in statusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
@@ -280,30 +284,43 @@ const roleScope = ref<any>(null);
 
 const filters = ref({
   status: '',
+  keyword: '',
 });
 
-const statCards = [
-  { key: 'all', label: '全部', color: 'text-gray-700' },
-  { key: 'submitted', label: '已提交', color: 'text-yellow-600' },
-  { key: 'accepted', label: '已受理', color: 'text-blue-600' },
-  { key: 'pending_correction', label: '待补正', color: 'text-orange-600' },
-  { key: 'resubmitted', label: '已再次提交', color: 'text-purple-600' },
-  { key: 'completed', label: '已完成', color: 'text-green-600' },
-];
+const APPEAL_STATUS_META: Record<string, { label: string; color: string }> = {
+  all: { label: '全部', color: 'text-gray-700' },
+  submitted: { label: '已提交', color: 'text-yellow-600' },
+  accepted: { label: '已受理', color: 'text-blue-600' },
+  pending_correction: { label: '待补正', color: 'text-orange-600' },
+  resubmitted: { label: '已再次提交', color: 'text-purple-600' },
+  completed: { label: '已完成', color: 'text-green-600' },
+  rejected: { label: '已驳回', color: 'text-red-600' },
+};
+
+const statCards = computed(() => {
+  const allowed = roleScope.value?.allowed_statuses || [];
+  const cards = [{ key: 'all', ...APPEAL_STATUS_META.all }];
+  allowed.forEach((s: string) => {
+    if (APPEAL_STATUS_META[s]) {
+      cards.push({ key: s, ...APPEAL_STATUS_META[s] });
+    }
+  });
+  return cards;
+});
+
+const gridCols = computed(() => {
+  const n = statCards.value.length;
+  if (n <= 3) return 'grid-cols-2 md:grid-cols-3';
+  if (n <= 4) return 'grid-cols-2 md:grid-cols-4';
+  if (n <= 6) return 'grid-cols-2 md:grid-cols-3 lg:grid-cols-6';
+  return 'grid-cols-2 md:grid-cols-4 lg:grid-cols-7';
+});
 
 const statusOptions = computed(() => {
   if (!roleScope.value?.allowed_statuses) return [];
-  const all: Record<string, string> = {
-    submitted: '已提交',
-    accepted: '已受理',
-    pending_correction: '待补正',
-    resubmitted: '已再次提交',
-    completed: '已完成',
-    rejected: '已驳回',
-  };
   return roleScope.value.allowed_statuses.map((s: string) => ({
     value: s,
-    label: all[s] || s,
+    label: APPEAL_STATUS_META[s]?.label || s,
   }));
 });
 
@@ -356,6 +373,7 @@ const fetchList = async () => {
   try {
     const params = new URLSearchParams();
     if (filters.value.status) params.append('status', filters.value.status);
+    if (filters.value.keyword) params.append('keyword', filters.value.keyword);
 
     const res: any = await useApi(`/appeals?${params.toString()}`);
     list.value = res.list;
@@ -368,7 +386,7 @@ const fetchList = async () => {
 };
 
 const resetFilters = () => {
-  filters.value = { status: '' };
+  filters.value = { status: '', keyword: '' };
   fetchList();
 };
 

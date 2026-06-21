@@ -224,16 +224,16 @@ async function seed() {
       nursing_level: '二级护理',
       primary_diagnosis: '糖尿病足、外周神经病变',
       allergies: '无',
-      status: 'verification_failed',
-      fail_reason: '糖尿病足换药方案待完善，足部评估缺少分级记录',
+      status: 'verifying',
+      fail_reason: '',
       created_by: userIds.registrar,
       created_at: daysAgo(6),
-      verified_by: userIds.supervisor,
-      verified_at: daysAgo(4),
+      verified_by: userIds.reviewer,
+      verified_at: hoursAgo(2),
       reviewed_by: null,
       reviewed_at: null,
       items: [
-        { item_name: '糖尿病足换药', item_type: '护理', frequency: '每日1次', dosage: '', status: 'failed', fail_reason: '缺少伤口分级和用药明细' },
+        { item_name: '糖尿病足换药', item_type: '护理', frequency: '每日1次', dosage: '银离子敷料 5cm', status: 'pending' },
         { item_name: '下肢皮肤观察', item_type: '监测', frequency: '每日2次', dosage: '', status: 'pending' },
       ],
     },
@@ -300,6 +300,16 @@ async function seed() {
           user_id, user_name, user_role, reason, remark
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [planId, 'review_pass', 'verifying', 'verification_completed', userIds.reviewer, '张主任', 'reviewer', '复核通过', '归档完成']
+      );
+    }
+
+    if (plan.status === 'verifying' && plan.plan_no === 'CP-2024-0008') {
+      run(
+        `INSERT INTO audit_trails (
+          care_plan_id, action, status_from, status_to,
+          user_id, user_name, user_role, reason, remark
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [planId, 'verify_fail', 'pending_verification', 'verification_failed', userIds.supervisor, '王护士长', 'supervisor', '糖尿病足换药方案待完善，足部评估缺少分级记录', '核验不通过']
       );
     }
 

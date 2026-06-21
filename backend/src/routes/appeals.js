@@ -32,7 +32,7 @@ function canAccessAppeal(user, appeal) {
 }
 
 router.get('/', authMiddleware, (req, res) => {
-  const { status, page = 1, pageSize = 10 } = req.query;
+  const { status, keyword, page = 1, pageSize = 10 } = req.query;
 
   const userRole = req.user.role;
   const allowedStatuses = getRoleAppealScope(userRole);
@@ -56,21 +56,30 @@ router.get('/', authMiddleware, (req, res) => {
     params.push(req.user.id);
   }
 
+  if (keyword) {
+    where.push('(cp.resident_name LIKE ? OR a.appeal_no LIKE ? OR cp.plan_no LIKE ? OR cp.room_no LIKE ?)');
+    params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
+  }
+
   const whereSql = `WHERE ${where.join(' AND ')}`;
 
-  const totalRow = queryOne(`SELECT COUNT(*) as total FROM appeals a ${whereSql}`, params);
+  const totalRow = queryOne(`SELECT COUNT(*) as total FROM appeals a JOIN care_plans cp ON a.care_plan_id = cp.id ${whereSql}`, params);
   const total = totalRow ? totalRow.total : 0;
 
   const statsWhere = [];
   const statsParams = [];
-  statsWhere.push(`status IN (${allowedStatuses.map(() => '?').join(',')})`);
+  statsWhere.push(`a.status IN (${allowedStatuses.map(() => '?').join(',')})`);
   statsParams.push(...allowedStatuses);
   if (userRole === 'registrar') {
-    statsWhere.push('submitter_id = ?');
+    statsWhere.push('a.submitter_id = ?');
     statsParams.push(req.user.id);
   }
-  const statsWhereSql = `WHERE ${statsWhere.join(' AND ')}`;
-  const statsRaw = query(`SELECT status, COUNT(*) as count FROM appeals ${statsWhereSql} GROUP BY status`, statsParams);
+  if (keyword) {
+    statsWhere.push('(cp.resident_name LIKE ? OR a.appeal_no LIKE ? OR cp.plan_no LIKE ? OR cp.room_no LIKE ?)');
+    statsParams.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
+  }
+  const statsWhereSql = `FROM appeals a JOIN care_plans cp ON a.care_plan_id = cp.id WHERE ${statsWhere.join(' AND ')}`;
+  const statsRaw = query(`SELECT a.status, COUNT(*) as count ${statsWhereSql} GROUP BY a.status`, statsParams);
   const stats = {
     total,
     submitted: 0,
@@ -134,11 +143,30 @@ router.get('/:id', authMiddleware, (req, res) => {
     return res.status(403).json({ error: '无权查看该申诉' });
   }
 
-  const plan = queryOne('SELECT plan_no, resident_name, status FROM care_plans WHERE id = ?', [appeal.care_plan_id]);
+  const plan = queryOne(
+    `SELECT cp.*, u.name as created_name, u2.name as verified_name, u3.name as reviewed_name
+     FROM care_plans cp
+     LEFT JOIN users u ON cp.created_by = u.id
+     LEFT JOIN users u2 ON cp.verified_by = u2.id
+     LEFT JOIN users u3 ON cp.reviewed_by = u3.id
+     WHERE cp.id = ?`,
+    [appeal.care_plan_id]
+  );
+  if (!plan) {
+    return res.status(404).json({ error: '关联的护理计划单不存在' });
+  }
 
   res.json({
     appeal: { ...appeal, status_label: APPEAL_STATUS_MAP[appeal.status] },
-    plan,
+    plan: {
+      ...plan,
+      status_label: {
+        pending_verification: '待核验',
+        verifying: '核验中',
+        verification_failed: '核验失败',
+        verification_completed: '核验完成',
+      }[plan.status] || plan.status,
+    },
   });
 });
 
@@ -260,6 +288,16 @@ router.post('/:id/resubmit', authMiddleware, roleMiddleware('registrar', 'admin'
     return res.status(403).json({ error: '只有原申诉提交人才能再次提交' });
   }
 
+  const plan = queryOne('SELECT id, status, resident_name, plan_no FROM care_plans WHERE id = ?', [appeal.care_plan_id]);
+  if (!plan) {
+    return res.status(404).json({ error: '关联的护理计划单不存在' });
+  }
+  if (plan.status !== 'verification_failed') {
+    return res.status(400).json({
+      error: `关联护理计划单状态为「${plan.status}」，只有「核验失败」状态才能进行再次提交`,
+    });
+  }
+
   const now = new Date().toISOString();
   run(
     `UPDATE appeals SET status = 'resubmitted', correction_content = ?, resubmitted_at = ?
@@ -288,6 +326,17 @@ router.post('/:id/complete', authMiddleware, roleMiddleware('supervisor', 'revie
     return res.status(400).json({ error: '当前状态不支持完成操作' });
   }
 
+  const plan = queryOne('SELECT * FROM care_plans WHERE id = ?', [appeal.care_plan_id]);
+  if (!plan) {
+    return res.status(404).json({ error: '关联的护理计划单不存在' });
+  }
+
+  if (update_plan && plan.status !== 'verification_failed') {
+    return res.status(400).json({
+      error: `关联护理计划单状态为「${plan.status}」，只有「核验失败」状态才能同步更新`,
+    });
+  }
+
   const now = new Date().toISOString();
   run(
     `UPDATE appeals SET status = 'completed', handler_id = ?, handler_name = ?, handle_remark = ?, handled_at = ?
@@ -296,7 +345,6 @@ router.post('/:id/complete', authMiddleware, roleMiddleware('supervisor', 'revie
   );
 
   if (update_plan) {
-    const plan = queryOne('SELECT * FROM care_plans WHERE id = ?', [appeal.care_plan_id]);
     const newStatus = pass ? 'verifying' : 'verification_failed';
     run(
       'UPDATE care_plans SET status = ?, updated_at = ? WHERE id = ?',
