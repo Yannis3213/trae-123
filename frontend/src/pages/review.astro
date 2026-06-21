@@ -1,0 +1,14 @@
+---
+import Layout from '../layouts/Layout.astro';
+import AuthProvider from '../components/AuthContext.tsx';
+import AppLayout from '../components/AppLayout.tsx';
+import PrescriptionReview from '../components/PrescriptionReview.tsx';
+---
+
+<Layout>
+  <AuthProvider client:load>
+    <AppLayout client:load current="review">
+      <PrescriptionReview client:load />
+    </AppLayout>
+  </AuthProvider>
+</Layout>

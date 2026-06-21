@@ -1,0 +1,14 @@
+---
+import Layout from '../layouts/Layout.astro';
+import AuthProvider from '../components/AuthContext.tsx';
+import AppLayout from '../components/AppLayout.tsx';
+import OrderList from '../components/OrderList.tsx';
+---
+
+<Layout>
+  <AuthProvider client:load>
+    <AppLayout client:load current="orders">
+      <OrderList client:load />
+    </AppLayout>
+  </AuthProvider>
+</Layout>

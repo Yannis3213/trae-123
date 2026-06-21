@@ -1,0 +1,23 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import AuthProvider from '../../components/AuthContext.tsx';
+import AppLayout from '../../components/AppLayout.tsx';
+import OrderDetail from '../../components/OrderDetail.tsx';
+
+export function getStaticPaths() {
+  const ids = [];
+  for (let i = 1; i <= 100; i++) ids.push({ params: { id: String(i) } });
+  return ids;
+}
+
+const { id } = Astro.params;
+const orderId = parseInt(id || '0', 10);
+---
+
+<Layout>
+  <AuthProvider client:load>
+    <AppLayout client:load current="orders">
+      <OrderDetail client:load orderId={orderId} />
+    </AppLayout>
+  </AuthProvider>
+</Layout>
