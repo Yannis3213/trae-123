@@ -17,6 +17,11 @@ const ACTION_CONFIG: Record<string, { label: string; color: string; confirm?: st
   reject_archive: { label: '复核驳回', color: '#ef4444', confirm: '确定驳回复核？将退回办理。', needRemark: true },
   follow_up: { label: '登记回访', color: '#8b5cf6', needRemark: true },
   supplement_record: { label: '补充记录', color: '#0ea5e9' },
+  pick_drug: { label: '药品拣配', color: '#14b8a6', confirm: '确定标记药品已拣配？' },
+  confirm_pickup: { label: '确认取药', color: '#10b981', confirm: '确定已完成顾客取药？将标记为已回访。' },
+  return_pickup: { label: '退回取药', color: '#ef4444', confirm: '确定退回此取药登记？', needRemark: true },
+  audit_view: { label: '审核查看', color: '#6366f1' },
+  view_all: { label: '查看全部', color: '#64748b' },
 };
 
 export function OrderDetail({ orderId }: { orderId: number }) {
@@ -358,15 +363,15 @@ function BasicInfo({ order }: { order: PrescriptionOrder }) {
         </Card>
       )}
 
-      {user?.role === 'regional_manager' && (
+      {user?.role && ['regional_manager', 'prescription_auditor', 'chain_reviewer', 'licensed_pharmacist'].includes(user.role) && (
         <>
           {order.clerk_audit_trails && order.clerk_audit_trails.length > 0 && (
-            <Card title="门店店员操作记录（区域经理可见）" wide>
+            <Card title={`门店店员操作记录（${ROLE_LABELS[user.role as keyof typeof ROLE_LABELS]}可见）`} wide>
               <MiniTrail trails={order.clerk_audit_trails} />
             </Card>
           )}
           {order.pharmacist_audit_trails && order.pharmacist_audit_trails.length > 0 && (
-            <Card title="执业药师操作记录（区域经理可见）" wide>
+            <Card title={`执业药师操作记录（${ROLE_LABELS[user.role as keyof typeof ROLE_LABELS]}可见）`} wide>
               <MiniTrail trails={order.pharmacist_audit_trails} />
             </Card>
           )}
@@ -402,38 +407,38 @@ function RecordsView({ order }: { order: PrescriptionOrder }) {
 function BusinessView({ order, onRefresh }: { order: PrescriptionOrder; onRefresh: () => void }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16 }}>
-      <Card title="🔍 处方审核" cta={{ text: '去审核 →', href: '/review' }}>
+      <Card title="🔍 处方审核" cta={{ text: '去审核 →', href: `/review?order_id=${order.id}` }}>
         <div style={{ fontSize: 13, color: '#475569', lineHeight: 1.7 }}>
           审核处方配伍合理性、剂量规范性、禁忌症等。
           <div style={{ marginTop: 8, padding: 10, background: '#f8fafc', borderRadius: 6, fontSize: 12 }}>
             诊断：{order.diagnosis}<br />
             药品数：{(order.items || []).length} 种
           </div>
-          <a href="/review" style={{ display: 'inline-block', marginTop: 12, color: '#2563eb', textDecoration: 'none', fontSize: 13, fontWeight: 500 }}>
+          <a href={`/review?order_id=${order.id}`} style={{ display: 'inline-block', marginTop: 12, color: '#2563eb', textDecoration: 'none', fontSize: 13, fontWeight: 500 }}>
             打开处方审核模块 →
           </a>
           <a href={`/orders/${order.id}`} style={{ display: 'block', marginTop: 6, color: '#64748b', fontSize: 12 }}>返回处方订单详情</a>
         </div>
       </Card>
-      <Card title="💊 药品拣配" cta={{ text: '去拣配 →', href: '/picking' }}>
+      <Card title="💊 药品拣配" cta={{ text: '去拣配 →', href: `/picking?order_id=${order.id}` }}>
         <div style={{ fontSize: 13, color: '#475569', lineHeight: 1.7 }}>
           按处方进行药品拣选、核对和标记。
           <div style={{ marginTop: 8, padding: 10, background: '#f8fafc', borderRadius: 6, fontSize: 12 }}>
             已拣配 {(order.items || []).filter((i) => i.is_picked).length} / {(order.items || []).length}
           </div>
-          <a href="/picking" style={{ display: 'inline-block', marginTop: 12, color: '#2563eb', textDecoration: 'none', fontSize: 13, fontWeight: 500 }}>
+          <a href={`/picking?order_id=${order.id}`} style={{ display: 'inline-block', marginTop: 12, color: '#2563eb', textDecoration: 'none', fontSize: 13, fontWeight: 500 }}>
             打开药品拣配模块 →
           </a>
           <a href={`/orders/${order.id}`} style={{ display: 'block', marginTop: 6, color: '#64748b', fontSize: 12 }}>返回处方订单详情</a>
         </div>
       </Card>
-      <Card title="🤝 顾客取药" cta={{ text: '去取药 →', href: '/pickup' }}>
+      <Card title="🤝 顾客取药" cta={{ text: '去取药 →', href: `/pickup?order_id=${order.id}` }}>
         <div style={{ fontSize: 13, color: '#475569', lineHeight: 1.7 }}>
           核验身份、确认取药或登记退回。
           <div style={{ marginTop: 8, padding: 10, background: '#f8fafc', borderRadius: 6, fontSize: 12 }}>
             取药状态：{order.pickup ? (order.pickup.is_returned ? '已退回' : '已取药') : '未取药'}
           </div>
-          <a href="/pickup" style={{ display: 'inline-block', marginTop: 12, color: '#2563eb', textDecoration: 'none', fontSize: 13, fontWeight: 500 }}>
+          <a href={`/pickup?order_id=${order.id}`} style={{ display: 'inline-block', marginTop: 12, color: '#2563eb', textDecoration: 'none', fontSize: 13, fontWeight: 500 }}>
             打开顾客取药模块 →
           </a>
           <a href={`/orders/${order.id}`} style={{ display: 'block', marginTop: 6, color: '#64748b', fontSize: 12 }}>返回处方订单详情</a>

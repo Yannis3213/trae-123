@@ -11,6 +11,8 @@ from app.auth import (
     create_token,
     get_current_user,
     require_roles,
+    require_authenticated,
+    ALL_ROLES,
 )
 from app.routes.orders import routes as order_routes
 from app.routes.audit import routes as audit_routes
@@ -53,7 +55,7 @@ async def login(request):
         )
 
 
-@require_roles("prescription_registrar", "prescription_auditor", "chain_reviewer", "regional_manager")
+@require_authenticated
 async def current_user_info(request):
     user = request.state.user
     with get_connection() as conn:
@@ -67,12 +69,23 @@ async def current_user_info(request):
                 "SELECT id, name, region FROM stores WHERE id = ?", (row["store_id"],)
             ).fetchone()
             store = dict(store_row) if store_row else None
+
+        role_label_map = {
+            "prescription_registrar": "处方登记员",
+            "prescription_auditor": "处方审核主管",
+            "chain_reviewer": "连锁药房复核负责人",
+            "regional_manager": "区域经理",
+            "store_clerk": "门店店员",
+            "licensed_pharmacist": "执业药师",
+        }
+
         return JSONResponse(
             {
                 "id": row["id"],
                 "username": row["username"],
                 "real_name": row["real_name"],
                 "role": row["role"],
+                "role_label": role_label_map.get(row["role"], row["role"]),
                 "store": store,
             }
         )

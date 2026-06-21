@@ -68,6 +68,8 @@ def init_db() -> None:
                 is_overdue INTEGER DEFAULT 0,
                 is_missing_evidence INTEGER DEFAULT 0,
                 has_status_conflict INTEGER DEFAULT 0,
+                correction_requested INTEGER DEFAULT 0,
+                pickup_completed INTEGER DEFAULT 0,
                 current_handler_id INTEGER,
                 registrar_id INTEGER,
                 auditor_id INTEGER,
@@ -163,6 +165,9 @@ def init_db() -> None:
                 is_returned INTEGER DEFAULT 0,
                 return_reason TEXT,
                 returned_at TIMESTAMP,
+                verified_by_phone INTEGER DEFAULT 0,
+                verified_by_id_card INTEGER DEFAULT 0,
+                handed_over INTEGER DEFAULT 0,
                 FOREIGN KEY (order_id) REFERENCES prescription_orders(id) ON DELETE CASCADE,
                 FOREIGN KEY (picked_by) REFERENCES users(id)
             )

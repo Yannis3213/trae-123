@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useAuth } from './AuthContext';
+import { useState, useEffect } from 'react';
+import { useAuth, getStoredUser } from './AuthContext';
 import { ROLE_LABELS } from '../lib/api';
 
 export function LoginForm() {
@@ -7,6 +7,13 @@ export function LoginForm() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const saved = getStoredUser();
+    if (saved && typeof window !== 'undefined') {
+      window.location.href = '/';
+    }
+  }, []);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

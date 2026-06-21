@@ -372,8 +372,8 @@ def main():
 
         cursor.execute(
             """INSERT INTO customer_pickups
-               (order_id, customer_name, id_card, phone, picked_at, picked_by)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+               (order_id, customer_name, id_card, phone, picked_at, picked_by, verified_by_phone, verified_by_id_card, handed_over)
+               VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1)""",
             (7, "患者007（本人）", "320101197703030007", "13700000007",
              datetime.now().isoformat(), 4),
         )
@@ -384,8 +384,116 @@ def main():
             (7, "pickup_confirm", 4, "张店员", "顾客本人凭身份证取药，身份核验通过"),
         )
 
-    print("[2/3] 演示数据填充完成 ✓")
-    print("[3/3] 索引与约束建立完成 ✓")
+        for oid in (8, 9):
+            cursor.execute(
+                """UPDATE prescription_items SET is_picked = 1, picked_at = ?, picked_by = ?
+                   WHERE order_id = ?""",
+                (datetime.now().isoformat(), 5, oid),
+            )
+            cursor.execute(
+                """INSERT INTO audit_trails
+                   (order_id, action, from_status, to_status, operator_id, operator_name, remark)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (oid, "pick_drug", "pending_review", "pending_review",
+                 5, "赵药师", "执业药师完成处方药品全部拣配（3/3）"),
+            )
+            clerk_id = 4
+            cursor.execute(
+                """INSERT INTO customer_pickups
+                   (order_id, customer_name, id_card, phone, picked_at, picked_by, verified_by_phone, verified_by_id_card, handed_over)
+                   VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1)""",
+                (oid, f"患者{oid:03d}（本人）", f"320101196{oid}0606{oid:04d}",
+                 f"1360000{oid:04d}", datetime.now().isoformat(), clerk_id),
+            )
+            cursor.execute(
+                """INSERT INTO audit_trails
+                   (order_id, action, from_status, to_status, operator_id, operator_name, remark)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (oid, "pickup_confirm", "pending_review", "followed_up",
+                 clerk_id, "张店员" if clerk_id == 4 else "刘店员",
+                 "顾客本人凭身份证取药，身份核验通过，取药完成"),
+            )
+
+        for oid in (4, 5, 6, 11):
+            cursor.execute(
+                """INSERT INTO audit_trails
+                   (order_id, action, from_status, to_status, operator_id, operator_name, remark)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (oid, "supplement_record", "transferred", "transferred",
+                 1, "李登记", "处方登记员补充审核所需资料：处方明细清单"),
+            )
+            if oid == 5:
+                cursor.execute(
+                    """INSERT INTO prescription_records
+                       (order_id, record_type, source, content, submitted_by, is_supplementary)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (oid, "missing_evidence_note", "处方登记员补录",
+                     "备注：已电话联系患者补交身份证复印件，预计明日送达，暂标记为缺证据待补。——李登记",
+                     1, 1),
+                )
+            if oid == 6:
+                cursor.execute(
+                    """INSERT INTO audit_trails
+                       (order_id, action, from_status, to_status, operator_id, operator_name, remark)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (oid, "overdue_warning", "transferred", "transferred",
+                     2, "孙主任", "系统标记：处方已超过72小时未办理，请优先处理"),
+                )
+
+        for oid in (10, 12):
+            registrar_id = 1 if oid == 10 else 8
+            registrar_name = "李登记" if oid == 10 else "陈登记"
+            cursor.execute(
+                """INSERT INTO audit_trails
+                   (order_id, action, from_status, to_status, operator_id, operator_name, remark)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (oid, "supplement_record", "correction_requested", "correction_requested",
+                 registrar_id, registrar_name,
+                 "处方登记员已按补正要求补充：血糖监测记录7天（订单10）/ 就诊记录核对（订单12）"),
+            )
+            cursor.execute(
+                """INSERT INTO prescription_records
+                   (order_id, record_type, source, content, submitted_by, is_supplementary)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (oid, "correction_supplement", "处方登记员补录",
+                 f"补正资料：{'血糖监测记录7天，空腹血糖控制在7.2-8.5mmol/L' if oid == 10 else '患者近期就诊记录核对，处方日期与诊断时间线一致，确认为过敏性鼻炎反复发作'}，提交人：{registrar_name}",
+                 registrar_id, 1),
+            )
+
+        for oid in (13,):
+            cursor.execute(
+                """UPDATE prescription_items SET is_picked = 1, picked_at = ?, picked_by = ?
+                   WHERE order_id = ? AND id IN (SELECT id FROM prescription_items WHERE order_id = ? LIMIT 2)""",
+                (datetime.now().isoformat(), 5, oid, oid),
+            )
+            cursor.execute(
+                """INSERT INTO audit_trails
+                   (order_id, action, from_status, to_status, operator_id, operator_name, remark)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (oid, "pick_drug", "transferred", "transferred",
+                 5, "赵药师", "执业药师完成部分拣配（2/3），第3种药品库存不足待调货"),
+            )
+            cursor.execute(
+                """INSERT INTO audit_trails
+                   (order_id, action, from_status, to_status, operator_id, operator_name, remark)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (oid, "status_conflict_warning", "pending_review", "pending_review",
+                 3, "王复核", "状态冲突警告：审核已通过但拣配未完成（3种药品仅完成2种），请执业药师确认拣配完整性后再复核归档"),
+            )
+
+        cursor.execute(
+            """UPDATE prescription_orders SET pickup_completed = 1 WHERE id IN (7, 8, 9)""",
+        )
+
+        for oid in (4, 6, 11):
+            cursor.execute(
+                """UPDATE prescription_items SET is_picked = 1, picked_at = ?, picked_by = ?
+                   WHERE order_id = ?""",
+                (datetime.now().isoformat(), 5, oid),
+            )
+
+        print("[2/3] 演示数据填充完成 ✓")
+        print("[3/3] 索引与约束建立完成 ✓")
 
     print("\n" + "=" * 60)
     print("  初始化完成！演示账号：")

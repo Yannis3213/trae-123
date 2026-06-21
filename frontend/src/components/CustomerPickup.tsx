@@ -2,6 +2,12 @@ import { useEffect, useState } from 'react';
 import { api, STATUS_LABELS, STATUS_COLORS } from '../lib/api';
 import { useRequireAuth } from './AuthContext';
 
+function getQueryParam(name: string): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  return params.get(name);
+}
+
 export function CustomerPickup() {
   useRequireAuth();
   const [list, setList] = useState<any[]>([]);
@@ -20,6 +26,19 @@ export function CustomerPickup() {
   };
 
   useEffect(() => { fetchData(); }, []);
+
+  useEffect(() => {
+    if (list.length > 0) {
+      const orderIdParam = getQueryParam('order_id');
+      if (orderIdParam) {
+        const oid = parseInt(orderIdParam, 10);
+        const found = list.find((o) => o.id === oid);
+        if (found) {
+          selectItem(found);
+        }
+      }
+    }
+  }, [list]);
 
   const selectItem = (it: any) => {
     setSelectedId(it.id);

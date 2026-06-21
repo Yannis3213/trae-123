@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Optional
 
 from app.database import get_connection
-from app.auth import require_roles, get_current_user
+from app.auth import require_roles, get_current_user, require_authenticated
 
 
 STATUS_MAP = {
@@ -19,10 +19,12 @@ STATUS_MAP = {
 }
 
 ROLE_ACTIONS = {
-    "prescription_registrar": ["request_correction", "resubmit", "supplement_record"],
+    "prescription_registrar": ["request_correction", "resubmit", "supplement_record", "pick_drug", "confirm_pickup", "return_pickup"],
     "prescription_auditor": ["assign", "audit_pass", "audit_fail", "request_correction"],
     "chain_reviewer": ["archive", "reject_archive", "follow_up"],
-    "regional_manager": [],
+    "regional_manager": ["view_all"],
+    "store_clerk": ["supplement_record", "pick_drug", "confirm_pickup", "return_pickup"],
+    "licensed_pharmacist": ["audit_view", "pick_drug"],
 }
 
 
@@ -35,7 +37,6 @@ def _map_status(status: str) -> str:
 
 
 def _get_allowed_actions(status: str, role: str) -> list:
-    base = ROLE_ACTIONS.get(role, [])
     allowed = []
     if role == "prescription_registrar":
         if status == "correction_requested":
@@ -54,14 +55,24 @@ def _get_allowed_actions(status: str, role: str) -> list:
             allowed.extend(["follow_up"])
     elif role == "regional_manager":
         allowed = ["view_all"]
+    elif role == "store_clerk":
+        if status in ("pending_assign", "correction_requested"):
+            allowed.extend(["supplement_record"])
+        if status in ("transferred", "pending_review", "followed_up"):
+            allowed.extend(["pick_drug"])
+        if status in ("pending_review", "followed_up"):
+            allowed.extend(["confirm_pickup"])
+    elif role == "licensed_pharmacist":
+        if status in ("transferred", "pending_review", "followed_up"):
+            allowed.extend(["pick_drug", "audit_view"])
     return allowed
 
 
+@require_authenticated
 async def list_orders(request: Request):
-    user = get_current_user(request)
-    if not user:
-        return JSONResponse({"error": "未登录"}, status_code=401)
+    user = request.state.user
     role = user["role"]
+    user_id = user["user_id"]
 
     params = request.query_params
     status_filter = params.get("status")
@@ -87,8 +98,7 @@ async def list_orders(request: Request):
         like_term = f"%{keyword}%"
         where_args.extend([like_term, like_term, like_term])
 
-    if role == "store_clerk" or role == "licensed_pharmacist" or role == "prescription_registrar":
-        user_id = user["user_id"]
+    if role in ("store_clerk", "licensed_pharmacist", "prescription_registrar"):
         with get_connection() as conn:
             urow = conn.execute("SELECT store_id FROM users WHERE id = ?", (user_id,)).fetchone()
             if urow and urow["store_id"]:
@@ -153,10 +163,9 @@ async def list_orders(request: Request):
         )
 
 
+@require_authenticated
 async def order_detail(request: Request):
-    user = get_current_user(request)
-    if not user:
-        return JSONResponse({"error": "未登录"}, status_code=401)
+    user = request.state.user
     role = user["role"]
 
     order_id = request.path_params["order_id"]
@@ -235,16 +244,18 @@ async def order_detail(request: Request):
         ).fetchone()
         order["pickup"] = _row_to_dict(pickup) if pickup else None
 
-        if role in ("regional_manager", "prescription_auditor", "chain_reviewer"):
+        if role in ("regional_manager", "prescription_auditor", "chain_reviewer", "licensed_pharmacist"):
             clerk_actions = conn.execute(
-                """SELECT at.* FROM audit_trails at
+                """SELECT at.*, u.real_name AS operator_name
+                   FROM audit_trails at
                    LEFT JOIN users u ON at.operator_id = u.id
                    WHERE at.order_id = ? AND u.role IN ('store_clerk', 'prescription_registrar')
                    ORDER BY at.created_at""",
                 (order_id,),
             ).fetchall()
             pharmacist_actions = conn.execute(
-                """SELECT at.* FROM audit_trails at
+                """SELECT at.*, u.real_name AS operator_name
+                   FROM audit_trails at
                    LEFT JOIN users u ON at.operator_id = u.id
                    WHERE at.order_id = ? AND u.role = 'licensed_pharmacist'
                    ORDER BY at.created_at""",
@@ -256,7 +267,7 @@ async def order_detail(request: Request):
         return JSONResponse(order)
 
 
-@require_roles("prescription_registrar")
+@require_roles("prescription_registrar", "store_clerk")
 async def add_record(request: Request):
     user = request.state.user
     order_id = request.path_params["order_id"]
@@ -301,7 +312,7 @@ async def add_record(request: Request):
         return JSONResponse({"ok": True, "message": "记录添加成功"})
 
 
-@require_roles("prescription_registrar", "prescription_auditor", "chain_reviewer")
+@require_roles("prescription_registrar", "prescription_auditor", "chain_reviewer", "store_clerk", "licensed_pharmacist")
 async def update_status(request: Request):
     user = request.state.user
     order_id = request.path_params["order_id"]
@@ -323,13 +334,15 @@ async def update_status(request: Request):
         ("chain_reviewer", "archive"): ("pending_review", "followed_up"),
         ("chain_reviewer", "reject_archive"): ("pending_review", "transferred"),
         ("chain_reviewer", "follow_up"): (None, None),
+        ("store_clerk", "confirm_pickup"): ("pending_review", "followed_up"),
+        ("store_clerk", "return_pickup"): (None, "pending_review"),
     }
 
     transition = status_transitions.get((role, action))
-    if not transition:
+    if not transition and action not in ("pick_drug", "audit_view"):
         return JSONResponse({"error": "无权限或非法操作"}, status_code=403)
 
-    from_expected, to_status = transition
+    from_expected, to_status = (None, None) if action in ("pick_drug", "audit_view") else transition
 
     with get_connection() as conn:
         current = conn.execute(
@@ -355,9 +368,39 @@ async def update_status(request: Request):
             "archive": "复核归档",
             "reject_archive": "复核驳回",
             "follow_up": "回访登记",
+            "pick_drug": "药品拣配",
+            "confirm_pickup": "确认取药",
+            "return_pickup": "退回取药",
+            "audit_view": "审核查看",
         }
 
-        if action == "request_correction" and role == "prescription_auditor":
+        if action == "pick_drug":
+            item_id = body.get("item_id")
+            if not item_id:
+                return JSONResponse({"error": "药品明细ID不能为空"}, status_code=400)
+            conn.execute(
+                "UPDATE prescription_items SET is_picked = 1, picked_at = CURRENT_TIMESTAMP, picked_by = ? WHERE id = ? AND order_id = ?",
+                (user["user_id"], item_id, order_id),
+            )
+            from_status = current["status"]
+            to_status = from_status
+        elif action == "confirm_pickup":
+            pickup_time = body.get("pickup_time", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            conn.execute(
+                """INSERT INTO customer_pickups
+                   (order_id, picked_by, pickup_time, verified_by_phone, verified_by_id_card, handed_over)
+                   VALUES (?, ?, ?, 1, 1, 1)""",
+                (order_id, user["user_id"], pickup_time),
+            )
+            from_status = current["status"]
+        elif action == "return_pickup":
+            conn.execute(
+                "UPDATE customer_pickups SET is_returned = 1, returned_at = CURRENT_TIMESTAMP, return_reason = ? WHERE order_id = ?",
+                (remark or "用户退回", order_id),
+            )
+            from_status = current["status"]
+            to_status = "pending_review"
+        elif action == "request_correction" and role == "prescription_auditor":
             correction_desc = body.get("correction_description", "")
             conn.execute(
                 """INSERT INTO correction_requests
@@ -366,8 +409,7 @@ async def update_status(request: Request):
                 (order_id, user["user_id"], "audit_requested", correction_desc or remark or "资料不齐"),
             )
             to_status = "correction_requested"
-
-        if action == "follow_up":
+        elif action == "follow_up":
             contact_method = body.get("contact_method", "电话")
             contact_result = body.get("contact_result", "")
             if not contact_result:
@@ -392,6 +434,8 @@ async def update_status(request: Request):
             elif role == "chain_reviewer" and action == "archive":
                 update_fields.append("reviewer_id = ?")
                 update_args.append(user["user_id"])
+            elif role == "store_clerk" and action == "confirm_pickup":
+                update_fields.append("pickup_completed = 1")
             update_fields.append("status = ?")
             update_args.append(to_status)
             update_args.append(order_id)
