@@ -9,7 +9,7 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     api.fetchNotifications()
-      .then(setNotifications)
+      .then(res => setNotifications(res.list))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);

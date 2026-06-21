@@ -9,6 +9,7 @@ export interface User {
   username: string;
   role: UserRole;
   displayName: string;
+  createdAt: string;
 }
 
 export interface InspectionForm {
@@ -73,9 +74,14 @@ export interface AnomalyRecord {
   createdAt: string;
 }
 
+export interface ItemGroup {
+  original: InspectionItem;
+  supplements: InspectionItem[];
+}
+
 export interface InspectionDetail {
   form: InspectionForm;
-  items: InspectionItem[];
+  items: ItemGroup[];
   supplements: SupplementRecord[];
   statusHistory: StatusLog[];
   anomalyRecords: AnomalyRecord[];
@@ -94,4 +100,10 @@ export interface Notification {
   message: string;
   isRead: boolean;
   createdAt: string;
+}
+
+export interface StatisticsResponse {
+  byStatus: Record<string, number>;
+  byStation: Record<string, number>;
+  recentAnomalies: AnomalyRecord[];
 }

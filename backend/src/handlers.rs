@@ -321,7 +321,7 @@ fn get_status_transition(action: &str, current_status: &str) -> Result<String, A
             Ok("inspecting".to_string())
         }
         "complete_normal" => {
-            if current_status != "inspecting" {
+            if current_status != "inspecting" && current_status != "repair_accepted" {
                 return Err(AppError::Conflict("status_conflict".to_string()));
             }
             Ok("normal_complete".to_string())
@@ -574,6 +574,17 @@ pub async fn action_inspection(
         conn.execute(
             "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
             params![id, inspector_id, format!("巡检单 {} 已被退回", id)],
+        )?;
+    }
+
+    if body.action == "complete_normal" {
+        let inspector_id: i64 = conn
+            .query_row("SELECT inspector_id FROM inspection_forms WHERE id = ?", params![id], |row| row.get(0))
+            .unwrap_or(0);
+
+        conn.execute(
+            "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
+            params![id, inspector_id, format!("巡检单 {} 已完成", id)],
         )?;
     }
 

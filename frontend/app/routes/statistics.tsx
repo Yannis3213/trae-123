@@ -1,12 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "@remix-run/react";
+import type { StatisticsResponse } from "~/utils/types";
 import * as api from "~/utils/api";
-
-interface StatData {
-  byStatus?: Record<string, number>;
-  byStation?: Record<string, number>;
-  recentAnomalies?: Array<{ type: string; count: number }>;
-}
 
 const STATUS_LABELS: Record<string, string> = {
   pending_sign: "待签收", inspecting: "巡检中", anomaly_reported: "异常上报",
@@ -21,12 +16,12 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function StatisticsPage() {
-  const [stats, setStats] = useState<StatData | null>(null);
+  const [stats, setStats] = useState<StatisticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     api.fetchStatistics()
-      .then(data => setStats(data as StatData))
+      .then(setStats)
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
@@ -91,10 +86,11 @@ export default function StatisticsPage() {
             <div style={{ color: "#999", fontSize: 13 }}>暂无数据</div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {recentAnomalies.map((a, i) => (
-                <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0" }}>
-                  <span style={{ fontSize: 13 }}>{a.type}</span>
-                  <span style={{ marginLeft: "auto", fontSize: 13, fontWeight: 600, color: "#d32f2f" }}>{a.count} 次</span>
+              {recentAnomalies.map((a) => (
+                <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid #eee" }}>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: "#d32f2f" }}>{a.anomalyType}</span>
+                  <span style={{ fontSize: 12, color: "#666", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.anomalyReason}</span>
+                  <span style={{ fontSize: 11, color: "#999" }}>{new Date(a.createdAt).toLocaleDateString("zh-CN")}</span>
                 </div>
               ))}
             </div>

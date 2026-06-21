@@ -34,7 +34,6 @@ const COLUMNS: ColumnDef[] = [
   { key: "done", title: "已完成", statuses: ["normal_complete", "returned"] },
 ];
 
-
 export default function Index() {
   const [user, setUser] = useState<User | null>(null);
   const [forms, setForms] = useState<InspectionForm[]>([]);
@@ -42,8 +41,11 @@ export default function Index() {
   const [loginError, setLoginError] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [modal, setModal] = useState<{ type: string; formId: number } | null>(null);
-  const [reason, setReason] = useState("");
-  const [supplementItems, setSupplementItems] = useState<Array<{ itemId: number; value: string }>>([]);
+  const [anomalyType, setAnomalyType] = useState("");
+  const [anomalyReason, setAnomalyReason] = useState("");
+  const [returnReason, setReturnReason] = useState("");
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [correctionItems, setCorrectionItems] = useState<Array<{ itemId: number; checkValue: string }>>([]);
   const [batchResults, setBatchResults] = useState<BatchResult[] | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -56,9 +58,11 @@ export default function Index() {
 
   const loadForms = useCallback(async () => {
     try {
-      const data = await api.fetchForms();
-      setForms(data);
-    } catch {}
+      const data = await api.fetchForms({ page_size: "100" });
+      setForms(data.list);
+    } catch (err) {
+      console.error(err);
+    }
     setLoading(false);
   }, []);
 
@@ -89,14 +93,17 @@ export default function Index() {
     setSelected(new Set());
   };
 
-  const doAction = async (formId: number, action: string, extra?: Record<string, unknown>) => {
+  const doAction = async (formId: number, action: string, data?: Record<string, unknown>) => {
     setActionLoading(true);
     try {
-      await api.updateFormStatus(formId, { action, ...extra });
+      await api.submitAction(formId, action, data);
       await loadForms();
       setModal(null);
-      setReason("");
-      setSupplementItems([]);
+      setAnomalyType("");
+      setAnomalyReason("");
+      setReturnReason("");
+      setCorrectionReason("");
+      setCorrectionItems([]);
     } catch (err) {
       alert((err as Error).message);
     }
@@ -111,12 +118,12 @@ export default function Index() {
     });
   };
 
-  const doBatch = async (action: string) => {
+  const doBatch = async (action: string, data?: Record<string, unknown>) => {
     if (selected.size === 0) return;
     setActionLoading(true);
     try {
-      const results = await api.batchAction({ formIds: Array.from(selected), action });
-      setBatchResults(results);
+      const res = await api.batchAction(Array.from(selected), action, data);
+      setBatchResults(res.results);
       setSelected(new Set());
       await loadForms();
     } catch (err) {
@@ -146,19 +153,47 @@ export default function Index() {
   const columnForms = (col: ColumnDef) => forms.filter(f => col.statuses.includes(f.status));
 
   const selectedForms = forms.filter(f => selected.has(f.id));
-  const batchActionLabel = () => {
-    if (selectedForms.length === 0) return "";
-    const s = selectedForms[0].status;
-    if (s === "pending_sign") return "批量签收";
-    if (s === "repair_submitted") return "批量验收";
-    return "";
+  const getBatchAction = () => {
+    if (selectedForms.length === 0) return { label: "", key: "" };
+    const firstStatus = selectedForms[0].status;
+    if (firstStatus === "pending_sign") return { label: "批量签收", key: "sign" };
+    if (firstStatus === "repair_submitted") return { label: "批量验收", key: "accept_repair" };
+    return { label: "", key: "" };
   };
-  const batchActionKey = () => {
-    if (selectedForms.length === 0) return "";
-    const s = selectedForms[0].status;
-    if (s === "pending_sign") return "sign";
-    if (s === "repair_submitted") return "accept";
-    return "";
+  const batchAction = getBatchAction();
+
+  const openModal = (type: string, formId: number) => {
+    setModal({ type, formId });
+    setAnomalyType("");
+    setAnomalyReason("");
+    setReturnReason("");
+    setCorrectionReason("");
+    setCorrectionItems([]);
+  };
+
+  const handleModalSubmit = () => {
+    if (!modal) return;
+    const { type, formId } = modal;
+    if (type === "report_anomaly") {
+      if (!anomalyType || !anomalyReason) {
+        alert("请填写异常类型和原因");
+        return;
+      }
+      doAction(formId, "report_anomaly", { anomaly_type: anomalyType, anomaly_reason: anomalyReason });
+    } else if (type === "return") {
+      if (!returnReason) {
+        alert("请填写退回原因");
+        return;
+      }
+      doAction(formId, "return", { return_reason: returnReason });
+    } else if (type === "correct") {
+      if (!correctionReason) {
+        alert("请填写补正原因");
+        return;
+      }
+      const items = correctionItems.map(i => ({ item_id: i.itemId, check_value: i.checkValue }));
+      doAction(formId, "correct", { correction_reason: correctionReason, items });
+    }
   };
 
   return (
@@ -179,9 +214,9 @@ export default function Index() {
       {selected.size > 0 && (
         <div style={{ background: "#e3f2fd", padding: "8px 24px", display: "flex", alignItems: "center", gap: 12, borderBottom: "1px solid #90caf9" }}>
           <span style={{ fontSize: 14 }}>已选择 {selected.size} 项</span>
-          {batchActionLabel() && (
-            <button onClick={() => doBatch(batchActionKey())} disabled={actionLoading} style={{ background: "#1a237e", color: "#fff", border: "none", borderRadius: 4, padding: "6px 16px", cursor: "pointer", fontSize: 13 }}>
-              {batchActionLabel()}
+          {batchAction.label && (
+            <button onClick={() => doBatch(batchAction.key)} disabled={actionLoading} style={{ background: "#1a237e", color: "#fff", border: "none", borderRadius: 4, padding: "6px 16px", cursor: "pointer", fontSize: 13 }}>
+              {batchAction.label}
             </button>
           )}
           <button onClick={() => setSelected(new Set())} style={{ background: "#fff", border: "1px solid #ccc", borderRadius: 4, padding: "6px 12px", cursor: "pointer", fontSize: 13 }}>取消选择</button>
@@ -206,9 +241,7 @@ export default function Index() {
                     onToggle={() => toggleSelect(form.id)}
                     onAction={(action) => {
                       if (action === "report_anomaly" || action === "return" || action === "correct") {
-                        setModal({ type: action, formId: form.id });
-                        setReason("");
-                        setSupplementItems([]);
+                        openModal(action, form.id);
                       } else {
                         doAction(form.id, action);
                       }
@@ -230,29 +263,78 @@ export default function Index() {
               {modal.type === "return" && "退回表单"}
               {modal.type === "correct" && "补正"}
             </h3>
-            <div style={{ marginBottom: 12 }}>
-              <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>原因</label>
-              <textarea value={reason} onChange={e => setReason(e.target.value)} rows={3} style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc", fontSize: 14, boxSizing: "border-box" }} />
-            </div>
-            {modal.type === "correct" && (
+            {modal.type === "report_anomaly" && (
+              <>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>异常类型</label>
+                  <input
+                    value={anomalyType}
+                    onChange={e => setAnomalyType(e.target.value)}
+                    placeholder="如：设备损坏、充电故障"
+                    style={{ width: "100%", padding: "8px 10px", borderRadius: 4, border: "1px solid #ccc", fontSize: 14, boxSizing: "border-box" }}
+                  />
+                </div>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>异常原因</label>
+                  <textarea
+                    value={anomalyReason}
+                    onChange={e => setAnomalyReason(e.target.value)}
+                    rows={3}
+                    placeholder="请详细描述异常情况"
+                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc", fontSize: 14, boxSizing: "border-box" }}
+                  />
+                </div>
+              </>
+            )}
+            {modal.type === "return" && (
               <div style={{ marginBottom: 12 }}>
-                <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>补正数据 (每行: 项目ID=补正值)</label>
-                <textarea value={supplementItems.map(i => `${i.itemId}=${i.value}`).join("\n")} onChange={e => {
-                  const lines = e.target.value.split("\n").filter(l => l.includes("="));
-                  setSupplementItems(lines.map(l => { const [k, ...v] = l.split("="); return { itemId: Number(k), value: v.join("=") }; }));
-                }} rows={4} placeholder="1=正常&#10;2=3.5V" style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc", fontSize: 14, boxSizing: "border-box" }} />
+                <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>退回意见</label>
+                <textarea
+                  value={returnReason}
+                  onChange={e => setReturnReason(e.target.value)}
+                  rows={3}
+                  placeholder="请填写退回原因"
+                  style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc", fontSize: 14, boxSizing: "border-box" }}
+                />
               </div>
             )}
+            {modal.type === "correct" && (
+              <>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>补正原因</label>
+                  <textarea
+                    value={correctionReason}
+                    onChange={e => setCorrectionReason(e.target.value)}
+                    rows={2}
+                    placeholder="请填写补正原因"
+                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc", fontSize: 14, boxSizing: "border-box" }}
+                  />
+                </div>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>补正项目（每行: 项目ID=补正值）</label>
+                  <textarea
+                    value={correctionItems.map(i => `${i.itemId}=${i.checkValue}`).join("\n")}
+                    onChange={e => {
+                      const lines = e.target.value.split("\n").filter(l => l.includes("="));
+                      setCorrectionItems(lines.map(l => {
+                        const [k, ...v] = l.split("=");
+                        return { itemId: Number(k.trim()), checkValue: v.join("=").trim() };
+                      }));
+                    }}
+                    rows={4}
+                    placeholder="1=已修复&#10;2=正常"
+                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc", fontSize: 14, boxSizing: "border-box" }}
+                  />
+                </div>
+              </>
+            )}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button onClick={() => { setModal(null); setReason(""); }} style={btnSecondary}>取消</button>
-              <button onClick={() => {
-                const actionMap: Record<string, string> = { report_anomaly: "report_anomaly", return: "return", correct: "correct" };
-                const extra: Record<string, unknown> = { reason };
-                if (modal.type === "correct" && supplementItems.length > 0) {
-                  extra.items = supplementItems;
-                }
-                doAction(modal.formId, actionMap[modal.type], extra);
-              }} disabled={actionLoading || !reason} style={btnPrimary}>
+              <button onClick={() => { setModal(null); }} style={btnSecondary}>取消</button>
+              <button
+                onClick={handleModalSubmit}
+                disabled={actionLoading}
+                style={btnPrimary}
+              >
                 {actionLoading ? "处理中..." : "确认"}
               </button>
             </div>
@@ -267,7 +349,7 @@ export default function Index() {
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {batchResults.map(r => (
                 <div key={r.id} style={{ padding: "8px 12px", borderRadius: 4, background: r.success ? "#e8f5e9" : "#ffebee", fontSize: 14 }}>
-                  表单 #{r.id}: {r.success ? "成功" : `失败 - ${r.error ? ERROR_LABELS[r.error] : "未知错误"}`}
+                  表单 #{r.id}: {r.success ? "成功" : `失败 - ${r.error ? ERROR_LABELS[r.error] || r.error : "未知错误"}`}
                 </div>
               ))}
             </div>
@@ -319,7 +401,7 @@ function FormCard({ form, isSelected, onToggle, onAction }: { form: InspectionFo
         )}
         {form.status === "inspecting" && (
           <>
-            <button onClick={() => onAction("complete")} style={cardBtn("#388e3c")}>正常完成</button>
+            <button onClick={() => onAction("complete_normal")} style={cardBtn("#388e3c")}>正常完成</button>
             <button onClick={() => onAction("report_anomaly")} style={cardBtn("#f57c00")}>异常上报</button>
           </>
         )}
@@ -335,11 +417,11 @@ function FormCard({ form, isSelected, onToggle, onAction }: { form: InspectionFo
             <button onClick={() => onAction("return")} style={cardBtn("#e64a19")}>退回</button>
           </>
         )}
+        {form.status === "repair_accepted" && (
+          <button onClick={() => onAction("complete_normal")} style={cardBtn("#388e3c")}>完成</button>
+        )}
         {form.status === "returned" && (
           <button onClick={() => onAction("correct")} style={cardBtn("#fbc02d")}>补正</button>
-        )}
-        {form.status === "correcting" && (
-          <button onClick={() => onAction("submit_correction")} style={cardBtn("#1976d2")}>提交补正</button>
         )}
       </div>
     </div>

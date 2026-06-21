@@ -29,9 +29,7 @@ export default function ExportPage() {
     try {
       const params: Record<string, string> = {};
       if (status) params.status = status;
-      if (station) params.stationName = station;
-      if (dateFrom) params.dateFrom = dateFrom;
-      if (dateTo) params.dateTo = dateTo;
+      if (station) params.station = station;
       const blob = await api.exportCsv(params);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
