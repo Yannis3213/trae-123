@@ -38,66 +38,18 @@ import { formatDateShort, isNearDue, isOverdue, getDueStatus, isUrgent } from '.
 
 const { Title } = Typography
 
-const mockStats = {
-  total: 128,
-  my_pending: 15,
-  status_counts: {
-    '待补正': 15,
-    '办理中': 42,
-    '复核中': 23,
-    '已办结': 38,
-    '已归档': 10
-  },
-  priority_counts: {
-    '高': 30,
-    '中': 68,
-    '低': 30
-  },
-  date_counts: {
-    overdue: 5,
-    urgent: 8,
-    normal: 115
-  }
+const emptyStats = {
+  total: 0,
+  my_pending: 0,
+  status_counts: {},
+  priority_counts: {},
+  date_counts: { overdue: 0, urgent: 0, normal: 0 }
 }
-
-const mockRecent = Array.from({ length: 8 }).map((_, i) => {
-  const statusOrder = [STATUS.PENDING_RECTIFY, STATUS.IN_PROGRESS, STATUS.IN_PROGRESS, STATUS.UNDER_REVIEW, STATUS.COMPLETED, STATUS.PENDING_RECTIFY, STATUS.UNDER_REVIEW, STATUS.COMPLETED]
-  const priorityOrder = [PRIORITY.HIGH, PRIORITY.MEDIUM, PRIORITY.HIGH, PRIORITY.LOW, PRIORITY.MEDIUM, PRIORITY.HIGH, PRIORITY.MEDIUM, PRIORITY.LOW]
-  const dayOffsets = [1, 7, -1, 2, -10, 15, 3, -5]
-  const dueDate = new Date(Date.now() + 86400000 * dayOffsets[i])
-  const status = statusOrder[i]
-  return {
-    id: `T${2024001 + i}`,
-    ticket_no: `T${2024001 + i}`,
-    title: [
-      '客户A系统升级需求',
-      '客户B数据导入功能',
-      '客户C报表定制开发',
-      '客户D权限系统改造',
-      '客户E移动端适配',
-      '客户F接口对接',
-      '客户G性能优化',
-      '客户H安全审计'
-    ][i],
-    customer_name: ['北京科技', '上海实业', '广州贸易', '深圳金融', '杭州电商', '成都物流', '武汉制造', '南京教育'][i],
-    priority: priorityOrder[i],
-    status,
-    due_date: dueDate.toISOString(),
-    csm_name: '张三',
-    delivery_name: status !== STATUS.PENDING_RECTIFY ? '李四' : null,
-    leader_name: status === STATUS.UNDER_REVIEW || status === STATUS.COMPLETED ? '王五' : null,
-    current_handler_role: status === STATUS.PENDING_RECTIFY ? ROLE.CSM :
-      status === STATUS.IN_PROGRESS ? ROLE.CONSULTANT :
-      status === STATUS.UNDER_REVIEW ? ROLE.LEADER : null,
-    date_group: getDueStatus(dueDate),
-    created_at: new Date(Date.now() - 86400000 * i * 2).toISOString()
-  }
-})
 
 function Dashboard() {
   const [loading, setLoading] = useState(false)
-  const [stats, setStats] = useState(mockStats)
-  const [recent, setRecent] = useState(mockRecent)
+  const [stats, setStats] = useState(emptyStats)
+  const [recent, setRecent] = useState([])
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -112,7 +64,16 @@ function Dashboard() {
         setStats(result.data)
       }
     } catch (err) {
-      console.log('使用模拟统计数据')
+      console.error('获取统计数据失败', err)
+      setStats(emptyStats)
+    }
+    try {
+      const result = await ticketApi.list({ page: 1, per_page: 8 })
+      const data = result?.data || {}
+      setRecent(data.list || [])
+    } catch (err) {
+      console.error('获取最近列表失败', err)
+      setRecent([])
     } finally {
       setLoading(false)
     }

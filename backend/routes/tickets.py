@@ -179,6 +179,13 @@ def get_statistics(current_user):
                 DemandTicket.status.in_(['复核中'])
             ).count()
 
+        recent = DemandTicket.query.order_by(DemandTicket.updated_at.desc()).limit(5).all()
+        recent_data = []
+        for t in recent:
+            d = t.to_dict()
+            d['date_group'] = get_date_info(t)
+            recent_data.append(d)
+
         return jsonify({
             'code': 200,
             'message': '获取成功',
@@ -191,7 +198,8 @@ def get_statistics(current_user):
                     'normal': normal
                 },
                 'my_pending': my_pending,
-                'total': len(all_tickets)
+                'total': len(all_tickets),
+                'recent_tickets': recent_data
             }
         }), 200
     except Exception as e:
@@ -634,6 +642,16 @@ def batch_operation(current_user):
         if not action or not ticket_ids:
             return jsonify({'code': 400, 'message': '操作类型和单据ID不能为空', 'data': None}), 400
 
+        if action == 'complete_delivery':
+            ev = extra.get('evidence_urls', [])
+            if not ev:
+                return jsonify({'code': 400, 'message': '批量完成办理需上传证据附件', 'data': None}), 400
+
+        if action == 'review_reject':
+            reason = extra.get('anomaly_reason', '').strip()
+            if not reason:
+                return jsonify({'code': 400, 'message': '批量复核驳回需填写异常原因', 'data': None}), 400
+
         valid_actions = ['submit_delivery', 'complete_delivery', 'review_pass', 'review_reject', 'archive', 'rectify']
         if action not in valid_actions:
             return jsonify({'code': 400, 'message': '无效的批量操作类型', 'data': None}), 400
@@ -648,103 +666,125 @@ def batch_operation(current_user):
                 ticket = DemandTicket.query.get(tid)
                 if not ticket:
                     fail_count += 1
-                    results.append({'ticket_id': tid, 'success': False, 'message': '单据不存在'})
+                    results.append({'ticket_id': tid, 'ticket_no': '', 'success': False, 'message': '单据不存在', 'fail_reason': '单据不存在', 'status_before': None, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                     continue
 
                 msg = ''
                 old_status = ticket.status
+                evidence_urls = None
+                reason = None
 
                 if action == 'submit_delivery':
                     if current_user.role not in ['CSM客户成功经理', 'LEADER客户成功负责人']:
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if ticket.status not in ['待补正', '办理中']:
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if not all([ticket.customer_contact, ticket.due_date, ticket.delivery_id]):
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '信息不完整'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '信息不完整', 'fail_reason': '信息不完整', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     ticket.status = '办理中'
                     ticket.current_handler_role = 'DELIVERY交付顾问'
-                    add_timeline(ticket.id, '提交办理', current_user, old_status, '办理中')
+                    add_timeline(ticket.id, '提交办理', current_user, old_status, '办理中', remark=extra.get('remark'))
                     msg = '提交办理成功'
 
                 elif action == 'complete_delivery':
                     if current_user.role not in ['DELIVERY交付顾问', 'LEADER客户成功负责人']:
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if ticket.status != '办理中':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
+                    evidence_urls = extra.get('evidence_urls', [])
+                    if evidence_urls:
+                        existing = ticket.get_evidence_urls()
+                        ticket.set_evidence_urls(existing + evidence_urls)
                     if not ticket.leader_id:
                         leader = User.query.filter_by(role='LEADER客户成功负责人').first()
                         if leader:
                             ticket.leader_id = leader.id
                     ticket.status = '复核中'
                     ticket.current_handler_role = 'LEADER客户成功负责人'
-                    add_timeline(ticket.id, '办理完成', current_user, old_status, '复核中')
+                    add_timeline(ticket.id, '办理完成', current_user, old_status, '复核中',
+                                 remark=extra.get('remark'), evidence=evidence_urls)
                     msg = '办理完成成功'
 
                 elif action == 'review_pass':
                     if current_user.role != 'LEADER客户成功负责人':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if ticket.status != '复核中':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     ticket.status = '已办结'
                     ticket.current_handler_role = None
                     ticket.anomaly_reason = None
-                    add_timeline(ticket.id, '复核通过', current_user, old_status, '已办结')
+                    add_timeline(ticket.id, '复核通过', current_user, old_status, '已办结', remark=extra.get('remark'))
                     msg = '复核通过成功'
 
                 elif action == 'review_reject':
                     if current_user.role != 'LEADER客户成功负责人':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     if ticket.status != '复核中':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     reason = extra.get('anomaly_reason', '批量复核驳回')
                     ticket.status = '待补正'
                     ticket.current_handler_role = 'CSM客户成功经理'
                     ticket.anomaly_reason = reason
-                    add_timeline(ticket.id, '复核驳回', current_user, old_status, '待补正', anomaly_reason=reason)
+                    add_timeline(ticket.id, '复核驳回', current_user, old_status, '待补正',
+                                 remark=extra.get('remark'), anomaly_reason=reason)
                     msg = '复核驳回成功'
 
                 elif action == 'archive':
+                    if current_user.role not in ['LEADER客户成功负责人', 'CSM客户成功经理']:
+                        fail_count += 1
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': '无权限', 'fail_reason': '无权限', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
+                        continue
                     if ticket.status != '已办结':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     ticket.status = '已归档'
                     ticket.current_handler_role = None
-                    add_timeline(ticket.id, '归档', current_user, old_status, '已归档')
+                    add_timeline(ticket.id, '归档', current_user, old_status, '已归档', remark=extra.get('remark'))
                     msg = '归档成功'
 
                 elif action == 'rectify':
                     if ticket.status != '待补正':
                         fail_count += 1
-                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}'})
+                        results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': False, 'message': f'状态不允许: {ticket.status}', 'fail_reason': f'状态不允许: {ticket.status}', 'status_before': ticket.status, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
                         continue
                     add_timeline(ticket.id, '补正', current_user, old_status, '待补正', remark=extra.get('remark'))
                     msg = '补正成功'
 
                 success_count += 1
-                results.append({'ticket_id': tid, 'ticket_no': ticket.ticket_no, 'success': True, 'message': msg})
+                results.append({
+                    'ticket_id': tid,
+                    'ticket_no': ticket.ticket_no,
+                    'success': True,
+                    'message': msg,
+                    'fail_reason': None,
+                    'status_before': old_status,
+                    'status_after': ticket.status,
+                    'evidence': evidence_urls if action in ['complete_delivery'] else None,
+                    'anomaly_reason': reason if action == 'review_reject' else None
+                })
 
             except Exception as inner_e:
                 fail_count += 1
-                results.append({'ticket_id': tid, 'success': False, 'message': f'处理异常: {str(inner_e)}'})
+                results.append({'ticket_id': tid, 'ticket_no': '', 'success': False, 'message': f'处理异常: {str(inner_e)}', 'fail_reason': f'处理异常: {str(inner_e)}', 'status_before': None, 'status_after': None, 'evidence': None, 'anomaly_reason': None})
 
         db.session.flush()
 

@@ -11,8 +11,8 @@ import {
   Button,
   Space,
   Spin,
-  Descriptions,
-  Result
+  Result,
+  message
 } from 'antd'
 import {
   ArrowLeftOutlined,
@@ -33,51 +33,6 @@ const ACTION_NAME_MAP = {
   review_reject: '批量复核驳回',
   archive: '批量归档',
   rectify: '批量补正'
-}
-
-const MOCK_RESULT = {
-  batch_id: 'BATCH1718000000000',
-  action: 'submit_delivery',
-  total_count: 5,
-  success_count: 4,
-  fail_count: 1,
-  results: [
-    {
-      ticket_id: 'T2024001',
-      ticket_title: '客户A系统升级需求实施',
-      customer_name: '北京科技有限公司',
-      success: true,
-      message: '提交办理成功'
-    },
-    {
-      ticket_id: 'T2024002',
-      ticket_title: '客户B数据批量导入功能开发',
-      customer_name: '上海实业集团',
-      success: true,
-      message: '提交办理成功'
-    },
-    {
-      ticket_id: 'T2024003',
-      ticket_title: '客户C自定义报表模块',
-      customer_name: '广州贸易股份',
-      success: true,
-      message: '提交办理成功'
-    },
-    {
-      ticket_id: 'T2024004',
-      ticket_title: '客户D权限管理系统改造',
-      customer_name: '深圳金融科技',
-      success: true,
-      message: '提交办理成功'
-    },
-    {
-      ticket_id: 'T2024005',
-      ticket_title: '客户E移动端页面适配',
-      customer_name: '杭州电商平台',
-      success: false,
-      message: '当前单据状态不是"待补正"，无法提交办理'
-    }
-  ]
 }
 
 function BatchResult() {
@@ -101,7 +56,8 @@ function BatchResult() {
         throw new Error('no data')
       }
     } catch (err) {
-      setResult(MOCK_RESULT)
+      setResult(null)
+      message.error('获取批量操作结果失败')
     } finally {
       setLoading(false)
     }

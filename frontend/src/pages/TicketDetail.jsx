@@ -18,22 +18,18 @@ import {
   message,
   Tooltip,
   Radio,
-  Empty,
-  Select,
-  DatePicker
+  Empty
 } from 'antd'
 import {
   ArrowLeftOutlined,
   EditOutlined,
   SendOutlined,
   CheckCircleOutlined,
-  CloseCircleOutlined,
   InboxOutlined,
   FileTextOutlined,
   HistoryOutlined,
   SafetyCertificateOutlined
 } from '@ant-design/icons'
-import dayjs from 'dayjs'
 import { ticketApi } from '../api'
 import TicketTimeline from '../components/TicketTimeline'
 import TicketRectifyForm from '../components/TicketRectifyForm'
@@ -44,7 +40,6 @@ import {
   STATUS_COLOR,
   PRIORITY_TEXT,
   PRIORITY_COLOR,
-  PRIORITY,
   ROLE,
   ROLE_TEXT
 } from '../utils/constants'
@@ -52,54 +47,13 @@ import {
   formatDate,
   formatDateShort,
   isNearDue,
-  isOverdue,
-  getDueStatus
+  isOverdue
 } from '../utils/date'
 import { getUser } from '../utils/auth'
 
 const { Title, Text } = Typography
 const { TextArea } = Input
 const { Dragger } = Upload
-
-const MOCK_TICKET = {
-  id: 'T2024001',
-  ticket_no: 'T2024001',
-  title: '客户A系统升级需求实施',
-  customer_name: '北京科技有限公司',
-  customer_contact: '张经理',
-  demand_desc: '客户A需要将现有系统从v1.0升级到v2.0，涉及数据迁移、界面重构、接口适配等工作。预计需要15个工作日完成。\n\n主要升级内容：\n1. 数据结构调整和迁移脚本开发\n2. 核心业务模块重构\n3. 第三方接口适配\n4. 用户培训和文档编写',
-  priority: PRIORITY.HIGH,
-  status: STATUS.PENDING_RECTIFY,
-  due_date: dayjs().add(1, 'day').format('YYYY-MM-DD'),
-  csm_id: 'csm01',
-  csm_name: '张三',
-  delivery_id: null,
-  delivery_name: null,
-  leader_id: null,
-  leader_name: null,
-  evidence_urls: [],
-  anomaly_reason: null,
-  current_handler_role: ROLE.CSM,
-  date_group: 'urgent',
-  created_at: new Date(Date.now() - 86400000 * 3).toISOString(),
-  updated_at: new Date(Date.now() - 86400000 * 1).toISOString(),
-  timeline: [
-    {
-      id: 1,
-      ticket_id: 'T2024001',
-      action: '登记',
-      operator_id: 'csm01',
-      operator_name: '张三',
-      operator_role: ROLE.CSM,
-      status_before: null,
-      status_after: STATUS.PENDING_RECTIFY,
-      remark: '初始登记需求跟踪单',
-      evidence: [],
-      anomaly_reason: null,
-      created_at: new Date(Date.now() - 86400000 * 3).toISOString()
-    }
-  ]
-}
 
 function TicketDetail() {
   const { id } = useParams()
@@ -136,27 +90,11 @@ function TicketDetail() {
         throw new Error('no data')
       }
     } catch (err) {
-      setTicket({ ...MOCK_TICKET, id, ticket_no: id })
-      setAuditTrail(MOCK_TICKET.timeline || [])
+      setTicket(null)
+      message.error('获取需求跟踪单详情失败')
     } finally {
       setLoading(false)
     }
-  }
-
-  const addAuditRecord = (record) => {
-    setAuditTrail((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        ticket_id: ticket.id,
-        operator_id: user.id,
-        operator_name: user.name,
-        operator_role: user.role,
-        evidence: [],
-        created_at: new Date().toISOString(),
-        ...record
-      }
-    ])
   }
 
   const handleRectify = async (values) => {
@@ -175,36 +113,12 @@ function TicketDetail() {
         remark: values.remark,
         submit_now: values.submit_now || false
       }
-      try {
-        const result = await ticketApi.rectify(ticket.id, data)
-        const newStatus = data.submit_now ? STATUS.IN_PROGRESS : STATUS.PENDING_RECTIFY
-        addAuditRecord({
-          action: '补正',
-          status_before: ticket.status,
-          status_after: newStatus,
-          anomaly_reason: data.anomaly_reason,
-          evidence: data.evidence_urls || [],
-          remark: data.remark || '补正材料'
-        })
-        setTicket((prev) => ({
-          ...prev,
-          status: newStatus,
-          updated_at: new Date().toISOString(),
-          ...result?.data
-        }))
-      } catch (err) {
-        addAuditRecord({
-          action: '补正',
-          status_before: ticket.status,
-          status_after: STATUS.PENDING_RECTIFY,
-          anomaly_reason: data.anomaly_reason,
-          evidence: data.evidence_urls || [],
-          remark: data.remark || '补正材料'
-        })
-        setTicket((prev) => ({ ...prev, updated_at: new Date().toISOString() }))
-      }
+      await ticketApi.rectify(ticket.id, data)
       setShowRectifyForm(false)
       message.success('补正信息提交成功')
+      loadDetail()
+    } catch (err) {
+      message.error('补正提交失败')
     } finally {
       setActionLoading(false)
     }
@@ -220,90 +134,45 @@ function TicketDetail() {
     try {
       const values = await remarkForm.validateFields()
       setActionLoading(true)
-      let newStatus = ticket.status
-      let actionType = remarkModal.type
-      let actionName = remarkModal.title
-      let auditAction = ''
+      const actionType = remarkModal.type
+      const actionName = remarkModal.title
 
       const evidenceUrls = evidenceFileList.map((f) => f.url || `/uploads/${Date.now()}-${f.name}`)
 
-      try {
-        if (actionType === 'submit_delivery') {
-          auditAction = '提交办理'
-          newStatus = STATUS.IN_PROGRESS
-          await ticketApi.submitDelivery(ticket.id, {
-            delivery_id: values.delivery_id,
-            evidence_urls: evidenceUrls,
+      if (actionType === 'submit_delivery') {
+        await ticketApi.submitDelivery(ticket.id, {
+          delivery_id: values.delivery_id,
+          evidence_urls: evidenceUrls,
+          remark: values.remark
+        })
+      } else if (actionType === 'complete_delivery') {
+        await ticketApi.completeDelivery(ticket.id, {
+          evidence_urls: evidenceUrls,
+          leader_id: values.leader_id,
+          remark: values.remark
+        })
+      } else if (actionType === 'review') {
+        if (values.pass) {
+          await ticketApi.review(ticket.id, {
+            pass: true,
             remark: values.remark
           })
-        } else if (actionType === 'complete_delivery') {
-          auditAction = '办理完成'
-          newStatus = STATUS.UNDER_REVIEW
-          await ticketApi.completeDelivery(ticket.id, {
-            evidence_urls: evidenceUrls,
-            leader_id: values.leader_id,
-            remark: values.remark
-          })
-        } else if (actionType === 'review') {
-          if (values.pass) {
-            auditAction = '复核通过'
-            newStatus = STATUS.COMPLETED
-            await ticketApi.review(ticket.id, {
-              pass: true,
-              remark: values.remark
-            })
-          } else {
-            auditAction = '复核驳回'
-            newStatus = STATUS.PENDING_RECTIFY
-            await ticketApi.review(ticket.id, {
-              pass: false,
-              remark: values.remark,
-              anomaly_reason: values.anomaly_reason
-            })
-          }
-        } else if (actionType === 'archive') {
-          auditAction = '归档'
-          newStatus = STATUS.ARCHIVED
-          await ticketApi.archive(ticket.id, {
-            remark: values.remark
+        } else {
+          await ticketApi.review(ticket.id, {
+            pass: false,
+            remark: values.remark,
+            anomaly_reason: values.anomaly_reason
           })
         }
-      } catch (err) {
-        if (actionType === 'submit_delivery') {
-          auditAction = '提交办理'
-          newStatus = STATUS.IN_PROGRESS
-        } else if (actionType === 'complete_delivery') {
-          auditAction = '办理完成'
-          newStatus = STATUS.UNDER_REVIEW
-        } else if (actionType === 'review') {
-          if (values.pass) {
-            auditAction = '复核通过'
-            newStatus = STATUS.COMPLETED
-          } else {
-            auditAction = '复核驳回'
-            newStatus = STATUS.PENDING_RECTIFY
-          }
-        } else if (actionType === 'archive') {
-          auditAction = '归档'
-          newStatus = STATUS.ARCHIVED
-        }
+      } else if (actionType === 'archive') {
+        await ticketApi.archive(ticket.id, {
+          remark: values.remark
+        })
       }
 
-      addAuditRecord({
-        action: auditAction,
-        status_before: ticket.status,
-        status_after: newStatus,
-        remark: values.remark || `${actionName}操作`,
-        evidence: evidenceUrls,
-        anomaly_reason: values.anomaly_reason || null
-      })
-      setTicket((prev) => ({
-        ...prev,
-        status: newStatus,
-        updated_at: new Date().toISOString()
-      }))
       setRemarkModal({ open: false, type: '', title: '' })
       message.success(`${actionName}成功`)
+      loadDetail()
     } catch (err) {
       if (!err.errorFields) {
         message.error('操作失败')
@@ -436,22 +305,9 @@ function TicketDetail() {
   const uploadProps = {
     fileList: evidenceFileList,
     onChange: ({ fileList: newList }) => {
-      setEvidenceFileList(
-        newList.map((f) => {
-          if (f.status === 'done' && !f.url) {
-            return { ...f, url: `/mock-uploads/${Date.now()}-${f.name}` }
-          }
-          return f
-        })
-      )
+      setEvidenceFileList(newList)
     },
-    beforeUpload: () => false,
-    customRequest: ({ file, onSuccess }) => {
-      setTimeout(() => {
-        onSuccess('ok')
-        message.success(`${file.name} 上传成功（模拟）`)
-      }, 500)
-    }
+    beforeUpload: () => false
   }
 
   return (

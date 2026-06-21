@@ -53,56 +53,6 @@ const { Title } = Typography
 const { RangePicker } = DatePicker
 const { TextArea } = Input
 
-const MOCK_TICKETS = Array.from({ length: 35 }).map((_, i) => {
-  const statusOrder = [
-    STATUS.PENDING_RECTIFY,
-    STATUS.IN_PROGRESS,
-    STATUS.UNDER_REVIEW,
-    STATUS.COMPLETED,
-    STATUS.ARCHIVED
-  ]
-  const status = statusOrder[i % 5]
-  const dayOffsets = [-2, 5, 1, 10, -5, 2, -1, 30, 0, -10, 7, 15, 3, -3, 20]
-  const dueOffset = dayOffsets[i % dayOffsets.length]
-  const dueDate = new Date(Date.now() + 86400000 * dueOffset)
-
-  return {
-    id: `T${2024001 + i}`,
-    ticket_no: `T${2024001 + i}`,
-    title: [
-      '客户A系统升级需求实施',
-      '客户B数据批量导入功能开发',
-      '客户C自定义报表模块',
-      '客户D权限管理系统改造',
-      '客户E移动端页面适配',
-      '客户F第三方接口对接',
-      '客户G系统性能调优',
-      '客户H安全审计整改'
-    ][i % 8] + ` #${i + 1}`,
-    customer_name: ['北京科技有限公司', '上海实业集团', '广州贸易股份', '深圳金融科技', '杭州电商平台', '成都物流集团', '武汉制造企业', '南京教育科技'][i % 8],
-    customer_contact: ['张经理', '李总', '王主管', '刘总', '陈经理', '杨总', '赵主管', '黄经理'][i % 8],
-    demand_desc: '详细的需求描述内容...',
-    priority: [PRIORITY.HIGH, PRIORITY.MEDIUM, PRIORITY.LOW][i % 3],
-    status,
-    due_date: dayjs(dueDate).format('YYYY-MM-DD'),
-    csm_id: 'csm01',
-    csm_name: '张三',
-    delivery_id: status !== STATUS.PENDING_RECTIFY ? 'delivery01' : null,
-    delivery_name: status !== STATUS.PENDING_RECTIFY ? '李四' : null,
-    leader_id: status === STATUS.UNDER_REVIEW || status === STATUS.COMPLETED || status === STATUS.ARCHIVED ? 'leader01' : null,
-    leader_name: status === STATUS.UNDER_REVIEW || status === STATUS.COMPLETED || status === STATUS.ARCHIVED ? '王五' : null,
-    evidence_urls: [],
-    anomaly_reason: null,
-    current_handler_role: status === STATUS.PENDING_RECTIFY ? ROLE.CSM :
-      status === STATUS.IN_PROGRESS ? ROLE.CONSULTANT :
-      status === STATUS.UNDER_REVIEW ? ROLE.LEADER :
-      status === STATUS.COMPLETED ? ROLE.LEADER : null,
-    date_group: getDueStatus(dueDate),
-    created_at: new Date(Date.now() - 86400000 * (i + 1) * 1.5).toISOString(),
-    updated_at: new Date(Date.now() - 86400000 * i * 0.8).toISOString()
-  }
-})
-
 function TicketList() {
   const [loading, setLoading] = useState(false)
   const [dataSource, setDataSource] = useState([])
@@ -166,31 +116,10 @@ function TicketList() {
       setPagination(data.pagination || { page, per_page: perPage, total: (data.list || []).length })
       setDateGroups(data.date_groups || { overdue: 0, urgent: 0, normal: 0 })
     } catch (err) {
-      let mockData = MOCK_TICKETS
-      if (filters.status.length) {
-        mockData = mockData.filter((t) => filters.status.includes(t.status))
-      }
-      if (filters.priority.length) {
-        mockData = mockData.filter((t) => filters.priority.includes(t.priority))
-      }
-      if (filters.keyword) {
-        const kw = filters.keyword.toLowerCase()
-        mockData = mockData.filter((t) =>
-          (t.ticket_no && t.ticket_no.toLowerCase().includes(kw)) ||
-          (t.title && t.title.toLowerCase().includes(kw)) ||
-          (t.customer_name && t.customer_name.toLowerCase().includes(kw))
-        )
-      }
-      if (activeTab !== 'all') {
-        mockData = mockData.filter((t) => t.date_group === activeTab)
-      }
-      setDataSource(mockData)
-      setPagination({ page: 1, per_page: perPage, total: mockData.length })
-      setDateGroups({
-        overdue: MOCK_TICKETS.filter((t) => t.date_group === 'overdue').length,
-        urgent: MOCK_TICKETS.filter((t) => t.date_group === 'urgent').length,
-        normal: MOCK_TICKETS.filter((t) => t.date_group === 'normal').length
-      })
+      setDataSource([])
+      setPagination({ page, per_page: perPage, total: 0 })
+      setDateGroups({ overdue: 0, urgent: 0, normal: 0 })
+      message.error('获取需求跟踪单列表失败，请检查后端服务')
     } finally {
       setLoading(false)
     }
@@ -301,26 +230,7 @@ function TicketList() {
         extra
       }
 
-      let result
-      try {
-        result = await ticketApi.batch(data)
-      } catch (err) {
-        result = {
-          data: {
-            batch_id: `BATCH${Date.now()}`,
-            action: batchType,
-            total_count: selectedRowKeys.length,
-            success_count: selectedRowKeys.length - 1,
-            fail_count: 1,
-            results: selectedRowKeys.map((id, idx) => ({
-              ticket_id: id,
-              success: idx < selectedRowKeys.length - 1,
-              message: idx < selectedRowKeys.length - 1 ? '操作成功' : '当前状态不允许执行此操作'
-            }))
-          }
-        }
-      }
-
+      const result = await ticketApi.batch(data)
       const batchResult = result?.data || {}
       message.success(
         `批量操作完成：成功 ${batchResult.success_count || 0}，失败 ${batchResult.fail_count || 0}`
@@ -328,7 +238,9 @@ function TicketList() {
       setBatchModalOpen(false)
       setSelectedRowKeys([])
       loadTickets()
-      navigate(`/batch-results/${batchResult.batch_id || 'mock'}`)
+      if (batchResult.batch_id) {
+        navigate(`/batch-results/${batchResult.batch_id}`)
+      }
     } catch (err) {
       if (!err.errorFields) {
         message.error('批量操作失败')
@@ -350,12 +262,8 @@ function TicketList() {
         due_date: values.due_date ? dayjs(values.due_date).format('YYYY-MM-DD') : undefined,
         delivery_id: values.delivery_id
       }
-      try {
-        await ticketApi.create(data)
-        message.success('需求跟踪单创建成功')
-      } catch (err) {
-        message.success('创建成功（模拟）')
-      }
+      await ticketApi.create(data)
+      message.success('需求跟踪单创建成功')
       setCreateModalOpen(false)
       createForm.resetFields()
       loadTickets()
