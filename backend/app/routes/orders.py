@@ -290,16 +290,16 @@ async def correct_order(request: Request, order_id: str, data: dict) -> dict:
                 reason=reason,
             )
             db.add(correction)
-            setattr(order, field_name, corrected_value)
 
         order.has_correction = True
         order.updated_at = datetime.utcnow()
+        order.status = "pending"
         pr = ProcessRecord(
             order_id=order_id,
             action="correct",
             actor=user["user_id"],
             actor_role=user["role"],
-            remark=f"登记员提交补正，修改{len(corrections_data)}个字段",
+            remark=f"登记员提交补正，提交{len(corrections_data)}个字段的补录记录，原记录保留不变",
         )
         db.add(pr)
         db.commit()
@@ -340,6 +340,8 @@ async def audit_order(request: Request, order_id: str, data: dict) -> dict:
         elif action_type == "reject":
             reason_type = data.get("reason_type", "returned_correction")
             description = data.get("description", "退回补正")
+            order.status = "pending"
+            order.updated_at = datetime.utcnow()
             exc = ExceptionReason(
                 order_id=order_id,
                 reason_type=reason_type,
@@ -352,7 +354,7 @@ async def audit_order(request: Request, order_id: str, data: dict) -> dict:
                 action="audit_reject",
                 actor=user["user_id"],
                 actor_role=user["role"],
-                remark=remark or f"审核主管退回，原因：{description}",
+                remark=remark or f"审核主管退回，原因：{description}，状态保持待审核",
             )
             db.add(pr)
         else:
@@ -396,6 +398,8 @@ async def review_order(request: Request, order_id: str, data: dict) -> dict:
         elif action_type == "reject":
             reason_type = data.get("reason_type", "returned_correction")
             description = data.get("description", "复核退回补正")
+            order.status = "pending"
+            order.updated_at = datetime.utcnow()
             exc = ExceptionReason(
                 order_id=order_id,
                 reason_type=reason_type,
@@ -408,7 +412,7 @@ async def review_order(request: Request, order_id: str, data: dict) -> dict:
                 action="review_reject",
                 actor=user["user_id"],
                 actor_role=user["role"],
-                remark=remark or f"复核负责人退回，原因：{description}",
+                remark=remark or f"复核负责人退回，原因：{description}，状态回到待审核",
             )
             db.add(pr)
         else:

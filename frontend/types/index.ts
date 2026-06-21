@@ -108,6 +108,8 @@ export const ROLE_MAP: Record<string, string> = {
   auditor: '团购审核主管',
   reviewer: '复核负责人',
   city_manager: '城市经理',
+  leader_operator: '团长运营',
+  fulfillment_specialist: '履约专员',
 }
 
 export const FIELD_MAP: Record<string, string> = {

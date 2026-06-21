@@ -92,8 +92,12 @@ const totalAmount = computed(() => form.quantity * form.unit_price)
 const handleSubmit = async () => {
   submitting.value = true
   try {
-    await createOrder({ ...form })
-    navigateTo('/orders')
+    const result = await createOrder({ ...form })
+    if (result && result.id) {
+      navigateTo(`/orders/${result.id}`)
+    } else {
+      navigateTo('/orders')
+    }
   } catch (e) {
     console.error('创建订单失败', e)
   } finally {

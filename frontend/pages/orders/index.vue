@@ -109,6 +109,7 @@
 import type { GroupOrder } from '~/types'
 import StatusBadge from '~/components/StatusBadge.vue'
 import ExceptionBadge from '~/components/ExceptionBadge.vue'
+import { ref, onMounted, onActivated } from 'vue'
 
 definePageMeta({ layout: 'default' })
 
@@ -160,5 +161,11 @@ onMounted(async () => {
     return
   }
   await loadOrders()
+})
+
+onActivated(async () => {
+  if (isLoggedIn.value) {
+    await loadOrders()
+  }
 })
 </script>

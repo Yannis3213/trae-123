@@ -5,7 +5,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from app.database import engine, SessionLocal, init_db
+from app.database import engine, SessionLocal
 from app.models import Base, User, GroupOrder, Correction, ProcessRecord, Attachment, AuditNote, ExceptionReason
 from app.auth import hash_password
 
@@ -14,6 +14,8 @@ DEMO_USERS = [
     {"username": "auditor", "password": "auditor123", "role": "auditor", "display_name": "团购审核主管-王强"},
     {"username": "reviewer", "password": "reviewer123", "role": "reviewer", "display_name": "复核负责人-李明"},
     {"username": "city_manager", "password": "manager123", "role": "city_manager", "display_name": "城市经理-赵刚"},
+    {"username": "leader_ops", "password": "leader123", "role": "leader_operator", "display_name": "团长运营-吴敏"},
+    {"username": "fulfillment", "password": "fulfill123", "role": "fulfillment_specialist", "display_name": "履约专员-陈浩"},
 ]
 
 DEMO_ORDERS = [
@@ -65,6 +67,30 @@ DEMO_ORDERS = [
         "has_correction": False,
         "scenario": "missing_evidence",
     },
+    {
+        "order_no": "GO20240605005",
+        "product_name": "精选猪肉礼盒",
+        "quantity": 45,
+        "unit_price": 188.0,
+        "community_name": "中央公园小区",
+        "leader_name": "黄建国",
+        "leader_phone": "13800001005",
+        "status": "pending",
+        "has_correction": True,
+        "scenario": "returned_correction",
+    },
+    {
+        "order_no": "GO20240606006",
+        "product_name": "五常大米10斤装",
+        "quantity": 80,
+        "unit_price": 78.0,
+        "community_name": "紫金豪庭",
+        "leader_name": "林月英",
+        "leader_phone": "13800001006",
+        "status": "approved",
+        "has_correction": True,
+        "scenario": "status_conflict",
+    },
 ]
 
 
@@ -91,6 +117,8 @@ def seed():
         registrar = users["registrar"]
         auditor = users["auditor"]
         reviewer = users["reviewer"]
+        leader_ops = users["leader_operator"]
+        fulfillment = users["fulfillment_specialist"]
 
         for od in DEMO_ORDERS:
             now = datetime.utcnow() - timedelta(days=3)
@@ -124,6 +152,28 @@ def seed():
             )
             db.add(pr)
 
+            pr_ops = ProcessRecord(
+                id=str(uuid.uuid4()),
+                order_id=order.id,
+                action="leader_operate",
+                actor=leader_ops.id,
+                actor_role="leader_operator",
+                performed_at=now + timedelta(minutes=20),
+                remark=f"团长运营已确认：团长信息、团购资质审核通过",
+            )
+            db.add(pr_ops)
+
+            pr_fulfill = ProcessRecord(
+                id=str(uuid.uuid4()),
+                order_id=order.id,
+                action="fulfillment_check",
+                actor=fulfillment.id,
+                actor_role="fulfillment_specialist",
+                performed_at=now + timedelta(minutes=40),
+                remark=f"履约专员已确认：库存充足、配送路线已排期",
+            )
+            db.add(pr_fulfill)
+
             if od["scenario"] == "normal":
                 pr2 = ProcessRecord(
                     id=str(uuid.uuid4()),
@@ -145,58 +195,74 @@ def seed():
                     remark="复核负责人复核通过，已归档同步",
                 )
                 db.add(pr3)
+                note = AuditNote(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    content="订单流程顺畅，资料完整，团长资质齐全",
+                    created_by=auditor.id,
+                    created_at=now + timedelta(hours=1, minutes=30),
+                )
+                db.add(note)
 
             elif od["scenario"] == "correction":
-                pr2 = ProcessRecord(
-                    id=str(uuid.uuid4()),
-                    order_id=order.id,
-                    action="audit_reject",
-                    actor=auditor.id,
-                    actor_role="auditor",
-                    performed_at=now + timedelta(hours=1),
-                    remark="审核主管退回，数量有误",
-                )
-                db.add(pr2)
-                exc = ExceptionReason(
-                    id=str(uuid.uuid4()),
-                    order_id=order.id,
-                    reason_type="returned_correction",
-                    description="数量有误，需补正",
-                    created_by=auditor.id,
-                    created_at=now + timedelta(hours=1),
-                )
-                db.add(exc)
-                correction = Correction(
-                    id=str(uuid.uuid4()),
-                    order_id=order.id,
-                    field_name="quantity",
-                    original_value="30",
-                    corrected_value="35",
-                    corrected_by=registrar.id,
-                    corrected_at=now + timedelta(hours=1, minutes=30),
-                    reason="实际下单数量为35箱",
-                )
-                db.add(correction)
-                pr3 = ProcessRecord(
-                    id=str(uuid.uuid4()),
-                    order_id=order.id,
-                    action="correct",
-                    actor=registrar.id,
-                    actor_role="registrar",
-                    performed_at=now + timedelta(hours=1, minutes=30),
-                    remark="登记员提交补正，修改1个字段",
-                )
-                db.add(pr3)
-                pr4 = ProcessRecord(
-                    id=str(uuid.uuid4()),
-                    order_id=order.id,
-                    action="audit_approve",
-                    actor=auditor.id,
-                    actor_role="auditor",
-                    performed_at=now + timedelta(hours=2),
-                    remark="审核主管审核通过",
-                )
-                db.add(pr4)
+                    pr2 = ProcessRecord(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        action="audit_reject",
+                        actor=auditor.id,
+                        actor_role="auditor",
+                        performed_at=now + timedelta(hours=1),
+                        remark="审核主管退回，数量有误，状态保持待审核",
+                    )
+                    db.add(pr2)
+                    exc = ExceptionReason(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        reason_type="returned_correction",
+                        description="数量有误，需补正",
+                        created_by=auditor.id,
+                        created_at=now + timedelta(hours=1),
+                    )
+                    db.add(exc)
+                    correction = Correction(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        field_name="quantity",
+                        original_value="30",
+                        corrected_value="35",
+                        corrected_by=registrar.id,
+                        corrected_at=now + timedelta(hours=1, minutes=30),
+                        reason="实际下单数量为35箱",
+                    )
+                    db.add(correction)
+                    pr3 = ProcessRecord(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        action="correct",
+                        actor=registrar.id,
+                        actor_role="registrar",
+                        performed_at=now + timedelta(hours=1, minutes=30),
+                        remark="登记员提交补正，提交1个字段的补录记录，原记录保留不变",
+                    )
+                    db.add(pr3)
+                    pr4 = ProcessRecord(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        action="audit_approve",
+                        actor=auditor.id,
+                        actor_role="auditor",
+                        performed_at=now + timedelta(hours=2),
+                        remark="审核主管审核通过",
+                    )
+                    db.add(pr4)
+                    note = AuditNote(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        content="补正后数量与团长确认一致，可以通过",
+                        created_by=auditor.id,
+                        created_at=now + timedelta(hours=2),
+                    )
+                    db.add(note)
 
             elif od["scenario"] == "overdue":
                 exc = ExceptionReason(
@@ -208,6 +274,14 @@ def seed():
                     created_at=now + timedelta(hours=2),
                 )
                 db.add(exc)
+                note = AuditNote(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    content="订单逾期未审核，已通知登记员催办",
+                    created_by=auditor.id,
+                    created_at=now + timedelta(hours=2),
+                )
+                db.add(note)
 
             elif od["scenario"] == "missing_evidence":
                 exc = ExceptionReason(
@@ -228,10 +302,138 @@ def seed():
                 )
                 db.add(note)
 
+            elif od["scenario"] == "returned_correction":
+                    pr2 = ProcessRecord(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        action="audit_approve",
+                        actor=auditor.id,
+                        actor_role="auditor",
+                        performed_at=now + timedelta(hours=1),
+                        remark="审核主管审核通过",
+                    )
+                    db.add(pr2)
+                    pr3 = ProcessRecord(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        action="review_reject",
+                        actor=reviewer.id,
+                        actor_role="reviewer",
+                        performed_at=now + timedelta(hours=2),
+                        remark="复核负责人退回，价格与系统报价不一致，状态回到待审核",
+                    )
+                    db.add(pr3)
+                    exc = ExceptionReason(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        reason_type="returned_correction",
+                        description="单价与系统报价不符，需退回补正",
+                        created_by=reviewer.id,
+                        created_at=now + timedelta(hours=2),
+                    )
+                    db.add(exc)
+                    correction = Correction(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        field_name="unit_price",
+                        original_value="188.0",
+                        corrected_value="198.0",
+                        corrected_by=registrar.id,
+                        corrected_at=now + timedelta(hours=2, minutes=30),
+                        reason="系统报价为198元/盒，登记时手误",
+                    )
+                    db.add(correction)
+                    pr4 = ProcessRecord(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        action="correct",
+                        actor=registrar.id,
+                        actor_role="registrar",
+                        performed_at=now + timedelta(hours=2, minutes=30),
+                        remark="登记员提交补正，提交1个字段的补录记录，原记录保留不变",
+                    )
+                    db.add(pr4)
+                    note = AuditNote(
+                        id=str(uuid.uuid4()),
+                        order_id=order.id,
+                        content="复核退回补正：单价与系统报价不一致",
+                        created_by=reviewer.id,
+                        created_at=now + timedelta(hours=2),
+                    )
+                    db.add(note)
+
+            elif od["scenario"] == "status_conflict":
+                pr2 = ProcessRecord(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    action="audit_approve",
+                    actor=auditor.id,
+                    actor_role="auditor",
+                    performed_at=now + timedelta(hours=1),
+                    remark="审核主管审核通过",
+                )
+                db.add(pr2)
+                exc = ExceptionReason(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    reason_type="status_conflict",
+                    description="订单已审核通过，但系统状态与同步系统不一致，需复核确认",
+                    created_by=auditor.id,
+                    created_at=now + timedelta(hours=1, minutes=30),
+                )
+                db.add(exc)
+                correction = Correction(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    field_name="quantity",
+                    original_value="80",
+                    corrected_value="75",
+                    corrected_by=registrar.id,
+                    corrected_at=now + timedelta(hours=1, minutes=45),
+                    reason="团长反馈实际需求为75袋",
+                )
+                db.add(correction)
+                note = AuditNote(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    content="状态冲突：团长已确认数量但登记数量与实际不符，已补正修正",
+                    created_by=auditor.id,
+                    created_at=now + timedelta(hours=2),
+                )
+                db.add(note)
+                pr3 = ProcessRecord(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    action="correct",
+                    actor=registrar.id,
+                    actor_role="registrar",
+                    performed_at=now + timedelta(hours=1, minutes=45),
+                    remark="登记员提交补正，提交1个字段的补录记录，原记录保留不变",
+                )
+                db.add(pr3)
+                pr_mark = ProcessRecord(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    action="mark_exception",
+                    actor=auditor.id,
+                    actor_role="auditor",
+                    performed_at=now + timedelta(hours=1, minutes=30),
+                    remark="标记异常：status_conflict - 订单已审核通过，但系统状态与同步系统不一致",
+                )
+                db.add(pr_mark)
+
         db.commit()
         print("Seed data inserted successfully.")
         print(f"  Users: {len(DEMO_USERS)}")
         print(f"  Orders: {len(DEMO_ORDERS)}")
+        print(f"  Scenarios:")
+        print(f"    - 正常流程 (GO20240601001)")
+        print(f"    - 补正流程 (GO20240602002)")
+        print(f"    - 逾期异常 (GO20240603003)")
+        print(f"    - 缺证据异常 (GO20240604004)")
+        print(f"    - 退回补正 (GO20240605005)")
+        print(f"    - 状态冲突 (GO20240606006)")
+        print(f"  Each order has leader_operator & fulfillment_specialist records")
     except Exception as e:
         db.rollback()
         print(f"Seed failed: {e}")
