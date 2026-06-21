@@ -72,6 +72,10 @@ export interface BatchImportItem {
   result: 'success' | 'fail'
   fail_reason: FailReason
   fail_detail: string
+  current_status?: FormStatus
+  conflict_type?: '' | 'version_conflict' | 'status_conflict'
+  conflict_reason?: string
+  unavailable_reason?: string
 }
 
 export interface BatchAdvanceItemInput {

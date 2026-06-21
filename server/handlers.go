@@ -746,10 +746,15 @@ func GetBatchImport(c *gin.Context) {
 		return
 	}
 
-	rows, err := DB.Query(
-		"SELECT id, batch_id, form_no, title, result, fail_reason, fail_detail FROM batch_import_items WHERE batch_id = ? ORDER BY id",
-		batchID,
-	)
+	rows, err := DB.Query(`
+		SELECT 
+			bii.id, bii.batch_id, bii.form_no, bii.title, bii.result, bii.fail_reason, bii.fail_detail,
+			cf.status AS current_status, cf.conflict_type, cf.conflict_reason
+		FROM batch_import_items bii
+		LEFT JOIN confirmation_forms cf ON bii.form_no = cf.form_no
+		WHERE bii.batch_id = ? 
+		ORDER BY bii.id
+	`, batchID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -759,19 +764,45 @@ func GetBatchImport(c *gin.Context) {
 	items := []gin.H{}
 	for rows.Next() {
 		var item BatchImportItem
-		err := rows.Scan(&item.ID, &item.BatchID, &item.FormNo, &item.Title, &item.Result, &item.FailReason, &item.FailDetail)
+		var currentStatus, conflictType, conflictReason sql.NullString
+		err := rows.Scan(&item.ID, &item.BatchID, &item.FormNo, &item.Title, &item.Result, &item.FailReason, &item.FailDetail,
+			&currentStatus, &conflictType, &conflictReason)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+
+		cs := ""
+		ct := ""
+		cr := ""
+		ur := ""
+		if currentStatus.Valid {
+			cs = currentStatus.String
+		}
+		if conflictType.Valid {
+			ct = conflictType.String
+		}
+		if conflictReason.Valid {
+			cr = conflictReason.String
+			if idx := strings.Index(cr, ": "); idx != -1 {
+				ur = cr[idx+2:]
+			} else {
+				ur = cr
+			}
+		}
+
 		items = append(items, gin.H{
-			"id":          item.ID,
-			"batch_id":    item.BatchID,
-			"form_no":     item.FormNo,
-			"title":       item.Title,
-			"result":      item.Result,
-			"fail_reason": item.FailReason,
-			"fail_detail": item.FailDetail,
+			"id":                 item.ID,
+			"batch_id":           item.BatchID,
+			"form_no":            item.FormNo,
+			"title":              item.Title,
+			"result":             item.Result,
+			"fail_reason":        item.FailReason,
+			"fail_detail":        item.FailDetail,
+			"current_status":     cs,
+			"conflict_type":      ct,
+			"conflict_reason":    cr,
+			"unavailable_reason": ur,
 		})
 	}
 
@@ -1019,17 +1050,19 @@ func AdvanceBatch(c *gin.Context) {
 
 		var conflictType string
 		var conflictReason string
+		var unavailableReason string
 
 		// 检测版本冲突
 		if strings.TrimSpace(item.ClientVersion) != "" {
 			clientVer, parseErr := strconv.Atoi(item.ClientVersion)
 			if parseErr == nil && clientVer > 0 && clientVer != form.Version {
 				conflictType = "version_conflict"
-				conflictReason = fmt.Sprintf("客户端版本v%d，服务端版本v%d", clientVer, form.Version)
+				unavailableReason = fmt.Sprintf("客户端版本v%d，服务端版本v%d", clientVer, form.Version)
+				conflictReason = conflictType + ": " + unavailableReason
 			}
 		}
 
-		// 更新表单 - 同步写入 conflict_reason
+		// 更新表单 - 同步写入 conflict_reason（带类型前缀，与审计和失败分支同口径）
 		_, err = DB.Exec(
 			"UPDATE confirmation_forms SET status = ?, current_handler = ?, conflict_type = ?, conflict_reason = ?, updated_at = ? WHERE id = ?",
 			item.TargetStatus, nextHandler, conflictType, conflictReason, time.Now().Format(time.RFC3339), form.ID,
@@ -1047,12 +1080,8 @@ func AdvanceBatch(c *gin.Context) {
 		}
 
 		// 写审计轨迹
-		auditException := conflictReason
-		if auditException != "" {
-			auditException = "version_conflict: " + auditException
-		}
 		batchPrefix := fmt.Sprintf("[batch_no: %s] ", b.BatchNo)
-		writeAuditTrail(form.ID, form.FormNo, "batch_advance", username, role, form.Status, item.TargetStatus, item.EvidenceIDs, batchPrefix+auditException)
+		writeAuditTrail(form.ID, form.FormNo, "batch_advance", username, role, form.Status, item.TargetStatus, item.EvidenceIDs, batchPrefix+conflictReason)
 
 		advancedCount++
 		itemResult["result"] = "success"
@@ -1060,7 +1089,7 @@ func AdvanceBatch(c *gin.Context) {
 		itemResult["current_status"] = item.TargetStatus
 		itemResult["conflict_type"] = conflictType
 		itemResult["conflict_reason"] = conflictReason
-		itemResult["unavailable_reason"] = conflictReason
+		itemResult["unavailable_reason"] = unavailableReason
 		results = append(results, itemResult)
 	}
 
