@@ -34,10 +34,21 @@ const RECORD_TYPE_MAPPING = {
   },
 };
 
-function getOrderStage(order) {
+function getOrderStage(order, appeals = []) {
   if (order.status === '签收完成') {
     return '已归档';
   }
+
+  const activeAppeal = appeals.find(a => a.status !== '已完成');
+  if (activeAppeal) {
+    const stageMap = {
+      '待受理': '申诉待受理',
+      '受理中': '申诉处理中',
+      '驳回补正': '待补正重提',
+    };
+    return stageMap[activeAppeal.status] || '申诉处理中';
+  }
+
   if (order.record_type === '退回补正') {
     return '待补正重提';
   }
@@ -53,10 +64,17 @@ function getOrderStage(order) {
   return '待登记';
 }
 
-function getResponsiblePerson(order) {
+function getResponsiblePerson(order, appeals = []) {
   if (order.status === '签收完成') {
     return order.reviewed_by || order.verified_by || order.created_by;
   }
+
+  const activeAppeal = appeals.find(a => a.status !== '已完成');
+  if (activeAppeal) {
+    const { getAppealResponsible } = require('./appeals');
+    return getAppealResponsible(activeAppeal);
+  }
+
   if (order.record_type === '退回补正') {
     return order.created_by || '运营专员';
   }
@@ -83,12 +101,35 @@ function getRecordTypeSummary(record_type) {
   return summaryMap[record_type] || record_type;
 }
 
-function decorateOrder(order) {
+function getCorrectionEntry(order, appeals = []) {
+  const pendingAppeal = appeals.find(a => a.status === '驳回补正');
+  if (pendingAppeal) {
+    return {
+      available: true,
+      appeal_id: pendingAppeal.id,
+      appeal_status: pendingAppeal.status,
+      reject_reason: pendingAppeal.reject_reason,
+    };
+  }
+  return {
+    available: false,
+    appeal_id: null,
+    appeal_status: null,
+    reject_reason: null,
+  };
+}
+
+function decorateOrder(order, appeals = []) {
+  const correction = getCorrectionEntry(order, appeals);
   return {
     ...order,
-    current_stage: getOrderStage(order),
-    responsible_person: getResponsiblePerson(order),
+    current_stage: getOrderStage(order, appeals),
+    responsible_person: getResponsiblePerson(order, appeals),
     record_type_summary: getRecordTypeSummary(order.record_type),
+    correction_available: correction.available,
+    correction_appeal_id: correction.appeal_id,
+    correction_reject_reason: correction.reject_reason,
+    appeal_count: appeals.length,
   };
 }
 
@@ -162,12 +203,35 @@ router.get('/', async (ctx) => {
   const list = query(
     `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
     [...params, parseInt(pageSize), offset]
-  ).map(decorateOrder);
+  );
+
+  let decoratedList = list;
+  if (list.length > 0) {
+    const orderIds = list.map(o => o.id);
+    const placeholders = orderIds.map(() => '?').join(',');
+    const allAppeals = query(
+      `SELECT * FROM appeals WHERE order_id IN (${placeholders}) ORDER BY created_at DESC`,
+      orderIds
+    );
+    const appealsMap = {};
+    allAppeals.forEach(a => {
+      if (!appealsMap[a.order_id]) {
+        appealsMap[a.order_id] = [a];
+      } else {
+        appealsMap[a.order_id].push(a);
+      }
+    });
+    const { decorateAppeal } = require('./appeals');
+    Object.keys(appealsMap).forEach(oid => {
+      appealsMap[oid] = appealsMap[oid].map(decorateAppeal);
+    });
+    decoratedList = list.map(order => decorateOrder(order, appealsMap[order.id] || []));
+  }
 
   ctx.body = {
     success: true,
     data: {
-      list,
+      list: decoratedList,
       total,
       page: parseInt(page),
       pageSize: parseInt(pageSize)
@@ -177,15 +241,13 @@ router.get('/', async (ctx) => {
 
 router.get('/:id', async (ctx) => {
   const { id } = ctx.params;
-  let order = queryOne('SELECT * FROM orders WHERE id = ?', [id]);
+  const order = queryOne('SELECT * FROM orders WHERE id = ?', [id]);
 
   if (!order) {
     ctx.status = 404;
     ctx.body = { success: false, message: '订单不存在' };
     return;
   }
-
-  order = decorateOrder(order);
 
   const logs = query(
     'SELECT * FROM operation_logs WHERE order_id = ? ORDER BY created_at ASC',
@@ -200,10 +262,12 @@ router.get('/:id', async (ctx) => {
     return decorateAppeal(appeal);
   });
 
+  const decoratedOrder = decorateOrder(order, appeals);
+
   ctx.body = {
     success: true,
     data: {
-      order,
+      order: decoratedOrder,
       logs,
       appeals
     }

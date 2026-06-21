@@ -139,8 +139,12 @@ router.get('/:id', async (ctx) => {
 
   let order = queryOne('SELECT * FROM orders WHERE id = ?', [appeal.order_id]);
   if (order) {
+    const orderAppeals = query(
+      'SELECT * FROM appeals WHERE order_id = ? ORDER BY created_at DESC',
+      [appeal.order_id]
+    ).map(a => decorateAppeal(a));
     const { decorateOrder } = require('./orders');
-    order = decorateOrder(order);
+    order = decorateOrder(order, orderAppeals);
   }
 
   ctx.body = {

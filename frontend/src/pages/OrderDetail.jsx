@@ -266,16 +266,17 @@ function OrderDetail() {
           )}
         </div>
         <div>
-          {order.status === '异常回传' && order.record_type !== '退回补正' && (
+          {order.status === '异常回传' && !order.correction_available && (
             <button className="btn btn-warning" onClick={() => setShowAppealModal(true)}>
               📝 发起异常申诉
             </button>
           )}
-          {appeals.some(a => a.status === '驳回补正') && currentUser.role === '运营专员' && (
-            <button className="btn btn-warning" onClick={() => {
-              const pendingAppeal = appeals.find(a => a.status === '驳回补正');
-              if (pendingAppeal) navigate(`/appeals/${pendingAppeal.id}`);
-            }}>
+          {order.correction_available && currentUser.role === '运营专员' && (
+            <button
+              className="btn btn-warning"
+              onClick={() => navigate(`/appeals/${order.correction_appeal_id}`)}
+              title={order.correction_reject_reason || '前往补正'}
+            >
               🔄 补正入口
             </button>
           )}

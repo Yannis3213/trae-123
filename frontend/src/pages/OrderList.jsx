@@ -104,11 +104,15 @@ function OrderList() {
   const userRole = currentUser.role || '';
 
   const canGoCorrection = (order) => {
-    return order.record_type === '退回补正' && userRole === '运营专员';
+    return order.correction_available && userRole === '运营专员';
   };
 
   const handleGoCorrection = (order) => {
-    navigate(`/orders/${order.id}`);
+    if (order.correction_appeal_id) {
+      navigate(`/appeals/${order.correction_appeal_id}`);
+    } else {
+      navigate(`/orders/${order.id}`);
+    }
   };
 
   return (
@@ -247,7 +251,8 @@ function OrderList() {
                     {canGoCorrection(order) && (
                       <button
                         className="btn btn-sm btn-warning"
-                        onClick={() => navigate(`/orders/${order.id}`)}
+                        onClick={() => handleGoCorrection(order)}
+                        title={order.correction_reject_reason || '补正入口'}
                       >
                         🔄 补正
                       </button>
