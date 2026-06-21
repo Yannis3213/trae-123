@@ -1,0 +1,309 @@
+const Router = require('koa-router');
+const { query, queryOne, run, transaction } = require('../db/database');
+
+const router = new Router({ prefix: '/api/orders' });
+
+const VALID_STATUSES = ['待签收', '异常回传', '签收完成'];
+const VALID_RECORD_TYPES = ['正常', '缺材料', '逾期', '退回补正', '状态冲突'];
+
+function generateOrderNo() {
+  const date = new Date();
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  const rand = Math.floor(Math.random() * 9000 + 1000);
+  return `CB${y}${m}${d}${rand}`;
+}
+
+router.get('/', async (ctx) => {
+  const { status, record_type, keyword, page = 1, pageSize = 10 } = ctx.query;
+  const offset = (page - 1) * pageSize;
+
+  let whereClauses = [];
+  let params = [];
+
+  if (status && status !== 'all') {
+    whereClauses.push('status = ?');
+    params.push(status);
+  }
+  if (record_type && record_type !== 'all') {
+    whereClauses.push('record_type = ?');
+    params.push(record_type);
+  }
+  if (keyword) {
+    whereClauses.push('(order_no LIKE ? OR product_name LIKE ? OR tracking_no LIKE ?)');
+    params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
+  }
+
+  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+  const countResult = queryOne(`SELECT COUNT(*) as total FROM orders ${whereSql}`, params);
+  const total = countResult ? countResult.total : 0;
+
+  const list = query(
+    `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    [...params, parseInt(pageSize), offset]
+  );
+
+  ctx.body = {
+    success: true,
+    data: {
+      list,
+      total,
+      page: parseInt(page),
+      pageSize: parseInt(pageSize)
+    }
+  };
+});
+
+router.get('/:id', async (ctx) => {
+  const { id } = ctx.params;
+  const order = queryOne('SELECT * FROM orders WHERE id = ?', [id]);
+
+  if (!order) {
+    ctx.status = 404;
+    ctx.body = { success: false, message: '订单不存在' };
+    return;
+  }
+
+  const logs = query(
+    'SELECT * FROM operation_logs WHERE order_id = ? ORDER BY created_at ASC',
+    [id]
+  );
+
+  const appeals = query(
+    'SELECT * FROM appeals WHERE order_id = ? ORDER BY created_at DESC',
+    [id]
+  );
+
+  ctx.body = {
+    success: true,
+    data: {
+      order,
+      logs,
+      appeals
+    }
+  };
+});
+
+router.post('/', async (ctx) => {
+  const body = ctx.request.body;
+  const {
+    sku, product_name, quantity, amount, destination_country,
+    tracking_no, evidence, remark, operator = '张运营', operator_role = '运营专员'
+  } = body;
+
+  const order_no = generateOrderNo();
+  const record_type = '正常';
+  const status = '待签收';
+
+  const info = run(
+    `INSERT INTO orders (
+      order_no, sku, product_name, quantity, amount,
+      destination_country, tracking_no, status, record_type,
+      evidence, remark, created_by
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [order_no, sku, product_name, quantity || 1, amount || 0,
+      destination_country, tracking_no, status, record_type,
+      evidence, remark, operator]
+  );
+
+  run(
+    `INSERT INTO operation_logs (
+      order_id, order_no, operation_type, from_status, to_status,
+      operator, operator_role, evidence, exception_reason, remark
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [info.lastInsertRowid, order_no, '订单登记', null, status,
+      operator, operator_role, evidence, null, remark || '订单登记创建']
+  );
+
+  ctx.status = 201;
+  ctx.body = {
+    success: true,
+    data: {
+      id: info.lastInsertRowid,
+      order_no
+    },
+    message: '订单创建成功'
+  };
+});
+
+router.put('/:id/status', async (ctx) => {
+  const { id } = ctx.params;
+  const {
+    status, operation_type, evidence, exception_reason, remark,
+    record_type, operator = '李仓配', operator_role = '仓配主管'
+  } = ctx.request.body;
+
+  if (!VALID_STATUSES.includes(status)) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '无效的订单状态' };
+    return;
+  }
+
+  const order = queryOne('SELECT * FROM orders WHERE id = ?', [id]);
+
+  if (!order) {
+    ctx.status = 404;
+    ctx.body = { success: false, message: '订单不存在' };
+    return;
+  }
+
+  const from_status = order.status;
+  const to_status = status;
+
+  const updateFields = ['status = ?', 'updated_at = CURRENT_TIMESTAMP'];
+  const updateParams = [status];
+
+  if (evidence !== undefined) {
+    updateFields.push('evidence = ?');
+    updateParams.push(evidence);
+  }
+  if (exception_reason !== undefined) {
+    updateFields.push('exception_reason = ?');
+    updateParams.push(exception_reason);
+  }
+  if (record_type && VALID_RECORD_TYPES.includes(record_type)) {
+    updateFields.push('record_type = ?');
+    updateParams.push(record_type);
+  }
+  if (remark !== undefined) {
+    updateFields.push('remark = ?');
+    updateParams.push(remark);
+  }
+
+  updateParams.push(id);
+
+  run(`UPDATE orders SET ${updateFields.join(', ')} WHERE id = ?`, updateParams);
+
+  run(
+    `INSERT INTO operation_logs (
+      order_id, order_no, operation_type, from_status, to_status,
+      operator, operator_role, evidence, exception_reason, remark
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, order.order_no, operation_type || '状态变更',
+      from_status, to_status,
+      operator, operator_role,
+      evidence || order.evidence,
+      exception_reason || order.exception_reason,
+      remark || '']
+  );
+
+  ctx.body = {
+    success: true,
+    message: '状态更新成功'
+  };
+});
+
+router.put('/:id', async (ctx) => {
+  const { id } = ctx.params;
+  const body = ctx.request.body;
+  const {
+    sku, product_name, quantity, amount, destination_country,
+    tracking_no, evidence, exception_reason, remark,
+    operator = '张运营', operator_role = '运营专员', operation_type = '信息更新'
+  } = body;
+
+  const order = queryOne('SELECT * FROM orders WHERE id = ?', [id]);
+
+  if (!order) {
+    ctx.status = 404;
+    ctx.body = { success: false, message: '订单不存在' };
+    return;
+  }
+
+  const updateFields = [];
+  const updateParams = [];
+
+  if (sku !== undefined) { updateFields.push('sku = ?'); updateParams.push(sku); }
+  if (product_name !== undefined) { updateFields.push('product_name = ?'); updateParams.push(product_name); }
+  if (quantity !== undefined) { updateFields.push('quantity = ?'); updateParams.push(quantity); }
+  if (amount !== undefined) { updateFields.push('amount = ?'); updateParams.push(amount); }
+  if (destination_country !== undefined) { updateFields.push('destination_country = ?'); updateParams.push(destination_country); }
+  if (tracking_no !== undefined) { updateFields.push('tracking_no = ?'); updateParams.push(tracking_no); }
+  if (evidence !== undefined) { updateFields.push('evidence = ?'); updateParams.push(evidence); }
+  if (exception_reason !== undefined) { updateFields.push('exception_reason = ?'); updateParams.push(exception_reason); }
+  if (remark !== undefined) { updateFields.push('remark = ?'); updateParams.push(remark); }
+
+  if (updateFields.length === 0) {
+    ctx.body = { success: true, message: '无更新内容' };
+    return;
+  }
+
+  updateFields.push('updated_at = CURRENT_TIMESTAMP');
+  updateParams.push(id);
+
+  run(`UPDATE orders SET ${updateFields.join(', ')} WHERE id = ?`, updateParams);
+
+  run(
+    `INSERT INTO operation_logs (
+      order_id, order_no, operation_type, from_status, to_status,
+      operator, operator_role, evidence, exception_reason, remark
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, order.order_no, operation_type,
+      order.status, order.status,
+      operator, operator_role,
+      evidence || order.evidence,
+      exception_reason || order.exception_reason,
+      remark || '订单信息更新']
+  );
+
+  ctx.body = {
+    success: true,
+    message: '订单更新成功'
+  };
+});
+
+router.post('/batch-status', async (ctx) => {
+  const { ids, status, operation_type, evidence, exception_reason, remark, record_type, operator, operator_role } = ctx.request.body;
+
+  if (!ids || !Array.isArray(ids) || ids.length === 0) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '请选择要操作的订单' };
+    return;
+  }
+
+  if (!VALID_STATUSES.includes(status)) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '无效的订单状态' };
+    return;
+  }
+
+  const placeholders = ids.map(() => '?').join(',');
+  const orders = query(`SELECT * FROM orders WHERE id IN (${placeholders})`, ids);
+
+  transaction(() => {
+    orders.forEach(order => {
+      run(
+        `UPDATE orders SET
+          status = ?,
+          evidence = COALESCE(?, evidence),
+          exception_reason = COALESCE(?, exception_reason),
+          record_type = COALESCE(?, record_type),
+          remark = COALESCE(?, remark),
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?`,
+        [status, evidence || null, exception_reason || null,
+          record_type || null, remark || null, order.id]
+      );
+
+      run(
+        `INSERT INTO operation_logs (
+          order_id, order_no, operation_type, from_status, to_status,
+          operator, operator_role, evidence, exception_reason, remark
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [order.id, order.order_no, operation_type || '批量状态变更',
+          order.status, status,
+          operator || '系统', operator_role || '系统',
+          evidence, exception_reason, remark]
+      );
+    });
+  });
+
+  ctx.body = {
+    success: true,
+    message: `批量更新成功，共 ${orders.length} 条订单`
+  };
+});
+
+module.exports = router;
