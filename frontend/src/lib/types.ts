@@ -61,6 +61,9 @@ export interface ImmunizationRecord {
   reviewed_at: string | null
   due_date: string
   created_at: string
+  next_owner_role?: string | null
+  next_action_label?: string | null
+  role_scope?: string | null
 }
 
 export interface InoculationRegistration {

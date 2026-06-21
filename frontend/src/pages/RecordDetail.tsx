@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from '@tanstack/react-router'
+import { useNavigate, useParams, useLocation } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../App'
 import { recordApi, validateRecord } from '../lib/api'
@@ -20,6 +20,8 @@ function RecordDetailPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const params = useParams({ from: '/records/$id' })
+  const location = useLocation()
+  const statusFilter = (location.state as any)?.statusFilter
   const [record, setRecord] = useState<RecordDetail | null>(null)
   const [logs, setLogs] = useState<OperationLog[]>([])
   const [loading, setLoading] = useState(true)
@@ -257,7 +259,7 @@ function RecordDetailPage() {
       <div className="text-center py-12">
         <p className="text-gray-500">记录不存在</p>
         <button
-          onClick={() => navigate({ to: '/records' })}
+          onClick={() => navigate({ to: '/records', search: statusFilter ? { status: statusFilter } : {} })}
           className="mt-4 text-blue-600 hover:text-blue-800"
         >
           返回列表
@@ -306,7 +308,7 @@ function RecordDetailPage() {
       <div className="flex items-center justify-between">
         <div className="flex items-center space-x-4">
           <button
-            onClick={() => navigate({ to: '/records' })}
+            onClick={() => navigate({ to: '/records', search: statusFilter ? { status: statusFilter } : {} })}
             className="text-gray-500 hover:text-gray-700"
           >
             ← 返回
@@ -784,6 +786,50 @@ function RecordDetailPage() {
                 <span className="text-gray-900">{record.reviewer_name || '待复核'}</span>
               </div>
             </div>
+          </div>
+
+
+          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">📋 待办提示</h3>
+            {record.status === 'completed' ? (
+              <span className="px-3 py-1 bg-green-100 text-green-800 text-sm font-medium rounded-full">
+                已办结
+              </span>
+            ) : (
+              <div className="space-y-3 text-sm">
+                {record.role_scope && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">当前责任范围</span>
+                    <span className="text-gray-900">{record.role_scope}</span>
+                  </div>
+                )}
+                {record.next_owner_role && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">下一责任人</span>
+                    <span className="text-gray-900">{ROLE_LABELS[record.next_owner_role as keyof typeof ROLE_LABELS] || record.next_owner_role}</span>
+                  </div>
+                )}
+                {record.next_action_label && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">推荐动作</span>
+                    <span
+                      className={`px-2 py-1 text-xs font-medium rounded-full ${
+                        record.status === 'pending_correction'
+                          ? 'bg-yellow-100 text-yellow-800'
+                          : record.status === 'reviewing'
+                          ? 'bg-blue-100 text-blue-800'
+                          : 'bg-green-100 text-green-800'
+                      }`}
+                    >
+                      {record.next_action_label}
+                    </span>
+                  </div>
+                )}
+                {!record.role_scope && !record.next_owner_role && !record.next_action_label && (
+                  <p className="text-gray-500 text-center py-4">暂无待办信息</p>
+                )}
+              </div>
+            )}
           </div>
 
           {record.material_shortage && (

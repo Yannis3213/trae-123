@@ -103,6 +103,9 @@ pub struct RecordDetailResponse {
     pub reviewer_name: Option<String>,
     pub warning_level: String,
     pub warning_days: i64,
+    pub next_owner_role: Option<String>,
+    pub next_action_label: Option<String>,
+    pub role_scope: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,6 +119,9 @@ pub struct RecordListResponse {
     pub allowed_operations: Vec<String>,
     pub warning_level: String,
     pub warning_days: i64,
+    pub next_owner_role: Option<String>,
+    pub next_action_label: Option<String>,
+    pub role_scope: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -276,6 +282,48 @@ pub fn calculate_warning(due_date: NaiveDate) -> (String, i64) {
         ("approaching".to_string(), days)
     } else {
         ("overdue".to_string(), days)
+    }
+}
+
+pub fn get_next_owner(status: &str, auditor_id: Option<i64>, is_abnormal: bool, _current_stage: &str) -> (Option<String>, Option<String>, String) {
+    match status {
+        "pending_correction" => {
+            (
+                Some("registrar".to_string()),
+                Some("待补正提交".to_string()),
+                "registrar".to_string(),
+            )
+        }
+        "reviewing" => {
+            if auditor_id.is_none() {
+                let action_label = if is_abnormal {
+                    "待异常复查并办理".to_string()
+                } else {
+                    "待办理".to_string()
+                };
+                (
+                    Some("auditor".to_string()),
+                    Some(action_label),
+                    "auditor".to_string(),
+                )
+            } else {
+                (
+                    Some("reviewer".to_string()),
+                    Some("待复核".to_string()),
+                    "auditor>reviewer".to_string(),
+                )
+            }
+        }
+        "completed" => {
+            (
+                None,
+                Some("已办结".to_string()),
+                "completed".to_string(),
+            )
+        }
+        _ => {
+            (None, None, "unknown".to_string())
+        }
     }
 }
 

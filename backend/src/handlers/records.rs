@@ -5,7 +5,7 @@ use crate::{
         AbnormalReview, AbnormalReviewRequest, CreateRecordRequest, ImmunizationRecord,
         InoculationRegistration, OperationLog, RecordDetailResponse, RecordListResponse,
         ReviewRequest, SubmitRegistrationRequest, UpdateRecordRequest, calculate_warning,
-        get_allowed_operations,
+        get_allowed_operations, get_next_owner, get_role_name,
     },
     ApiResponse,
 };
@@ -137,6 +137,13 @@ async fn enrich_record_list(
             None
         };
 
+        let (next_owner_role, next_action_label, role_scope) = get_next_owner(
+            &record.status,
+            record.auditor_id,
+            record.is_abnormal,
+            &record.current_stage,
+        );
+
         result.push(RecordListResponse {
             record,
             plan_name,
@@ -146,6 +153,9 @@ async fn enrich_record_list(
             allowed_operations: allowed_ops,
             warning_level,
             warning_days,
+            next_owner_role,
+            next_action_label,
+            role_scope,
         });
     }
 
@@ -313,6 +323,13 @@ pub async fn get_record(
         None
     };
 
+    let (next_owner_role, next_action_label, role_scope) = get_next_owner(
+        &record.status,
+        record.auditor_id,
+        record.is_abnormal,
+        &record.current_stage,
+    );
+
     Ok(Json(ApiResponse::success(RecordDetailResponse {
         record,
         inoculation,
@@ -324,6 +341,9 @@ pub async fn get_record(
         reviewer_name,
         warning_level,
         warning_days,
+        next_owner_role,
+        next_action_label,
+        role_scope,
     })))
 }
 
@@ -555,10 +575,14 @@ pub async fn update_record(
     ))?;
 
     let registrar_name = get_user_name(pool.0, claims.sub).await?.unwrap_or_default();
+    
+    let (next_role, _, _) = get_next_owner(&record.status, record.auditor_id, record.is_abnormal, &record.current_stage);
+    let next_role_name = next_role.map(|r| get_role_name(&r).to_string()).unwrap_or_else(|| "已办结".to_string());
+    
     let (edit_operation, edit_remark) = if let Some(ref correction_reason) = body.correction_reason {
-        ("correct", format!("补正人：{}，补正说明：{}", registrar_name, correction_reason))
+        ("correct", format!("补正人：{}，补正说明：{} →下一责任人：{}", registrar_name, correction_reason, next_role_name))
     } else {
-        ("edit", "编辑免疫记录".to_string())
+        ("edit", format!("编辑免疫记录 →下一责任人：{}", next_role_name))
     };
 
     log_operation(
@@ -692,10 +716,14 @@ pub async fn submit_record(
 
     let registrar_name = get_user_name(pool.0, claims.sub).await?.unwrap_or_default();
     let is_resubmit = record.correction_count > 0;
+    
+    let (next_role, _, _) = get_next_owner("reviewing", None, record.is_abnormal, &record.current_stage);
+    let next_role_name = next_role.map(|r| get_role_name(&r).to_string()).unwrap_or_else(|| "已办结".to_string());
+    
     let (submit_operation, submit_remark) = if is_resubmit {
-        ("resubmit", format!("重新提交人：{}", registrar_name))
+        ("resubmit", format!("重新提交人：{} →下一责任人：{}", registrar_name, next_role_name))
     } else {
-        ("submit", format!("提交人：{}", registrar_name))
+        ("submit", format!("提交人：{} →下一责任人：{}", registrar_name, next_role_name))
     };
 
     log_operation(
@@ -1005,7 +1033,9 @@ pub async fn audit_record(
                 StatusCode::INTERNAL_SERVER_ERROR,
             ))?;
 
-            let audit_pass_remark = format!("办理人：{}", auditor_name);
+            let (next_role, _, _) = get_next_owner("reviewing", Some(claims.sub), record.is_abnormal, &record.current_stage);
+            let next_role_name = next_role.map(|r| get_role_name(&r).to_string()).unwrap_or_else(|| "已办结".to_string());
+            let audit_pass_remark = format!("办理人：{} →下一责任人：{}", auditor_name, next_role_name);
             log_operation(
                 pool.0,
                 id.0,
@@ -1035,7 +1065,9 @@ pub async fn audit_record(
                 StatusCode::INTERNAL_SERVER_ERROR,
             ))?;
 
-            let reject_remark = format!("退回补正原因：{}，办理人：{}", correction_reason_str, auditor_name);
+            let (next_role, _, _) = get_next_owner("pending_correction", None, record.is_abnormal, &record.current_stage);
+            let next_role_name = next_role.map(|r| get_role_name(&r).to_string()).unwrap_or_else(|| "已办结".to_string());
+            let reject_remark = format!("退回补正原因：{}，办理人：{} →下一责任人：{}", correction_reason_str, auditor_name, next_role_name);
             log_operation(
                 pool.0,
                 id.0,
@@ -1142,7 +1174,9 @@ pub async fn review_record(
                 ))?;
             }
 
-            let review_pass_remark = format!("复核人：{}", reviewer_name);
+            let (next_role, _, _) = get_next_owner("completed", record.auditor_id, record.is_abnormal, &record.current_stage);
+            let next_role_name = next_role.map(|r| get_role_name(&r).to_string()).unwrap_or_else(|| "已办结".to_string());
+            let review_pass_remark = format!("复核人：{} →下一责任人：{}", reviewer_name, next_role_name);
             log_operation(
                 pool.0,
                 id.0,
@@ -1174,7 +1208,9 @@ pub async fn review_record(
                 StatusCode::INTERNAL_SERVER_ERROR,
             ))?;
 
-            let reject_remark = format!("退回补正原因：{}，复核人：{}", correction_reason_str, reviewer_name);
+            let (next_role, _, _) = get_next_owner("pending_correction", None, record.is_abnormal, &record.current_stage);
+            let next_role_name = next_role.map(|r| get_role_name(&r).to_string()).unwrap_or_else(|| "已办结".to_string());
+            let reject_remark = format!("退回补正原因：{}，复核人：{} →下一责任人：{}", correction_reason_str, reviewer_name, next_role_name);
             log_operation(
                 pool.0,
                 id.0,

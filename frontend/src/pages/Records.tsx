@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../App'
 import { recordApi, validateRecord } from '../lib/api'
@@ -12,9 +12,11 @@ import {
 function RecordsList() {
   const { user } = useAuth()
   const navigate = useNavigate()
+  const search = useSearch({ from: "/records" })
+  const statusFilter = (search as any).status || "all"
   const [records, setRecords] = useState<ImmunizationRecord[]>([])
   const [loading, setLoading] = useState(true)
-  const [statusFilter, setStatusFilter] = useState<string>('all')
+
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
@@ -24,7 +26,7 @@ function RecordsList() {
       return
     }
     loadRecords()
-  }, [user, navigate, statusFilter])
+  }, [user, navigate, (search as any).status])
 
   const loadRecords = async () => {
     try {
@@ -149,7 +151,13 @@ function RecordsList() {
           <span className="text-sm text-gray-500">状态筛选：</span>
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              const newStatus = e.target.value
+              navigate({ 
+                to: "/records", 
+                search: newStatus === "all" ? {} : { status: newStatus } 
+              })
+            }}
             className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           >
             <option value="all">全部</option>
@@ -195,6 +203,9 @@ function RecordsList() {
                 场长复核
               </th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                待办动作
+              </th>
                 操作
               </th>
             </tr>
@@ -244,10 +255,29 @@ function RecordsList() {
                     {record.reviewer_name || '待复核'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm">
+                  <td className="px-6 py-4 whitespace-nowrap text-sm">
+                    {record.next_action_label && (
+                      <span
+                        className={`px-2 py-1 text-xs font-medium rounded-full ${
+                          record.status === 'pending_correction'
+                            ? 'bg-yellow-100 text-yellow-800'
+                            : record.status === 'reviewing'
+                            ? 'bg-blue-100 text-blue-800'
+                            : 'bg-green-100 text-green-800'
+                        }`}
+                      >
+                        {record.next_action_label}
+                      </span>
+                    )}
+                  </td>
                     <div className="flex items-center space-x-3">
                       <button
                         onClick={() =>
-                          navigate({ to: `/records/$id`, params: { id: record.id.toString() } })
+                          navigate({ 
+                            to: `/records/$id`, 
+                            params: { id: record.id.toString() },
+                            state: { statusFilter: statusFilter !== 'all' ? statusFilter : undefined } as any
+                          })
                         }
                         className="text-blue-600 hover:text-blue-800 font-medium"
                       >
@@ -256,7 +286,11 @@ function RecordsList() {
                       {allowedOps.includes('edit') && (
                         <button
                           onClick={() =>
-                            navigate({ to: `/records/$id`, params: { id: record.id.toString() } })
+                            navigate({ 
+                            to: `/records/$id`, 
+                            params: { id: record.id.toString() },
+                            state: { statusFilter: statusFilter !== 'all' ? statusFilter : undefined } as any
+                          })
                           }
                           className="text-yellow-600 hover:text-yellow-800 font-medium"
                         >
@@ -270,7 +304,7 @@ function RecordsList() {
             })}
             {records.length === 0 && (
               <tr>
-                <td colSpan={10} className="px-6 py-12 text-center text-gray-500">
+                <td colSpan={11} className="px-6 py-12 text-center text-gray-500">
                   暂无记录
                 </td>
               </tr>
