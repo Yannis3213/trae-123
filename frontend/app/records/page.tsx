@@ -14,6 +14,7 @@ import {
   groupDeadlines,
   GROUP_LABELS,
   DeadlineGroup,
+  canBulkProcess,
 } from "@/lib/utils";
 import StatisticsPanel from "@/components/StatisticsPanel";
 
@@ -27,6 +28,9 @@ export default function RecordsListPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
   const [toastType, setToastType] = useState<"success" | "error">("success");
+  const [statKey, setStatKey] = useState(0);
+  const [bulkResult, setBulkResult] = useState<any[] | null>(null);
+  const [bulkResultAction, setBulkResultAction] = useState<string>("");
 
   const initialFilter = useMemo(() => {
     if (typeof window === "undefined") return {};
@@ -108,7 +112,7 @@ export default function RecordsListPage() {
     }
   };
 
-  const bulkAction = async (action: string) => {
+  const bulkAction = async (action: string, label: string) => {
     if (selected.size === 0) {
       showToast("请先选择采收记录", "error");
       return;
@@ -121,10 +125,18 @@ export default function RecordsListPage() {
         role: effectiveRole,
         operator_id: user.id,
       });
-      const success = result.filter((r) => r.success).length;
-      showToast(`批量处理完成，成功 ${success}/${result.length} 单`, "success");
+      const success = result.filter((r: any) => r.success).length;
+      const failed = result.length - success;
+      setBulkResult(result);
+      setBulkResultAction(label);
       setSelected(new Set());
       loadRecords();
+      setStatKey((k) => k + 1);
+      if (failed === 0) {
+        showToast(`批量处理完成，全部 ${success} 单成功`, "success");
+      } else {
+        showToast(`批量处理完成：成功 ${success} 单，跳过 ${failed} 单`, "error");
+      }
     } catch (e: any) {
       showToast(e.message || "批量操作失败", "error");
     }
@@ -143,10 +155,37 @@ export default function RecordsListPage() {
   ];
 
   const allowedBulk = bulkButtons.filter((b) => b.role === effectiveRole);
+  const primaryAction = allowedBulk[0];
+
+  const selectedStats = useMemo(() => {
+    let ok = 0;
+    let fail = 0;
+    const reasons: Record<string, number> = {};
+    for (const r of records) {
+      if (!selected.has(r.id)) continue;
+      if (!primaryAction) {
+        fail++;
+        continue;
+      }
+      const { can, reason } = canBulkProcess(r, effectiveRole, primaryAction.action);
+      if (can) ok++;
+      else {
+        fail++;
+        reasons[reason] = (reasons[reason] || 0) + 1;
+      }
+    }
+    return { ok, fail, reasons };
+  }, [records, selected, effectiveRole, primaryAction]);
+
+  const getRowClass = (r: HarvestRecord): string => {
+    if (!primaryAction) return "";
+    const { can } = canBulkProcess(r, effectiveRole, primaryAction.action);
+    return can ? "" : "row-disabled";
+  };
 
   return (
     <div>
-      <StatisticsPanel />
+      <StatisticsPanel key={statKey} />
 
       <div className="card">
         <h3>🔍 采收记录筛选</h3>
@@ -235,21 +274,36 @@ export default function RecordsListPage() {
 
       {selected.size > 0 && (
         <div className="bulk-bar">
-          <span>已选 {selected.size} 条单据</span>
-          {allowedBulk.length === 0 ? (
-            <span style={{ color: "var(--gray-500)", fontWeight: 400, fontSize: 12 }}>
-              当前身份不支持批量操作
-            </span>
-          ) : (
-            allowedBulk.map((b) => (
-              <button key={b.action} className={`btn ${b.cls}`} onClick={() => bulkAction(b.action)}>
-                {b.label}
-              </button>
-            ))
-          )}
-          <button className="btn default" onClick={() => setSelected(new Set())}>
-            取消选择
-          </button>
+          <div className="bulk-bar-info">
+            <span>已选 <strong>{selected.size}</strong> 条单据</span>
+            {primaryAction && (
+              <span className="bulk-stats">
+                <span className="bulk-ok">✅ 可办 {selectedStats.ok} 单</span>
+                <span className="bulk-fail">⛔ 不可办 {selectedStats.fail} 单</span>
+              </span>
+            )}
+          </div>
+          <div className="bulk-bar-actions">
+            {allowedBulk.length === 0 ? (
+              <span style={{ color: "var(--gray-500)", fontWeight: 400, fontSize: 12 }}>
+                当前身份不支持批量操作
+              </span>
+            ) : (
+              allowedBulk.map((b) => (
+                <button
+                  key={b.action}
+                  className={`btn ${b.cls}`}
+                  disabled={selectedStats.ok === 0}
+                  onClick={() => bulkAction(b.action, b.label)}
+                >
+                  {b.label}
+                </button>
+              ))
+            )}
+            <button className="btn default" onClick={() => setSelected(new Set())}>
+              取消选择
+            </button>
+          </div>
         </div>
       )}
 
@@ -321,16 +375,20 @@ export default function RecordsListPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {list.map((r) => (
-                          <tr key={r.id}>
-                            <td>
-                              <input
-                                type="checkbox"
-                                className="checkbox"
-                                checked={selected.has(r.id)}
-                                onChange={() => toggleSelect(r.id)}
-                              />
-                            </td>
+                        {list.map((r) => {
+                          const rowCls = getRowClass(r);
+                          const canSelect = !primaryAction || canBulkProcess(r, effectiveRole, primaryAction.action).can;
+                          return (
+                            <tr key={r.id} className={rowCls}>
+                              <td>
+                                <input
+                                  type="checkbox"
+                                  className="checkbox"
+                                  checked={selected.has(r.id)}
+                                  disabled={!canSelect}
+                                  onChange={() => toggleSelect(r.id)}
+                                />
+                              </td>
                             <td>
                               <Link
                                 href={`/records/${r.id}`}
@@ -367,7 +425,8 @@ export default function RecordsListPage() {
                               </Link>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -376,6 +435,45 @@ export default function RecordsListPage() {
             );
           })}
         </>
+      )}
+
+      {bulkResult && (
+        <div className="modal-mask" onClick={() => setBulkResult(null)}>
+          <div className="modal bulk-result-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>📋 批量「{bulkResultAction}」结果</h3>
+              <button className="btn default" onClick={() => setBulkResult(null)}>
+                关闭
+              </button>
+            </div>
+            <div className="modal-summary">
+              <span className="stat-ok">
+                ✅ 成功 {bulkResult.filter((r: any) => r.success).length} 单
+              </span>
+              <span className="stat-fail">
+                ⛔ 跳过 {bulkResult.filter((r: any) => !r.success).length} 单
+              </span>
+            </div>
+            <div className="modal-body bulk-result-list">
+              {bulkResult.map((r: any) => (
+                <div key={r.id} className={`bulk-result-item ${r.success ? "ok" : "fail"}`}>
+                  <div className="result-title">
+                    <span className="result-status">
+                      {r.success ? "✅" : "⛔"}
+                    </span>
+                    <strong>{r.record_no || `#${r.id}`}</strong>
+                    <span className="result-record-title">{r.title || "-"}</span>
+                  </div>
+                  <div className="result-detail">
+                    {r.success
+                      ? `${r.before_status}（${r.before_role}） → ${r.after_status}（${r.after_role}）`
+                      : r.reason}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && <div className={`toast ${toastType}`}>{toast}</div>}

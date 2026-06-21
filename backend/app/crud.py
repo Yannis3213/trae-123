@@ -356,56 +356,185 @@ def process_harvest_record(db: Session, record_id: int, data: schemas.ProcessReq
     return record
 
 
+BULK_ALLOWED = {
+    "田间管理员": {
+        "submit": "待签收",
+    },
+    "农技员": {
+        "handle": "待签收",
+    },
+    "合作社主任": {
+        "confirm": "签收完成",
+    },
+}
+
+
 def bulk_process_records(db: Session, data: schemas.BulkProcessRequest):
     operator = get_user(db, data.operator_id)
-    op_name = operator.full_name if operator else "未知用户"
-    op_role = operator.role if operator else data.role
+    if not operator:
+        return [
+            {
+                "id": rid,
+                "success": False,
+                "reason": "操作员不存在",
+                "record_no": None,
+                "title": None,
+                "before_status": None,
+                "after_status": None,
+                "before_role": None,
+                "after_role": None,
+            }
+            for rid in data.ids
+        ]
+
+    op_name = operator.full_name
+    op_role = operator.role
+
+    if op_role != data.role:
+        return [
+            {
+                "id": rid,
+                "success": False,
+                "reason": f"账号身份({op_role}与操作角色({data.role})不一致",
+                "record_no": None,
+                "title": None,
+            }
+            for rid in data.ids
+        ]
+
+    role = data.role
+    action = data.action
+    if not BULK_ALLOWED.get(role, {}).get(action):
+        return [
+            {
+                "id": rid,
+                "success": False,
+                "reason": f"{role} 不支持批量操作「{action}」",
+                "record_no": None,
+                "title": None,
+                "before_status": None,
+                "after_status": None,
+                "before_role": None,
+                "after_role": None,
+            }
+            for rid in data.ids
+        ]
 
     results = []
     for rid in data.ids:
         record = get_harvest_record(db, rid)
         if not record:
-            results.append({"id": rid, "success": False, "message": "记录不存在"})
+            results.append({
+                "id": rid,
+                "success": False,
+                "reason": "记录不存在",
+                "record_no": None,
+                "title": None,
+                "before_status": None,
+                "after_status": None,
+            })
             continue
 
-        if data.evidence_urls:
-            record.evidence_urls = (record.evidence_urls or []) + data.evidence_urls
+        detail = {
+            "id": rid,
+            "record_no": record.record_no,
+            "title": record.title,
+            "before_status": record.status,
+            "before_role": record.current_role,
+        }
 
-        role = data.role
-        action = data.action
+        if record.status == "签收完成":
+            results.append({
+                **detail,
+                "success": False,
+                "reason": "单据已签收完成，不可重复办理",
+                "after_status": record.status,
+                "after_role": record.current_role,
+            })
+            continue
+
+        if record.current_role != role:
+            results.append({
+                **detail,
+                "success": False,
+                "reason": f"当前办理角色为「{record.current_role}」，无需{role}办理",
+                "after_status": record.status,
+                "after_role": record.current_role,
+            })
+            continue
+
+        if record.status != "待签收" and not (role == "田间管理员" and record.status == "异常回传" and action == "submit"):
+            if record.status != "待签收":
+                results.append({
+                    **detail,
+                    "success": False,
+                    "reason": f"当前状态为「{record.status}」，不支持批量{action}",
+                    "after_status": record.status,
+                    "after_role": record.current_role,
+                })
+                continue
+
+        prev_status = record.status
+        prev_role = record.current_role
+
+        if data.evidence_urls:
+            record.evidence_urls = list(set((record.evidence_urls or []) + data.evidence_urls))
 
         if role == "田间管理员" and action == "submit":
             record.current_role = "农技员"
             record.status = "待签收"
             record.appointment_booked = True
             action_text = "批量提交至农技员处理"
+            desc = f"批量操作：将{record.record_no} 由{prev_status}（{prev_role}） → 待签收（农技员）"
+
         elif role == "农技员" and action == "handle":
-            record.agri_tech = operator.id if operator else record.agri_tech
+            record.agri_tech = operator.id
             record.appointment_verified = True
             record.warehousing_completed = True
             record.status = "待签收"
             record.current_role = "合作社主任"
             action_text = "批量完成处理，提交主任确认"
+            desc = f"批量操作：将{record.record_no} 由{prev_status}（{prev_role}） → 待签收（合作社主任）"
+
         elif role == "合作社主任" and action == "confirm":
-            record.director = operator.id if operator else record.director
+            record.director = operator.id
             record.warehousing_verified = True
             record.handover_completed = True
             record.handover_verified = True
             record.status = "签收完成"
+            record.current_role = "合作社主任"
             action_text = "批量确认签收完成"
+            desc = f"批量操作：将{record.record_no} 由{prev_status}（{prev_role}） → 签收完成"
         else:
-            action_text = f"批量操作：{action}"
+            results.append({
+                **detail,
+                "success": False,
+                "reason": f"不支持的批量操作「{action}」",
+                "after_status": record.status,
+                "after_role": record.current_role,
+            })
+            continue
+
+        if data.notes:
+            desc = f"{desc}\n备注：{data.notes}"
 
         db.add(models.OperationLog(
             harvest_record_id=record.id,
-            operator_id=operator.id if operator else None,
+            operator_id=operator.id,
             operator_name=op_name,
             operator_role=op_role,
             action=action_text,
-            description=data.notes or f"{op_name} {action_text}",
+            description=desc,
             evidence_urls=data.evidence_urls or [],
         ))
-        results.append({"id": rid, "success": True})
+
+        results.append({
+            **detail,
+            "success": True,
+            "reason": "办理成功",
+            "after_status": record.status,
+            "after_role": record.current_role,
+        })
 
     db.commit()
     return results

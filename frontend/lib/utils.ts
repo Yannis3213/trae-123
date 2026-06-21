@@ -1,3 +1,6 @@
+export type RoleType = "田间管理员" | "农技员" | "合作社主任";
+export type StatusType = "待签收" | "异常回传" | "签收完成";
+
 export function formatDate(
   d?: string | Date | null,
   withTime = false
@@ -98,3 +101,35 @@ export const GROUP_LABELS: Record<DeadlineGroup, string> = {
   normal: "📌 正常进行",
   done: "✅ 已签收完成",
 };
+
+export function canBulkProcess(
+  record: { status: string; current_role: string },
+  role: RoleType,
+  action: string
+): { can: boolean; reason: string } {
+  if (record.status === "签收完成") {
+    return { can: false, reason: "单据已签收完成，不可重复办理" };
+  }
+  if (record.current_role !== role) {
+    return { can: false, reason: `当前办理角色为「${record.current_role}」` };
+  }
+  if (role === "田间管理员" && action === "submit") {
+    if (record.status === "待签收" || record.status === "异常回传") {
+      return { can: true, reason: "可提交" };
+    }
+    return { can: false, reason: `状态「${record.status}」不支持提交` };
+  }
+  if (role === "农技员" && action === "handle") {
+    if (record.status === "待签收") {
+      return { can: true, reason: "可处理" };
+    }
+    return { can: false, reason: `状态「${record.status}」不支持处理` };
+  }
+  if (role === "合作社主任" && action === "confirm") {
+    if (record.status === "待签收") {
+      return { can: true, reason: "可确认" };
+    }
+    return { can: false, reason: `状态「${record.status}」不支持确认` };
+  }
+  return { can: false, reason: "不支持的批量操作" };
+}
