@@ -30,6 +30,7 @@ class OrderDetail extends LitElement {
 
   async _load() {
     this.loading = true;
+    this.editMode = false;
     try {
       this.order = await api.getOrder(this.orderId);
       this.form = { ...this.order };
@@ -49,65 +50,51 @@ class OrderDetail extends LitElement {
     if (!this.editMode) this.form = { ...this.order };
   }
 
-  async _save() {
+  async _doAction(actionKey) {
+    const actionMeta = (this.order.available_actions || []).find(a => a.key === actionKey);
+    if (!actionMeta) return;
+    const needRemark = ['return', 'archive', 'submit', 'resubmit', 'process'].includes(actionKey);
+    const remark = needRemark
+      ? (prompt(`【${actionMeta.label}】请输入备注（可选）：`, '') || '')
+      : '';
+    this.loading = true;
     try {
       const body = {
         title: this.form.title,
         copyright_material: this.form.copyright_material,
         auth_verification: this.form.auth_verification,
         usage_archive: this.form.usage_archive,
-        auditor_remark: this.form.auditor_remark,
-      };
-      await api.updateOrder(this.orderId, body);
-      this.editMode = false;
-      this._load();
-    } catch (err) {
-      alert('保存失败: ' + err.message);
-    }
-  }
-
-  async _doAction(action) {
-    const needRemark = ['return', 'archive', 'submit', 'resubmit', 'process'].includes(action);
-    const remark = needRemark ? (prompt(`请输入${action === 'return' ? '退回' : action === 'archive' ? '归档' : action === 'process' ? '办理' : '提交'}备注（可选）：`, '') || '') : '';
-    try {
-      await api.actionOrder(this.orderId, action, {
-        title: this.form.title,
-        copyright_material: this.form.copyright_material,
-        auth_verification: this.form.auth_verification,
-        usage_archive: this.form.usage_archive,
         auditor_remark: remark || this.form.auditor_remark,
-      });
+      };
+      if (actionKey === 'save') {
+        this.order = await api.updateOrder(this.orderId, body);
+      } else {
+        this.order = await api.actionOrder(this.orderId, actionKey, body);
+      }
+      this.form = { ...this.order };
       this.editMode = false;
-      this._load();
     } catch (err) {
       alert('操作失败: ' + err.message);
+    } finally {
+      this.loading = false;
     }
   }
 
   get _actions() {
-    const role = this.user.role;
-    const status = this.order?.status;
-    const acts = [];
-    if (role === '登记员') {
-      if (status === '草稿') {
-        acts.push({ key: 'save', label: '保存补正', cls: '' });
-        acts.push({ key: 'submit', label: '提交复核', cls: 'primary' });
-      }
-    }
-    if (role === '审核主管') {
-      if (status === '待复核') {
-        acts.push({ key: 'save', label: '保存办理信息', cls: '' });
-        acts.push({ key: 'return', label: '退回补正', cls: 'warning' });
-        acts.push({ key: 'process', label: '办理完成（转复核负责人）', cls: 'success' });
-      }
-    }
-    if (role === '复核负责人') {
-      if (status === '待复核') {
-        acts.push({ key: 'save', label: '保存复核意见', cls: '' });
-        acts.push({ key: 'archive', label: '复核并归档', cls: 'success' });
-      }
-    }
-    return acts;
+    if (!this.order) return [];
+    return this.order.available_actions || [];
+  }
+
+  get _canEdit() {
+    return this.order && this.order.can_edit;
+  }
+
+  _actionClass(key) {
+    const role = this.user?.role;
+    if (key === 'submit' || key === 'resubmit') return 'primary';
+    if (key === 'process' || key === 'archive') return 'success';
+    if (key === 'return') return 'warning';
+    return '';
   }
 
   _renderField(label, key, type = 'text') {
@@ -144,9 +131,8 @@ class OrderDetail extends LitElement {
   createRenderRoot() { return this; }
 
   render() {
-    if (!this.order) return html`<div class="empty">${this.loading ? '加载中...' : '数据不存在'}</div>`;
+    if (!this.order) return html`<div class="empty">${this.loading ? '加载中...' : '数据不存在或无权查看'}</div>`;
     const isArchived = this.order.status === '已归档';
-    const canEdit = !isArchived && this._actions.length > 0;
     return html`
       <div style="margin-bottom:16px;">
         <button class="ghost" @click=${this._back}>← 返回列表</button>
@@ -158,24 +144,26 @@ class OrderDetail extends LitElement {
       </div>
 
       <div class="card">
-        <div style="display:flex;gap:10px;align-items:center;margin-bottom:20px;">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:20px;">
           <div style="flex:1;color:#6b7280;font-size:13px;">
             当前处理人：<strong>${this.order.current_handler || '-'}</strong>
             &nbsp;&nbsp; 创建人：${this.order.created_by}
             &nbsp;&nbsp; 更新时间：${this.order.updated_at}
           </div>
-          ${canEdit ? html`
+          ${this._canEdit ? html`
             ${this.editMode ? html`
               <button @click=${this._toggleEdit}>取消编辑</button>
               ${this._actions.map(a => html`
-                <button class="${a.cls}" @click=${a.key === 'save' ? this._save : () => this._doAction(a.key)}>${a.label}</button>
+                <button class="${this._actionClass(a.key)}" @click=${() => this._doAction(a.key)}>${a.label}</button>
               `)}
             ` : html`
               <button class="primary" @click=${this._toggleEdit}>编辑并处理</button>
             `}
           ` : isArchived ? html`
             <span style="color:#065f46;font-weight:500;">已归档，不可修改</span>
-          ` : ''}
+          ` : html`
+            <span style="color:#9ca3af;font-size:13px;">当前角色对该申请单无操作权限</span>
+          `}
         </div>
 
         <div class="detail-section">
@@ -195,6 +183,13 @@ class OrderDetail extends LitElement {
           <h3>审核备注</h3>
           ${this._renderField('审计/审核备注', 'auditor_remark', 'textarea')}
         </div>
+
+        ${this._canEdit && !this.editMode ? html`
+          <div style="margin-top:16px;padding:12px;background:#f9fafb;border-radius:6px;font-size:13px;color:#374151;">
+            <strong>您可执行的操作：</strong>
+            ${this._actions.map(a => html`<span class="pill" style="margin-left:6px;">${a.label}</span>`)}
+          </div>
+        ` : ''}
       </div>
 
       <div class="card">

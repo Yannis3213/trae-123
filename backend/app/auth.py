@@ -27,58 +27,84 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-def require_role(*roles):
-    def decorator(func):
-        async def wrapper(request: Request):
-            user = request.state.user
-            if user["role"] not in roles:
-                return JSONResponse(
-                    {"detail": f"权限不足，需要角色：{','.join(roles)}"},
-                    status_code=403
-                )
-            return await func(request)
-        wrapper.__name__ = func.__name__
-        return wrapper
-    return decorator
-
-
 ROLE_HANDLERS = {
     "登记员": "补正",
     "审核主管": "办理",
     "复核负责人": "归档",
 }
 
-STATUS_FLOW = {
-    "登记员": {"草稿": "待复核"},
-    "审核主管": {"待复核": "待复核", "草稿": "草稿"},
-    "复核负责人": {"待复核": "已归档"},
+ALL_STATUSES = ["草稿", "待复核", "已归档"]
+
+ROLE_VISIBLE_STATUSES = {
+    "登记员": ["草稿", "待复核"],
+    "审核主管": ["待复核", "草稿"],
+    "复核负责人": ["待复核", "已归档"],
+}
+
+ROLE_HANDLER_USERNAME = {
+    "登记员": "register01",
+    "审核主管": "auditor01",
+    "复核负责人": "reviewer01",
+}
+
+STATUS_NEXT_HANDLER_ROLE = {
+    "草稿": "登记员",
+    "待复核": "审核主管",
+    "已归档": None,
+}
+
+ACTION_META = {
+    "登记员": {
+        "save":     {"label": "保存补正",        "from": ["草稿"],            "to": "草稿",   "audit_label": "保存补正"},
+        "submit":   {"label": "提交复核",        "from": ["草稿"],            "to": "待复核", "audit_label": "提交复核"},
+        "resubmit": {"label": "补正后重新提交",  "from": ["草稿"],            "to": "待复核", "audit_label": "补正后重新提交"},
+    },
+    "审核主管": {
+        "save":     {"label": "保存办理信息",    "from": ["待复核"],          "to": "待复核", "audit_label": "保存办理信息"},
+        "process":  {"label": "办理完成",        "from": ["待复核"],          "to": "待复核", "audit_label": "办理完成（转复核负责人）", "next_handler_role": "复核负责人"},
+        "return":   {"label": "退回补正",        "from": ["待复核"],          "to": "草稿",   "audit_label": "退回补正"},
+    },
+    "复核负责人": {
+        "save":     {"label": "保存复核意见",    "from": ["待复核"],          "to": "待复核", "audit_label": "保存复核意见"},
+        "archive":  {"label": "复核归档",        "from": ["待复核"],          "to": "已归档", "audit_label": "复核归档", "next_handler_role": None},
+    },
 }
 
 
+def list_visible_statuses(role: str):
+    return ROLE_VISIBLE_STATUSES.get(role, [])
+
+
+def list_available_actions(role: str, status: str):
+    meta = ACTION_META.get(role, {})
+    actions = []
+    for key, m in meta.items():
+        if status in m["from"]:
+            actions.append({"key": key, "label": m["label"]})
+    return actions
+
+
+def can_edit(role: str, status: str):
+    return len(list_available_actions(role, status)) > 0
+
+
 def validate_role_action(role: str, current_status: str, action: str) -> tuple:
-    if role == "登记员":
-        if action == "submit" and current_status == "草稿":
-            return True, "待复核", "提交复核"
-        if action == "save" and current_status == "草稿":
-            return True, "草稿", "保存补正"
-        if action == "resubmit" and current_status == "草稿":
-            return True, "待复核", "补正后重新提交"
-        return False, None, None
-    if role == "审核主管":
-        if action == "process" and current_status == "待复核":
-            return True, "待复核", "办理完成（待最终复核）"
-        if action == "return" and current_status == "待复核":
-            return True, "草稿", "退回补正"
-        if action == "save" and current_status == "待复核":
-            return True, "待复核", "保存办理信息"
-        return False, None, None
-    if role == "复核负责人":
-        if action == "archive" and current_status == "待复核":
-            return True, "已归档", "复核归档"
-        if action == "save" and current_status == "待复核":
-            return True, "待复核", "保存复核意见"
-        return False, None, None
-    return False, None, None
+    meta = ACTION_META.get(role, {}).get(action)
+    if not meta:
+        return False, None, None, None
+    if current_status not in meta["from"]:
+        return False, None, None, None
+    next_status = meta["to"]
+    action_label = meta["audit_label"]
+    next_handler_role = meta.get("next_handler_role")
+    if next_handler_role is None and next_status != "已归档":
+        next_handler_role = STATUS_NEXT_HANDLER_ROLE.get(next_status)
+    next_handler = ROLE_HANDLER_USERNAME.get(next_handler_role) if next_handler_role else None
+    if next_handler is None and next_status == "草稿":
+        next_handler = ROLE_HANDLER_USERNAME["登记员"]
+    if next_handler is None and next_status == "待复核" and next_handler_role is None:
+        next_handler = ROLE_HANDLER_USERNAME["审核主管"]
+    return True, next_status, action_label, next_handler
 
 
 def get_handler_by_status(status: str) -> str:

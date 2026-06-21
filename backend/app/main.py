@@ -16,7 +16,8 @@ from .schemas import (
 )
 from .auth import (
     AuthMiddleware, validate_role_action, row_to_dict, rows_to_dict_list,
-    get_handler_by_status, ROLE_HANDLERS
+    get_handler_by_status, ROLE_HANDLERS, ALL_STATUSES,
+    list_visible_statuses, list_available_actions, can_edit
 )
 
 init_db()
@@ -50,18 +51,17 @@ async def current_user(request: Request):
 
 
 def _list_orders_filter(user_role: str, status: str = None, keyword: str = None):
+    visible = list_visible_statuses(user_role)
     sql = "SELECT * FROM material_orders WHERE 1=1"
     params = []
-    if status:
+    if status and status in visible:
         sql += " AND status = ?"
         params.append(status)
     else:
-        if user_role == "登记员":
-            sql += " AND status IN ('草稿', '待复核')"
-        elif user_role == "审核主管":
-            sql += " AND status = '待复核'"
-        elif user_role == "复核负责人":
-            sql += " AND status = '待复核'"
+        if visible:
+            placeholders = ",".join(["?"] * len(visible))
+            sql += f" AND status IN ({placeholders})"
+            params.extend(visible)
     if keyword:
         sql += " AND (title LIKE ? OR order_no LIKE ?)"
         params.extend([f"%{keyword}%", f"%{keyword}%"])
@@ -77,24 +77,41 @@ async def list_orders(request: Request):
     conn = get_connection()
     try:
         rows = conn.execute(sql, params).fetchall()
-        return JSONResponse({"list": rows_to_dict_list(rows), "role": user["role"]})
+        data = rows_to_dict_list(rows)
+        for item in data:
+            item["can_edit"] = can_edit(user["role"], item["status"])
+            item["available_actions"] = list_available_actions(user["role"], item["status"])
+        return JSONResponse({
+            "list": data,
+            "role": user["role"],
+            "visible_statuses": list_visible_statuses(user["role"]),
+        })
     finally:
         conn.close()
 
 
 async def get_order(request: Request):
+    user = request.state.user
     order_id = int(request.path_params["order_id"])
     conn = get_connection()
     try:
         row = conn.execute("SELECT * FROM material_orders WHERE id = ?", (order_id,)).fetchone()
         if not row:
             return JSONResponse({"detail": "申请单不存在"}, status_code=404)
+        visible = list_visible_statuses(user["role"])
+        if row["status"] not in visible:
+            return JSONResponse(
+                {"detail": f"当前角色「{user['role']}」无权查看状态为「{row['status']}」的申请单"},
+                status_code=403
+            )
         trails = conn.execute(
             "SELECT * FROM audit_trails WHERE order_id = ? ORDER BY id ASC",
             (order_id,)
         ).fetchall()
         result = row_to_dict(row)
         result["audit_trails"] = rows_to_dict_list(trails)
+        result["can_edit"] = can_edit(user["role"], row["status"])
+        result["available_actions"] = list_available_actions(user["role"], row["status"])
         return JSONResponse(result)
     finally:
         conn.close()
@@ -143,6 +160,11 @@ def _apply_update(conn, order_id, data: MaterialOrderUpdate, user, action_name):
     row = conn.execute("SELECT * FROM material_orders WHERE id = ?", (order_id,)).fetchone()
     if not row:
         return None, "申请单不存在", 404
+    visible = list_visible_statuses(user["role"])
+    if row["status"] not in visible:
+        return None, f"当前角色「{user['role']}」无权修改状态为「{row['status']}」的申请单", 403
+    if not can_edit(user["role"], row["status"]):
+        return None, f"当前角色「{user['role']}」对状态为「{row['status']}」的申请单无编辑权限", 403
     fields = {}
     if data.title is not None:
         fields["title"] = data.title
@@ -184,7 +206,10 @@ async def update_order(request: Request):
     conn2 = get_connection()
     try:
         result = conn2.execute("SELECT * FROM material_orders WHERE id = ?", (order_id,)).fetchone()
-        return JSONResponse(row_to_dict(result))
+        d = row_to_dict(result)
+        d["can_edit"] = can_edit(user["role"], d["status"])
+        d["available_actions"] = list_available_actions(user["role"], d["status"])
+        return JSONResponse(d)
     finally:
         conn2.close()
 
@@ -202,7 +227,13 @@ async def process_action(request: Request):
         row = conn.execute("SELECT * FROM material_orders WHERE id = ?", (order_id,)).fetchone()
         if not row:
             return JSONResponse({"detail": "申请单不存在"}, status_code=404)
-        ok, next_status, action_name = validate_role_action(user["role"], row["status"], action)
+        visible = list_visible_statuses(user["role"])
+        if row["status"] not in visible:
+            return JSONResponse(
+                {"detail": f"当前角色「{user['role']}」无权处理状态为「{row['status']}」的申请单"},
+                status_code=403
+            )
+        ok, next_status, action_name, next_handler = validate_role_action(user["role"], row["status"], action)
         if not ok:
             return JSONResponse(
                 {"detail": f"当前用户({user['role']})无法对状态为「{row['status']}」的申请单执行「{action}」"},
@@ -219,19 +250,9 @@ async def process_action(request: Request):
             fields["usage_archive"] = data.usage_archive
         if data.auditor_remark is not None:
             fields["auditor_remark"] = data.auditor_remark
-        if action in ("process", "return", "submit", "resubmit"):
-            fields["auditor_remark"] = data.auditor_remark or fields.get("auditor_remark")
         fields["status"] = next_status
         fields["version"] = row["version"] + 1
-        if next_status == "草稿":
-            fields["current_handler"] = "register01"
-        elif next_status == "待复核":
-            if action in ("submit", "resubmit"):
-                fields["current_handler"] = "auditor01"
-            else:
-                fields["current_handler"] = "reviewer01"
-        elif next_status == "已归档":
-            fields["current_handler"] = None
+        fields["current_handler"] = next_handler
         fields["updated_at"] = datetime.now().isoformat(sep=" ", timespec="seconds")
         sets = ", ".join(f"{k} = ?" for k in fields.keys())
         conn.execute(f"UPDATE material_orders SET {sets} WHERE id = ?",
@@ -246,7 +267,10 @@ async def process_action(request: Request):
     conn2 = get_connection()
     try:
         result = conn2.execute("SELECT * FROM material_orders WHERE id = ?", (order_id,)).fetchone()
-        return JSONResponse(row_to_dict(result))
+        d = row_to_dict(result)
+        d["can_edit"] = can_edit(user["role"], d["status"])
+        d["available_actions"] = list_available_actions(user["role"], d["status"])
+        return JSONResponse(d)
     finally:
         conn2.close()
 
@@ -268,7 +292,16 @@ async def batch_action(request: Request):
                 failed += 1
                 results.append({"id": oid, "order_no": f"#{oid}", "success": False, "message": "申请单不存在"})
                 continue
-            ok, next_status, action_name = validate_role_action(user["role"], row["status"], data.action)
+            visible = list_visible_statuses(user["role"])
+            if row["status"] not in visible:
+                failed += 1
+                results.append({
+                    "id": oid, "order_no": row["order_no"],
+                    "success": False,
+                    "message": f"角色「{user['role']}」无权处理状态为「{row['status']}」的申请单"
+                })
+                continue
+            ok, next_status, action_name, next_handler = validate_role_action(user["role"], row["status"], data.action)
             if not ok:
                 failed += 1
                 results.append({
@@ -278,9 +311,8 @@ async def batch_action(request: Request):
                 })
                 continue
             conn.execute(
-                "UPDATE material_orders SET status = ?, version = version + 1, current_handler = ?, updated_at = ? WHERE id = ?",
-                (next_status,
-                 "register01" if next_status == "草稿" else ("auditor01" if next_status == "待复核" and data.action in ("submit", "resubmit") else ("reviewer01" if next_status == "待复核" else None)),
+                "UPDATE material_orders SET status = ?, current_handler = ?, version = version + 1, updated_at = ? WHERE id = ?",
+                (next_status, next_handler,
                  datetime.now().isoformat(sep=" ", timespec="seconds"), oid)
             )
             conn.execute(
@@ -579,14 +611,20 @@ async def retry_import(request: Request):
 
 
 async def role_config(request: Request):
+    user = request.state.user
+    role = user["role"]
+    all_actions = {}
+    for status in ALL_STATUSES:
+        acts = list_available_actions(role, status)
+        if acts:
+            all_actions[status] = acts
     return JSONResponse({
+        "role": role,
+        "role_handler_label": ROLE_HANDLERS.get(role),
+        "all_statuses": ALL_STATUSES,
+        "visible_statuses": list_visible_statuses(role),
+        "actions_by_status": all_actions,
         "role_handlers": ROLE_HANDLERS,
-        "statuses": ["草稿", "待复核", "已归档"],
-        "actions": {
-            "登记员": ["save", "submit", "resubmit"],
-            "审核主管": ["save", "process", "return"],
-            "复核负责人": ["save", "archive"],
-        }
     })
 
 

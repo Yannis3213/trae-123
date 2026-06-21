@@ -5,6 +5,7 @@ class OrdersView extends LitElement {
   static properties = {
     user: { type: Object },
     orders: { type: Array },
+    visibleStatuses: { type: Array },
     status: { type: String },
     keyword: { type: String },
     selected: { type: Object },
@@ -17,6 +18,7 @@ class OrdersView extends LitElement {
   constructor() {
     super();
     this.orders = [];
+    this.visibleStatuses = [];
     this.status = '';
     this.keyword = '';
     this.selected = {};
@@ -36,6 +38,7 @@ class OrdersView extends LitElement {
     try {
       const res = await api.listOrders({ status: this.status, keyword: this.keyword });
       this.orders = res.list || [];
+      this.visibleStatuses = res.visible_statuses || [];
     } catch (err) {
       alert('加载失败: ' + err.message);
     } finally {
@@ -54,9 +57,14 @@ class OrdersView extends LitElement {
   }
 
   _toggleAll() {
-    const allSelected = Object.keys(this.selected).length === this.orders.length;
-    const s = {};
-    if (!allSelected) this.orders.forEach(o => s[o.id] = true);
+    const editable = this.orders.filter(o => o.can_edit);
+    const allSelected = editable.every(o => this.selected[o.id]);
+    const s = { ...this.selected };
+    if (allSelected) {
+      editable.forEach(o => delete s[o.id]);
+    } else {
+      editable.forEach(o => s[o.id] = true);
+    }
     this.selected = s;
   }
 
@@ -64,20 +72,34 @@ class OrdersView extends LitElement {
     return Object.keys(this.selected).map(Number);
   }
 
-  get _availableActions() {
+  get _availableBatchActions() {
     const role = this.user.role;
-    if (role === '登记员') return [
-      { key: 'submit', label: '批量提交复核', cls: 'primary' },
-      { key: 'resubmit', label: '批量重新提交', cls: 'primary' },
-    ];
-    if (role === '审核主管') return [
-      { key: 'process', label: '批量办理完成', cls: 'success' },
-      { key: 'return', label: '批量退回补正', cls: 'warning' },
-    ];
-    if (role === '复核负责人') return [
-      { key: 'archive', label: '批量归档', cls: 'success' },
-    ];
-    return [];
+    const selectedOrders = this.orders.filter(o => this.selected[o.id]);
+    if (selectedOrders.length === 0) return [];
+    const actionMap = {};
+    selectedOrders.forEach(o => {
+      (o.available_actions || []).forEach(a => {
+        if (!actionMap[a.key]) {
+          actionMap[a.key] = { key: a.key, label: a.label, count: 0 };
+        }
+        actionMap[a.key].count += 1;
+      });
+    });
+    const list = Object.values(actionMap).filter(a => a.count === selectedOrders.length);
+    const ordered = [];
+    if (role === '登记员') {
+      if (actionMap.submit) ordered.push({ ...actionMap.submit, cls: 'primary' });
+      if (actionMap.resubmit) ordered.push({ ...actionMap.resubmit, cls: 'primary' });
+      if (actionMap.save) ordered.push({ ...actionMap.save, cls: '' });
+    } else if (role === '审核主管') {
+      if (actionMap.process) ordered.push({ ...actionMap.process, cls: 'success' });
+      if (actionMap.return) ordered.push({ ...actionMap.return, cls: 'warning' });
+      if (actionMap.save) ordered.push({ ...actionMap.save, cls: '' });
+    } else if (role === '复核负责人') {
+      if (actionMap.archive) ordered.push({ ...actionMap.archive, cls: 'success' });
+      if (actionMap.save) ordered.push({ ...actionMap.save, cls: '' });
+    }
+    return ordered;
   }
 
   async _batchAction(action) {
@@ -111,16 +133,29 @@ class OrdersView extends LitElement {
   }
 
   _statusOptions() {
-    if (this.user.role === '登记员') return ['草稿', '待复核'];
-    if (this.user.role === '审核主管') return ['待复核', '草稿'];
-    if (this.user.role === '复核负责人') return ['待复核', '已归档'];
-    return ['草稿', '待复核', '已归档'];
+    return this.visibleStatuses || [];
+  }
+
+  _primaryAction(order) {
+    const acts = order.available_actions || [];
+    if (acts.length === 0) return null;
+    const role = this.user.role;
+    const priority =
+      role === '登记员' ? ['submit', 'resubmit', 'save'] :
+      role === '审核主管' ? ['process', 'return', 'save'] :
+      role === '复核负责人' ? ['archive', 'save'] : [];
+    for (const k of priority) {
+      const found = acts.find(a => a.key === k);
+      if (found) return found;
+    }
+    return acts[0];
   }
 
   createRenderRoot() { return this; }
 
   render() {
     const selectedCount = this._selectedIds.length;
+    const batchActions = this._availableBatchActions;
     return html`
       <div class="page-title">素材申请单列表</div>
       <div class="card">
@@ -130,7 +165,7 @@ class OrdersView extends LitElement {
                    @input=${(e) => { this.keyword = e.target.value; }}
                    @change=${() => this._load()} />
             <select .value=${this.status} @change=${(e) => { this.status = e.target.value; this._load(); }}>
-              <option value="">全部状态（按身份过滤）</option>
+              <option value="">全部状态（按身份：${this.user.role}）</option>
               ${this._statusOptions().map(s => html`<option value=${s}>${s}</option>`)}
             </select>
             <button @click=${() => this._load()}>查询</button>
@@ -147,9 +182,9 @@ class OrdersView extends LitElement {
         ${selectedCount > 0 ? html`
           <div style="padding:10px 12px;background:#eff6ff;border-radius:6px;margin-bottom:12px;">
             已选中 <strong>${selectedCount}</strong> 条：
-            ${this._availableActions.map(a => html`
+            ${batchActions.length > 0 ? batchActions.map(a => html`
               <button class="${a.cls}" style="margin-left:8px;" @click=${() => this._batchAction(a.key)}>${a.label}</button>
-            `)}
+            `) : html`<span style="margin-left:8px;color:#6b7280;">所选申请单无共同可执行的批量动作</span>`}
             <button class="ghost" @click=${() => this.selected = {}}>取消选择</button>
           </div>
         ` : ''}
@@ -179,12 +214,12 @@ class OrdersView extends LitElement {
         ` : ''}
 
         ${this.loading ? html`<div class="empty">加载中...</div>` :
-          this.orders.length === 0 ? html`<div class="empty">暂无数据</div>` : html`
+          this.orders.length === 0 ? html`<div class="empty">暂无数据（当前角色可见状态：${(this.visibleStatuses || []).join('、') || '无'}）</div>` : html`
           <table class="data-table">
             <thead>
               <tr>
                 <th style="width:40px;"><input type="checkbox"
-                    ?checked=${Object.keys(this.selected).length === this.orders.length && this.orders.length > 0}
+                    ?checked=${this.orders.filter(o => o.can_edit).every(o => this.selected[o.id]) && this.orders.some(o => o.can_edit)}
                     @change=${this._toggleAll} /></th>
                 <th>申请单号</th>
                 <th>标题</th>
@@ -192,28 +227,38 @@ class OrdersView extends LitElement {
                 <th>当前处理人</th>
                 <th>版本</th>
                 <th>审计备注</th>
-                <th>创建人</th>
+                <th>我的权限</th>
                 <th>更新时间</th>
                 <th style="width:160px;">操作</th>
               </tr>
             </thead>
             <tbody>
-              ${this.orders.map(o => html`
+              ${this.orders.map(o => {
+                const primary = this._primaryAction(o);
+                return html`
                 <tr>
-                  <td><input type="checkbox" ?checked=${!!this.selected[o.id]} @change=${() => this._toggleSelect(o.id)} /></td>
+                  <td><input type="checkbox" ?disabled=${!o.can_edit}
+                        ?checked=${!!this.selected[o.id]}
+                        @change=${() => this._toggleSelect(o.id)} /></td>
                   <td><strong>${o.order_no}</strong></td>
                   <td>${o.title}</td>
                   <td><span class="status-tag ${o.status}">${o.status}</span></td>
                   <td>${o.current_handler || '-'}</td>
                   <td>v${o.version}</td>
                   <td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;">${o.auditor_remark || '-'}</td>
-                  <td>${o.created_by}</td>
+                  <td>
+                    ${o.can_edit ? html`
+                      ${(o.available_actions || []).map(a => html`<span class="pill">${a.label}</span>`)}
+                    ` : html`<span style="color:#9ca3af;font-size:12px;">不可操作</span>`}
+                  </td>
                   <td style="white-space:nowrap;">${o.updated_at}</td>
                   <td>
-                    <button class="ghost" @click=${() => this._navigate('detail', o.id)}>查看/处理</button>
+                    <button class="ghost" @click=${() => this._navigate('detail', o.id)}>
+                      ${o.can_edit ? '查看/处理' : '查看详情'}
+                    </button>
                   </td>
                 </tr>
-              `)}
+              `})}
             </tbody>
           </table>
         `}
