@@ -63,8 +63,8 @@ export class OrdersService {
     if (explicit) {
       const u = await this.authService.findById(explicit);
       if (!u) return null;
-      if (targetRole && u.role !== targetRole && u.role !== 'ADMIN') {
-        throw new BadRequestException(`下一处理人岗位不匹配：${stage} 环节只能指定【${targetRole}】，当前用户是【${u.role}】`);
+      if (!targetRole || u.role !== targetRole) {
+        throw new BadRequestException(`下一处理人岗位不匹配：${STAGE_CN[stage]}环节只能指定【${targetRole || '（无）'}】，当前用户【${u.displayName}】是【${u.role}】`);
       }
       return u.id;
     }
@@ -82,7 +82,7 @@ export class OrdersService {
     } else if (order.nextHandlerId) {
       const nh = await this.authService.findById(order.nextHandlerId);
       const expectedRole = STAGE_TRANSITION[order.stage]?.nextDefaultRole;
-      if (nh && (!expectedRole || nh.role === expectedRole || nh.role === 'ADMIN')) {
+      if (nh && expectedRole && nh.role === expectedRole) {
         ownerId = order.nextHandlerId;
       }
     }
@@ -194,6 +194,21 @@ export class OrdersService {
         throw new ConflictException('版本冲突：该修订单已被他人修改，请刷新后重试');
       }
       const before = { status: order.status, stage: order.stage, title: order.title, warningLevel: order.warningLevel, deadline: order.deadline, ownerId: order.ownerId, nextHandlerId: order.nextHandlerId };
+
+      if (dto.nextHandlerId !== undefined && dto.nextHandlerId !== null && dto.nextHandlerId !== order.nextHandlerId) {
+        const nextTargetRole = STAGE_TRANSITION[order.stage]?.nextDefaultRole;
+        if (!nextTargetRole) {
+          throw new BadRequestException(`当前【${STAGE_CN[order.stage]}】环节没有下一处理人，不允许设置 nextHandlerId`);
+        }
+        const nh = await this.authService.findById(dto.nextHandlerId);
+        if (!nh) {
+          throw new BadRequestException(`指定的下一处理人不存在：${dto.nextHandlerId}`);
+        }
+        if (nh.role !== nextTargetRole) {
+          throw new BadRequestException(`下一处理人岗位不匹配：【${STAGE_CN[order.stage]}】环节只能指定【${nextTargetRole}】，当前用户【${nh.displayName}】是【${nh.role}】`);
+        }
+      }
+
       if (dto.evidences?.length) {
         const newEvs = dto.evidences.map((e) => trx.create(EvidenceFile, { ...e, orderId: order.id, uploadedById: actor.sub, verifyStatus: 'pending' }));
         await trx.save(newEvs);
@@ -207,7 +222,28 @@ export class OrdersService {
       const saved = await trx.save(order);
       await this.upsertQueueFor(trx, saved);
       await this.auditService.write(
-        { orderId: id, action: 'UPDATE', before, after: { status: saved.status, stage: saved.stage, warningLevel: saved.warningLevel, deadline: saved.deadline, ownerId: saved.ownerId, nextHandlerId: saved.nextHandlerId }, note: `【${actor.displayName}】更新修订单信息并同步月底队列`, detail: rest, trx },
+        {
+          orderId: id,
+          action: 'UPDATE',
+          before,
+          after: {
+            status: saved.status,
+            stage: saved.stage,
+            warningLevel: saved.warningLevel,
+            deadline: saved.deadline,
+            ownerId: saved.ownerId,
+            nextHandlerId: saved.nextHandlerId,
+            nextHandlerRoleChanged: before.nextHandlerId !== saved.nextHandlerId,
+          },
+          note: `【${actor.displayName}】更新修订单信息并同步月底队列`,
+          detail: {
+            ...rest,
+            nextHandlerValidation: before.nextHandlerId !== saved.nextHandlerId
+              ? { valid: true, targetRole: STAGE_TRANSITION[saved.stage]?.nextDefaultRole, note: '岗位一致性校验通过' }
+              : undefined,
+          },
+          trx,
+        },
         actor,
       );
       return saved;
@@ -245,9 +281,18 @@ export class OrdersService {
         order.hasEvidence = true;
       }
 
-      const before = { status: order.status, stage: order.stage, version: order.version, nextHandlerId: order.nextHandlerId, verifiedById: order.verifiedById, archivedById: order.archivedById };
+      const before = {
+        status: order.status,
+        stage: order.stage,
+        version: order.version,
+        nextHandlerId: order.nextHandlerId,
+        verifiedById: order.verifiedById,
+        archivedById: order.archivedById,
+      };
 
       const nextHandlerId = await this.autoPickNextHandler(order.stage, dto.nextHandlerId);
+      const targetRole = STAGE_TRANSITION[order.stage]?.nextDefaultRole;
+      const nextHandlerUser = nextHandlerId ? await this.authService.findById(nextHandlerId) : null;
 
       if (order.stage === 'REGISTER') {
         order.stage = 'VERIFY';
@@ -272,16 +317,52 @@ export class OrdersService {
       order.lastFailureMessage = null;
       order.updatedAt = new Date();
 
+      const monthTag = this.monthTagOf(order.createdAt);
+      const queueBefore = await trx.findOne(MonthlyQueue, { where: { orderId: order.id, monthTag } });
+      const queueBeforeOwner = queueBefore?.ownerId ?? null;
+
       const saved = await trx.save(order);
       await this.upsertQueueFor(trx, saved);
+      const afterQueue = await trx.findOne(MonthlyQueue, { where: { orderId: saved.id, monthTag } });
+      const queueAfterOwner = afterQueue?.ownerId ?? null;
+
       await this.auditService.write(
         {
           orderId: saved.id,
           action: 'ADVANCE',
-          before,
-          after: { status: saved.status, stage: saved.stage, version: saved.version, nextHandlerId: saved.nextHandlerId, verifiedById: saved.verifiedById, archivedById: saved.archivedById },
-          note: `【${actor.displayName}】将修订单【${saved.orderNo}】从【${STAGE_CN[before.stage as OrderStage]}】推进至【${STATUS_CN[saved.status]}】，下一处理人：${saved.nextHandlerId || '（已完成）'}`,
-          detail: { note: dto.note, anomalyNote: dto.anomalyNote, warningLevel: saved.warningLevel, deadline: saved.deadline, queueStatus: this.computeQueueStatus(saved) },
+          before: { ...before, queueOwnerId: queueBeforeOwner },
+          after: {
+            status: saved.status,
+            stage: saved.stage,
+            version: saved.version,
+            nextHandlerId: saved.nextHandlerId,
+            verifiedById: saved.verifiedById,
+            archivedById: saved.archivedById,
+            queueOwnerId: queueAfterOwner,
+          },
+          note: `【${actor.displayName}】将修订单【${saved.orderNo}】从【${STAGE_CN[before.stage as OrderStage]}】推进至【${STATUS_CN[saved.status]}】，下一处理人：${nextHandlerUser?.displayName || '（已完成）'}`,
+          detail: {
+            note: dto.note,
+            anomalyNote: dto.anomalyNote,
+            warningLevel: saved.warningLevel,
+            deadline: saved.deadline,
+            queueStatus: this.computeQueueStatus(saved),
+            nextHandlerValidation: {
+              fromStage: before.stage,
+              targetRole: targetRole || null,
+              explicitNextHandler: dto.nextHandlerId || null,
+              finalNextHandlerId: saved.nextHandlerId,
+              finalNextHandlerName: nextHandlerUser?.displayName || null,
+              valid: true,
+              note: targetRole ? `岗位一致性校验通过：必须为【${targetRole}】` : '归档终态，无下一处理人',
+            },
+            queueOwnerTransition: {
+              before: queueBeforeOwner,
+              after: queueAfterOwner,
+              rule: 'ownerId > nextHandlerId(合法岗位) > registeredById',
+              changed: queueBeforeOwner !== queueAfterOwner,
+            },
+          },
           trx,
         },
         actor,
@@ -315,7 +396,7 @@ export class OrdersService {
         let reason: BatchFailureReason = 'OTHER';
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes('MISSING_EVIDENCE') || msg.includes('缺少证据')) reason = 'MISSING_EVIDENCE';
-        else if (msg.includes('无权') || msg.includes('UNAUTHORIZED') || msg.includes('ForbiddenException')) reason = 'UNAUTHORIZED';
+        else if (msg.includes('无权') || msg.includes('UNAUTHORIZED') || msg.includes('ForbiddenException') || msg.includes('岗位不匹配')) reason = 'UNAUTHORIZED';
         else if (msg.includes('OLD_VERSION') || msg.includes('版本冲突') || msg.includes('旧版本')) reason = 'OLD_VERSION';
         else if (msg.includes('STATUS_CONFLICT') || msg.includes('状态冲突')) reason = 'STATUS_CONFLICT';
         results.push({ id: item.id, success: false, reason, message: msg });
@@ -325,13 +406,34 @@ export class OrdersService {
             const order = await trx.findOne(KnowledgeOrder, { where: { id: item.id } });
             if (order) {
               await this.markFailure(trx, order, reason, msg);
+              const targetRole = STAGE_TRANSITION[order.stage]?.nextDefaultRole;
+              const isNextHandlerMismatch = msg.includes('岗位不匹配') && msg.includes('下一处理人');
               await this.auditService.write({
                 orderId: item.id,
                 action: 'ADVANCE_FAILED',
-                before: { stage: order.stage, status: order.status, version: order.version },
+                before: {
+                  stage: order.stage,
+                  status: order.status,
+                  version: order.version,
+                  nextHandlerId: order.nextHandlerId,
+                  attemptedNextHandlerId: item.nextHandlerId || null,
+                },
                 after: { lastFailureReason: reason, lastFailureMessage: msg },
                 note: `【${actor.displayName}】批量推进失败：${REASON_CN[reason] || reason}`,
-                detail: { reason, message: msg, note: item.note ?? dto.unifiedNote, anomalyNote: (item as any).anomalyNote },
+                detail: {
+                  reason,
+                  message: msg,
+                  note: item.note ?? dto.unifiedNote,
+                  anomalyNote: (item as any).anomalyNote,
+                  nextHandlerValidation: isNextHandlerMismatch ? {
+                    valid: false,
+                    fromStage: order.stage,
+                    targetRole: targetRole || null,
+                    attemptedNextHandlerId: item.nextHandlerId || null,
+                    rejectionReason: msg,
+                    note: `下一处理人必须为【${targetRole}】岗位，提交被拒绝`,
+                  } : null,
+                },
                 trx,
               }, actor);
             }

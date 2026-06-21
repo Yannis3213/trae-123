@@ -27,7 +27,7 @@ export class QueueService {
         ownerId = o.ownerId;
       } else if (o.nextHandlerId && o.nextHandler) {
         const expectedRole = STAGE_TRANSITION[o.stage as OrderStage]?.nextDefaultRole;
-        if (!expectedRole || o.nextHandler.role === expectedRole || o.nextHandler.role === 'ADMIN') {
+        if (expectedRole && o.nextHandler.role === expectedRole) {
           ownerId = o.nextHandlerId;
         }
       }

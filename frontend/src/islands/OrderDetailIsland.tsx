@@ -122,6 +122,13 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
     return users.filter(u => u.role === nextRole && u.active !== false);
   }, [order.stage, users]);
 
+  const editNextHandlerOptions = useMemo(() => {
+    if (!order.stage) return [] as User[];
+    const nextRole = NEXT_STAGE_ROLE[order.stage];
+    if (!nextRole) return [] as User[];
+    return users.filter(u => u.role === nextRole && u.active !== false);
+  }, [order.stage, users]);
+
   const nextStageLabel = () => {
     if (order.status === 'PENDING_AUDIT' && order.stage === 'REGISTER') return '推进至 审核通过（质检主管核验）';
     if (order.status === 'PENDING_AUDIT' && order.stage === 'VERIFY') return '推进至 审核通过（流转到客服经理待归档）';
@@ -176,6 +183,16 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
 
   const openEdit = () => {
     if (!order) return;
+    const nextRole = NEXT_STAGE_ROLE[order.stage];
+    let safeNextHandler = order.nextHandlerId || '';
+    if (safeNextHandler && nextRole) {
+      const curUser = users.find(u => u.id === safeNextHandler);
+      if (!curUser || curUser.role !== nextRole) {
+        safeNextHandler = '';
+      }
+    } else if (safeNextHandler && !nextRole) {
+      safeNextHandler = '';
+    }
     setEditForm({
       title: order.title,
       content: order.content,
@@ -183,7 +200,7 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
       warningLevel: order.warningLevel,
       deadline: order.deadline || '',
       ownerId: order.ownerId || '',
-      nextHandlerId: order.nextHandlerId || '',
+      nextHandlerId: safeNextHandler,
       anomalyNote: order.anomalyNote || '',
       version: order.version,
     });
@@ -503,11 +520,17 @@ export default function OrderDetailIsland({ orderId }: { orderId: string }) {
               </select>
             </div>
             <div>
-              <label>下一处理人</label>
-              <select value={editForm.nextHandlerId || ''} onChange={e => setEditForm(s => ({ ...s, nextHandlerId: e.target.value }))}>
-                <option value="">自动</option>
-                {users.map(u => <option key={u.id} value={u.id}>{u.displayName} - {ROLE_LABEL[u.role]}</option>)}
+              <label>下一处理人（仅目标岗位可选择，系统强制校验）</label>
+              <select value={editForm.nextHandlerId || ''} onChange={e => setEditForm(s => ({ ...s, nextHandlerId: e.target.value }))} disabled={!editNextHandlerOptions.length}>
+                <option value="">（系统自动分配）</option>
+                {editNextHandlerOptions.map(u => <option key={u.id} value={u.id}>⭐ {u.displayName} - {ROLE_LABEL[u.role]}</option>)}
               </select>
+              {editNextHandlerOptions.length > 0 && (
+                <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>⭐ 仅【{ROLE_LABEL[NEXT_STAGE_ROLE[order.stage] as any]}】可作为【{STAGE_LABEL[order.stage]}】环节的下一处理人</div>
+              )}
+              {!editNextHandlerOptions.length && (
+                <div style={{ fontSize: 11, color: '#991b1b', marginTop: 4 }}>当前环节无下一处理人（归档后即完成）</div>
+              )}
             </div>
           </div>
           <div className="form-row">

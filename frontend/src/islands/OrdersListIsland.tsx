@@ -148,9 +148,18 @@ export default function OrdersListIsland() {
   }, [selectedOrders]);
 
   const nextHandlerCandidates = useMemo(() => {
-    if (!selectedNextRole) return users;
-    return users.filter(u => u.role === selectedNextRole);
+    if (!selectedNextRole) return [] as User[];
+    return users.filter(u => u.role === selectedNextRole && u.active !== false);
   }, [selectedNextRole, users]);
+
+  useEffect(() => {
+    if (nextHandler && selectedOrders.length > 0) {
+      const nhUser = users.find(u => u.id === nextHandler);
+      if (!selectedNextRole || !nhUser || nhUser.role !== selectedNextRole) {
+        setNextHandler('');
+      }
+    }
+  }, [selectedNextRole, nextHandler, users, selectedOrders.length]);
 
   const runBatch = async () => {
     if (!selectedList.length) return showToast('error', '请至少选择一条知识修订单');
@@ -161,7 +170,7 @@ export default function OrdersListIsland() {
     }
     if (selectedNextRole && nextHandler) {
       const nhUser = users.find(u => u.id === nextHandler);
-      if (nhUser && nhUser.role !== selectedNextRole && nhUser.role !== 'ADMIN') {
+      if (nhUser && nhUser.role !== selectedNextRole) {
         return showToast('error', `下一处理人【${nhUser.displayName}】岗位为【${ROLE_LABEL[nhUser.role]}】，不符合目标岗位【${ROLE_LABEL[selectedNextRole]}】`);
       }
     }
