@@ -464,13 +464,21 @@
                       {log.action}
                       <span style="font-weight:400;font-size:12px;color:var(--color-text-muted);margin-left:8px;">
                         {log.operator_name}（{log.operator_role}）
+                        <span style="opacity:0.7;">· 工号 {log.operator_id}</span>
                       </span>
+                      {#if log.failure_reason}
+                        <span class="badge badge-failed" style="margin-left:8px;">失败</span>
+                      {/if}
                     </div>
                     <div class="timeline-desc">
-                      {#if log.previous_status}
-                        状态：{log.previous_status} → <b>{log.new_status}</b>
+                      {#if log.previous_status || log.new_status}
+                        {#if log.previous_status}
+                          状态：{log.previous_status} → <b>{log.new_status}</b>
+                        {:else}
+                          状态：<b>{log.new_status || '—'}</b>
+                        {/if}
                       {:else}
-                        状态：<b>{log.new_status}</b>
+                        状态：<b>—</b>
                       {/if}
                       {#if log.remark}
                         · {log.remark}
