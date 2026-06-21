@@ -19,6 +19,26 @@ func genID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
+func txInsertAudit(tx *sql.Tx, woID, action, prevStatus, newStatus, opID, opName, opRole, remark, failReason string) error {
+	_, err := tx.Exec(`INSERT INTO audit_logs(id, work_order_id, action, previous_status, new_status,
+		operator_id, operator_name, operator_role, remark, failure_reason, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		genID("al"), woID, action, prevStatus, newStatus, opID, opName, opRole, remark, failReason, time.Now())
+	return err
+}
+
+func txInsertRecord(tx *sql.Tx, woID, source, stage, content, submittedBy, submittedByID, fieldName, oldVal, newVal string) error {
+	_, err := tx.Exec(`INSERT INTO processing_records(id, work_order_id, source, stage, content, submitted_by, submitted_by_id,
+		submitted_at, field_name, old_value, new_value) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		genID("pr"), woID, source, stage, content, submittedBy, submittedByID, time.Now(), fieldName, oldVal, newVal)
+	return err
+}
+
+func insertFailAudit(woID, action, prevStatus, newStatus, opID, opName, opRole, remark, failReason string) {
+	db.DB.Exec(`INSERT INTO audit_logs(id, work_order_id, action, previous_status, new_status,
+		operator_id, operator_name, operator_role, remark, failure_reason, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		genID("al"), woID, action, prevStatus, newStatus, opID, opName, opRole, remark, failReason, time.Now())
+}
+
 func Login(c *fiber.Ctx) error {
 	var body struct {
 		Username string `json:"username"`
@@ -55,55 +75,37 @@ func ListUsers(c *fiber.Ctx) error {
 	return c.JSON(users)
 }
 
-func writeAudit(woID, action, prevStatus, newStatus, opID, opName, opRole, remark, failReason string) error {
-	_, err := db.DB.Exec(`INSERT INTO audit_logs(id, work_order_id, action, previous_status, new_status,
-		operator_id, operator_name, operator_role, remark, failure_reason, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		genID("al"), woID, action, prevStatus, newStatus, opID, opName, opRole, remark, failReason, time.Now())
-	return err
-}
-
-func writeRecord(woID, source, stage, content, submittedBy, submittedByID, fieldName, oldVal, newVal string) error {
-	_, err := db.DB.Exec(`INSERT INTO processing_records(id, work_order_id, source, stage, content, submitted_by, submitted_by_id,
-		submitted_at, field_name, old_value, new_value) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		genID("pr"), woID, source, stage, content, submittedBy, submittedByID, time.Now(), fieldName, oldVal, newVal)
-	return err
+func buildScopeFilter(uid, role string) (string, []interface{}) {
+	switch role {
+	case "报修登记员":
+		return " AND created_by = ?", []interface{}{uid}
+	case "报修审核主管":
+		return " AND status IN ('业主报修','待确认')", nil
+	case "物业服务中心复核负责人":
+		return " AND status IN ('完工回访','已复查','已归档')", nil
+	case "客服管家":
+		return " AND stage IN ('业主报修','维修派单')", nil
+	case "维修主管":
+		return " AND assigned_to = ?", []interface{}{uid}
+	case "项目经理":
+		return " AND status IN ('完工回访','已复查','已归档')", nil
+	}
+	return " AND 1=0", nil
 }
 
 func GetStats(c *fiber.Ctx) error {
 	uid, _, role := middleware.CurrentUser(c)
+	filter, params := buildScopeFilter(uid, role)
+
 	var pending, abnormal, rechecked, total int
-
-	baseQuery := "SELECT COUNT(*) FROM work_orders WHERE 1=1"
-	params := []interface{}{}
-
-	switch role {
-	case "报修登记员":
-		baseQuery += " AND created_by = ?"
-		params = append(params, uid)
-	case "报修审核主管":
-		baseQuery += " AND status IN ('业主报修','待确认')"
-	case "物业服务中心复核负责人":
-		baseQuery += " AND status IN ('完工回访','已复查')"
-	case "客服管家":
-		baseQuery += " AND stage IN ('业主报修','维修派单')"
-	case "维修主管":
-		baseQuery += " AND assigned_to = ?"
-		params = append(params, uid)
-	case "项目经理":
-		baseQuery += " AND status IN ('完工回访','已复查')"
-	}
-
-	db.DB.QueryRow(baseQuery, params...).Scan(&total)
-
-	db.DB.QueryRow(baseQuery+" AND display_status = '待确认'", params...).Scan(&pending)
-	db.DB.QueryRow(baseQuery+" AND display_status = '异常'", params...).Scan(&abnormal)
-	db.DB.QueryRow(baseQuery+" AND display_status = '已复查'", params...).Scan(&rechecked)
+	base := "SELECT COUNT(*) FROM work_orders WHERE 1=1" + filter
+	db.DB.QueryRow(base, params...).Scan(&total)
+	db.DB.QueryRow(base+" AND display_status = '待确认'", params...).Scan(&pending)
+	db.DB.QueryRow(base+" AND display_status = '异常'", params...).Scan(&abnormal)
+	db.DB.QueryRow(base+" AND display_status = '已复查'", params...).Scan(&rechecked)
 
 	return c.JSON(fiber.Map{
-		"total":     total,
-		"pending":   pending,
-		"abnormal":  abnormal,
-		"rechecked": rechecked,
+		"total": total, "pending": pending, "abnormal": abnormal, "rechecked": rechecked,
 	})
 }
 
@@ -112,27 +114,10 @@ func ListWorkOrders(c *fiber.Ctx) error {
 	statusFilter := c.Query("status", "")
 	displayFilter := c.Query("display_status", "")
 
+	filter, params := buildScopeFilter(uid, role)
 	query := `SELECT id, order_no, title, description, owner_name, owner_phone, address, repair_type,
 		status, display_status, created_by, created_by_name, created_at, updated_at, version, stage,
-		assigned_to, assigned_to_name, exception_reason FROM work_orders WHERE 1=1`
-	params := []interface{}{}
-
-	switch role {
-	case "报修登记员":
-		query += " AND created_by = ?"
-		params = append(params, uid)
-	case "报修审核主管":
-		query += " AND status IN ('业主报修','待确认')"
-	case "物业服务中心复核负责人":
-		query += " AND status IN ('完工回访','已复查')"
-	case "客服管家":
-		query += " AND stage IN ('业主报修','维修派单')"
-	case "维修主管":
-		query += " AND assigned_to = ?"
-		params = append(params, uid)
-	case "项目经理":
-		query += " AND status IN ('完工回访','已复查')"
-	}
+		assigned_to, assigned_to_name, exception_reason FROM work_orders WHERE 1=1` + filter
 
 	if statusFilter != "" {
 		query += " AND status = ?"
@@ -161,25 +146,15 @@ func ListWorkOrders(c *fiber.Ctx) error {
 			&status, &displayStatus, &createdBy, &createdByName, &createdAt, &updatedAt, &version, &stage,
 			&assignedTo, &assignedToName, &exceptionReason)
 		orders = append(orders, map[string]interface{}{
-			"id":                id.String,
-			"order_no":          orderNo.String,
-			"title":             title.String,
-			"description":       description.String,
-			"owner_name":        ownerName.String,
-			"owner_phone":       ownerPhone.String,
-			"address":           address.String,
-			"repair_type":       repairType.String,
-			"status":            status.String,
-			"display_status":    displayStatus.String,
-			"created_by":        createdBy.String,
-			"created_by_name":   createdByName.String,
-			"created_at":        createdAt,
-			"updated_at":        updatedAt,
-			"version":           version,
-			"stage":             stage.String,
-			"assigned_to":       assignedTo.String,
-			"assigned_to_name":  assignedToName.String,
-			"exception_reason":  exceptionReason.String,
+			"id": id.String, "order_no": orderNo.String, "title": title.String,
+			"description": description.String, "owner_name": ownerName.String,
+			"owner_phone": ownerPhone.String, "address": address.String,
+			"repair_type": repairType.String, "status": status.String,
+			"display_status": displayStatus.String, "created_by": createdBy.String,
+			"created_by_name": createdByName.String, "created_at": createdAt,
+			"updated_at": updatedAt, "version": version, "stage": stage.String,
+			"assigned_to": assignedTo.String, "assigned_to_name": assignedToName.String,
+			"exception_reason": exceptionReason.String,
 		})
 	}
 	return c.JSON(orders)
@@ -204,25 +179,15 @@ func GetWorkOrder(c *fiber.Ctx) error {
 	}
 
 	wo := map[string]interface{}{
-		"id":                woID.String,
-		"order_no":          orderNo.String,
-		"title":             title.String,
-		"description":       description.String,
-		"owner_name":        ownerName.String,
-		"owner_phone":       ownerPhone.String,
-		"address":           address.String,
-		"repair_type":       repairType.String,
-		"status":            status.String,
-		"display_status":    displayStatus.String,
-		"created_by":        createdBy.String,
-		"created_by_name":   createdByName.String,
-		"created_at":        createdAt,
-		"updated_at":        updatedAt,
-		"version":           version,
-		"stage":             stage.String,
-		"assigned_to":       assignedTo.String,
-		"assigned_to_name":  assignedToName.String,
-		"exception_reason":  exceptionReason.String,
+		"id": woID.String, "order_no": orderNo.String, "title": title.String,
+		"description": description.String, "owner_name": ownerName.String,
+		"owner_phone": ownerPhone.String, "address": address.String,
+		"repair_type": repairType.String, "status": status.String,
+		"display_status": displayStatus.String, "created_by": createdBy.String,
+		"created_by_name": createdByName.String, "created_at": createdAt,
+		"updated_at": updatedAt, "version": version, "stage": stage.String,
+		"assigned_to": assignedTo.String, "assigned_to_name": assignedToName.String,
+		"exception_reason": exceptionReason.String,
 	}
 
 	attRows, _ := db.DB.Query(`SELECT id, work_order_id, file_name, file_url, file_type, source, uploaded_by, uploaded_at
@@ -245,7 +210,7 @@ func GetWorkOrder(c *fiber.Ctx) error {
 }
 
 func CreateWorkOrder(c *fiber.Ctx) error {
-	uid, uname, _ := middleware.CurrentUser(c)
+	uid, uname, role := middleware.CurrentUser(c)
 	var body struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
@@ -262,40 +227,59 @@ func CreateWorkOrder(c *fiber.Ctx) error {
 	now := time.Now()
 	orderNo := fmt.Sprintf("WO%s%06d", now.Format("20060102"), time.Now().Unix()%1000000)
 
-	tx, _ := db.DB.Begin()
-	_, err := tx.Exec(`INSERT INTO work_orders(id, order_no, title, description, owner_name, owner_phone, address, repair_type,
+	tx, err := db.DB.Begin()
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(`INSERT INTO work_orders(id, order_no, title, description, owner_name, owner_phone, address, repair_type,
 		status, display_status, created_by, created_by_name, created_at, updated_at, version, stage)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, orderNo, body.Title, body.Description, body.OwnerName, body.OwnerPhone, body.Address, body.RepairType,
 		"待确认", "待确认", uid, uname, now, now, 1, "业主报修")
 	if err != nil {
-		tx.Rollback()
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	if err := txInsertAudit(tx, id, "创建工单", "", "待确认", uid, uname, role, "业主报修录入", ""); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	if err := txInsertRecord(tx, id, "原始记录", "业主报修", body.Description, uname, uid, "", "", ""); err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
 
-	writeAudit(id, "创建工单", "", "待确认", uid, uname, c.Get("X-User-Role"), "业主报修录入", "")
-	writeRecord(id, "原始记录", "业主报修", body.Description, uname, uid, "", "", "")
-
-	tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
 	return c.JSON(fiber.Map{"id": id, "order_no": orderNo, "status": "待确认"})
 }
 
 func EditWorkOrder(c *fiber.Ctx) error {
 	uid, uname, role := middleware.CurrentUser(c)
 	var body struct {
-		WorkOrderID  string `json:"work_order_id"`
-		Version      int    `json:"version"`
-		Title        string `json:"title"`
-		Description  string `json:"description"`
-		OwnerName    string `json:"owner_name"`
-		OwnerPhone   string `json:"owner_phone"`
-		Address      string `json:"address"`
-		RepairType   string `json:"repair_type"`
-		Remark       string `json:"remark"`
-		Supplement   string `json:"supplement"`
+		WorkOrderID string `json:"work_order_id"`
+		Version     int    `json:"version"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		OwnerName   string `json:"owner_name"`
+		OwnerPhone  string `json:"owner_phone"`
+		Address     string `json:"address"`
+		RepairType  string `json:"repair_type"`
+		Remark      string `json:"remark"`
+		Supplement  string `json:"supplement"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "参数错误"})
+	}
+
+	_, allowed, sErr := middleware.CanAccessWorkOrder(uid, role, body.WorkOrderID)
+	if sErr != nil {
+		return c.Status(500).JSON(fiber.Map{"error": sErr.Error()})
+	}
+	if !allowed {
+		insertFailAudit(body.WorkOrderID, "越权操作", "", "", uid, uname, role, body.Remark,
+			"越权：当前角色无权查看或办理该工单")
+		return c.Status(403).JSON(fiber.Map{"error": "越权：当前角色无权查看或办理该工单"})
 	}
 
 	var curVersion int
@@ -306,64 +290,79 @@ func EditWorkOrder(c *fiber.Ctx) error {
 	}
 
 	if curVersion != body.Version {
-		writeAudit(body.WorkOrderID, "版本冲突", "", "", uid, uname, role, body.Remark,
+		insertFailAudit(body.WorkOrderID, "版本冲突", "", "", uid, uname, role, body.Remark,
 			"版本冲突：数据已被其他操作更新，请刷新后重试")
 		return c.Status(400).JSON(fiber.Map{"error": "版本冲突：数据已被其他操作更新，请刷新后重试"})
 	}
 
 	if role != "报修登记员" && role != "客服管家" {
-		writeAudit(body.WorkOrderID, "越权操作", "", "", uid, uname, role, body.Remark,
+		insertFailAudit(body.WorkOrderID, "越权操作", "", "", uid, uname, role, body.Remark,
 			"越权："+role+"无权编辑工单基础信息")
 		return c.Status(400).JSON(fiber.Map{"error": "越权：当前角色无权编辑工单基础信息"})
 	}
 
-	tx, _ := db.DB.Begin()
-	now := time.Now()
+	tx, err := db.DB.Begin()
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer tx.Rollback()
 
-	var changes []string
+	now := time.Now()
+	hasChange := false
 	if body.Title != "" {
 		tx.Exec("UPDATE work_orders SET title = ?, updated_at = ? WHERE id = ?", body.Title, now, body.WorkOrderID)
-		changes = append(changes, "title")
+		hasChange = true
 	}
 	if body.Description != "" {
 		tx.Exec("UPDATE work_orders SET description = ?, updated_at = ? WHERE id = ?", body.Description, now, body.WorkOrderID)
-		changes = append(changes, "description")
+		hasChange = true
 	}
 	if body.OwnerName != "" {
 		tx.Exec("UPDATE work_orders SET owner_name = ?, updated_at = ? WHERE id = ?", body.OwnerName, now, body.WorkOrderID)
-		changes = append(changes, "owner_name")
+		hasChange = true
 	}
 	if body.OwnerPhone != "" {
 		tx.Exec("UPDATE work_orders SET owner_phone = ?, updated_at = ? WHERE id = ?", body.OwnerPhone, now, body.WorkOrderID)
-		changes = append(changes, "owner_phone")
+		hasChange = true
 	}
 	if body.Address != "" {
 		tx.Exec("UPDATE work_orders SET address = ?, updated_at = ? WHERE id = ?", body.Address, now, body.WorkOrderID)
-		changes = append(changes, "address")
+		hasChange = true
 	}
 	if body.RepairType != "" {
 		tx.Exec("UPDATE work_orders SET repair_type = ?, updated_at = ? WHERE id = ?", body.RepairType, now, body.WorkOrderID)
-		changes = append(changes, "repair_type")
+		hasChange = true
 	}
-
-	tx.Exec("UPDATE work_orders SET version = version + 1, updated_at = ? WHERE id = ?", now, body.WorkOrderID)
+	if hasChange || body.Supplement != "" {
+		tx.Exec("UPDATE work_orders SET version = version + 1, updated_at = ? WHERE id = ?", now, body.WorkOrderID)
+	}
 
 	actionName := "补正编辑"
 	source := "补录记录"
 	if body.Supplement != "" {
 		actionName = "补录补充"
-		writeRecord(body.WorkOrderID, source, curStage, body.Supplement, uname, uid, "", "", "")
+		if err := txInsertRecord(tx, body.WorkOrderID, source, curStage, body.Supplement, uname, uid, "", "", ""); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
 	}
-	if len(changes) > 0 {
-		writeRecord(body.WorkOrderID, source, curStage, body.Remark, uname, uid, "", "", "")
+	if hasChange {
+		if err := txInsertRecord(tx, body.WorkOrderID, source, curStage, body.Remark, uname, uid, "", "", ""); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
+	}
+	if hasChange || body.Supplement != "" {
+		if err := txInsertAudit(tx, body.WorkOrderID, actionName, "", "", uid, uname, role, body.Remark, ""); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
 	}
 
-	writeAudit(body.WorkOrderID, actionName, "", "", uid, uname, role, body.Remark, "")
-	tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
 
 	var newVersion int
 	db.DB.QueryRow("SELECT version FROM work_orders WHERE id = ?", body.WorkOrderID).Scan(&newVersion)
-	return c.JSON(fiber.Map{"id": body.WorkOrderID, "version": newVersion, "updated": true})
+	return c.JSON(fiber.Map{"id": body.WorkOrderID, "version": newVersion, "updated": hasChange || body.Supplement != ""})
 }
 
 func TransitionWorkOrder(c *fiber.Ctx) error {
@@ -381,6 +380,16 @@ func TransitionWorkOrder(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "参数错误"})
 	}
 
+	_, allowed, sErr := middleware.CanAccessWorkOrder(uid, role, body.WorkOrderID)
+	if sErr != nil {
+		return c.Status(500).JSON(fiber.Map{"error": sErr.Error()})
+	}
+	if !allowed {
+		insertFailAudit(body.WorkOrderID, "越权操作", "", body.NewStatus, uid, uname, role, body.Remark,
+			"越权：当前角色无权查看或办理该工单")
+		return c.Status(403).JSON(fiber.Map{"error": "越权：当前角色无权查看或办理该工单"})
+	}
+
 	var curVersion int
 	var curStatus string
 	var curStage string
@@ -390,77 +399,95 @@ func TransitionWorkOrder(c *fiber.Ctx) error {
 	}
 
 	if curVersion != body.Version {
-		writeAudit(body.WorkOrderID, "版本冲突", curStatus, body.NewStatus, uid, uname, role, body.Remark,
+		insertFailAudit(body.WorkOrderID, "版本冲突", curStatus, body.NewStatus, uid, uname, role, body.Remark,
 			"版本冲突：数据已被其他操作更新，请刷新后重试")
 		return c.Status(400).JSON(fiber.Map{"error": "版本冲突：数据已被其他操作更新，请刷新后重试"})
 	}
 
-	allowed := false
-	var stage string
+	allowedTrans := false
+	var newStage string
 	var displayStatus string
 
 	switch role {
 	case "报修审核主管":
 		if (curStatus == "业主报修" || curStatus == "待确认") && body.NewStatus == "维修派单" {
-			allowed = true
-			stage = "维修派单"
+			allowedTrans = true
+			newStage = "维修派单"
 			displayStatus = "待确认"
 		}
 	case "维修主管":
 		if curStatus == "维修派单" && body.NewStatus == "完工回访" {
-			allowed = true
-			stage = "完工回访"
+			allowedTrans = true
+			newStage = "完工回访"
 			displayStatus = "待确认"
 		}
 		if (curStatus == "维修派单" || curStatus == "完工回访") && body.NewStatus == "异常" {
-			allowed = true
-			stage = curStage
+			allowedTrans = true
+			newStage = curStage
 			displayStatus = "异常"
 		}
 	case "项目经理":
 		if curStatus == "完工回访" && body.NewStatus == "已复查" {
-			allowed = true
-			stage = "完工回访"
+			allowedTrans = true
+			newStage = "完工回访"
 			displayStatus = "已复查"
 		}
 	case "物业服务中心复核负责人":
 		if (curStatus == "已复查" || curStatus == "完工回访") && body.NewStatus == "已归档" {
-			allowed = true
-			stage = "已归档"
+			allowedTrans = true
+			newStage = "已归档"
 			displayStatus = "已复查"
 		}
 	}
 
-	if !allowed {
-		writeAudit(body.WorkOrderID, "越权操作", curStatus, body.NewStatus, uid, uname, role, body.Remark,
+	if !allowedTrans {
+		insertFailAudit(body.WorkOrderID, "越权操作", curStatus, body.NewStatus, uid, uname, role, body.Remark,
 			fmt.Sprintf("越权：%s无权将状态从%s变更为%s", role, curStatus, body.NewStatus))
 		return c.Status(400).JSON(fiber.Map{"error": fmt.Sprintf("越权：%s无权将状态从%s变更为%s", role, curStatus, body.NewStatus)})
 	}
 
-	tx, _ := db.DB.Begin()
+	tx, err := db.DB.Begin()
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer tx.Rollback()
+
 	now := time.Now()
 
 	if body.AssignedTo != "" {
-		tx.Exec("UPDATE work_orders SET assigned_to = ?, assigned_to_name = ? WHERE id = ?",
-			body.AssignedTo, body.AssignedToName, body.WorkOrderID)
+		if _, err := tx.Exec("UPDATE work_orders SET assigned_to = ?, assigned_to_name = ? WHERE id = ?",
+			body.AssignedTo, body.AssignedToName, body.WorkOrderID); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
 	}
 	if body.ExceptionReason != "" {
-		tx.Exec("UPDATE work_orders SET exception_reason = ? WHERE id = ?", body.ExceptionReason, body.WorkOrderID)
+		if _, err := tx.Exec("UPDATE work_orders SET exception_reason = ? WHERE id = ?", body.ExceptionReason, body.WorkOrderID); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
 	}
 
-	tx.Exec(`UPDATE work_orders SET status = ?, display_status = ?, stage = ?, version = version + 1, updated_at = ? WHERE id = ?`,
-		body.NewStatus, displayStatus, stage, now, body.WorkOrderID)
+	if _, err := tx.Exec(`UPDATE work_orders SET status = ?, display_status = ?, stage = ?, version = version + 1, updated_at = ? WHERE id = ?`,
+		body.NewStatus, displayStatus, newStage, now, body.WorkOrderID); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
 
 	recordSource := "原始记录"
-	writeRecord(body.WorkOrderID, recordSource, stage, body.Remark, uname, uid, "", "", "")
-	writeAudit(body.WorkOrderID, "状态流转", curStatus, body.NewStatus, uid, uname, role, body.Remark, body.ExceptionReason)
-	tx.Commit()
+	if err := txInsertRecord(tx, body.WorkOrderID, recordSource, newStage, body.Remark, uname, uid, "", "", ""); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	if err := txInsertAudit(tx, body.WorkOrderID, "状态流转", curStatus, body.NewStatus, uid, uname, role, body.Remark, body.ExceptionReason); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	if err := tx.Commit(); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
 
 	var newVersion int
 	db.DB.QueryRow("SELECT version FROM work_orders WHERE id = ?", body.WorkOrderID).Scan(&newVersion)
 	return c.JSON(fiber.Map{
 		"id": body.WorkOrderID, "status": body.NewStatus, "display_status": displayStatus,
-		"version": newVersion, "stage": stage,
+		"version": newVersion, "stage": newStage,
 	})
 }
 
@@ -515,11 +542,11 @@ func GetAuditLogs(c *fiber.Ctx) error {
 func BatchProcess(c *fiber.Ctx) error {
 	uid, uname, role := middleware.CurrentUser(c)
 	var body struct {
-		IDs       []string `json:"ids"`
-		Action    string   `json:"action"`
-		Assigned  string   `json:"assigned_to"`
-		AssignedName string `json:"assigned_to_name"`
-		Remark    string   `json:"remark"`
+		IDs          []string `json:"ids"`
+		Action       string   `json:"action"`
+		Assigned     string   `json:"assigned_to"`
+		AssignedName string   `json:"assigned_to_name"`
+		Remark       string   `json:"remark"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "参数错误"})
@@ -527,6 +554,18 @@ func BatchProcess(c *fiber.Ctx) error {
 
 	results := []map[string]interface{}{}
 	for _, id := range body.IDs {
+		_, allowed, sErr := middleware.CanAccessWorkOrder(uid, role, id)
+		if sErr != nil {
+			results = append(results, map[string]interface{}{"id": id, "success": false, "error": sErr.Error()})
+			continue
+		}
+		if !allowed {
+			insertFailAudit(id, "越权操作", "", "", uid, uname, role, body.Remark,
+				"越权：当前角色无权办理该工单")
+			results = append(results, map[string]interface{}{"id": id, "success": false, "error": "越权操作"})
+			continue
+		}
+
 		var curVersion int
 		var curStatus string
 		var curStage string
@@ -536,43 +575,51 @@ func BatchProcess(c *fiber.Ctx) error {
 			continue
 		}
 
-		allowed := false
+		allowedTrans := false
 		var newStatus, newStage, newDisplay string
 
 		switch body.Action {
 		case "dispatch":
 			if role == "报修审核主管" && (curStatus == "业主报修" || curStatus == "待确认") {
-				allowed = true
+				allowedTrans = true
 				newStatus = "维修派单"
 				newStage = "维修派单"
 				newDisplay = "待确认"
 			}
 		case "file":
 			if role == "物业服务中心复核负责人" && (curStatus == "已复查" || curStatus == "完工回访") {
-				allowed = true
+				allowedTrans = true
 				newStatus = "已归档"
 				newStage = "已归档"
 				newDisplay = "已复查"
 			}
 		}
 
-		if !allowed {
-			writeAudit(id, "越权操作", curStatus, newStatus, uid, uname, role, body.Remark,
+		if !allowedTrans {
+			insertFailAudit(id, "越权操作", curStatus, newStatus, uid, uname, role, body.Remark,
 				"越权：当前角色无权执行批量操作")
 			results = append(results, map[string]interface{}{"id": id, "success": false, "error": "越权操作"})
 			continue
 		}
 
-		tx, _ := db.DB.Begin()
+		tx, err := db.DB.Begin()
+		if err != nil {
+			results = append(results, map[string]interface{}{"id": id, "success": false, "error": err.Error()})
+			continue
+		}
 		now := time.Now()
 		if body.Assigned != "" {
 			tx.Exec("UPDATE work_orders SET assigned_to = ?, assigned_to_name = ? WHERE id = ?", body.Assigned, body.AssignedName, id)
 		}
 		tx.Exec("UPDATE work_orders SET status = ?, display_status = ?, stage = ?, version = version + 1, updated_at = ? WHERE id = ?",
 			newStatus, newDisplay, newStage, now, id)
-		writeAudit(id, "批量状态流转", curStatus, newStatus, uid, uname, role, body.Remark, "")
-		writeRecord(id, "原始记录", newStage, body.Remark, uname, uid, "", "", "")
-		tx.Commit()
+		txInsertRecord(tx, id, "原始记录", newStage, body.Remark, uname, uid, "", "", "")
+		txInsertAudit(tx, id, "批量状态流转", curStatus, newStatus, uid, uname, role, body.Remark, "")
+		if err := tx.Commit(); err != nil {
+			tx.Rollback()
+			results = append(results, map[string]interface{}{"id": id, "success": false, "error": err.Error()})
+			continue
+		}
 		results = append(results, map[string]interface{}{"id": id, "success": true, "new_status": newStatus})
 	}
 	return c.JSON(fiber.Map{"results": results})

@@ -39,9 +39,9 @@ func main() {
 	auth.Get("/workorders", handlers.ListWorkOrders)
 	auth.Post("/workorders", middleware.RequirePermission("create"), handlers.CreateWorkOrder)
 	auth.Put("/workorders", handlers.EditWorkOrder)
-	auth.Get("/workorders/:id", middleware.RequirePermission("view_detail"), handlers.GetWorkOrder)
-	auth.Get("/workorders/:id/records", middleware.RequirePermission("view_detail"), handlers.GetProcessingRecords)
-	auth.Get("/workorders/:id/audit", middleware.RequirePermission("view_detail"), handlers.GetAuditLogs)
+	auth.Get("/workorders/:id", middleware.RequireWorkOrderScope("id"), handlers.GetWorkOrder)
+	auth.Get("/workorders/:id/records", middleware.RequireWorkOrderScope("id"), handlers.GetProcessingRecords)
+	auth.Get("/workorders/:id/audit", middleware.RequireWorkOrderScope("id"), handlers.GetAuditLogs)
 	auth.Post("/workorders/transition", handlers.TransitionWorkOrder)
 	auth.Post("/workorders/batch", handlers.BatchProcess)
 
