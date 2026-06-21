@@ -205,10 +205,11 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
       return { label: '归档人', value: form.current_handler_name || '系统', color: '#5856d6' };
     }
     if (form.current_handler_name) {
+      const isDirectorHandling = form.current_handler === 'medical_director';
       return {
-        label: '当前处理人',
+        label: isDirectorHandling ? '主任处理中' : '当前处理人',
         value: `${form.current_handler_name}（${ROLE_LABELS[form.current_handler] || form.current_handler}）`,
-        color: '#007aff'
+        color: isDirectorHandling ? '#5856d6' : '#007aff'
       };
     }
     if (form.current_handler) {
@@ -248,9 +249,16 @@ export default function DetailPage({ formId, user, onBack }: DetailPageProps) {
           </div>
         </div>
         <div style={styles.headerRight}>
-          <span style={{ ...styles.statusBadge, background: STATUS_COLORS[form.status] }}>
-            {form.status_text || STATUS_LABELS[form.status]}
-          </span>
+          {(() => {
+            const isDirectorAccepted = form.status === 'accepted' && form.current_handler === 'medical_director';
+            const displayStatus = isDirectorAccepted ? '主任处理中' : (form.status_text || STATUS_LABELS[form.status]);
+            const displayColor = isDirectorAccepted ? '#5856d6' : STATUS_COLORS[form.status];
+            return (
+              <span style={{ ...styles.statusBadge, background: displayColor }}>
+                {displayStatus}
+              </span>
+            );
+          })()}
           <span style={{ ...styles.businessBadge, background: BUSINESS_LINE_COLORS[form.business_line] }}>
             {form.business_line_text || BUSINESS_LINE_LABELS[form.business_line]}
           </span>

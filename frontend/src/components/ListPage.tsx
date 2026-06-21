@@ -540,13 +540,20 @@ export default function ListPage({ user, onViewDetail, onLogout }: ListPageProps
                       }}>{item.business_line_text || BUSINESS_LINE_LABELS[item.business_line]}</span>
                     </td>
                     <td style={styles.td}>
-                      <span style={{
-                        padding: '4px 12px',
-                        borderRadius: '4px',
-                        fontSize: '13px',
-                        color: '#fff',
-                        background: STATUS_COLORS[item.status]
-                      }}>{item.status_text || STATUS_LABELS[item.status]}</span>
+                      {(() => {
+                        const isDirectorAccepted = item.status === 'accepted' && item.current_handler === 'medical_director';
+                        const displayStatus = isDirectorAccepted ? '主任处理中' : (item.status_text || STATUS_LABELS[item.status]);
+                        const displayColor = isDirectorAccepted ? '#5856d6' : STATUS_COLORS[item.status];
+                        return (
+                          <span style={{
+                            padding: '4px 12px',
+                            borderRadius: '4px',
+                            fontSize: '13px',
+                            color: '#fff',
+                            background: displayColor
+                          }}>{displayStatus}</span>
+                        );
+                      })()}
                     </td>
                     <td style={styles.td}>
                       <div style={{ fontSize: '13px' }}>申请：{item.requester_name}</div>

@@ -28,13 +28,13 @@ const PRIORITY_MAP = {
 const ROLE_ALLOWED_VIEW_STATUSES = {
   dept_secretary: null,
   qc_doctor: ['pending', 'accepted'],
-  medical_director: ['verified', 'passed']
+  medical_director: ['verified', 'accepted', 'passed']
 };
 
 const ROLE_QUEUE_META = {
   dept_secretary: { label: '我发起的', description: '科室秘书本人发起的会诊申请' },
   qc_doctor: { label: '质控处理队列', description: '待接单和已接单的过程核验队列' },
-  medical_director: { label: '医务复核队列', description: '核验通过和已归档的复核队列' }
+  medical_director: { label: '医务复核队列', description: '核验通过待处理 + 本人处理中 + 已归档的复核队列' }
 };
 
 router.use(authMiddleware);
@@ -46,11 +46,11 @@ const buildRoleWhere = (user) => {
     segs.push('requester_name = ?');
     params.push(user.name);
   } else if (user.role === 'qc_doctor') {
-    segs.push('status IN (?, ?)');
-    params.push('pending', 'accepted');
+    segs.push('(status = ? OR (status = ? AND current_handler = ?))');
+    params.push('pending', 'accepted', 'qc_doctor');
   } else if (user.role === 'medical_director') {
-    segs.push('status IN (?, ?)');
-    params.push('verified', 'passed');
+    segs.push('(status IN (?, ?) OR (status = ? AND current_handler = ?))');
+    params.push('verified', 'passed', 'accepted', 'medical_director');
   }
   return { segs, params };
 };
@@ -227,6 +227,16 @@ router.get('/detail/:id', async (ctx) => {
     ctx.body = { code: 403, message: `当前角色无权查看状态为「${STATUS_MAP[form.status] || form.status}」的单据` };
     return;
   }
+  if (user.role === 'medical_director' && form.status === 'accepted' && form.current_handler !== 'medical_director') {
+    ctx.status = 403;
+    ctx.body = { code: 403, message: '医务部主任仅可查看本人处理中的已接单单据' };
+    return;
+  }
+  if (user.role === 'qc_doctor' && form.status === 'accepted' && form.current_handler !== 'qc_doctor') {
+    ctx.status = 403;
+    ctx.body = { code: 403, message: '质控医生仅可查看本人处理中的已接单单据' };
+    return;
+  }
 
   const supplementary = db.prepare(
     'SELECT * FROM supplementary_records WHERE form_id = ? ORDER BY created_at DESC'
@@ -303,6 +313,9 @@ function getAvailableActions(user, form) {
   if (user.role === 'medical_director') {
     if (form.status === 'verified') {
       actions.push({ key: 'accept', label: '接单', next_status: 'accepted', next_status_text: '已接单' });
+      actions.push({ key: 'archive_pass', label: '验收通过·复核归档', next_status: 'passed', next_status_text: '验收通过' });
+    }
+    if (form.status === 'accepted' && form.current_handler === 'medical_director') {
       actions.push({ key: 'archive_pass', label: '验收通过·复核归档', next_status: 'passed', next_status_text: '验收通过' });
     }
   }

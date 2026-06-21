@@ -393,6 +393,25 @@ async function main() {
       result_doctor: '钱主任', result_date: '2026-06-21 09:15',
       status: 'passed', business_line: 'archiving', current_handler: '', current_handler_name: '孙主任',
       exception_reason: '', evidence_files: JSON.stringify(['血气分析.pdf', '床旁胸片.pdf'])
+    },
+    {
+      form_no: 'HZ202606009', patient_name: '郑海涛', patient_gender: '男', patient_age: 63,
+      patient_id_no: '110101196308158888', patient_bed_no: 'F-601-2',
+      from_department: 'ICU', to_department: '神经内科', consultation_type: '急会诊',
+      priority: 'emergency', deadline: '2026-06-21 16:00:00',
+      chief_complaint: '意识障碍伴右侧肢体偏瘫1天',
+      present_illness: '患者1天前突发意识障碍，呼之不应，伴右侧肢体偏瘫，急诊头颅CT提示左侧大脑半球大面积脑梗死。',
+      past_history: '高血压病史12年，心房颤动病史5年',
+      examination: '浅昏迷，右侧肢体肌张力低，右上肢肌力1级，右下肢肌力2级，双侧巴氏征阳性。',
+      diagnosis: '大面积脑栓塞、心房颤动',
+      consultation_purpose: '请神经内科会诊评估溶栓取栓指征及后续神经康复方案',
+      requester_id: 2, requester_name: '李秘书',
+      schedule_date: '2026-06-21 13:00', schedule_doctor: '冯主任', schedule_place: 'ICU病房',
+      result_conclusion: '左侧颈内动脉闭塞所致大面积脑栓塞，已超溶栓时间窗',
+      result_opinion: '建议保守治疗，给予脱水降颅压、抗凝、神经保护等治疗，待病情稳定后行康复训练。',
+      result_doctor: '冯主任', result_date: '2026-06-21 14:30',
+      status: 'accepted', business_line: 'archiving', current_handler: 'medical_director', current_handler_name: '孙主任',
+      exception_reason: '患者家属对治疗方案有疑问，需医务部协调沟通', evidence_files: JSON.stringify(['头颅CT.pdf', '凝血功能.pdf'])
     }
   ];
 
@@ -462,6 +481,32 @@ async function main() {
         formId, 5, '孙主任', 'medical_director',
         '复核归档', '医务部主任复核通过，申请单归档完成',
         'verified', 'passed'
+      );
+    }
+    if (f.form_no === 'HZ202606009') {
+      insertLog.run(
+        formId, f.requester_id, f.requester_name, 'dept_secretary',
+        '发起会诊申请', `创建会诊申请单 ${f.form_no}`,
+        null, 'pending'
+      );
+      insertLog.run(
+        formId, 3, '王质控', 'qc_doctor',
+        '接单处理', '质控医生接单，开始核验会诊过程',
+        'pending', 'accepted'
+      );
+      insertLog.run(
+        formId, 3, '王质控', 'qc_doctor',
+        '核验通过', '会诊过程核验通过，提交医务部主任复核',
+        'accepted', 'verified'
+      );
+      insertLog.run(
+        formId, 5, '孙主任', 'medical_director',
+        '医务部主任接单', '医务部主任接单处理，协调家属沟通事宜',
+        'verified', 'accepted'
+      );
+      insertSupp.run(
+        formId, 'exception_reason', '', '患者家属对治疗方案有疑问，需医务部协调沟通',
+        5, '孙主任', 'medical_director', '主任标注异常原因待协调'
       );
     }
     if (f.form_no === 'HZ202606005') {
