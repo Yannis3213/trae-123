@@ -1,11 +1,26 @@
 <template>
   <div class="space-y-6">
-    <div class="flex justify-between items-center">
+    <div class="flex flex-col md:flex-row justify-between md:items-center gap-4">
       <div>
         <h1 class="text-2xl font-bold text-gray-900">异常申诉管理</h1>
         <p class="text-sm text-gray-500 mt-1">
-          提交 → 受理 → 驳回补正 → 再次提交
+          提交 → 受理 → 驳回补正 → 再次提交 → 处理完成
         </p>
+        <div v-if="roleScope" class="text-xs text-gray-400 mt-1">
+          角色范围：{{ roleScope.allowed_status_labels?.join(' / ') }}
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div
+        v-for="s in statCards"
+        :key="s.key"
+        @click="filters.status = s.key === 'all' ? '' : s.key; fetchList()"
+        :class="['card p-4 cursor-pointer transition-all hover:shadow-md', filters.status === (s.key === 'all' ? '' : s.key) ? 'ring-2 ring-primary-500 ring-offset-2' : '']"
+      >
+        <div class="text-sm text-gray-500">{{ s.label }}</div>
+        <div :class="['text-2xl font-bold mt-1', s.color]">{{ stats[s.key] || 0 }}</div>
       </div>
     </div>
 
@@ -15,11 +30,7 @@
           <label class="form-label">状态</label>
           <select v-model="filters.status" class="form-input" @change="fetchList">
             <option value="">全部状态</option>
-            <option value="submitted">已提交</option>
-            <option value="accepted">已受理</option>
-            <option value="pending_correction">待补正</option>
-            <option value="resubmitted">已再次提交</option>
-            <option value="completed">已完成</option>
+            <option v-for="opt in statusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
         </div>
         <button @click="fetchList" class="btn btn-primary btn-sm">查询</button>
@@ -35,6 +46,7 @@
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">申诉编号</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">关联计划单</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">老人姓名</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">计划单状态</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">提交人</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">状态</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">提交时间</th>
@@ -47,8 +59,17 @@
             <td class="px-4 py-3 text-sm font-medium text-blue-600">
               {{ appeal.appeal_no }}
             </td>
-            <td class="px-4 py-3 text-sm text-gray-600">{{ appeal.plan_no }}</td>
+            <td class="px-4 py-3 text-sm">
+              <NuxtLink :to="`/care-plans/${appeal.care_plan_id}`" class="text-blue-600 hover:underline">
+                {{ appeal.plan_no }}
+              </NuxtLink>
+            </td>
             <td class="px-4 py-3 text-sm text-gray-900">{{ appeal.resident_name }}</td>
+            <td class="px-4 py-3">
+              <span class="text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-700">
+                {{ appeal.plan_status_label }}
+              </span>
+            </td>
             <td class="px-4 py-3 text-sm text-gray-500">{{ appeal.submitter_name }}</td>
             <td class="px-4 py-3">
               <span :class="['status-tag', appealStatusClass(appeal.status)]">
@@ -90,7 +111,7 @@
             </td>
           </tr>
           <tr v-if="list.length === 0">
-            <td colspan="8" class="px-4 py-12 text-center text-gray-400">
+            <td colspan="9" class="px-4 py-12 text-center text-gray-400">
               暂无数据
             </td>
           </tr>
@@ -230,7 +251,7 @@
           <div v-if="completeForm.update_plan" class="flex items-center space-x-6">
             <label class="flex items-center space-x-2">
               <input v-model="completeForm.pass" type="radio" :value="true" class="text-green-600" />
-              <span class="text-sm">核验通过</span>
+              <span class="text-sm">核验通过（核验中）</span>
             </label>
             <label class="flex items-center space-x-2">
               <input v-model="completeForm.pass" type="radio" :value="false" class="text-red-600" />
@@ -254,9 +275,36 @@ const { hasRole } = useAuth();
 
 const list = ref<any[]>([]);
 const total = ref(0);
+const stats = ref<any>({});
+const roleScope = ref<any>(null);
 
 const filters = ref({
   status: '',
+});
+
+const statCards = [
+  { key: 'all', label: '全部', color: 'text-gray-700' },
+  { key: 'submitted', label: '已提交', color: 'text-yellow-600' },
+  { key: 'accepted', label: '已受理', color: 'text-blue-600' },
+  { key: 'pending_correction', label: '待补正', color: 'text-orange-600' },
+  { key: 'resubmitted', label: '已再次提交', color: 'text-purple-600' },
+  { key: 'completed', label: '已完成', color: 'text-green-600' },
+];
+
+const statusOptions = computed(() => {
+  if (!roleScope.value?.allowed_statuses) return [];
+  const all: Record<string, string> = {
+    submitted: '已提交',
+    accepted: '已受理',
+    pending_correction: '待补正',
+    resubmitted: '已再次提交',
+    completed: '已完成',
+    rejected: '已驳回',
+  };
+  return roleScope.value.allowed_statuses.map((s: string) => ({
+    value: s,
+    label: all[s] || s,
+  }));
 });
 
 const showDetailModal = ref(false);
@@ -276,11 +324,11 @@ const completeForm = ref({
 
 const appealStatusClass = (status: string) => {
   const map: Record<string, string> = {
-    submitted: 'bg-blue-100 text-blue-800',
-    accepted: 'bg-green-100 text-green-800',
+    submitted: 'bg-yellow-100 text-yellow-800',
+    accepted: 'bg-blue-100 text-blue-800',
     pending_correction: 'bg-orange-100 text-orange-800',
     resubmitted: 'bg-purple-100 text-purple-800',
-    completed: 'bg-gray-100 text-gray-800',
+    completed: 'bg-green-100 text-green-800',
     rejected: 'bg-red-100 text-red-800',
   };
   return map[status] || 'bg-gray-100 text-gray-800';
@@ -312,6 +360,8 @@ const fetchList = async () => {
     const res: any = await useApi(`/appeals?${params.toString()}`);
     list.value = res.list;
     total.value = res.total;
+    stats.value = { ...res.stats, all: res.total };
+    roleScope.value = res.role_scope;
   } catch (err) {
     console.error('获取申诉列表失败', err);
   }

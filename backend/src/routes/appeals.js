@@ -13,32 +13,77 @@ const APPEAL_STATUS_MAP = {
   rejected: '已驳回',
 };
 
+const ROLE_APPEAL_SCOPE = {
+  registrar: ['submitted', 'pending_correction', 'resubmitted'],
+  supervisor: ['submitted', 'accepted', 'pending_correction', 'resubmitted', 'completed'],
+  reviewer: ['submitted', 'accepted', 'pending_correction', 'resubmitted', 'completed'],
+  admin: ['submitted', 'accepted', 'pending_correction', 'resubmitted', 'completed', 'rejected'],
+};
+
+function getRoleAppealScope(role) {
+  return ROLE_APPEAL_SCOPE[role] || ROLE_APPEAL_SCOPE.registrar;
+}
+
 router.get('/', authMiddleware, (req, res) => {
   const { status, page = 1, pageSize = 10 } = req.query;
 
+  const userRole = req.user.role;
+  const allowedStatuses = getRoleAppealScope(userRole);
+
   let where = [];
   let params = [];
+
+  where.push(`a.status IN (${allowedStatuses.map(() => '?').join(',')})`);
+  params.push(...allowedStatuses);
 
   if (status) {
     where.push('a.status = ?');
     params.push(status);
   }
 
-  if (req.user.role === 'registrar') {
+  if (userRole === 'registrar') {
     where.push('a.submitter_id = ?');
     params.push(req.user.id);
   }
 
-  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const whereSql = `WHERE ${where.join(' AND ')}`;
 
   const totalRow = queryOne(`SELECT COUNT(*) as total FROM appeals a ${whereSql}`, params);
   const total = totalRow ? totalRow.total : 0;
 
+  const statsWhere = [];
+  const statsParams = [];
+  statsWhere.push(`status IN (${allowedStatuses.map(() => '?').join(',')})`);
+  statsParams.push(...allowedStatuses);
+  if (userRole === 'registrar') {
+    statsWhere.push('submitter_id = ?');
+    statsParams.push(req.user.id);
+  }
+  const statsWhereSql = `WHERE ${statsWhere.join(' AND ')}`;
+  const statsRaw = query(`SELECT status, COUNT(*) as count FROM appeals ${statsWhereSql} GROUP BY status`, statsParams);
+  const stats = {
+    total,
+    submitted: 0,
+    accepted: 0,
+    pending_correction: 0,
+    resubmitted: 0,
+    completed: 0,
+    rejected: 0,
+  };
+  statsRaw.forEach(s => {
+    stats[s.status] = s.count;
+  });
+
   const offset = (page - 1) * pageSize;
   const list = query(
-    `SELECT a.*, cp.resident_name, cp.plan_no, cp.status as plan_status
+    `SELECT a.*, cp.resident_name, cp.plan_no, cp.status as plan_status,
+            cp.fail_reason as plan_fail_reason,
+            u.name as submitter_name,
+            u2.name as handler_name
      FROM appeals a
      JOIN care_plans cp ON a.care_plan_id = cp.id
+     LEFT JOIN users u ON a.submitter_id = u.id
+     LEFT JOIN users u2 ON a.handler_id = u2.id
      ${whereSql}
      ORDER BY a.submitted_at DESC
      LIMIT ? OFFSET ?`,
@@ -46,9 +91,26 @@ router.get('/', authMiddleware, (req, res) => {
   ).map(item => ({
     ...item,
     status_label: APPEAL_STATUS_MAP[item.status] || item.status,
+    plan_status_label: {
+      pending_verification: '待核验',
+      verifying: '核验中',
+      verification_failed: '核验失败',
+      verification_completed: '核验完成',
+    }[item.plan_status] || item.plan_status,
   }));
 
-  res.json({ list, total, page: Number(page), pageSize: Number(pageSize) });
+  res.json({
+    list,
+    total,
+    page: Number(page),
+    pageSize: Number(pageSize),
+    stats,
+    role_scope: {
+      role: userRole,
+      allowed_statuses: allowedStatuses,
+      allowed_status_labels: allowedStatuses.map(s => APPEAL_STATUS_MAP[s] || s),
+    },
+  });
 });
 
 router.post('/', authMiddleware, roleMiddleware('registrar', 'admin'), (req, res) => {

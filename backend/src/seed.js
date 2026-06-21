@@ -201,8 +201,26 @@ async function seed() {
         [planId, 'review_pass', 'verifying', 'verification_completed', userIds.reviewer, '张主任', 'reviewer', '复核通过', '归档完成']
       );
     }
+
+    const attachmentsData = [
+      { filename: `admission_${plan.plan_no}.pdf`, original_name: `入住评估报告_${plan.resident_name}.pdf`, file_type: 'application/pdf', file_size: 102400 + planId * 500, source: 'admission_assessment', uploaded_by: userIds.registrar, uploaded_at: plan.created_at },
+      { filename: `careplan_${plan.plan_no}.pdf`, original_name: `护理计划单_${plan.resident_name}.pdf`, file_type: 'application/pdf', file_size: 204800 + planId * 600, source: 'care_plan', uploaded_by: userIds.registrar, uploaded_at: plan.created_at },
+    ];
+    if (plan.status === 'verification_completed') {
+      attachmentsData.push({ filename: `family_${plan.plan_no}.jpg`, original_name: `家属确认签字_${plan.resident_name}.jpg`, file_type: 'image/jpeg', file_size: 512000 + planId * 1000, source: 'family_confirmation', uploaded_by: userIds.reviewer, uploaded_at: plan.reviewed_at });
+    }
+    attachmentsData.forEach(att => {
+      run(
+        `INSERT INTO attachments (
+          care_plan_id, filename, original_name, file_type, file_size,
+          source, uploaded_by, uploaded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [planId, att.filename, att.original_name, att.file_type, att.file_size, att.source, att.uploaded_by, att.uploaded_at]
+      );
+    });
   });
 
+  const appealCarePlanId = planIds['CP-2024-0002'];
   run(
     `INSERT INTO appeals (
       care_plan_id, appeal_no, status, submitter_id, submitter_name,
@@ -210,7 +228,7 @@ async function seed() {
       correction_content, submitted_at, handled_at, resubmitted_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      planIds['CP-2024-0002'], 'AP-2024-0001', 'pending_correction',
+      appealCarePlanId, 'AP-2024-0001', 'pending_correction',
       userIds.registrar, '李护理员',
       '康复训练项目已补充，请重新核验',
       userIds.supervisor, '王护士长',
@@ -218,6 +236,21 @@ async function seed() {
       null,
       daysAgo(3), daysAgo(2), null
     ]
+  );
+
+  run(
+    `INSERT INTO audit_trails (
+      care_plan_id, action, status_from, status_to,
+      user_id, user_name, user_role, reason, remark
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [appealCarePlanId, 'appeal_submit', 'verification_failed', 'verification_failed', userIds.registrar, '李护理员', 'registrar', '异常申诉提交', '康复训练项目已补充，请重新核验']
+  );
+  run(
+    `INSERT INTO audit_trails (
+      care_plan_id, action, status_from, status_to,
+      user_id, user_name, user_role, reason, remark
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [appealCarePlanId, 'appeal_reject_correction', 'verification_failed', 'verification_failed', userIds.supervisor, '王护士长', 'supervisor', '驳回补正', '请补充具体康复训练内容和频次']
   );
 
   console.log('Seed data inserted successfully!');

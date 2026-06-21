@@ -1,40 +1,48 @@
 <template>
   <div class="space-y-6">
-    <div class="flex justify-between items-center">
+    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
       <div>
-        <h1 class="text-2xl font-bold text-gray-900">护理计划单管理</h1>
-        <p class="text-sm text-gray-500 mt-1">
-        <span v-if="hasRole('registrar')">入口登记发起与补正</span>
-        <span v-else-if="hasRole('supervisor')">办理核验</span>
-        <span v-else-if="hasRole('reviewer')">复核归档</span>
-        <span v-else>全量视图</span>
-        </p>
+        <h1 class="text-2xl font-bold text-gray-900">{{ viewTitle }}</h1>
+        <p class="text-sm text-gray-500 mt-1">{{ viewSubtitle }}</p>
+        <div v-if="roleScope" class="text-xs text-gray-400 mt-1">
+          角色范围：{{ roleScope.allowed_status_labels?.join(' / ') }}
+        </div>
       </div>
+      <div class="flex items-center gap-3">
+        <NuxtLink v-if="viewType !== 'review'" to="/appeals" class="btn btn-outline btn-sm">
+          📋 异常申诉
+          <span v-if="appealCount > 0" class="ml-1 inline-flex items-center justify-center w-5 h-5 text-xs bg-red-500 text-white rounded-full">{{ appealCount }}</span>
+        </NuxtLink>
+        <button
+          v-if="viewType === 'initiate'"
+          @click="showCreateModal = true"
+          class="btn btn-primary btn-sm"
+        >
+          + 发起护理计划单
+        </button>
+      </div>
+    </div>
+
+    <div v-if="viewType !== 'initiate'" class="flex space-x-1 bg-gray-100 p-1 rounded-lg w-fit">
       <button
-        v-if="hasRole('registrar')"
-        @click="showCreateModal = true"
-        class="btn btn-primary"
+        v-for="t in viewTabs"
+        :key="t.key"
+        @click="viewType = t.key; page = 1; fetchList()"
+        :class="['px-4 py-2 text-sm rounded-md font-medium transition-colors', viewType === t.key ? 'bg-white text-gray-900 shadow' : 'text-gray-600 hover:text-gray-900']"
       >
-        + 新增护理计划单
+        {{ t.label }}
       </button>
     </div>
 
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-      <div class="card p-4">
-        <div class="text-sm text-gray-500">待核验</div>
-        <div class="text-2xl font-bold text-yellow-600 mt-1">{{ stats.pending_verification || 0 }}</div>
-      </div>
-      <div class="card p-4">
-        <div class="text-sm text-gray-500">核验中</div>
-        <div class="text-2xl font-bold text-blue-600 mt-1">{{ stats.verifying || 0 }}</div>
-      </div>
-      <div class="card p-4">
-        <div class="text-sm text-gray-500">核验失败</div>
-        <div class="text-2xl font-bold text-red-600 mt-1">{{ stats.verification_failed || 0 }}</div>
-      </div>
-      <div class="card p-4">
-        <div class="text-sm text-gray-500">核验完成</div>
-        <div class="text-2xl font-bold text-green-600 mt-1">{{ stats.verification_completed || 0 }}</div>
+      <div
+        v-for="s in statCards"
+        :key="s.key"
+        @click="filters.status = s.key === 'all' ? '' : s.key; page = 1; fetchList()"
+        :class="['card p-4 cursor-pointer transition-all hover:shadow-md', filters.status === (s.key === 'all' ? '' : s.key) ? 'ring-2 ring-primary-500 ring-offset-2' : '']"
+      >
+        <div class="text-sm text-gray-500">{{ s.label }}</div>
+        <div :class="['text-2xl font-bold mt-1', s.color]">{{ stats[s.key] || 0 }}</div>
       </div>
     </div>
 
@@ -52,17 +60,14 @@
         </div>
         <div class="w-40">
           <label class="form-label">状态</label>
-          <select v-model="filters.status" class="form-input" @change="fetchList">
-            <option value="">全部状态</option>
-            <option value="pending_verification">待核验</option>
-            <option value="verifying">核验中</option>
-            <option value="verification_failed">核验失败</option>
-            <option value="verification_completed">核验完成</option>
+          <select v-model="filters.status" class="form-input" @change="page = 1; fetchList()">
+            <option value="">全部</option>
+            <option v-for="opt in statusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
         </div>
-        <div class="w-40">
+        <div class="w-40" v-if="viewType !== 'review'">
           <label class="form-label">护理级别</label>
-          <select v-model="filters.nursing_level" class="form-input" @change="fetchList">
+          <select v-model="filters.nursing_level" class="form-input" @change="page = 1; fetchList()">
             <option value="">全部级别</option>
             <option value="特护">特护</option>
             <option value="一级护理">一级护理</option>
@@ -75,7 +80,7 @@
       </div>
     </div>
 
-    <div v-if="hasRole('supervisor') && selectedIds.length > 0" class="card p-4 bg-blue-50 border-blue-200">
+    <div v-if="viewType === 'handle' && selectedIds.length > 0" class="card p-4 bg-blue-50 border-blue-200">
       <div class="flex items-center justify-between">
         <span class="text-sm text-blue-700">
           已选择 <strong>{{ selectedIds.length }}</strong> 条记录
@@ -93,7 +98,7 @@
         <table class="min-w-full divide-y divide-gray-200">
           <thead class="bg-gray-50">
           <tr>
-            <th v-if="hasRole('supervisor')" class="px-4 py-3 text-left">
+            <th v-if="viewType === 'handle'" class="px-4 py-3 text-left">
               <input
                 type="checkbox"
                 :checked="isAllSelected"
@@ -102,23 +107,25 @@
               />
             </th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">计划单号</th>
-            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">老人姓名</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">老人信息</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">房间</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">护理级别</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">状态</th>
-            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">创建人</th>
+            <th v-if="viewType !== 'review'" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">创建人</th>
+            <th v-if="viewType !== 'initiate'" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">核验人</th>
+            <th v-if="viewType === 'review'" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">复核人</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">创建时间</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">操作</th>
           </tr>
           </thead>
           <tbody class="bg-white divide-y divide-gray-200">
           <tr v-for="plan in list" :key="plan.id" class="hover:bg-gray-50">
-            <td v-if="hasRole('supervisor')" class="px-4 py-3">
+            <td v-if="viewType === 'handle'" class="px-4 py-3">
               <input
                 type="checkbox"
                 :checked="selectedIds.includes(plan.id)"
                 @change="toggleSelect(plan.id)"
-                :disabled="plan.status !== 'pending_verification' && plan.status !== 'verification_failed'"
+                :disabled="!['pending_verification', 'verification_failed'].includes(plan.status)"
                 class="rounded border-gray-300"
               />
             </td>
@@ -126,8 +133,8 @@
               <NuxtLink :to="`/care-plans/${plan.id}`">{{ plan.plan_no }}</NuxtLink>
             </td>
             <td class="px-4 py-3 text-sm text-gray-900">
-              {{ plan.resident_name }}
-              <span class="text-gray-400 text-xs ml-1">{{ plan.resident_gender }} / {{ plan.resident_age }}岁</span>
+              <div class="font-medium">{{ plan.resident_name }}</div>
+              <div class="text-gray-400 text-xs">{{ plan.resident_gender }} / {{ plan.resident_age }}岁 · {{ plan.primary_diagnosis }}</div>
             </td>
             <td class="px-4 py-3 text-sm text-gray-500">{{ plan.room_no }}-{{ plan.bed_no }}</td>
             <td class="px-4 py-3 text-sm text-gray-500">{{ plan.nursing_level }}</td>
@@ -136,21 +143,32 @@
                 {{ plan.status_label }}
               </span>
             </td>
-            <td class="px-4 py-3 text-sm text-gray-500">{{ plan.creator_name }}</td>
+            <td v-if="viewType !== 'review'" class="px-4 py-3 text-sm text-gray-500">{{ plan.creator_name }}</td>
+            <td v-if="viewType !== 'initiate'" class="px-4 py-3 text-sm text-gray-500">{{ plan.verifier_name || '-' }}</td>
+            <td v-if="viewType === 'review'" class="px-4 py-3 text-sm text-gray-500">{{ plan.reviewer_name || '-' }}</td>
             <td class="px-4 py-3 text-sm text-gray-500">{{ formatDate(plan.created_at) }}</td>
-            <td class="px-4 py-3 text-sm">
-              <NuxtLink :to="`/care-plans/${plan.id}`" class="text-blue-600 hover:text-blue-800 mr-3">详情</NuxtLink>
+            <td class="px-4 py-3 text-sm space-x-2">
+              <NuxtLink :to="`/care-plans/${plan.id}`" class="text-blue-600 hover:text-blue-800">
+                {{ viewType === 'review' ? '复核' : (viewType === 'handle' ? '核验' : '详情') }}
+              </NuxtLink>
               <button
-                v-if="hasRole('registrar') && plan.status === 'verification_failed'"
+                v-if="viewType === 'initiate' && plan.status === 'verification_failed'"
                 @click="openCorrectModal(plan)"
                 class="text-orange-600 hover:text-orange-800"
               >
                 补正
               </button>
+              <button
+                v-if="viewType === 'initiate' && plan.status === 'verification_failed'"
+                @click="openAppealModal(plan)"
+                class="text-purple-600 hover:text-purple-800"
+              >
+                申诉
+              </button>
             </td>
           </tr>
           <tr v-if="list.length === 0">
-            <td :colspan="hasRole('supervisor') ? 9 : 8" class="px-4 py-12 text-center text-gray-400">
+            <td :colspan="tableColspan" class="px-4 py-12 text-center text-gray-400">
               暂无数据
             </td>
           </tr>
@@ -184,7 +202,7 @@
     <div v-if="showCreateModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
       <div class="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
         <div class="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
-          <h3 class="text-lg font-medium text-gray-900">新增护理计划单</h3>
+          <h3 class="text-lg font-medium text-gray-900">发起护理计划单</h3>
           <button @click="showCreateModal = false" class="text-gray-400 hover:text-gray-600">✕</button>
         </div>
         <div class="px-6 py-4 space-y-4">
@@ -283,7 +301,7 @@
           </div>
           <div>
             <label class="form-label">补正说明</label>
-            <textarea v-model="correctForm.remark" class="form-input" rows="2" placeholder="请填写补正说明"></textarea>
+            <textarea v-model="correctForm.remark" class="form-input" rows="3" placeholder="请详细说明补正内容..."></textarea>
           </div>
         </div>
         <div class="px-6 py-4 border-t border-gray-200 flex justify-end space-x-3">
@@ -313,17 +331,129 @@
         </div>
       </div>
     </div>
+
+    <div v-if="showAppealModal && currentPlan" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div class="bg-white rounded-lg shadow-xl max-w-lg w-full mx-4">
+        <div class="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
+          <h3 class="text-lg font-medium text-gray-900">提交异常申诉 - {{ currentPlan.plan_no }}</h3>
+          <button @click="showAppealModal = false" class="text-gray-400 hover:text-gray-600">✕</button>
+        </div>
+        <div class="px-6 py-4 space-y-4">
+          <div class="bg-yellow-50 border border-yellow-200 rounded p-3 text-sm text-yellow-700">
+            <div class="font-medium mb-1">失败原因：</div>
+            <div>{{ currentPlan.fail_reason }}</div>
+          </div>
+          <div>
+            <label class="form-label">申诉理由 <span class="text-red-500">*</span></label>
+            <textarea v-model="appealForm.appeal_reason" class="form-input" rows="4" placeholder="请详细说明申诉理由..."></textarea>
+          </div>
+        </div>
+        <div class="px-6 py-4 border-t border-gray-200 flex justify-end space-x-3">
+          <button @click="showAppealModal = false" class="btn btn-secondary">取消</button>
+          <button @click="handleAppealSubmit" class="btn btn-primary" :disabled="appealing">
+            {{ appealing ? '提交中...' : '提交申诉' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-const { hasRole } = useAuth();
+const { hasRole, user } = useAuth();
+const route = useRoute();
+
+const determineViewType = () => {
+  const q = (route.query.view as string) || '';
+  if (q) return q;
+  if (hasRole('registrar')) return 'initiate';
+  if (hasRole('supervisor')) return 'handle';
+  if (hasRole('reviewer')) return 'review';
+  return 'handle';
+};
+
+const viewType = ref<string>(determineViewType());
+
+const viewTabs = computed(() => {
+  const tabs: any[] = [];
+  if (hasRole('registrar') || hasRole('admin')) {
+    tabs.push({ key: 'initiate', label: '📝 发起/补正' });
+  }
+  if (hasRole('supervisor') || hasRole('admin')) {
+    tabs.push({ key: 'handle', label: '✅ 办理核验' });
+  }
+  if (hasRole('reviewer') || hasRole('admin')) {
+    tabs.push({ key: 'review', label: '📂 复核归档' });
+  }
+  return tabs;
+});
+
+const viewTitle = computed(() => {
+  if (viewType.value === 'initiate') return '发起/补正队列';
+  if (viewType.value === 'handle') return '办理核验队列';
+  if (viewType.value === 'review') return '复核归档队列';
+  return '护理计划单管理';
+});
+
+const viewSubtitle = computed(() => {
+  if (viewType.value === 'initiate') return '护理计划登记员 → 负责初始队列，发起护理计划单和补正处理';
+  if (viewType.value === 'handle') return '护理计划审核主管 → 负责中段处理，核验护理计划单';
+  if (viewType.value === 'review') return '养老护理院复核负责人 → 负责最终意见，复核归档';
+  return '';
+});
+
+const statusOptions = computed(() => {
+  const opts: { value: string; label: string }[] = [];
+  if (viewType.value === 'initiate') {
+    opts.push({ value: 'pending_verification', label: '待核验' });
+    opts.push({ value: 'verification_failed', label: '核验失败' });
+  } else if (viewType.value === 'handle') {
+    opts.push({ value: 'pending_verification', label: '待核验' });
+    opts.push({ value: 'verification_failed', label: '核验失败' });
+    opts.push({ value: 'verifying', label: '核验中' });
+  } else if (viewType.value === 'review') {
+    opts.push({ value: 'verifying', label: '核验中' });
+    opts.push({ value: 'verification_completed', label: '核验完成' });
+  }
+  return opts;
+});
+
+const statCards = computed(() => {
+  if (viewType.value === 'initiate') {
+    return [
+      { key: 'all', label: '全部', color: 'text-gray-700' },
+      { key: 'pending_verification', label: '待核验', color: 'text-yellow-600' },
+      { key: 'verification_failed', label: '核验失败', color: 'text-red-600' },
+    ];
+  }
+  if (viewType.value === 'handle') {
+    return [
+      { key: 'all', label: '全部', color: 'text-gray-700' },
+      { key: 'pending_verification', label: '待核验', color: 'text-yellow-600' },
+      { key: 'verification_failed', label: '核验失败', color: 'text-red-600' },
+      { key: 'verifying', label: '核验中', color: 'text-blue-600' },
+    ];
+  }
+  return [
+    { key: 'all', label: '全部', color: 'text-gray-700' },
+    { key: 'verifying', label: '核验中', color: 'text-blue-600' },
+    { key: 'verification_completed', label: '核验完成', color: 'text-green-600' },
+  ];
+});
+
+const tableColspan = computed(() => {
+  if (viewType.value === 'handle') return 10;
+  if (viewType.value === 'initiate') return 8;
+  return 8;
+});
 
 const list = ref<any[]>([]);
 const total = ref(0);
 const page = ref(1);
 const pageSize = ref(10);
 const stats = ref<any>({});
+const roleScope = ref<any>(null);
+const appealCount = ref(0);
 
 const filters = ref({
   status: '',
@@ -335,11 +465,15 @@ const selectedIds = ref<number[]>([]);
 const showCreateModal = ref(false);
 const showCorrectModal = ref(false);
 const showBatchFailModal = ref(false);
+const showAppealModal = ref(false);
 const currentPlan = ref<any>(null);
 const creating = ref(false);
 const correcting = ref(false);
 const batchOperating = ref(false);
 const batchFailReason = ref('');
+const appealing = ref(false);
+
+const appealForm = ref({ appeal_reason: '' });
 
 const createForm = ref({
   resident_name: '',
@@ -357,9 +491,7 @@ const createForm = ref({
   ],
 });
 
-const correctForm = ref({
-  remark: '',
-});
+const correctForm = ref({ remark: '' });
 
 const totalPages = computed(() => Math.ceil(total.value / pageSize.value) || 1);
 
@@ -383,10 +515,19 @@ const fetchList = async () => {
     const res: any = await useApi(`/care-plans?${params.toString()}`);
     list.value = res.list;
     total.value = res.total;
-    stats.value = res.stats;
+    stats.value = { ...res.stats, all: res.total };
+    roleScope.value = res.role_scope;
+    selectedIds.value = [];
   } catch (err: any) {
-      console.error('获取列表失败', err);
-    }
+    console.error('获取列表失败', err);
+  }
+};
+
+const fetchAppealCount = async () => {
+  try {
+    const res: any = await useApi('/appeals?pageSize=1');
+    appealCount.value = res.total || 0;
+  } catch (e) {}
 };
 
 const resetFilters = () => {
@@ -478,6 +619,10 @@ const openCorrectModal = (plan: any) => {
 
 const handleCorrect = async () => {
   if (!currentPlan.value) return;
+  if (!correctForm.value.remark) {
+    alert('请填写补正说明');
+    return;
+  }
   correcting.value = true;
   try {
     await useApi(`/care-plans/${currentPlan.value.id}/correct`, {
@@ -490,6 +635,37 @@ const handleCorrect = async () => {
     alert(err.data?.error || '补正失败');
   } finally {
     correcting.value = false;
+  }
+};
+
+const openAppealModal = (plan: any) => {
+  currentPlan.value = plan;
+  appealForm.value.appeal_reason = '';
+  showAppealModal.value = true;
+};
+
+const handleAppealSubmit = async () => {
+  if (!currentPlan.value) return;
+  if (!appealForm.value.appeal_reason) {
+    alert('请填写申诉理由');
+    return;
+  }
+  appealing.value = true;
+  try {
+    await useApi('/appeals', {
+      method: 'POST',
+      body: {
+        care_plan_id: currentPlan.value.id,
+        appeal_reason: appealForm.value.appeal_reason,
+      },
+    });
+    showAppealModal.value = false;
+    fetchAppealCount();
+    alert('申诉提交成功');
+  } catch (err: any) {
+    alert(err.data?.error || '申诉提交失败');
+  } finally {
+    appealing.value = false;
   }
 };
 
@@ -544,7 +720,14 @@ const formatDate = (dateStr: string) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
+watch(viewType, () => {
+  filters.value.status = '';
+  page.value = 1;
+  fetchList();
+});
+
 onMounted(() => {
   fetchList();
+  fetchAppealCount();
 });
 </script>

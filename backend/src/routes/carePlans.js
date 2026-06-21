@@ -11,6 +11,17 @@ const STATUS_MAP = {
   verification_completed: '核验完成',
 };
 
+const ROLE_STATUS_SCOPE = {
+  registrar: ['pending_verification', 'verification_failed'],
+  supervisor: ['pending_verification', 'verification_failed', 'verifying'],
+  reviewer: ['verifying', 'verification_completed'],
+  admin: ['pending_verification', 'verifying', 'verification_failed', 'verification_completed'],
+};
+
+function getRoleStatusScope(role) {
+  return ROLE_STATUS_SCOPE[role] || ROLE_STATUS_SCOPE.registrar;
+}
+
 router.get('/', authMiddleware, (req, res) => {
   const {
     status,
@@ -20,8 +31,19 @@ router.get('/', authMiddleware, (req, res) => {
     pageSize = 10,
   } = req.query;
 
+  const userRole = req.user.role;
+  const allowedStatuses = getRoleStatusScope(userRole);
+
   let where = [];
   let params = [];
+
+  where.push(`cp.status IN (${allowedStatuses.map(() => '?').join(',')})`);
+  params.push(...allowedStatuses);
+
+  if (userRole === 'registrar') {
+    where.push('cp.created_by = ?');
+    params.push(req.user.id);
+  }
 
   if (status) {
     where.push('cp.status = ?');
@@ -38,7 +60,7 @@ router.get('/', authMiddleware, (req, res) => {
     params.push(nursing_level);
   }
 
-  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const whereSql = `WHERE ${where.join(' AND ')}`;
 
   const totalRow = queryOne(`SELECT COUNT(*) as total FROM care_plans cp ${whereSql}`, params);
   const total = totalRow ? totalRow.total : 0;
@@ -60,9 +82,19 @@ router.get('/', authMiddleware, (req, res) => {
   ).map(item => ({
     ...item,
     status_label: STATUS_MAP[item.status] || item.status,
+    allowed_statuses: allowedStatuses,
   }));
 
-  const statsRaw = query('SELECT status, COUNT(*) as count FROM care_plans GROUP BY status');
+  const statsWhere = [];
+  const statsParams = [];
+  statsWhere.push(`status IN (${allowedStatuses.map(() => '?').join(',')})`);
+  statsParams.push(...allowedStatuses);
+  if (userRole === 'registrar') {
+    statsWhere.push('created_by = ?');
+    statsParams.push(req.user.id);
+  }
+  const statsWhereSql = `WHERE ${statsWhere.join(' AND ')}`;
+  const statsRaw = query(`SELECT status, COUNT(*) as count FROM care_plans ${statsWhereSql} GROUP BY status`, statsParams);
   const stats = {
     total,
     pending_verification: 0,
@@ -80,27 +112,48 @@ router.get('/', authMiddleware, (req, res) => {
     page: Number(page),
     pageSize: Number(pageSize),
     stats,
+    role_scope: {
+      role: userRole,
+      allowed_statuses: allowedStatuses,
+      allowed_status_labels: allowedStatuses.map(s => STATUS_MAP[s] || s),
+    },
   });
 });
 
 router.get('/:id', authMiddleware, (req, res) => {
   const { id } = req.params;
+  const userRole = req.user.role;
+  const allowedStatuses = getRoleStatusScope(userRole);
 
   const plan = queryOne(
     `SELECT cp.*,
            u.name as creator_name,
+           u2.role as creator_role,
            uv.name as verifier_name,
-           ur.name as reviewer_name
+           uv2.role as verifier_role,
+           ur.name as reviewer_name,
+           ur2.role as reviewer_role
     FROM care_plans cp
     LEFT JOIN users u ON cp.created_by = u.id
+    LEFT JOIN users u2 ON cp.created_by = u2.id
     LEFT JOIN users uv ON cp.verified_by = uv.id
+    LEFT JOIN users uv2 ON cp.verified_by = uv2.id
     LEFT JOIN users ur ON cp.reviewed_by = ur.id
+    LEFT JOIN users ur2 ON cp.reviewed_by = ur2.id
     WHERE cp.id = ?`,
     [id]
   );
 
   if (!plan) {
     return res.status(404).json({ error: '护理计划单不存在' });
+  }
+
+  if (!allowedStatuses.includes(plan.status)) {
+    return res.status(403).json({ error: '当前角色无权查看该状态的护理计划单' });
+  }
+
+  if (userRole === 'registrar' && plan.created_by !== req.user.id) {
+    return res.status(403).json({ error: '无权查看他人创建的护理计划单' });
   }
 
   const items = query('SELECT * FROM care_plan_items WHERE care_plan_id = ? ORDER BY id', [id]);
@@ -113,7 +166,31 @@ router.get('/:id', authMiddleware, (req, res) => {
     [id]
   );
   const auditTrails = query('SELECT * FROM audit_trails WHERE care_plan_id = ? ORDER BY created_at DESC', [id]);
-  const appeals = query('SELECT * FROM appeals WHERE care_plan_id = ? ORDER BY submitted_at DESC', [id]);
+  const appeals = query(
+    `SELECT a.*, u.name as submitter_name, u2.name as handler_name
+     FROM appeals a
+     LEFT JOIN users u ON a.submitter_id = u.id
+     LEFT JOIN users u2 ON a.handler_id = u2.id
+     WHERE a.care_plan_id = ?
+     ORDER BY a.submitted_at DESC`,
+    [id]
+  );
+
+  const attachmentsGrouped = {
+    admission_assessment: attachments.filter(a => a.source === 'admission_assessment'),
+    care_plan: attachments.filter(a => a.source === 'care_plan'),
+    family_confirmation: attachments.filter(a => a.source === 'family_confirmation'),
+    other: attachments.filter(a => !['admission_assessment', 'care_plan', 'family_confirmation'].includes(a.source)),
+  };
+
+  const permissions = {
+    can_verify: (userRole === 'supervisor' || userRole === 'admin') && ['pending_verification', 'verification_failed'].includes(plan.status),
+    can_review: (userRole === 'reviewer' || userRole === 'admin') && plan.status === 'verifying',
+    can_correct: (userRole === 'registrar' || userRole === 'admin') && plan.status === 'verification_failed',
+    can_create: (userRole === 'registrar' || userRole === 'admin'),
+    can_appeal: (userRole === 'registrar' || userRole === 'admin') && plan.status === 'verification_failed',
+    can_batch_verify: userRole === 'supervisor' || userRole === 'admin',
+  };
 
   res.json({
     plan: {
@@ -122,8 +199,15 @@ router.get('/:id', authMiddleware, (req, res) => {
     },
     items,
     attachments,
+    attachments_grouped: attachmentsGrouped,
     auditTrails,
     appeals,
+    permissions,
+    role_scope: {
+      role: userRole,
+      allowed_statuses: allowedStatuses,
+      allowed_status_labels: allowedStatuses.map(s => STATUS_MAP[s] || s),
+    },
   });
 });
 
