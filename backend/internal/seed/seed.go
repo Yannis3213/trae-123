@@ -180,6 +180,34 @@ func SeedData(db *sql.DB) {
 				{userIDs["creative_director"], "李创意", "重新处理", "已修正数据冲突，标记状态冲突", "director_reject", true, -10},
 			},
 		},
+		{
+			id: uuid.New().String(), title: "年度品牌焕新广告投放计划", clientName: "某知名服装品牌",
+			description: "品牌年度形象焕新项目，覆盖线上全渠道广告投放，配合新品发布节奏",
+			status:      "处理中", outcome: "", totalBudget: 750000.0,
+			deadline: now.AddDate(0, 0, 7), createdBy: userIDs["client_exec"],
+			assignee:       userIDs["creative_director"],
+			isOverdue:      false,
+			needCorrection: true,
+			lastCorrection: "创意素材版权归属不明确，且投放平台与策略文档有冲突，请核实后重新提交",
+			rejectSource:   "director_reject",
+			createdAt:      now.AddDate(0, 0, -12), updatedAt: now.AddDate(0, 0, -1),
+			tracks: []struct {
+				operatorID, operatorName, action, remark, fromStatus, toStatus string
+				offsetDays                                                     int
+			}{
+				{userIDs["client_exec"], "王执行", "创建媒介计划单", "客户执行发起", "", "待派发", -12},
+				{userIDs["creative_director"], "李创意", "派发并开始处理", "创意主管领取处理", "待派发", "处理中", -10},
+				{userIDs["creative_director"], "李创意", "处理完成提交复核", "素材和投放策略初稿完成，提交复核", "处理中", "处理中", -4},
+				{userIDs["account_director"], "张总监", "复核驳回", "创意素材版权归属不明确，且投放平台与策略文档有冲突，请核实后重新提交", "处理中", "处理中", -1},
+			},
+			corrections: []struct {
+				operatorID, operatorName, reason, content, rejectSource string
+				isFinal                                                 bool
+				offsetDays                                              int
+			}{
+				{userIDs["account_director"], "张总监", "复核驳回", "创意素材版权归属不明确，且投放平台与策略文档有冲突，请核实后重新提交", "director_reject", false, -1},
+			},
+		},
 	}
 
 	for _, p := range plans {
