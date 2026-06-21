@@ -109,6 +109,7 @@ export default function StatisticsPage() {
   const total = stats?.total || 1;
   const pending = stats?.pending_correction || 0;
   const review = stats?.under_review || 0;
+  const approved = stats?.doctor_approved || 0;
   const completed = stats?.completed || 0;
 
   const examCompletion = allOrders.length > 0
@@ -150,7 +151,8 @@ export default function StatisticsPage() {
             options={[
               { value: '', label: '全部状态' },
               { value: OrderStatus.PENDING_CORRECTION, label: '待补正' },
-              { value: OrderStatus.UNDER_REVIEW, label: '复核中' },
+              { value: OrderStatus.UNDER_REVIEW, label: '医生复核中' },
+              { value: OrderStatus.DOCTOR_APPROVED, label: '待主管办结' },
               { value: OrderStatus.COMPLETED, label: '办结' },
             ]}
           />
@@ -168,15 +170,6 @@ export default function StatisticsPage() {
 
       <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
         <Col span={6}>
-          <Card>
-            <Statistic
-              title={<span><FileTextOutlined style={{ color: '#1677ff' }} /> 订单总数</span>}
-              value={stats?.total || 0}
-              valueStyle={{ color: '#262626' }}
-            />
-          </Card>
-        </Col>
-        <Col span={6}>
           <Card style={{ background: 'linear-gradient(135deg, #fff7e6, #ffe7ba)' }}>
             <Statistic
               title={<span><WarningOutlined style={{ color: '#fa8c16' }} /> 待补正</span>}
@@ -191,11 +184,23 @@ export default function StatisticsPage() {
         <Col span={6}>
           <Card style={{ background: 'linear-gradient(135deg, #e6f4ff, #91caff)' }}>
             <Statistic
-              title={<span><ClockCircleOutlined style={{ color: '#1677ff' }} /> 复核中</span>}
+              title={<span><ClockCircleOutlined style={{ color: '#1677ff' }} /> 医生复核中</span>}
               value={review}
               valueStyle={{ color: '#0958d9' }}
               suffix={<span style={{ fontSize: 14, fontWeight: 400 }}>
                 ({total > 0 ? Math.round((review / total) * 100) : 0}%)
+              </span>}
+            />
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card style={{ background: 'linear-gradient(135deg, #e6fffb, #87e8de)' }}>
+            <Statistic
+              title={<span><CheckCircleOutlined style={{ color: '#13c2c2' }} /> 待主管办结</span>}
+              value={approved}
+              valueStyle={{ color: '#08979c' }}
+              suffix={<span style={{ fontSize: 14, fontWeight: 400 }}>
+                ({total > 0 ? Math.round((approved / total) * 100) : 0}%)
               </span>}
             />
           </Card>

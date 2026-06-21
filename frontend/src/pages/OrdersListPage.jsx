@@ -12,7 +12,7 @@ export default function OrdersListPage() {
   const [searchParams] = useSearchParams();
   const { user } = useAuthStore();
   const [activeTab, setActiveTab] = useState(searchParams.get('status') || 'all');
-  const [data, setData] = useState({ all: [], pending: [], review: [], completed: [] });
+  const [data, setData] = useState({ all: [], pending: [], review: [], approved: [], completed: [] });
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState(null);
   const [searchText, setSearchText] = useState('');
@@ -37,6 +37,7 @@ export default function OrdersListPage() {
         all: undefined,
         pending: OrderStatus.PENDING_CORRECTION,
         review: OrderStatus.UNDER_REVIEW,
+        approved: OrderStatus.DOCTOR_APPROVED,
         completed: OrderStatus.COMPLETED,
       };
       const res = await ordersApi.list(paramsMap[activeTab], 1, 200);
@@ -173,8 +174,17 @@ export default function OrdersListPage() {
       key: 'review',
       label: (
         <span>
-          复核中
+          医生复核中
           {stats && <Badge count={stats.under_review} style={{ marginLeft: 8 }} />}
+        </span>
+      ),
+    },
+    {
+      key: 'approved',
+      label: (
+        <span>
+          待主管办结
+          {stats && <Badge count={stats.doctor_approved} style={{ marginLeft: 8, backgroundColor: '#13c2c2' }} />}
         </span>
       ),
     },

@@ -15,20 +15,23 @@ export const UserRoleLabels = {
 export const OrderStatus = {
   PENDING_CORRECTION: 'pending_correction',
   UNDER_REVIEW: 'under_review',
+  DOCTOR_APPROVED: 'doctor_approved',
   COMPLETED: 'completed',
   REJECTED: 'rejected',
 };
 
 export const OrderStatusLabels = {
   [OrderStatus.PENDING_CORRECTION]: '待补正',
-  [OrderStatus.UNDER_REVIEW]: '复核中',
-  [OrderStatus.COMPLETED]: '办结',
+  [OrderStatus.UNDER_REVIEW]: '医生复核中',
+  [OrderStatus.DOCTOR_APPROVED]: '待主管办结',
+  [OrderStatus.COMPLETED]: '已办结',
   [OrderStatus.REJECTED]: '已退回',
 };
 
 export const OrderStatusColors = {
   [OrderStatus.PENDING_CORRECTION]: 'orange',
   [OrderStatus.UNDER_REVIEW]: 'blue',
+  [OrderStatus.DOCTOR_APPROVED]: 'cyan',
   [OrderStatus.COMPLETED]: 'green',
   [OrderStatus.REJECTED]: 'red',
 };

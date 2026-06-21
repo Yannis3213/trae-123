@@ -66,12 +66,14 @@ fn write_processing_record(conn: &rusqlite::Connection, order_id: &str, processe
 fn create_notification_for_next_step(conn: &rusqlite::Connection, order_id: &str, new_status: &OrderStatus, order_no: &str) {
     let target_role = match new_status {
         OrderStatus::UnderReview => "ophthalmologist",
+        OrderStatus::DoctorApproved => "operations_manager",
         OrderStatus::PendingCorrection => "optometrist",
         OrderStatus::Completed => "operations_manager",
         _ => return,
     };
     let (title, content) = match new_status {
         OrderStatus::UnderReview => ("新配镜订单待处理".to_string(), format!("配镜订单 {} 已提交，请眼科医生处理", order_no)),
+        OrderStatus::DoctorApproved => ("配镜订单待办结".to_string(), format!("配镜订单 {} 医生已通过，请运营主管办结", order_no)),
         OrderStatus::PendingCorrection => ("配镜订单需补正".to_string(), format!("配镜订单 {} 已退回，请验光师补正", order_no)),
         OrderStatus::Completed => ("配镜订单已办结".to_string(), format!("配镜订单 {} 已办结归档", order_no)),
         _ => return,
@@ -379,35 +381,45 @@ struct ValidationResult {
     reason: String,
 }
 
-fn validate_optometrist_submit(order: &GlassesOrder, req: &ProcessRequest) -> ValidationResult {
+fn validate_optometrist_submit(order: &GlassesOrder, _req: &ProcessRequest) -> ValidationResult {
     if order.status != OrderStatus::PendingCorrection {
         return ValidationResult { ok: false, exc_type: ExceptionType::StatusConflict, reason: "仅待补正状态的订单可提交复核".into() };
     }
     if order.exam_record.is_none() {
         return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少验光档案记录，无法提交复核".into() };
     }
-    if req.exam_evidence_ok != Some(true) {
-        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "请先勾选确认：验光档案材料已齐全".into() };
+    if order.exam_evidence_attachments.is_empty() {
+        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少验光档案附件证据，请上传验光单等材料".into() };
     }
     if order.lens_order.is_none() {
         return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少镜片订购信息，无法提交复核".into() };
     }
+    if order.lens_order_evidence_attachments.is_empty() {
+        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少镜片订购证据附件，请上传订购确认单等材料".into() };
+    }
     ValidationResult { ok: true, exc_type: ExceptionType::MissingEvidence, reason: String::new() }
 }
 
-fn validate_ophthalmologist_approve(order: &GlassesOrder, req: &ProcessRequest) -> ValidationResult {
+fn validate_ophthalmologist_approve(order: &GlassesOrder, _req: &ProcessRequest) -> ValidationResult {
     if order.status != OrderStatus::UnderReview {
         return ValidationResult { ok: false, exc_type: ExceptionType::StatusConflict, reason: "仅复核中状态的订单可通过处理".into() };
     }
-    if let Some(lens) = &order.lens_order {
-        if now() > lens.order_deadline {
-            return ValidationResult { ok: false, exc_type: ExceptionType::DeadlineExceeded, reason: format!("镜片订购已超过时限（截止：{}）", lens.order_deadline.format("%Y-%m-%d")) };
-        }
-    } else {
-        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少镜片订购信息".into() };
+    if order.exam_record.is_none() {
+        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少验光档案记录，医生无法通过".into() };
     }
-    if req.lens_order_time_ok != Some(true) {
-        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "请勾选确认：镜片订购时限符合要求".into() };
+    if order.exam_evidence_attachments.is_empty() {
+        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少验光档案附件证据，请确认验光单等材料已上传".into() };
+    }
+    match &order.lens_order {
+        Some(lens) => {
+            if lens.order_deadline < Utc::now() {
+                return ValidationResult { ok: false, exc_type: ExceptionType::DeadlineExceeded, reason: format!("镜片订购已超过截止日期（{}），请先确认供应商是否能按期交货", lens.order_deadline.format("%Y-%m-%d")) };
+            }
+        },
+        None => return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少镜片订购信息".into() },
+    }
+    if order.lens_order_evidence_attachments.is_empty() {
+        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少镜片订购证据附件，请确认订购单等材料已上传".into() };
     }
     ValidationResult { ok: true, exc_type: ExceptionType::MissingEvidence, reason: String::new() }
 }
@@ -419,22 +431,29 @@ fn validate_ophthalmologist_reject(order: &GlassesOrder, _req: &ProcessRequest) 
     ValidationResult { ok: true, exc_type: ExceptionType::MissingEvidence, reason: String::new() }
 }
 
-fn validate_manager_complete(order: &GlassesOrder, req: &ProcessRequest) -> ValidationResult {
-    if order.status != OrderStatus::UnderReview {
-        return ValidationResult { ok: false, exc_type: ExceptionType::StatusConflict, reason: "仅复核中（医生已通过）的订单可办结".into() };
+fn validate_manager_complete(order: &GlassesOrder, _req: &ProcessRequest) -> ValidationResult {
+    if order.status != OrderStatus::DoctorApproved {
+        return ValidationResult { ok: false, exc_type: ExceptionType::StatusConflict, reason: "仅医生已通过的订单可由主管办结".into() };
     }
-    if order.pickup_notification.is_none() {
-        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少取镜通知记录，无法办结".into() };
-    }
-    if req.pickup_evidence_ok != Some(true) {
-        return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "请勾选确认：取镜通知证据已齐全".into() };
+    match &order.pickup_notification {
+        Some(pickup) => {
+            if pickup.notification_evidence.is_empty() {
+                return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "取镜通知缺少证据记录（如通话录音、短信回执、签收回执等）".into() };
+            }
+            if pickup.picked_up_at.is_none() {
+                return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "患者尚未取镜，无法办结".into() };
+            }
+        },
+        None => return ValidationResult { ok: false, exc_type: ExceptionType::MissingEvidence, reason: "缺少取镜通知记录，无法办结".into() },
     }
     ValidationResult { ok: true, exc_type: ExceptionType::MissingEvidence, reason: String::new() }
 }
 
 fn validate_send_back(order: &GlassesOrder, _req: &ProcessRequest) -> ValidationResult {
-    if order.status != OrderStatus::UnderReview && order.status != OrderStatus::Rejected {
-        return ValidationResult { ok: false, exc_type: ExceptionType::StatusConflict, reason: "仅复核中或已退回状态的订单可退回补正".into() };
+    if order.status != OrderStatus::UnderReview
+        && order.status != OrderStatus::DoctorApproved
+        && order.status != OrderStatus::Rejected {
+        return ValidationResult { ok: false, exc_type: ExceptionType::StatusConflict, reason: "仅复核中、医生已通过或已退回状态的订单可退回补正".into() };
     }
     ValidationResult { ok: true, exc_type: ExceptionType::MissingEvidence, reason: String::new() }
 }
@@ -454,9 +473,10 @@ fn validate_by_role_and_action(order: &GlassesOrder, auth: &AuthGuard, action: &
 fn next_status(current: &OrderStatus, action: &ProcessAction) -> OrderStatus {
     match (current, action) {
         (OrderStatus::PendingCorrection, ProcessAction::SubmitForReview) => OrderStatus::UnderReview,
-        (OrderStatus::UnderReview, ProcessAction::Approve) => OrderStatus::UnderReview,
+        (OrderStatus::UnderReview, ProcessAction::Approve) => OrderStatus::DoctorApproved,
         (OrderStatus::UnderReview, ProcessAction::Reject) => OrderStatus::Rejected,
-        (OrderStatus::UnderReview, ProcessAction::Complete) => OrderStatus::Completed,
+        (OrderStatus::DoctorApproved, ProcessAction::Complete) => OrderStatus::Completed,
+        (OrderStatus::DoctorApproved, ProcessAction::SendBackForCorrection) => OrderStatus::PendingCorrection,
         (OrderStatus::Rejected, ProcessAction::SendBackForCorrection) => OrderStatus::PendingCorrection,
         (OrderStatus::UnderReview, ProcessAction::SendBackForCorrection) => OrderStatus::PendingCorrection,
         _ => current.clone(),
@@ -550,9 +570,6 @@ pub fn batch_process_orders(
             action: req.action.clone(),
             notes: req.notes.clone(),
             expected_version: order.version,
-            exam_evidence_ok: Some(true),
-            lens_order_time_ok: Some(true),
-            pickup_evidence_ok: Some(true),
         };
         let vr = validate_by_role_and_action(&order, &auth, &req.action, &fake_req);
         if !vr.ok {
@@ -604,9 +621,16 @@ pub fn get_statistics(pool: &State<DbPool>, _auth: AuthGuard) -> Json<ApiRespons
     let get_count = |s: &str| -> i64 { conn.query_row("SELECT COUNT(*) FROM glasses_orders WHERE status = ?1", params![s], |row| row.get(0)).unwrap_or(0) };
     let pending = get_count(&OrderStatus::PendingCorrection.to_string());
     let review = get_count(&OrderStatus::UnderReview.to_string());
+    let approved = get_count(&OrderStatus::DoctorApproved.to_string());
     let completed = get_count(&OrderStatus::Completed.to_string());
     let rejected = get_count(&OrderStatus::Rejected.to_string());
-    Json(ApiResponse::ok(OrderStatistics { pending_correction: pending, under_review: review, completed, total: pending + review + completed + rejected }))
+    Json(ApiResponse::ok(OrderStatistics {
+        pending_correction: pending,
+        under_review: review,
+        doctor_approved: approved,
+        completed,
+        total: pending + review + approved + completed + rejected,
+    }))
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -627,7 +651,7 @@ pub struct HistoryTraceResult {
 }
 
 fn check_duplicate(conn: &rusqlite::Connection, exclude_id: Option<&str>, patient_id_card: Option<&str>, patient_name: Option<&str>, patient_phone: Option<&str>) -> DuplicateBlockResult {
-    let mut conds: Vec<String> = vec!["status IN ('pending_correction', 'under_review', 'rejected')".into()];
+    let mut conds: Vec<String> = vec!["status IN ('pending_correction', 'under_review', 'doctor_approved', 'rejected')".into()];
     let mut pv: Vec<Box<dyn rusqlite::ToSql>> = vec![];
     if let Some(id) = exclude_id { conds.push("id != ?".into()); pv.push(Box::new(id.to_string())); }
     if let Some(id_card) = patient_id_card {

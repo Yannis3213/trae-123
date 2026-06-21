@@ -141,7 +141,7 @@ export default function WorkbenchPage() {
             <h3 className="workbench-card-title">镜片订购</h3>
           </div>
           <div style={{ fontSize: 13, color: '#8c8c8c', marginBottom: 8 }}>
-            复核中，等待订购处理
+            医生复核中，等待处理
           </div>
           <Statistic
             value={stats?.under_review || 0}
@@ -211,29 +211,35 @@ export default function WorkbenchPage() {
           >
             {stats && (
               <>
-                <Row gutter={[0, 16]}>
-                  <Col span={12}>
-                    <div className="stat-card" style={{ padding: 16, background: '#fff7e6', borderRadius: 8 }}>
-                      <div style={{ color: '#fa8c16', fontSize: 14 }}>待补正</div>
-                      <div className="stat-number" style={{ color: '#fa8c16' }}>{stats.pending_correction}</div>
+                <Row gutter={[8, 12]}>
+                  <Col span={8}>
+                    <div className="stat-card" style={{ padding: 12, background: '#fff7e6', borderRadius: 8 }}>
+                      <div style={{ color: '#fa8c16', fontSize: 13 }}>待补正</div>
+                      <div className="stat-number" style={{ color: '#fa8c16', fontSize: 22 }}>{stats.pending_correction}</div>
+                    </div>
+                  </Col>
+                  <Col span={8}>
+                    <div className="stat-card" style={{ padding: 12, background: '#e6f4ff', borderRadius: 8 }}>
+                      <div style={{ color: '#1677ff', fontSize: 13 }}>医生复核中</div>
+                      <div className="stat-number" style={{ color: '#1677ff', fontSize: 22 }}>{stats.under_review}</div>
+                    </div>
+                  </Col>
+                  <Col span={8}>
+                    <div className="stat-card" style={{ padding: 12, background: '#e6fffb', borderRadius: 8 }}>
+                      <div style={{ color: '#13c2c2', fontSize: 13 }}>待主管办结</div>
+                      <div className="stat-number" style={{ color: '#13c2c2', fontSize: 22 }}>{stats.doctor_approved || 0}</div>
                     </div>
                   </Col>
                   <Col span={12}>
-                    <div className="stat-card" style={{ padding: 16, background: '#e6f4ff', borderRadius: 8 }}>
-                      <div style={{ color: '#1677ff', fontSize: 14 }}>复核中</div>
-                      <div className="stat-number" style={{ color: '#1677ff' }}>{stats.under_review}</div>
+                    <div className="stat-card" style={{ padding: 12, background: '#f6ffed', borderRadius: 8 }}>
+                      <div style={{ color: '#52c41a', fontSize: 13 }}>已办结</div>
+                      <div className="stat-number" style={{ color: '#52c41a', fontSize: 22 }}>{stats.completed}</div>
                     </div>
                   </Col>
                   <Col span={12}>
-                    <div className="stat-card" style={{ padding: 16, background: '#f6ffed', borderRadius: 8 }}>
-                      <div style={{ color: '#52c41a', fontSize: 14 }}>已办结</div>
-                      <div className="stat-number" style={{ color: '#52c41a' }}>{stats.completed}</div>
-                    </div>
-                  </Col>
-                  <Col span={12}>
-                    <div className="stat-card" style={{ padding: 16, background: '#f0f0f0', borderRadius: 8 }}>
-                      <div style={{ color: '#595959', fontSize: 14 }}>总计</div>
-                      <div className="stat-number" style={{ color: '#262626' }}>{stats.total}</div>
+                    <div className="stat-card" style={{ padding: 12, background: '#f0f0f0', borderRadius: 8 }}>
+                      <div style={{ color: '#595959', fontSize: 13 }}>总计</div>
+                      <div className="stat-number" style={{ color: '#262626', fontSize: 22 }}>{stats.total}</div>
                     </div>
                   </Col>
                 </Row>

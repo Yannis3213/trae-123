@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum UserRole {
     Optometrist,
     Ophthalmologist,
@@ -61,9 +62,11 @@ pub struct UserInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum OrderStatus {
     PendingCorrection,
     UnderReview,
+    DoctorApproved,
     Completed,
     Rejected,
 }
@@ -74,6 +77,7 @@ impl std::str::FromStr for OrderStatus {
         match s {
             "pending_correction" => Ok(OrderStatus::PendingCorrection),
             "under_review" => Ok(OrderStatus::UnderReview),
+            "doctor_approved" => Ok(OrderStatus::DoctorApproved),
             "completed" => Ok(OrderStatus::Completed),
             "rejected" => Ok(OrderStatus::Rejected),
             _ => Err(format!("Invalid status: {}", s)),
@@ -86,6 +90,7 @@ impl std::fmt::Display for OrderStatus {
         match self {
             OrderStatus::PendingCorrection => write!(f, "pending_correction"),
             OrderStatus::UnderReview => write!(f, "under_review"),
+            OrderStatus::DoctorApproved => write!(f, "doctor_approved"),
             OrderStatus::Completed => write!(f, "completed"),
             OrderStatus::Rejected => write!(f, "rejected"),
         }
@@ -185,12 +190,10 @@ pub struct ProcessRequest {
     pub action: ProcessAction,
     pub notes: String,
     pub expected_version: i32,
-    pub exam_evidence_ok: Option<bool>,
-    pub lens_order_time_ok: Option<bool>,
-    pub pickup_evidence_ok: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum ProcessAction {
     SubmitForReview,
     Approve,
@@ -260,6 +263,7 @@ pub struct ExceptionRecord {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum ExceptionType {
     MissingEvidence,
     PermissionDenied,
@@ -326,6 +330,7 @@ pub struct BatchFailure {
 pub struct OrderStatistics {
     pub pending_correction: i64,
     pub under_review: i64,
+    pub doctor_approved: i64,
     pub completed: i64,
     pub total: i64,
 }

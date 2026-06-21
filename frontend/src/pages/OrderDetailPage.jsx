@@ -75,9 +75,9 @@ export default function OrderDetailPage() {
     && user?.role === UserRole.OPHTHALMOLOGIST;
   const canReject = order.status === OrderStatus.UNDER_REVIEW
     && user?.role === UserRole.OPHTHALMOLOGIST;
-  const canComplete = order.status === OrderStatus.UNDER_REVIEW
+  const canComplete = order.status === OrderStatus.DOCTOR_APPROVED
     && user?.role === UserRole.OPERATIONS_MANAGER;
-  const canSendBack = (order.status === OrderStatus.UNDER_REVIEW || order.status === OrderStatus.REJECTED)
+  const canSendBack = (order.status === OrderStatus.UNDER_REVIEW || order.status === OrderStatus.DOCTOR_APPROVED || order.status === OrderStatus.REJECTED)
     && (user?.role === UserRole.OPHTHALMOLOGIST || user?.role === UserRole.OPERATIONS_MANAGER);
 
   const renderActionButtons = () => {
@@ -206,13 +206,6 @@ export default function OrderDetailPage() {
 
   const handleProcess = async () => {
     try {
-      const form = document.getElementById('process-check-form');
-      const checks = {
-        exam_evidence_ok: form?.querySelector('#exam-evidence')?.checked,
-        lens_order_time_ok: form?.querySelector('#lens-time')?.checked,
-        pickup_evidence_ok: form?.querySelector('#pickup-evidence')?.checked,
-      };
-
       const notesInput = document.getElementById('process-notes');
       const notes = notesInput?.value || '';
 
@@ -221,7 +214,6 @@ export default function OrderDetailPage() {
         action: processAction,
         notes,
         expected_version: order.version,
-        ...checks,
       });
       if (res.success) {
         message.success('处理成功');
@@ -642,31 +634,16 @@ export default function OrderDetailPage() {
       >
         <div id="process-check-form">
           {processAction === ProcessAction.SUBMIT_FOR_REVIEW && (
-            <>
-              <Alert type="info" showIcon message="提交复核前校验" style={{ marginBottom: 16 }} />
-              <Checkbox id="exam-evidence">
-                <strong>验光档案材料</strong>：已确认验光单、瞳距测量记录等材料齐全
-              </Checkbox>
-              <div style={{ height: 8 }} />
-            </>
+            <Alert type="info" showIcon style={{ marginBottom: 16 }}
+              message="系统将自动校验：验光档案记录、验光单附件、镜片订购信息、镜片订购确认单附件是否齐全" />
           )}
           {processAction === ProcessAction.APPROVE && (
-            <>
-              <Alert type="info" showIcon message="通过处理前校验" style={{ marginBottom: 16 }} />
-              <Checkbox id="lens-time">
-                <strong>镜片订购时限</strong>：已确认镜片在截止日期前完成订购（或确认供应商可按时交货）
-              </Checkbox>
-              <div style={{ height: 8 }} />
-            </>
+            <Alert type="info" showIcon style={{ marginBottom: 16 }}
+              message="系统将自动校验：验光档案及附件、镜片订购信息及附件、镜片订购截止日期是否有效" />
           )}
           {processAction === ProcessAction.COMPLETE && (
-            <>
-              <Alert type="info" showIcon message="办结前校验" style={{ marginBottom: 16 }} />
-              <Checkbox id="pickup-evidence">
-                <strong>取镜通知证据</strong>：已确认取镜通知记录、患者签收凭证等证据齐全
-              </Checkbox>
-              <div style={{ height: 8 }} />
-            </>
+            <Alert type="info" showIcon style={{ marginBottom: 16 }}
+              message="系统将自动校验：取镜通知记录、通知证据、患者已取镜确认是否齐全" />
           )}
           {(processAction === ProcessAction.REJECT || processAction === ProcessAction.SEND_BACK_FOR_CORRECTION) && (
             <Alert type="warning" showIcon message="退回或拒绝操作将返回给验光师补正，请详细说明原因" style={{ marginBottom: 16 }} />

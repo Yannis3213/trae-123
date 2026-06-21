@@ -38,7 +38,7 @@ export default function BatchProcessPage() {
     switch (user?.role) {
       case UserRole.OPTOMETRIST: return ['pending_correction'];
       case UserRole.OPHTHALMOLOGIST: return ['under_review'];
-      case UserRole.OPERATIONS_MANAGER: return ['under_review'];
+      case UserRole.OPERATIONS_MANAGER: return ['doctor_approved', 'under_review'];
       default: return ['pending_correction'];
     }
   }, [user?.role]);
