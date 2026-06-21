@@ -24,23 +24,26 @@ const allStatuses: StatusEnum[] = [
   'submitted_pending_adjust',
   'adjusted_pending_dept',
   'dept_confirmed_pending_register',
-  'registered_pending_approve',
+  'registered',
   'approved',
   'rejected',
-  'corrected',
+  'overdue',
 ];
 
 const warnings: WarningStatus[] = ['normal', 'expiring_soon', 'overdue'];
 
 const defaultDepts = [
-  '市场部',
-  '技术部',
-  '人力资源部',
-  '财务部',
-  '销售部',
-  '行政部',
-  '运营部',
-  '采购部',
+  '科研处',
+  '实验中心',
+  '教务处',
+  '图书馆',
+  '信息中心',
+  '学工部',
+  '校医院',
+  '体育部',
+  '人事处',
+  '国际处',
+  '后勤处',
 ];
 
 export default function FilterBar({

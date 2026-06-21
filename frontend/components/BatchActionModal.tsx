@@ -5,7 +5,7 @@ import { X, Layers, AlertCircle, CheckCircle2 } from 'lucide-react';
 import type { BatchProcessRequest, BatchFailedItem, RoleEnum } from '@/lib/types';
 import { cn, roleToText } from '@/lib/utils';
 
-export type BatchAction = 'adjust' | 'dept_confirm' | 'register' | 'approve';
+export type BatchAction = 'adjust' | 'dept-confirm' | 'register' | 'approve';
 
 interface BatchActionModalProps {
   open: boolean;
@@ -14,8 +14,7 @@ interface BatchActionModalProps {
   currentRole: RoleEnum;
   onConfirm: (req: BatchProcessRequest) => Promise<{
     success_count: number;
-    failed_count: number;
-    failed_items: BatchFailedItem[];
+    failed: BatchFailedItem[];
   } | void>;
 }
 
@@ -28,7 +27,7 @@ const actionMeta: Record<
     allowedRoles: ['budget_adjuster', 'admin'],
     color: 'blue',
   },
-  dept_confirm: {
+  'dept-confirm': {
     label: '批量部门确认',
     allowedRoles: ['dept_confirmer', 'admin'],
     color: 'indigo',
@@ -95,13 +94,13 @@ export default function BatchActionModal({
         ids: selectedIds,
         opinion: opinion.trim() || undefined,
         evidence: evidence.trim() || undefined,
-        pass,
+        approve: pass,
       });
       if (res) {
         setResult({
           success: res.success_count,
-          failed: res.failed_count,
-          items: res.failed_items,
+          failed: res.failed.length,
+          items: res.failed,
         });
       } else {
         setResult({ success: selectedIds.length, failed: 0, items: [] });

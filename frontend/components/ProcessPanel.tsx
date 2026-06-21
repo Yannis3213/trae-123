@@ -19,7 +19,7 @@ interface ProcessPanelProps {
   exception?: string;
   showCorrect?: boolean;
   onCorrect?: () => void;
-  onSubmit?: (data: { opinion: string; evidence?: string; pass: boolean; exception?: string }) => Promise<void> | void;
+  onSubmit?: (data: { opinion: string; evidence?: string; approve: boolean; exception?: string }) => Promise<void> | void;
   highlighted?: boolean;
 }
 
@@ -53,13 +53,13 @@ export default function ProcessPanel({
   const Icon = iconMap[nodeKey];
   const done = !!operatorName && !!operatedAt;
 
-  const handleSubmit = async (pass: boolean) => {
+  const handleSubmit = async (approve: boolean) => {
     if (!onSubmit) return;
     if (!formOpinion.trim()) {
       alert('请输入处理意见');
       return;
     }
-    if (!pass && !formException.trim()) {
+    if (!approve && !formException.trim()) {
       alert('退回请填写异常原因');
       return;
     }
@@ -68,8 +68,8 @@ export default function ProcessPanel({
       await onSubmit({
         opinion: formOpinion.trim(),
         evidence: formEvidence.trim() || undefined,
-        pass,
-        exception: pass ? undefined : formException.trim(),
+        approve,
+        exception: approve ? undefined : formException.trim(),
       });
       setFormOpinion('');
       setFormEvidence('');

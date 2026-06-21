@@ -289,14 +289,19 @@ async fn get_documents(
 
     let page = query.page.unwrap_or(1);
     let page_size = query.page_size.unwrap_or(10);
-    let offset = (page - 1) * page_size;
 
     let mut where_clauses: Vec<String> = Vec::new();
     let mut params: Vec<String> = Vec::new();
 
-    if let Some(status) = &query.status {
-        where_clauses.push("ba.status = ?".to_string());
-        params.push(status.clone());
+    if let Some(statuses) = &query.statuses {
+        let status_list: Vec<&str> = statuses.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        if !status_list.is_empty() {
+            let placeholders: Vec<String> = status_list.iter().map(|_| "?".to_string()).collect();
+            where_clauses.push(format!("ba.status IN ({})", placeholders.join(", ")));
+            for s in status_list {
+                params.push(s.to_string());
+            }
+        }
     }
     if let Some(department) = &query.department {
         where_clauses.push("ba.department = ?".to_string());
@@ -316,62 +321,119 @@ async fn get_documents(
         format!("WHERE {}", where_clauses.join(" AND "))
     };
 
-    let count_sql = format!(
-        "SELECT COUNT(*) FROM budget_adjustments ba {}",
-        where_sql
-    );
+    if query.warning.is_some() {
+        let warning_filter = query.warning.as_ref().unwrap().clone();
+        let list_sql = format!(
+            r#"
+            SELECT ba.id, ba.doc_no, ba.title, ba.department, ba.original_budget, ba.adjusted_amount,
+                   ba.reason, ba.status, ba.adjuster_id, ba.confirmer_id, ba.registrar_id,
+                   ba.adjust_opinion, ba.adjust_evidence, ba.adjust_exception,
+                   ba.dept_opinion, ba.dept_evidence, ba.dept_exception,
+                   ba.register_opinion, ba.register_evidence, ba.register_exception,
+                   ba.due_date, ba.created_at, ba.updated_at
+            FROM budget_adjustments ba
+            {}
+            ORDER BY ba.created_at DESC
+            "#,
+            where_sql
+        );
 
-    let mut count_query = sqlx::query(&count_sql);
-    for p in &params {
-        count_query = count_query.bind(p);
-    }
-    let total: i64 = match count_query.fetch_one(pool.get_ref()).await {
-        Ok(row) => row.get(0),
-        Err(e) => {
-            return HttpResponse::InternalServerError().json(ApiResponse::<PaginatedResponse<BudgetAdjustmentDTO>>::error(&format!("查询失败: {}", e)));
+        let mut list_query = sqlx::query_as::<_, BudgetAdjustment>(&list_sql);
+        for p in &params {
+            list_query = list_query.bind(p);
         }
-    };
 
-    let list_sql = format!(
-        r#"
-        SELECT ba.id, ba.doc_no, ba.title, ba.department, ba.original_budget, ba.adjusted_amount,
-               ba.reason, ba.status, ba.adjuster_id, ba.confirmer_id, ba.registrar_id,
-               ba.adjust_opinion, ba.adjust_evidence, ba.adjust_exception,
-               ba.dept_opinion, ba.dept_evidence, ba.dept_exception,
-               ba.register_opinion, ba.register_evidence, ba.register_exception,
-               ba.due_date, ba.created_at, ba.updated_at
-        FROM budget_adjustments ba
-        {}
-        ORDER BY ba.created_at DESC
-        LIMIT ? OFFSET ?
-        "#,
-        where_sql
-    );
+        match list_query.fetch_all(pool.get_ref()).await {
+            Ok(docs) => {
+                let filtered: Vec<BudgetAdjustment> = docs.into_iter()
+                    .filter(|doc| calculate_warning_status(doc) == warning_filter)
+                    .collect();
 
-    let mut list_query = sqlx::query_as::<_, BudgetAdjustment>(&list_sql);
-    for p in &params {
-        list_query = list_query.bind(p);
-    }
-    list_query = list_query.bind(page_size as i64).bind(offset as i64);
+                let total = filtered.len() as i64;
+                let offset = (page - 1) * page_size;
+                let paged: Vec<BudgetAdjustment> = filtered.into_iter()
+                    .skip(offset as usize)
+                    .take(page_size as usize)
+                    .collect();
 
-    match list_query.fetch_all(pool.get_ref()).await {
-        Ok(docs) => {
-            let mut dtos = Vec::new();
-            for doc in docs {
-                let adjuster = get_user_by_id(pool.get_ref(), &doc.adjuster_id).await;
-                let confirmer = get_user_by_id(pool.get_ref(), &doc.confirmer_id).await;
-                let registrar = get_user_by_id(pool.get_ref(), &doc.registrar_id).await;
-                dtos.push(to_dto(doc, adjuster, confirmer, registrar));
+                let mut dtos = Vec::new();
+                for doc in paged {
+                    let adjuster = get_user_by_id(pool.get_ref(), &doc.adjuster_id).await;
+                    let confirmer = get_user_by_id(pool.get_ref(), &doc.confirmer_id).await;
+                    let registrar = get_user_by_id(pool.get_ref(), &doc.registrar_id).await;
+                    dtos.push(to_dto(doc, adjuster, confirmer, registrar));
+                }
+
+                HttpResponse::Ok().json(ApiResponse::ok(PaginatedResponse {
+                    items: dtos,
+                    total,
+                    page,
+                    page_size,
+                }))
             }
-            HttpResponse::Ok().json(ApiResponse::ok(PaginatedResponse {
-                items: dtos,
-                total,
-                page,
-                page_size,
-            }))
+            Err(e) => {
+                HttpResponse::InternalServerError().json(ApiResponse::<PaginatedResponse<BudgetAdjustmentDTO>>::error(&format!("查询失败: {}", e)))
+            }
         }
-        Err(e) => {
-            HttpResponse::InternalServerError().json(ApiResponse::<PaginatedResponse<BudgetAdjustmentDTO>>::error(&format!("查询失败: {}", e)))
+    } else {
+        let count_sql = format!(
+            "SELECT COUNT(*) FROM budget_adjustments ba {}",
+            where_sql
+        );
+
+        let mut count_query = sqlx::query(&count_sql);
+        for p in &params {
+            count_query = count_query.bind(p);
+        }
+        let total: i64 = match count_query.fetch_one(pool.get_ref()).await {
+            Ok(row) => row.get(0),
+            Err(e) => {
+                return HttpResponse::InternalServerError().json(ApiResponse::<PaginatedResponse<BudgetAdjustmentDTO>>::error(&format!("查询失败: {}", e)));
+            }
+        };
+
+        let offset = (page - 1) * page_size;
+        let list_sql = format!(
+            r#"
+            SELECT ba.id, ba.doc_no, ba.title, ba.department, ba.original_budget, ba.adjusted_amount,
+                   ba.reason, ba.status, ba.adjuster_id, ba.confirmer_id, ba.registrar_id,
+                   ba.adjust_opinion, ba.adjust_evidence, ba.adjust_exception,
+                   ba.dept_opinion, ba.dept_evidence, ba.dept_exception,
+                   ba.register_opinion, ba.register_evidence, ba.register_exception,
+                   ba.due_date, ba.created_at, ba.updated_at
+            FROM budget_adjustments ba
+            {}
+            ORDER BY ba.created_at DESC
+            LIMIT ? OFFSET ?
+            "#,
+            where_sql
+        );
+
+        let mut list_query = sqlx::query_as::<_, BudgetAdjustment>(&list_sql);
+        for p in &params {
+            list_query = list_query.bind(p);
+        }
+        list_query = list_query.bind(page_size as i64).bind(offset as i64);
+
+        match list_query.fetch_all(pool.get_ref()).await {
+            Ok(docs) => {
+                let mut dtos = Vec::new();
+                for doc in docs {
+                    let adjuster = get_user_by_id(pool.get_ref(), &doc.adjuster_id).await;
+                    let confirmer = get_user_by_id(pool.get_ref(), &doc.confirmer_id).await;
+                    let registrar = get_user_by_id(pool.get_ref(), &doc.registrar_id).await;
+                    dtos.push(to_dto(doc, adjuster, confirmer, registrar));
+                }
+                HttpResponse::Ok().json(ApiResponse::ok(PaginatedResponse {
+                    items: dtos,
+                    total,
+                    page,
+                    page_size,
+                }))
+            }
+            Err(e) => {
+                HttpResponse::InternalServerError().json(ApiResponse::<PaginatedResponse<BudgetAdjustmentDTO>>::error(&format!("查询失败: {}", e)))
+            }
         }
     }
 }
@@ -920,6 +982,16 @@ async fn adjust_document(
         Err(e) => return HttpResponse::InternalServerError().json(ApiResponse::<BudgetAdjustmentDTO>::error(&format!("查询失败: {}", e))),
     };
 
+    if current_user.role != "budget_adjuster" && current_user.role != "admin" {
+        return HttpResponse::Forbidden().json(ApiResponse::<BudgetAdjustmentDTO>::error("只有budget_adjuster或admin角色可以执行预算调整处理"));
+    }
+
+    if !body.approve {
+        if body.exception.as_ref().map_or(true, |s| s.trim().is_empty()) {
+            return HttpResponse::BadRequest().json(ApiResponse::<BudgetAdjustmentDTO>::error("退回时异常原因必填"));
+        }
+    }
+
     if existing.status != "submitted_pending_adjust" {
         return HttpResponse::BadRequest().json(ApiResponse::<BudgetAdjustmentDTO>::error("当前状态不允许预算调整处理"));
     }
@@ -1037,6 +1109,16 @@ async fn dept_confirm_document(
         Err(e) => return HttpResponse::InternalServerError().json(ApiResponse::<BudgetAdjustmentDTO>::error(&format!("查询失败: {}", e))),
     };
 
+    if current_user.role != "dept_confirmer" && current_user.role != "admin" {
+        return HttpResponse::Forbidden().json(ApiResponse::<BudgetAdjustmentDTO>::error("只有dept_confirmer或admin角色可以执行部门确认处理"));
+    }
+
+    if !body.approve {
+        if body.exception.as_ref().map_or(true, |s| s.trim().is_empty()) {
+            return HttpResponse::BadRequest().json(ApiResponse::<BudgetAdjustmentDTO>::error("退回时异常原因必填"));
+        }
+    }
+
     if existing.status != "adjusted_pending_dept" {
         return HttpResponse::BadRequest().json(ApiResponse::<BudgetAdjustmentDTO>::error("当前状态不允许部门确认处理"));
     }
@@ -1153,6 +1235,16 @@ async fn register_document(
         Ok(None) => return HttpResponse::NotFound().json(ApiResponse::<BudgetAdjustmentDTO>::error("单据不存在")),
         Err(e) => return HttpResponse::InternalServerError().json(ApiResponse::<BudgetAdjustmentDTO>::error(&format!("查询失败: {}", e))),
     };
+
+    if current_user.role != "registrar" && current_user.role != "admin" {
+        return HttpResponse::Forbidden().json(ApiResponse::<BudgetAdjustmentDTO>::error("只有registrar或admin角色可以执行登记处理"));
+    }
+
+    if !body.approve {
+        if body.exception.as_ref().map_or(true, |s| s.trim().is_empty()) {
+            return HttpResponse::BadRequest().json(ApiResponse::<BudgetAdjustmentDTO>::error("退回时异常原因必填"));
+        }
+    }
 
     if existing.status != "dept_confirmed_pending_register" {
         return HttpResponse::BadRequest().json(ApiResponse::<BudgetAdjustmentDTO>::error("当前状态不允许登记处理"));
@@ -1500,6 +1592,30 @@ async fn batch_process(
     let mut success_count = 0i32;
     let mut failed: Vec<BatchFailedItem> = Vec::new();
 
+    match body.action.as_str() {
+        "adjust" => {
+            if current_user.role != "budget_adjuster" && current_user.role != "admin" {
+                return HttpResponse::Forbidden().json(ApiResponse::<BatchProcessResult>::error("只有budget_adjuster或admin角色可以执行批量预算调整"));
+            }
+        }
+        "dept-confirm" => {
+            if current_user.role != "dept_confirmer" && current_user.role != "admin" {
+                return HttpResponse::Forbidden().json(ApiResponse::<BatchProcessResult>::error("只有dept_confirmer或admin角色可以执行批量部门确认"));
+            }
+        }
+        "register" => {
+            if current_user.role != "registrar" && current_user.role != "admin" {
+                return HttpResponse::Forbidden().json(ApiResponse::<BatchProcessResult>::error("只有registrar或admin角色可以执行批量登记"));
+            }
+        }
+        "approve" => {
+            if current_user.role != "admin" {
+                return HttpResponse::Forbidden().json(ApiResponse::<BatchProcessResult>::error("只有admin角色可以执行批量最终审批"));
+            }
+        }
+        _ => {}
+    }
+
     for doc_id in &body.ids {
         let doc_info: Option<(String, String, String)> = sqlx::query_as(
             "SELECT id, doc_no, status FROM budget_adjustments WHERE id = ?"
@@ -1627,14 +1743,6 @@ async fn batch_process(
                 ).await
             }
             "approve" => {
-                if current_user.role != "admin" {
-                    failed.push(BatchFailedItem {
-                        id: doc_id.clone(),
-                        doc_no: doc_no.clone(),
-                        reason: "只有admin角色可以执行最终审批".to_string(),
-                    });
-                    continue;
-                }
                 process_batch_action(
                     pool.get_ref(),
                     &doc_id_str,

@@ -11,10 +11,7 @@ interface CorrectModalProps {
   onClose: () => void;
   docId: string;
   rejectNode?: CorrectTarget | 'other';
-  onConfirm: (data: {
-    target_node: CorrectTarget;
-    reason: string;
-  }) => Promise<void> | void;
+  onConfirm: (data: { action: string }) => Promise<void> | void;
 }
 
 const targets: { key: CorrectTarget; label: string; desc: string }[] = [
@@ -35,6 +32,15 @@ export default function CorrectModal({
 
   if (!open) return null;
 
+  const targetToAction = (t: CorrectTarget): string => {
+    const map: Record<CorrectTarget, string> = {
+      adjust: 'adjust',
+      dept_confirm: 'dept',
+      register: 'register',
+    };
+    return map[t];
+  };
+
   const handleSubmit = async () => {
     if (!reason.trim()) {
       alert('请填写补正原因');
@@ -42,7 +48,7 @@ export default function CorrectModal({
     }
     setLoading(true);
     try {
-      await onConfirm({ target_node: target, reason: reason.trim() });
+      await onConfirm({ action: targetToAction(target) });
       setReason('');
     } finally {
       setLoading(false);

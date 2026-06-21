@@ -49,7 +49,6 @@ import {
   formatMoney,
   formatDate,
   formatDateShort,
-  getWarningStatus,
   cn,
 } from '@/lib/utils';
 
@@ -65,10 +64,10 @@ const nodeHighlightMap: Record<ProcessNodeKey, StatusEnum[]> = {
   register: ['dept_confirmed_pending_register'],
 };
 
-const nodeTimeMap: Record<ProcessNodeKey, keyof DocumentDetailDTO> = {
-  adjust: 'adjust_at',
-  dept_confirm: 'dept_confirm_at',
-  register: 'register_at',
+const nodeActionMap: Record<ProcessNodeKey, string> = {
+  adjust: 'adjust',
+  dept_confirm: 'dept-confirm',
+  register: 'register',
 };
 
 const nodeNameMap: Record<ProcessNodeKey, keyof DocumentDetailDTO> = {
@@ -102,7 +101,6 @@ export default function DocDetailPage() {
   const [doc, setDoc] = useState<DocumentDetailDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [correctOpen, setCorrectOpen] = useState(false);
-  const [correctNode, setCorrectNode] = useState<CorrectTarget>('adjust');
   const [attForm, setAttForm] = useState({
     filename: '',
     file_url: '',
@@ -150,18 +148,25 @@ export default function DocDetailPage() {
     return !!doc[nodeNameMap[node]];
   };
 
-  const handleAdjust = async (data: any) => {
-    await adjustDoc(id, data);
+  const getNodeTime = (node: ProcessNodeKey): string | undefined => {
+    if (!doc) return undefined;
+    const action = nodeActionMap[node];
+    const trail = doc.audit_trails?.find((t) => t.action === action);
+    return trail?.created_at;
+  };
+
+  const handleAdjust = async (data: { opinion: string; evidence?: string; approve: boolean; exception?: string }) => {
+    await adjustDoc(id, { opinion: data.opinion, evidence: data.evidence, approve: data.approve, exception: data.exception });
     load();
   };
 
-  const handleDeptConfirm = async (data: any) => {
-    await deptConfirmDoc(id, data);
+  const handleDeptConfirm = async (data: { opinion: string; evidence?: string; approve: boolean; exception?: string }) => {
+    await deptConfirmDoc(id, { opinion: data.opinion, evidence: data.evidence, approve: data.approve, exception: data.exception });
     load();
   };
 
-  const handleRegister = async (data: any) => {
-    await registerDoc(id, data);
+  const handleRegister = async (data: { opinion: string; evidence?: string; approve: boolean; exception?: string }) => {
+    await registerDoc(id, { opinion: data.opinion, evidence: data.evidence, approve: data.approve, exception: data.exception });
     load();
   };
 
@@ -178,14 +183,8 @@ export default function DocDetailPage() {
     }
   };
 
-  const handleCorrect = async ({
-    target_node,
-    reason,
-  }: {
-    target_node: CorrectTarget;
-    reason: string;
-  }) => {
-    await correctDoc(id, { target_node, reason });
+  const handleCorrect = async (data: { action: string }) => {
+    await correctDoc(id, data);
     setCorrectOpen(false);
     load();
   };
@@ -211,7 +210,7 @@ export default function DocDetailPage() {
     }
   };
 
-  const handleDeleteAttachment = async (attId: number) => {
+  const handleDeleteAttachment = async (attId: string) => {
     if (!confirm('确定删除该附件？')) return;
     try {
       await deleteAttachment(attId);
@@ -222,7 +221,7 @@ export default function DocDetailPage() {
   };
 
   const warning = doc
-    ? (getWarningStatus(doc.due_date) as WarningStatus)
+    ? (doc.warning_status as WarningStatus)
     : 'normal';
 
   const isRejected = doc?.status === 'rejected';
@@ -237,7 +236,7 @@ export default function DocDetailPage() {
     : 'other';
 
   const showApproval =
-    doc?.status === 'registered_pending_approve' && currentRole === 'admin';
+    doc?.status === 'registered' && currentRole === 'admin';
 
   if (loading && !doc) {
     return (
@@ -431,7 +430,7 @@ export default function DocDetailPage() {
               ] as const
             ).map(({ key, label, icon: Icon }) => {
               const name = doc[nodeNameMap[key]];
-              const time = doc[nodeTimeMap[key]] as string | undefined;
+              const time = getNodeTime(key);
               const done = isNodeDone(key);
               return (
                 <div
@@ -496,13 +495,12 @@ export default function DocDetailPage() {
             requiredRole="budget_adjuster"
             canOperate={canOperateNode('adjust')}
             operatorName={doc[nodeNameMap['adjust']] as string | undefined}
-            operatedAt={doc[nodeTimeMap['adjust']] as string | undefined}
+            operatedAt={getNodeTime('adjust')}
             opinion={doc[nodeOpinionMap['adjust']] as string | undefined}
             evidence={doc[nodeEvidenceMap['adjust']] as string | undefined}
             exception={doc[nodeExceptionMap['adjust']] as string | undefined}
             showCorrect={isRejected && !!doc.adjust_exception}
             onCorrect={() => {
-              setCorrectNode('adjust');
               setCorrectOpen(true);
             }}
             onSubmit={handleAdjust}
@@ -517,13 +515,12 @@ export default function DocDetailPage() {
             requiredRole="dept_confirmer"
             canOperate={canOperateNode('dept_confirm')}
             operatorName={doc[nodeNameMap['dept_confirm']] as string | undefined}
-            operatedAt={doc[nodeTimeMap['dept_confirm']] as string | undefined}
+            operatedAt={getNodeTime('dept_confirm')}
             opinion={doc[nodeOpinionMap['dept_confirm']] as string | undefined}
             evidence={doc[nodeEvidenceMap['dept_confirm']] as string | undefined}
             exception={doc[nodeExceptionMap['dept_confirm']] as string | undefined}
             showCorrect={isRejected && !!doc.dept_exception}
             onCorrect={() => {
-              setCorrectNode('dept_confirm');
               setCorrectOpen(true);
             }}
             onSubmit={handleDeptConfirm}
@@ -538,13 +535,12 @@ export default function DocDetailPage() {
             requiredRole="registrar"
             canOperate={canOperateNode('register')}
             operatorName={doc[nodeNameMap['register']] as string | undefined}
-            operatedAt={doc[nodeTimeMap['register']] as string | undefined}
+            operatedAt={getNodeTime('register')}
             opinion={doc[nodeOpinionMap['register']] as string | undefined}
             evidence={doc[nodeEvidenceMap['register']] as string | undefined}
             exception={doc[nodeExceptionMap['register']] as string | undefined}
             showCorrect={isRejected && !!doc.register_exception}
             onCorrect={() => {
-              setCorrectNode('register');
               setCorrectOpen(true);
             }}
             onSubmit={handleRegister}

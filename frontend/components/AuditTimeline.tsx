@@ -63,7 +63,7 @@ export default function AuditTimeline({ trails }: AuditTimelineProps) {
                       {t.operator_name}
                     </div>
                     <span className="inline-block px-2 py-0.5 text-xs rounded-full bg-primary-50 text-primary-700 border border-primary-100">
-                      {roleToText(t.operator_role)}
+                      {roleToText(t.role)}
                     </span>
                     <span className="inline-flex items-center gap-1 text-sm font-semibold text-primary-700">
                       <FileText className="h-4 w-4" />

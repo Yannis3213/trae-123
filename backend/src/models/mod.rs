@@ -133,9 +133,10 @@ impl<T> ApiResponse<T> {
 
 #[derive(Debug, Deserialize)]
 pub struct DocumentQueryParams {
-    pub status: Option<String>,
+    pub statuses: Option<String>,
     pub department: Option<String>,
     pub keyword: Option<String>,
+    pub warning: Option<String>,
     pub page: Option<u32>,
     pub page_size: Option<u32>,
 }

@@ -49,7 +49,7 @@ const pendingMap: Record<RoleEnum, { status: string; label: string }[]> = {
     { status: 'submitted_pending_adjust', label: '待预算调整' },
     { status: 'adjusted_pending_dept', label: '待部门确认' },
     { status: 'dept_confirmed_pending_register', label: '待登记' },
-    { status: 'registered_pending_approve', label: '待审批生效' },
+    { status: 'registered', label: '已登记待审批' },
   ],
 };
 

@@ -11,10 +11,10 @@ export function statusToText(status: StatusEnum | string): string {
     submitted_pending_adjust: '待预算调整',
     adjusted_pending_dept: '待部门确认',
     dept_confirmed_pending_register: '待登记',
-    registered_pending_approve: '待审批生效',
+    registered: '已登记待审批',
     approved: '已生效',
     rejected: '已退回',
-    corrected: '已补正',
+    overdue: '已逾期',
   };
   return map[status as StatusEnum] || status;
 }
@@ -25,10 +25,10 @@ export function statusColor(status: StatusEnum | string): string {
     submitted_pending_adjust: 'bg-blue-50 text-blue-700 border-blue-200',
     adjusted_pending_dept: 'bg-indigo-50 text-indigo-700 border-indigo-200',
     dept_confirmed_pending_register: 'bg-purple-50 text-purple-700 border-purple-200',
-    registered_pending_approve: 'bg-amber-50 text-amber-700 border-amber-200',
+    registered: 'bg-amber-50 text-amber-700 border-amber-200',
     approved: 'bg-green-50 text-green-700 border-green-200',
     rejected: 'bg-red-50 text-red-700 border-red-200',
-    corrected: 'bg-teal-50 text-teal-700 border-teal-200',
+    overdue: 'bg-red-50 text-red-700 border-red-200',
   };
   return map[status as StatusEnum] || 'bg-gray-100 text-gray-700';
 }
@@ -111,10 +111,10 @@ export function currentNodeText(status: StatusEnum | string): string {
     submitted_pending_adjust: '预算调整',
     adjusted_pending_dept: '部门确认',
     dept_confirmed_pending_register: '登记',
-    registered_pending_approve: '审批生效',
+    registered: '审批生效',
     approved: '完成',
     rejected: '退回',
-    corrected: '补正完成',
+    overdue: '逾期',
   };
   return map[status as StatusEnum] || '-';
 }

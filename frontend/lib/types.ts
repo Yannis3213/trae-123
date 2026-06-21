@@ -5,10 +5,10 @@ export type StatusEnum =
   | 'submitted_pending_adjust'
   | 'adjusted_pending_dept'
   | 'dept_confirmed_pending_register'
-  | 'registered_pending_approve'
+  | 'registered'
   | 'approved'
   | 'rejected'
-  | 'corrected';
+  | 'overdue';
 
 export type WarningStatus = 'normal' | 'expiring_soon' | 'overdue';
 
@@ -21,13 +21,13 @@ export interface User {
 }
 
 export interface Attachment {
-  id: number;
-  budget_adjustment_id: string;
+  id: string;
+  doc_id: string;
   filename: string;
   file_url: string;
   file_type: string;
   uploaded_by: string;
-  uploaded_at: string;
+  created_at: string;
 }
 
 export interface AuditTrail {
@@ -36,7 +36,7 @@ export interface AuditTrail {
   action: string;
   operator_id: string;
   operator_name: string;
-  operator_role: RoleEnum;
+  role: string;
   from_status?: StatusEnum;
   to_status?: StatusEnum;
   remark?: string;
@@ -68,10 +68,7 @@ export interface BudgetAdjustment {
   register_opinion?: string;
   register_evidence?: string;
   register_exception?: string;
-  adjust_at?: string;
-  dept_confirm_at?: string;
-  register_at?: string;
-  approve_at?: string;
+  warning_status?: WarningStatus;
   due_date?: string;
   created_at: string;
   updated_at: string;
@@ -95,59 +92,45 @@ export interface LoginResponse {
 export interface AdjustRequest {
   opinion: string;
   evidence?: string;
-  pass: boolean;
+  approve: boolean;
   exception?: string;
 }
 
 export interface DeptConfirmRequest {
   opinion: string;
   evidence?: string;
-  pass: boolean;
+  approve: boolean;
   exception?: string;
 }
 
 export interface RegisterRequest {
   opinion: string;
   evidence?: string;
-  pass: boolean;
+  approve: boolean;
   exception?: string;
 }
 
 export interface CorrectRequest {
-  target_node: 'adjust' | 'dept_confirm' | 'register';
-  reason: string;
-  updates?: Partial<{
-    title: string;
-    department: string;
-    original_budget: number;
-    adjusted_amount: number;
-    reason: string;
-    adjust_opinion: string;
-    adjust_evidence: string;
-    dept_opinion: string;
-    dept_evidence: string;
-    register_opinion: string;
-    register_evidence: string;
-  }>;
+  action: string;
 }
 
 export interface BatchProcessRequest {
-  action: 'adjust' | 'dept_confirm' | 'register' | 'approve';
+  action: string;
   ids: string[];
   opinion?: string;
   evidence?: string;
-  pass: boolean;
+  approve?: boolean;
 }
 
 export interface BatchFailedItem {
   id: string;
+  doc_no: string;
   reason: string;
 }
 
 export interface BatchProcessResponse {
   success_count: number;
-  failed_count: number;
-  failed_items: BatchFailedItem[];
+  failed: BatchFailedItem[];
 }
 
 export interface StatsResponse {
@@ -171,7 +154,7 @@ export interface PaginatedResponse<T> {
 }
 
 export interface FetchDocsParams {
-  status?: string;
+  statuses?: string;
   department?: string;
   keyword?: string;
   page?: number;

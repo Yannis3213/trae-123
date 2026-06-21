@@ -2,13 +2,12 @@
 
 import Link from 'next/link';
 import { Eye } from 'lucide-react';
-import type { BudgetAdjustment } from '@/lib/types';
+import type { BudgetAdjustment, WarningStatus } from '@/lib/types';
 import StatusBadge from './StatusBadge';
 import WarningBadge from './WarningBadge';
 import {
   formatMoney,
   formatDateShort,
-  getWarningStatus,
   currentNodeText,
 } from '@/lib/utils';
 import { cn } from '@/lib/utils';
@@ -94,7 +93,7 @@ export default function DocTable({
             </tr>
           )}
           {items.map((item) => {
-            const warning = getWarningStatus(item.due_date);
+            const warning: WarningStatus = item.warning_status || 'normal';
             return (
               <tr
                 key={item.id}

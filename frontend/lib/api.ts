@@ -224,7 +224,7 @@ export async function addAttachment(
   return unwrap({ success: true, data: res } as ApiResponse<Attachment>);
 }
 
-export async function deleteAttachment(id: number): Promise<void> {
+export async function deleteAttachment(id: string): Promise<void> {
   await api.delete(`/attachments/${id}`);
 }
 

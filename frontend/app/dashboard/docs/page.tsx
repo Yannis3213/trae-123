@@ -30,21 +30,21 @@ import { cn } from '@/lib/utils';
 
 const batchActionsByRole: Record<RoleEnum, BatchAction[]> = {
   budget_adjuster: ['adjust'],
-  dept_confirmer: ['dept_confirm'],
+  dept_confirmer: ['dept-confirm'],
   registrar: ['register'],
-  admin: ['adjust', 'dept_confirm', 'register', 'approve'],
+  admin: ['adjust', 'dept-confirm', 'register', 'approve'],
 };
 
 const actionIcons: Record<BatchAction, typeof FileEdit> = {
   adjust: FileEdit,
-  dept_confirm: CheckSquare,
+  'dept-confirm': CheckSquare,
   register: BookCheck,
   approve: ShieldCheck,
 };
 
 const actionLabels: Record<BatchAction, string> = {
   adjust: '批量调整',
-  dept_confirm: '批量确认',
+  'dept-confirm': '批量确认',
   register: '批量登记',
   approve: '批量审批',
 };
@@ -78,7 +78,7 @@ export default function DocsListPage() {
       const params = {
         page,
         page_size: pageSize,
-        status: filter.statuses.join(',') || undefined,
+        statuses: filter.statuses.join(',') || undefined,
         department: filter.department || undefined,
         keyword: filter.keyword || undefined,
         warning: filter.warning,
