@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Link } from "@remix-run/react";
-import type { InspectionForm, User, FormStatus, BatchResult, BatchErrorType } from "~/utils/types";
+import type { InspectionForm, User, FormStatus, BatchResult, BatchErrorType, InspectionItem } from "~/utils/types";
 import * as api from "~/utils/api";
 
 const STATUS_LABELS: Record<FormStatus, string> = {
@@ -45,7 +45,8 @@ export default function Index() {
   const [anomalyReason, setAnomalyReason] = useState("");
   const [returnReason, setReturnReason] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
-  const [correctionItems, setCorrectionItems] = useState<Array<{ itemId: number; checkValue: string }>>([]);
+  const [correctionItems, setCorrectionItems] = useState<InspectionItem[]>([]);
+  const [correctionEdits, setCorrectionEdits] = useState<Record<number, { checkResult: string; checkValue: string; isAbnormal: boolean }>>({});
   const [batchResults, setBatchResults] = useState<BatchResult[] | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -104,6 +105,7 @@ export default function Index() {
       setReturnReason("");
       setCorrectionReason("");
       setCorrectionItems([]);
+      setCorrectionEdits({});
     } catch (err) {
       alert((err as Error).message);
     }
@@ -162,13 +164,33 @@ export default function Index() {
   };
   const batchAction = getBatchAction();
 
-  const openModal = (type: string, formId: number) => {
+  const openModal = async (type: string, formId: number) => {
     setModal({ type, formId });
     setAnomalyType("");
     setAnomalyReason("");
     setReturnReason("");
     setCorrectionReason("");
     setCorrectionItems([]);
+    setCorrectionEdits({});
+
+    if (type === "correct") {
+      try {
+        const detail = await api.fetchFormDetail(formId);
+        const originals = detail.items.map(g => g.original);
+        setCorrectionItems(originals);
+        const edits: Record<number, { checkResult: string; checkValue: string; isAbnormal: boolean }> = {};
+        for (const item of originals) {
+          edits[item.id] = {
+            checkResult: item.checkResult ?? "",
+            checkValue: item.checkValue ?? "",
+            isAbnormal: item.isAbnormal,
+          };
+        }
+        setCorrectionEdits(edits);
+      } catch {
+        setCorrectionItems([]);
+      }
+    }
   };
 
   const handleModalSubmit = () => {
@@ -191,7 +213,18 @@ export default function Index() {
         alert("请填写补正原因");
         return;
       }
-      const items = correctionItems.map(i => ({ item_id: i.itemId, check_value: i.checkValue }));
+      const items = correctionItems
+        .filter(item => correctionEdits[item.id])
+        .map(item => ({
+          item_id: item.id,
+          check_result: correctionEdits[item.id].checkResult,
+          check_value: correctionEdits[item.id].checkValue,
+          is_abnormal: correctionEdits[item.id].isAbnormal ? 1 : 0,
+        }));
+      if (items.length === 0) {
+        alert("请至少补正一个项目");
+        return;
+      }
       doAction(formId, "correct", { correction_reason: correctionReason, items });
     }
   };
@@ -257,7 +290,7 @@ export default function Index() {
 
       {modal && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", justifyContent: "center", alignItems: "center", zIndex: 200 }}>
-          <div style={{ background: "#fff", borderRadius: 12, padding: 24, width: 440, maxHeight: "80vh", overflow: "auto" }}>
+          <div style={{ background: "#fff", borderRadius: 12, padding: 24, width: 520, maxHeight: "80vh", overflow: "auto" }}>
             <h3 style={{ margin: "0 0 16px" }}>
               {modal.type === "report_anomaly" && "异常上报"}
               {modal.type === "return" && "退回表单"}
@@ -301,7 +334,7 @@ export default function Index() {
             {modal.type === "correct" && (
               <>
                 <div style={{ marginBottom: 12 }}>
-                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>补正原因</label>
+                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>补正原因（统一）</label>
                   <textarea
                     value={correctionReason}
                     onChange={e => setCorrectionReason(e.target.value)}
@@ -311,20 +344,53 @@ export default function Index() {
                   />
                 </div>
                 <div style={{ marginBottom: 12 }}>
-                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>补正项目（每行: 项目ID=补正值）</label>
-                  <textarea
-                    value={correctionItems.map(i => `${i.itemId}=${i.checkValue}`).join("\n")}
-                    onChange={e => {
-                      const lines = e.target.value.split("\n").filter(l => l.includes("="));
-                      setCorrectionItems(lines.map(l => {
-                        const [k, ...v] = l.split("=");
-                        return { itemId: Number(k.trim()), checkValue: v.join("=").trim() };
-                      }));
-                    }}
-                    rows={4}
-                    placeholder="1=已修复&#10;2=正常"
-                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc", fontSize: 14, boxSizing: "border-box" }}
-                  />
+                  <label style={{ fontSize: 14, display: "block", marginBottom: 8 }}>补正项目</label>
+                  {correctionItems.length > 0 ? (
+                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: "#e8eaf6" }}>
+                          <th style={modalTh}>项目名称</th>
+                          <th style={modalTh}>原始结果</th>
+                          <th style={modalTh}>原始值</th>
+                          <th style={modalTh}>补正结果</th>
+                          <th style={modalTh}>补正值</th>
+                          <th style={modalTh}>异常</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {correctionItems.map(item => (
+                          <tr key={item.id} style={{ borderBottom: "1px solid #eee" }}>
+                            <td style={modalTd}>{item.itemName}</td>
+                            <td style={modalTd}>{item.checkResult ?? "-"}</td>
+                            <td style={modalTd}>{item.checkValue ?? "-"}</td>
+                            <td style={modalTd}>
+                              <input
+                                value={correctionEdits[item.id]?.checkResult ?? ""}
+                                onChange={e => setCorrectionEdits(prev => ({ ...prev, [item.id]: { ...prev[item.id], checkResult: e.target.value } }))}
+                                style={{ width: "100%", padding: "4px 6px", border: "1px solid #ddd", borderRadius: 3, fontSize: 13, boxSizing: "border-box" }}
+                              />
+                            </td>
+                            <td style={modalTd}>
+                              <input
+                                value={correctionEdits[item.id]?.checkValue ?? ""}
+                                onChange={e => setCorrectionEdits(prev => ({ ...prev, [item.id]: { ...prev[item.id], checkValue: e.target.value } }))}
+                                style={{ width: "100%", padding: "4px 6px", border: "1px solid #ddd", borderRadius: 3, fontSize: 13, boxSizing: "border-box" }}
+                              />
+                            </td>
+                            <td style={modalTd}>
+                              <input
+                                type="checkbox"
+                                checked={correctionEdits[item.id]?.isAbnormal ?? false}
+                                onChange={e => setCorrectionEdits(prev => ({ ...prev, [item.id]: { ...prev[item.id], isAbnormal: e.target.checked } }))}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div style={{ color: "#999", fontSize: 13, padding: 12 }}>加载项目中...</div>
+                  )}
                 </div>
               </>
             )}
@@ -437,6 +503,9 @@ const loginInputStyle: React.CSSProperties = {
   marginBottom: 12,
   boxSizing: "border-box",
 };
+
+const modalTh: React.CSSProperties = { padding: "6px 8px", textAlign: "left", fontWeight: 600, fontSize: 11, color: "#1a237e" };
+const modalTd: React.CSSProperties = { padding: "6px 8px", verticalAlign: "top" };
 
 const btnPrimary: React.CSSProperties = {
   background: "#1a237e",

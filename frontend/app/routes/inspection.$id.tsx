@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useParams, Link } from "@remix-run/react";
-import type { InspectionDetail, FormStatus, ItemGroup, SupplementRecord, AnomalyRecord, StatusLog } from "~/utils/types";
+import type { InspectionDetail, FormStatus, ItemGroup, SupplementRecord, AnomalyRecord, InspectionItem } from "~/utils/types";
 import * as api from "~/utils/api";
 
 const STATUS_LABELS: Record<FormStatus, string> = {
@@ -25,7 +25,7 @@ export default function InspectionDetailPage() {
   const [anomalyReason, setAnomalyReason] = useState("");
   const [returnReason, setReturnReason] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
-  const [correctionItems, setCorrectionItems] = useState<Array<{ itemId: number; checkValue: string }>>([]);
+  const [correctionEdits, setCorrectionEdits] = useState<Record<number, { checkResult: string; checkValue: string; isAbnormal: boolean }>>({});
   const [actionLoading, setActionLoading] = useState(false);
 
   useEffect(() => {
@@ -56,7 +56,7 @@ export default function InspectionDetailPage() {
       setAnomalyReason("");
       setReturnReason("");
       setCorrectionReason("");
-      setCorrectionItems([]);
+      setCorrectionEdits({});
     } catch (err) {
       alert((err as Error).message);
     }
@@ -69,11 +69,24 @@ export default function InspectionDetailPage() {
     setAnomalyReason("");
     setReturnReason("");
     setCorrectionReason("");
-    setCorrectionItems([]);
+    setCorrectionEdits({});
+
+    if (type === "correct" && detail) {
+      const originals = detail.items.map(g => g.original);
+      const edits: Record<number, { checkResult: string; checkValue: string; isAbnormal: boolean }> = {};
+      for (const item of originals) {
+        edits[item.id] = {
+          checkResult: item.checkResult ?? "",
+          checkValue: item.checkValue ?? "",
+          isAbnormal: item.isAbnormal,
+        };
+      }
+      setCorrectionEdits(edits);
+    }
   };
 
   const handleModalSubmit = () => {
-    if (!modal) return;
+    if (!modal || !detail) return;
     if (modal.type === "report_anomaly") {
       if (!anomalyType || !anomalyReason) {
         alert("请填写异常类型和原因");
@@ -91,7 +104,19 @@ export default function InspectionDetailPage() {
         alert("请填写补正原因");
         return;
       }
-      const items = correctionItems.map(i => ({ item_id: i.itemId, check_value: i.checkValue }));
+      const originals = detail.items.map(g => g.original);
+      const items = originals
+        .filter(item => correctionEdits[item.id])
+        .map(item => ({
+          item_id: item.id,
+          check_result: correctionEdits[item.id].checkResult,
+          check_value: correctionEdits[item.id].checkValue,
+          is_abnormal: correctionEdits[item.id].isAbnormal ? 1 : 0,
+        }));
+      if (items.length === 0) {
+        alert("请至少补正一个项目");
+        return;
+      }
       doAction("correct", { correction_reason: correctionReason, items });
     }
   };
@@ -162,6 +187,7 @@ export default function InspectionDetailPage() {
                   {STATUS_LABELS[log.toStatus]}
                 </span>
                 <span style={{ color: "#666" }}>{log.operatorName}</span>
+                <span style={{ color: "#999", fontSize: 11 }}>{log.actionType}</span>
                 {log.actionRemark && <span style={{ color: "#999", fontStyle: "italic" }}>({log.actionRemark})</span>}
                 <span style={{ color: "#bbb", marginLeft: "auto", fontSize: 12 }}>{new Date(log.createdAt).toLocaleString("zh-CN")}</span>
               </div>
@@ -178,34 +204,36 @@ export default function InspectionDetailPage() {
                 <tr style={{ background: "#e8eaf6" }}>
                   <th style={thStyle}>项目名称</th>
                   <th style={thStyle}>分类</th>
-                  <th style={thStyle}>原始检查结果</th>
-                  <th style={thStyle}>原始检查值</th>
-                  <th style={thStyle}>补录检查值</th>
+                  <th style={thStyle}>原始结果</th>
+                  <th style={thStyle}>原始值</th>
+                  <th style={thStyle}>补正结果</th>
+                  <th style={thStyle}>补正值</th>
                   <th style={thStyle}>标准值</th>
-                  <th style={thStyle}>是否异常</th>
+                  <th style={thStyle}>异常</th>
                 </tr>
               </thead>
               <tbody>
-                {items.map((group: ItemGroup) => (
-                  <tr key={group.original.id} style={{ borderBottom: "1px solid #eee" }}>
-                    <td style={tdStyle}>{group.original.itemName}</td>
-                    <td style={tdStyle}>{group.original.itemCategory}</td>
-                    <td style={tdStyle}>{group.original.checkResult ?? "-"}</td>
-                    <td style={tdStyle}>{group.original.checkValue ?? "-"}</td>
-                    <td style={tdStyle}>
-                      {group.supplements.length > 0 ? group.supplements.map(s => (
-                        <div key={s.id} style={{ color: "#1a237e", fontWeight: 500 }}>
-                          {s.checkValue ?? "-"}
-                          <span style={{ fontSize: 10, color: "#999", marginLeft: 4 }}>(补正)</span>
-                        </div>
-                      )) : <span style={{ color: "#ccc" }}>-</span>}
-                    </td>
-                    <td style={tdStyle}>{group.original.standardValue ?? "-"}</td>
-                    <td style={tdStyle}>{group.original.isAbnormal ? <span style={{ color: "#d32f2f", fontWeight: 600 }}>异常</span> : "正常"}</td>
-                  </tr>
-                ))}
+                {items.map((group: ItemGroup) => {
+                  const latestSupp = group.supplements.length > 0 ? group.supplements[group.supplements.length - 1] : null;
+                  return (
+                    <tr key={group.original.id} style={{ borderBottom: "1px solid #eee" }}>
+                      <td style={tdStyle}>{group.original.itemName}</td>
+                      <td style={tdStyle}>{group.original.itemCategory}</td>
+                      <td style={tdStyle}>{group.original.checkResult ?? "-"}</td>
+                      <td style={tdStyle}>{group.original.checkValue ?? "-"}</td>
+                      <td style={latestSupp ? { ...tdStyle, color: "#1a237e", fontWeight: 500 } : tdStyle}>
+                        {latestSupp ? latestSupp.checkResult ?? "-" : <span style={{ color: "#ccc" }}>-</span>}
+                      </td>
+                      <td style={latestSupp ? { ...tdStyle, color: "#1a237e", fontWeight: 500 } : tdStyle}>
+                        {latestSupp ? latestSupp.checkValue ?? "-" : <span style={{ color: "#ccc" }}>-</span>}
+                      </td>
+                      <td style={tdStyle}>{group.original.standardValue ?? "-"}</td>
+                      <td style={tdStyle}>{(latestSupp ?? group.original).isAbnormal ? <span style={{ color: "#d32f2f", fontWeight: 600 }}>异常</span> : "正常"}</td>
+                    </tr>
+                  );
+                })}
                 {items.length === 0 && (
-                  <tr><td colSpan={7} style={{ textAlign: "center", padding: 16, color: "#999" }}>暂无项目</td></tr>
+                  <tr><td colSpan={8} style={{ textAlign: "center", padding: 16, color: "#999" }}>暂无项目</td></tr>
                 )}
               </tbody>
             </table>
@@ -215,28 +243,67 @@ export default function InspectionDetailPage() {
         {supplements.length > 0 && (
           <div style={{ background: "#fff", borderRadius: 8, padding: 20, marginBottom: 16, boxShadow: "0 1px 4px rgba(0,0,0,0.08)" }}>
             <h3 style={{ margin: "0 0 12px", fontSize: 16, color: "#1a237e" }}>补录记录</h3>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-              <thead>
-                <tr style={{ background: "#e8eaf6" }}>
-                  <th style={thStyle}>类型</th>
-                  <th style={thStyle}>原始值</th>
-                  <th style={thStyle}>补录值</th>
-                  <th style={thStyle}>原因</th>
-                  <th style={thStyle}>时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                {supplements.map((s: SupplementRecord) => (
-                  <tr key={s.id} style={{ borderBottom: "1px solid #eee" }}>
-                    <td style={tdStyle}>{s.supplementType === "correction" ? "更正" : s.supplementType === "supplement" ? "补充" : "复核"}</td>
-                    <td style={tdStyle}>{s.originalValue ?? "-"}</td>
-                    <td style={{ ...tdStyle, color: "#1a237e", fontWeight: 500 }}>{s.supplementValue ?? "-"}</td>
-                    <td style={tdStyle}>{s.supplementReason}</td>
-                    <td style={tdStyle}>{new Date(s.createdAt).toLocaleString("zh-CN")}</td>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ background: "#e8eaf6" }}>
+                    <th style={thStyle}>项目ID</th>
+                    <th style={thStyle}>类型</th>
+                    <th style={thStyle}>原始结果</th>
+                    <th style={thStyle}>原始值</th>
+                    <th style={thStyle}>补录结果</th>
+                    <th style={thStyle}>补录值</th>
+                    <th style={thStyle}>原因</th>
+                    <th style={thStyle}>操作者ID</th>
+                    <th style={thStyle}>时间</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {supplements.map((s: SupplementRecord) => {
+                    let origResult = "-";
+                    let origValue = "-";
+                    let suppResult = "-";
+                    let suppValue = "-";
+                    try {
+                      const orig = JSON.parse(s.originalValue ?? "");
+                      if (typeof orig === "object" && orig !== null) {
+                        origResult = orig.check_result ?? "-";
+                        origValue = orig.check_value ?? "-";
+                      } else {
+                        origResult = String(orig);
+                      }
+                    } catch {
+                      origResult = s.originalValue ?? "-";
+                    }
+                    try {
+                      const supp = JSON.parse(s.supplementValue ?? "");
+                      if (typeof supp === "object" && supp !== null) {
+                        suppResult = supp.check_result ?? "-";
+                        suppValue = supp.check_value ?? "-";
+                      } else {
+                        suppResult = String(supp);
+                      }
+                    } catch {
+                      suppResult = s.supplementValue ?? "-";
+                    }
+                    const isCorrection = s.supplementType === "correction";
+                    return (
+                      <tr key={s.id} style={{ borderBottom: "1px solid #eee" }}>
+                        <td style={tdStyle}>{s.itemId ?? "-"}</td>
+                        <td style={tdStyle}>{s.supplementType === "correction" ? "更正" : s.supplementType === "supplement" ? "补充" : "复核"}</td>
+                        <td style={tdStyle}>{origResult}</td>
+                        <td style={tdStyle}>{origValue}</td>
+                        <td style={isCorrection ? { ...tdStyle, color: "#1a237e", fontWeight: 500 } : tdStyle}>{suppResult}</td>
+                        <td style={isCorrection ? { ...tdStyle, color: "#1a237e", fontWeight: 500 } : tdStyle}>{suppValue}</td>
+                        <td style={tdStyle}>{s.supplementReason}</td>
+                        <td style={tdStyle}>{s.operatorId}</td>
+                        <td style={tdStyle}>{new Date(s.createdAt).toLocaleString("zh-CN")}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
@@ -269,7 +336,7 @@ export default function InspectionDetailPage() {
 
       {modal && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", justifyContent: "center", alignItems: "center", zIndex: 200 }}>
-          <div style={{ background: "#fff", borderRadius: 12, padding: 24, width: 440 }}>
+          <div style={{ background: "#fff", borderRadius: 12, padding: 24, width: 560, maxHeight: "80vh", overflow: "auto" }}>
             <h3 style={{ margin: "0 0 16px" }}>
               {modal.type === "report_anomaly" && "异常上报"}
               {modal.type === "return" && "退回表单"}
@@ -313,7 +380,7 @@ export default function InspectionDetailPage() {
             {modal.type === "correct" && (
               <>
                 <div style={{ marginBottom: 12 }}>
-                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>补正原因</label>
+                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>补正原因（统一）</label>
                   <textarea
                     value={correctionReason}
                     onChange={e => setCorrectionReason(e.target.value)}
@@ -323,20 +390,49 @@ export default function InspectionDetailPage() {
                   />
                 </div>
                 <div style={{ marginBottom: 12 }}>
-                  <label style={{ fontSize: 14, display: "block", marginBottom: 4 }}>补正项目（每行: 项目ID=补正值）</label>
-                  <textarea
-                    value={correctionItems.map(i => `${i.itemId}=${i.checkValue}`).join("\n")}
-                    onChange={e => {
-                      const lines = e.target.value.split("\n").filter(l => l.includes("="));
-                      setCorrectionItems(lines.map(l => {
-                        const [k, ...v] = l.split("=");
-                        return { itemId: Number(k.trim()), checkValue: v.join("=").trim() };
-                      }));
-                    }}
-                    rows={4}
-                    placeholder="1=已修复&#10;2=正常"
-                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc", fontSize: 14, boxSizing: "border-box" }}
-                  />
+                  <label style={{ fontSize: 14, display: "block", marginBottom: 8 }}>补正项目</label>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                    <thead>
+                      <tr style={{ background: "#e8eaf6" }}>
+                        <th style={modalTh}>项目名称</th>
+                        <th style={modalTh}>原始结果</th>
+                        <th style={modalTh}>原始值</th>
+                        <th style={modalTh}>补正结果</th>
+                        <th style={modalTh}>补正值</th>
+                        <th style={modalTh}>异常</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {items.map(group => (
+                        <tr key={group.original.id} style={{ borderBottom: "1px solid #eee" }}>
+                          <td style={modalTd}>{group.original.itemName}</td>
+                          <td style={modalTd}>{group.original.checkResult ?? "-"}</td>
+                          <td style={modalTd}>{group.original.checkValue ?? "-"}</td>
+                          <td style={modalTd}>
+                            <input
+                              value={correctionEdits[group.original.id]?.checkResult ?? ""}
+                              onChange={e => setCorrectionEdits(prev => ({ ...prev, [group.original.id]: { ...prev[group.original.id], checkResult: e.target.value } }))}
+                              style={{ width: "100%", padding: "4px 6px", border: "1px solid #ddd", borderRadius: 3, fontSize: 13, boxSizing: "border-box" }}
+                            />
+                          </td>
+                          <td style={modalTd}>
+                            <input
+                              value={correctionEdits[group.original.id]?.checkValue ?? ""}
+                              onChange={e => setCorrectionEdits(prev => ({ ...prev, [group.original.id]: { ...prev[group.original.id], checkValue: e.target.value } }))}
+                              style={{ width: "100%", padding: "4px 6px", border: "1px solid #ddd", borderRadius: 3, fontSize: 13, boxSizing: "border-box" }}
+                            />
+                          </td>
+                          <td style={modalTd}>
+                            <input
+                              type="checkbox"
+                              checked={correctionEdits[group.original.id]?.isAbnormal ?? false}
+                              onChange={e => setCorrectionEdits(prev => ({ ...prev, [group.original.id]: { ...prev[group.original.id], isAbnormal: e.target.checked } }))}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </>
             )}
@@ -368,6 +464,8 @@ function InfoItem({ label, value }: { label: string; value: string }) {
 
 const thStyle: React.CSSProperties = { padding: "8px 10px", textAlign: "left", fontWeight: 600, fontSize: 12, color: "#1a237e" };
 const tdStyle: React.CSSProperties = { padding: "8px 10px", verticalAlign: "top" };
+const modalTh: React.CSSProperties = { padding: "6px 8px", textAlign: "left", fontWeight: 600, fontSize: 11, color: "#1a237e" };
+const modalTd: React.CSSProperties = { padding: "6px 8px", verticalAlign: "top" };
 
 const btnPrimary: React.CSSProperties = { background: "#1a237e", color: "#fff", border: "none", borderRadius: 6, padding: "8px 20px", cursor: "pointer", fontSize: 14 };
 const btnSecondary: React.CSSProperties = { background: "#fff", color: "#333", border: "1px solid #ccc", borderRadius: 6, padding: "8px 20px", cursor: "pointer", fontSize: 14 };

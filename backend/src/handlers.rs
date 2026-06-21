@@ -175,22 +175,13 @@ pub async fn get_inspection(
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut supplements = Vec::new();
-    let mut iter = supplement_rows.into_iter().peekable();
-    while let Some(rec) = iter.next() {
-        if rec.supplement_type == "correction" || rec.supplement_type == "supplement" {
-            let original = None;
-            supplements.push(SupplementPair {
-                original,
-                supplement: rec,
-            });
-        } else {
-            supplements.push(SupplementPair {
-                original: None,
-                supplement: rec,
-            });
-        }
-    }
+    let supplements: Vec<SupplementPair> = supplement_rows
+        .into_iter()
+        .map(|rec| SupplementPair {
+            original: None,
+            supplement: rec,
+        })
+        .collect();
 
     let mut stmt = conn.prepare(
         "SELECT id, form_id, from_status, to_status, operator_id, operator_name, action_type, action_remark, created_at FROM form_status_log WHERE form_id = ? ORDER BY created_at",
@@ -287,24 +278,19 @@ pub async fn create_inspection(
 
 fn validate_action_permission(action: &str, role: &str) -> Result<(), AppError> {
     match action {
-        "sign" | "complete_normal" | "report_anomaly" => {
+        "sign" | "complete_normal" | "report_anomaly" | "submit_repair" => {
             if role != "inspector" && role != "admin" {
-                return Err(AppError::Forbidden("Unauthorized role for this action".to_string()));
+                return Err(AppError::Forbidden("unauthorized".to_string()));
             }
         }
         "confirm_fault" | "accept_repair" | "reject_repair" => {
             if role != "reviewer" && role != "admin" {
-                return Err(AppError::Forbidden("Unauthorized role for this action".to_string()));
-            }
-        }
-        "submit_repair" => {
-            if role != "inspector" && role != "admin" {
-                return Err(AppError::Forbidden("Unauthorized role for this action".to_string()));
+                return Err(AppError::Forbidden("unauthorized".to_string()));
             }
         }
         "return" | "correct" => {
             if role != "admin" && role != "reviewer" && role != "inspector" {
-                return Err(AppError::Forbidden("Unauthorized role for this action".to_string()));
+                return Err(AppError::Forbidden("unauthorized".to_string()));
             }
         }
         _ => return Err(AppError::BadRequest(format!("Unknown action: {}", action))),
@@ -384,280 +370,21 @@ fn get_previous_status_before_return(conn: &rusqlite::Connection, form_id: i64) 
     }
 }
 
-pub async fn action_inspection(
-    State(pool): State<DbPool>,
-    auth: AuthUser,
-    Path(id): Path<i64>,
-    Json(body): Json<ActionRequest>,
-) -> Result<Json<serde_json::Value>, AppError> {
-    validate_action_permission(&body.action, &auth.role)?;
-
-    let conn = pool.get()?;
-    let current_status: String = conn
-        .query_row("SELECT status FROM inspection_forms WHERE id = ?", params![id], |row| row.get(0))
-        .map_err(|_| AppError::NotFound("Inspection form not found".to_string()))?;
-
-    let new_status = get_status_transition(&body.action, &current_status)?;
-
-    match body.action.as_str() {
-        "return" => {
-            let data = body.data.as_ref();
-            let return_reason = data
-                .and_then(|d| d.get("return_reason"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if return_reason.is_empty() {
-                return Err(AppError::BadRequest("return_reason is required".to_string()));
-            }
-        }
-        "correct" => {
-            let data = body.data.as_ref();
-            let correction_reason = data
-                .and_then(|d| d.get("correction_reason"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if correction_reason.is_empty() {
-                return Err(AppError::BadRequest("correction_reason is required".to_string()));
-            }
-        }
-        _ => {}
-    }
-
-    let operator_name = conn
-        .query_row("SELECT display_name FROM users WHERE id = ?", params![auth.user_id], |row| row.get(0))
-        .unwrap_or_else(|_| "Unknown".to_string());
-
-    let action_remark = body.data.as_ref().and_then(|d| {
-        if body.action == "return" {
-            d.get("return_reason").and_then(|v| v.as_str()).map(|s| s.to_string())
-        } else if body.action == "correct" {
-            d.get("correction_reason").and_then(|v| v.as_str()).map(|s| s.to_string())
-        } else if body.action == "report_anomaly" {
-            d.get("anomaly_reason").and_then(|v| v.as_str()).map(|s| s.to_string())
-        } else {
-            None
-        }
-    });
-
-    conn.execute(
-        "INSERT INTO form_status_log (form_id, from_status, to_status, operator_id, operator_name, action_type, action_remark) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        params![id, current_status, new_status, auth.user_id, operator_name, body.action, action_remark],
-    )?;
-
-    if body.action == "correct" {
-        let prev_status = get_previous_status_before_return(&conn, id)?;
-        conn.execute(
-            "UPDATE inspection_forms SET status = ?, updated_at = datetime('now') WHERE id = ?",
-            params![prev_status, id],
-        )?;
-
-        if let Some(data) = &body.data {
-            if let Some(items) = data.get("items") {
-                if let Some(items_arr) = items.as_array() {
-                    for item in items_arr {
-                        let item_id = item.get("item_id").and_then(|v| v.as_i64());
-                        let check_result = item.get("check_result").and_then(|v| v.as_str());
-                        let check_value = item.get("check_value").and_then(|v| v.as_str());
-                        let is_abnormal = item.get("is_abnormal").and_then(|v| v.as_i64()).unwrap_or(0);
-
-                        if let Some(iid) = item_id {
-                            conn.execute(
-                                "INSERT INTO inspection_items (form_id, item_name, item_category, standard_value, check_result, check_value, is_abnormal, original_item_id, is_supplement) SELECT form_id, item_name, item_category, standard_value, ?, ?, ?, ?, 1 FROM inspection_items WHERE id = ?",
-                                params![check_result, check_value, is_abnormal, iid, iid],
-                            )?;
-
-                            if let Some(reason) = item.get("correction_reason").and_then(|v| v.as_str()) {
-                                let _new_item_id = conn.last_insert_rowid();
-                                conn.execute(
-                                    "INSERT INTO supplement_records (form_id, item_id, supplement_type, original_value, supplement_value, supplement_reason, operator_id) VALUES (?, ?, 'correction', ?, ?, ?, ?)",
-                                    params![id, iid, check_result.map(|_| ""), check_value.map(|_| ""), reason, auth.user_id],
-                                )?;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        conn.execute(
-            "UPDATE inspection_forms SET status = ?, updated_at = datetime('now') WHERE id = ?",
-            params![new_status, id],
-        )?;
-    }
-
-    if body.action == "report_anomaly" {
-        let data = body.data.as_ref();
-        let anomaly_type = data
-            .and_then(|d| d.get("anomaly_type"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown");
-        let anomaly_reason = data
-            .and_then(|d| d.get("anomaly_reason"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-
-        conn.execute(
-            "INSERT INTO anomaly_records (form_id, anomaly_type, anomaly_reason, handler_id) VALUES (?, ?, ?, ?)",
-            params![id, anomaly_type, anomaly_reason, auth.user_id],
-        )?;
-
-        let inspector_id: i64 = conn
-            .query_row("SELECT inspector_id FROM inspection_forms WHERE id = ?", params![id], |row| row.get(0))
-            .unwrap_or(0);
-
-        conn.execute(
-            "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
-            params![id, inspector_id, format!("巡检单 {} 已报告异常", id)],
-        )?;
-    }
-
-    if body.action == "confirm_fault" {
-        let inspector_id: i64 = conn
-            .query_row("SELECT inspector_id FROM inspection_forms WHERE id = ?", params![id], |row| row.get(0))
-            .unwrap_or(0);
-
-        conn.execute(
-            "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
-            params![id, inspector_id, format!("巡检单 {} 故障已确认，请提交维修", id)],
-        )?;
-
-        conn.execute(
-            "UPDATE anomaly_records SET handler_result = 'confirmed' WHERE form_id = ? AND handler_result IS NULL",
-            params![id],
-        )?;
-    }
-
-    if body.action == "accept_repair" {
-        conn.execute(
-            "UPDATE anomaly_records SET handler_result = 'repaired' WHERE form_id = ?",
-            params![id],
-        )?;
-
-        let inspector_id: i64 = conn
-            .query_row("SELECT inspector_id FROM inspection_forms WHERE id = ?", params![id], |row| row.get(0))
-            .unwrap_or(0);
-
-        conn.execute(
-            "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
-            params![id, inspector_id, format!("巡检单 {} 维修已通过", id)],
-        )?;
-    }
-
-    if body.action == "reject_repair" {
-        conn.execute(
-            "UPDATE anomaly_records SET handler_result = 'rejected' WHERE form_id = ?",
-            params![id],
-        )?;
-
-        let inspector_id: i64 = conn
-            .query_row("SELECT inspector_id FROM inspection_forms WHERE id = ?", params![id], |row| row.get(0))
-            .unwrap_or(0);
-
-        conn.execute(
-            "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
-            params![id, inspector_id, format!("巡检单 {} 维修被退回", id)],
-        )?;
-    }
-
-    if body.action == "sign" {
-        conn.execute(
-            "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
-            params![id, auth.user_id, format!("巡检单 {} 已签到开始巡检", id)],
-        )?;
-    }
-
-    if body.action == "return" {
-        let inspector_id: i64 = conn
-            .query_row("SELECT inspector_id FROM inspection_forms WHERE id = ?", params![id], |row| row.get(0))
-            .unwrap_or(0);
-
-        conn.execute(
-            "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
-            params![id, inspector_id, format!("巡检单 {} 已被退回", id)],
-        )?;
-    }
-
-    if body.action == "complete_normal" {
-        let inspector_id: i64 = conn
-            .query_row("SELECT inspector_id FROM inspection_forms WHERE id = ?", params![id], |row| row.get(0))
-            .unwrap_or(0);
-
-        conn.execute(
-            "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
-            params![id, inspector_id, format!("巡检单 {} 已完成", id)],
-        )?;
-    }
-
-    let form = conn.query_row(
-        "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, created_at, updated_at FROM inspection_forms WHERE id = ?",
-        params![id],
-        |row| {
-            Ok(serde_json::json!({
-                "id": row.get::<_, i64>(0)?,
-                "form_no": row.get::<_, String>(1)?,
-                "station_name": row.get::<_, String>(2)?,
-                "pile_id": row.get::<_, String>(3)?,
-                "pile_type": row.get::<_, String>(4)?,
-                "inspector_id": row.get::<_, i64>(5)?,
-                "status": row.get::<_, String>(6)?,
-                "priority": row.get::<_, String>(7)?,
-                "created_at": row.get::<_, String>(8)?,
-                "updated_at": row.get::<_, String>(9)?,
-            }))
-        },
-    )?;
-
-    Ok(Json(serde_json::json!({ "success": true, "form": form })))
-}
-
-pub async fn batch_action(
-    State(pool): State<DbPool>,
-    auth: AuthUser,
-    Json(body): Json<BatchActionRequest>,
-) -> Result<Json<BatchActionResponse>, AppError> {
-    validate_action_permission(&body.action, &auth.role)?;
-
-    let mut results = Vec::new();
-
-    for form_id in &body.ids {
-        let result = process_batch_item(&pool, &auth, *form_id, &body.action, &body.data);
-        match result {
-            Ok(_) => results.push(BatchResult {
-                id: *form_id,
-                success: true,
-                error: None,
-            }),
-            Err(e) => results.push(BatchResult {
-                id: *form_id,
-                success: false,
-                error: Some(format!("{}", e)),
-            }),
-        }
-    }
-
-    Ok(Json(BatchActionResponse { results }))
-}
-
-fn process_batch_item(
-    pool: &DbPool,
-    auth: &AuthUser,
+fn process_action(
+    conn: &rusqlite::Connection,
     form_id: i64,
     action: &str,
+    role: &str,
+    user_id: i64,
     data: &Option<serde_json::Value>,
-) -> Result<(), AppError> {
-    let conn = pool.get()?;
+) -> Result<serde_json::Value, AppError> {
+    validate_action_permission(action, role)?;
 
     let current_status: String = conn
         .query_row("SELECT status FROM inspection_forms WHERE id = ?", params![form_id], |row| row.get(0))
         .map_err(|_| AppError::NotFound(format!("Form {} not found", form_id)))?;
 
-    let new_status = get_status_transition(action, &current_status).map_err(|_| {
-        if action == "return" || action == "correct" {
-            AppError::Conflict("status_conflict".to_string())
-        } else {
-            AppError::Conflict("status_conflict".to_string())
-        }
-    })?;
+    let new_status = get_status_transition(action, &current_status)?;
 
     match action {
         "return" => {
@@ -679,35 +406,300 @@ fn process_batch_item(
             if correction_reason.is_empty() {
                 return Err(AppError::BadRequest("missing_evidence".to_string()));
             }
+            let has_items = data
+                .as_ref()
+                .and_then(|d| d.get("items"))
+                .and_then(|v| v.as_array())
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
+            if !has_items {
+                return Err(AppError::BadRequest("missing_evidence".to_string()));
+            }
+        }
+        "report_anomaly" => {
+            let anomaly_reason = data
+                .as_ref()
+                .and_then(|d| d.get("anomaly_reason"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if anomaly_reason.is_empty() {
+                return Err(AppError::BadRequest("missing_evidence".to_string()));
+            }
         }
         _ => {}
     }
 
     let operator_name: String = conn
-        .query_row("SELECT display_name FROM users WHERE id = ?", params![auth.user_id], |row| row.get(0))
+        .query_row("SELECT display_name FROM users WHERE id = ?", params![user_id], |row| row.get(0))
         .unwrap_or_else(|_| "Unknown".to_string());
 
     let action_remark = data.as_ref().and_then(|d| {
-        if action == "return" {
-            d.get("return_reason").and_then(|v| v.as_str()).map(|s| s.to_string())
-        } else if action == "correct" {
-            d.get("correction_reason").and_then(|v| v.as_str()).map(|s| s.to_string())
-        } else {
-            None
+        match action {
+            "return" => d.get("return_reason").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            "correct" => d.get("correction_reason").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            "report_anomaly" => d.get("anomaly_reason").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            _ => None,
         }
     });
 
     conn.execute(
         "INSERT INTO form_status_log (form_id, from_status, to_status, operator_id, operator_name, action_type, action_remark) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        params![form_id, current_status, new_status, auth.user_id, operator_name, action, action_remark],
+        params![form_id, current_status, new_status, user_id, operator_name, action, action_remark],
     )?;
 
-    conn.execute(
-        "UPDATE inspection_forms SET status = ?, updated_at = datetime('now') WHERE id = ?",
-        params![new_status, form_id],
+    if action == "correct" {
+        let prev_status = get_previous_status_before_return(conn, form_id)?;
+        conn.execute(
+            "UPDATE inspection_forms SET status = ?, updated_at = datetime('now') WHERE id = ?",
+            params![prev_status, form_id],
+        )?;
+
+        if let Some(data_val) = data {
+            let correction_reason = data_val
+                .get("correction_reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+
+            if let Some(items) = data_val.get("items").and_then(|v| v.as_array()) {
+                for item in items {
+                    let item_id = item.get("item_id").and_then(|v| v.as_i64());
+                    let check_result = item.get("check_result").and_then(|v| v.as_str());
+                    let check_value = item.get("check_value").and_then(|v| v.as_str());
+                    let is_abnormal = item.get("is_abnormal").and_then(|v| v.as_i64()).unwrap_or(0);
+
+                    if let Some(iid) = item_id {
+                        let original_check_result: Option<String> = conn
+                            .query_row(
+                                "SELECT check_result FROM inspection_items WHERE id = ?",
+                                params![iid],
+                                |row| row.get(0),
+                            )
+                            .unwrap_or(None);
+                        let original_check_value: Option<String> = conn
+                            .query_row(
+                                "SELECT check_value FROM inspection_items WHERE id = ?",
+                                params![iid],
+                                |row| row.get(0),
+                            )
+                            .unwrap_or(None);
+
+                        let original_json = serde_json::json!({
+                            "check_result": original_check_result,
+                            "check_value": original_check_value,
+                        }).to_string();
+                        let supplement_json = serde_json::json!({
+                            "check_result": check_result,
+                            "check_value": check_value,
+                        }).to_string();
+
+                        conn.execute(
+                            "INSERT INTO inspection_items (form_id, item_name, item_category, standard_value, check_result, check_value, is_abnormal, original_item_id, is_supplement) SELECT form_id, item_name, item_category, standard_value, ?, ?, ?, ?, 1 FROM inspection_items WHERE id = ?",
+                            params![check_result, check_value, is_abnormal, iid, iid],
+                        )?;
+
+                        conn.execute(
+                            "INSERT INTO supplement_records (form_id, item_id, supplement_type, original_value, supplement_value, supplement_reason, operator_id) VALUES (?, ?, 'correction', ?, ?, ?, ?)",
+                            params![
+                                form_id,
+                                iid,
+                                original_json,
+                                supplement_json,
+                                correction_reason,
+                                user_id
+                            ],
+                        )?;
+                    }
+                }
+            }
+        }
+    } else {
+        conn.execute(
+            "UPDATE inspection_forms SET status = ?, updated_at = datetime('now') WHERE id = ?",
+            params![new_status, form_id],
+        )?;
+    }
+
+    let inspector_id: i64 = conn
+        .query_row("SELECT inspector_id FROM inspection_forms WHERE id = ?", params![form_id], |row| row.get(0))
+        .unwrap_or(user_id);
+
+    match action {
+        "report_anomaly" => {
+            let anomaly_type = data
+                .as_ref()
+                .and_then(|d| d.get("anomaly_type"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let anomaly_reason = data
+                .as_ref()
+                .and_then(|d| d.get("anomaly_reason"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+
+            conn.execute(
+                "INSERT INTO anomaly_records (form_id, anomaly_type, anomaly_reason, handler_id) VALUES (?, ?, ?, ?)",
+                params![form_id, anomaly_type, anomaly_reason, user_id],
+            )?;
+
+            conn.execute(
+                "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
+                params![form_id, inspector_id, format!("巡检单 {} 已报告异常: {}", form_id, anomaly_reason)],
+            )?;
+        }
+        "confirm_fault" => {
+            conn.execute(
+                "UPDATE anomaly_records SET handler_result = 'confirmed' WHERE form_id = ? AND handler_result IS NULL",
+                params![form_id],
+            )?;
+            conn.execute(
+                "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
+                params![form_id, inspector_id, format!("巡检单 {} 故障已确认，请提交维修", form_id)],
+            )?;
+        }
+        "accept_repair" => {
+            conn.execute(
+                "UPDATE anomaly_records SET handler_result = 'repaired' WHERE form_id = ?",
+                params![form_id],
+            )?;
+            conn.execute(
+                "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
+                params![form_id, inspector_id, format!("巡检单 {} 维修已通过验收", form_id)],
+            )?;
+        }
+        "reject_repair" => {
+            conn.execute(
+                "UPDATE anomaly_records SET handler_result = 'rejected' WHERE form_id = ?",
+                params![form_id],
+            )?;
+            conn.execute(
+                "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
+                params![form_id, inspector_id, format!("巡检单 {} 维修被退回", form_id)],
+            )?;
+        }
+        "return" => {
+            let return_reason = data
+                .as_ref()
+                .and_then(|d| d.get("return_reason"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            conn.execute(
+                "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
+                params![form_id, inspector_id, format!("巡检单 {} 已被退回: {}", form_id, return_reason)],
+            )?;
+        }
+        "complete_normal" => {
+            conn.execute(
+                "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
+                params![form_id, inspector_id, format!("巡检单 {} 已完成", form_id)],
+            )?;
+        }
+        "sign" => {
+            conn.execute(
+                "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
+                params![form_id, user_id, format!("巡检单 {} 已签到开始巡检", form_id)],
+            )?;
+        }
+        "submit_repair" => {
+            conn.execute(
+                "INSERT INTO notifications (form_id, user_id, message) VALUES (?, ?, ?)",
+                params![form_id, inspector_id, format!("巡检单 {} 已提交修复", form_id)],
+            )?;
+        }
+        _ => {}
+    }
+
+    let form = conn.query_row(
+        "SELECT id, form_no, station_name, pile_id, pile_type, inspector_id, status, priority, created_at, updated_at FROM inspection_forms WHERE id = ?",
+        params![form_id],
+        |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, i64>(0)?,
+                "form_no": row.get::<_, String>(1)?,
+                "station_name": row.get::<_, String>(2)?,
+                "pile_id": row.get::<_, String>(3)?,
+                "pile_type": row.get::<_, String>(4)?,
+                "inspector_id": row.get::<_, i64>(5)?,
+                "status": row.get::<_, String>(6)?,
+                "priority": row.get::<_, String>(7)?,
+                "created_at": row.get::<_, String>(8)?,
+                "updated_at": row.get::<_, String>(9)?,
+            }))
+        },
     )?;
 
-    Ok(())
+    Ok(serde_json::json!({ "success": true, "form": form }))
+}
+
+pub async fn action_inspection(
+    State(pool): State<DbPool>,
+    auth: AuthUser,
+    Path(id): Path<i64>,
+    Json(body): Json<ActionRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let conn = pool.get()?;
+    let result = process_action(&conn, id, &body.action, &auth.role, auth.user_id, &body.data)?;
+    Ok(Json(result))
+}
+
+fn classify_batch_error(e: &AppError) -> String {
+    match e {
+        AppError::BadRequest(msg) => {
+            if msg == "missing_evidence" {
+                "missing_evidence".to_string()
+            } else {
+                "missing_evidence".to_string()
+            }
+        }
+        AppError::Forbidden(_) => "unauthorized".to_string(),
+        AppError::Conflict(msg) => {
+            if msg == "status_conflict" {
+                "status_conflict".to_string()
+            } else {
+                "old_version".to_string()
+            }
+        }
+        AppError::NotFound(_) => "old_version".to_string(),
+        _ => "status_conflict".to_string(),
+    }
+}
+
+pub async fn batch_action(
+    State(pool): State<DbPool>,
+    auth: AuthUser,
+    Json(body): Json<BatchActionRequest>,
+) -> Result<Json<BatchActionResponse>, AppError> {
+    validate_action_permission(&body.action, &auth.role)?;
+
+    let mut results = Vec::new();
+
+    for form_id in &body.ids {
+        let conn = match pool.get() {
+            Ok(c) => c,
+            Err(_) => {
+                results.push(BatchResult {
+                    id: *form_id,
+                    success: false,
+                    error: Some("status_conflict".to_string()),
+                });
+                continue;
+            }
+        };
+
+        match process_action(&conn, *form_id, &body.action, &auth.role, auth.user_id, &body.data) {
+            Ok(_) => results.push(BatchResult {
+                id: *form_id,
+                success: true,
+                error: None,
+            }),
+            Err(e) => results.push(BatchResult {
+                id: *form_id,
+                success: false,
+                error: Some(classify_batch_error(&e)),
+            }),
+        }
+    }
+
+    Ok(Json(BatchActionResponse { results }))
 }
 
 pub async fn get_inspection_history(
@@ -911,7 +903,7 @@ pub async fn get_statistics(
 
 #[derive(Debug, Deserialize)]
 pub struct ExportQuery {
-    pub format: Option<String>,
+    pub _format: Option<String>,
     pub status: Option<String>,
     pub station: Option<String>,
 }
