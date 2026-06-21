@@ -86,18 +86,13 @@ router.get('/', authMiddleware, (req, res) => {
     allowed_statuses: allowedStatuses,
   }));
 
-  const statsWhere = [];
-  const statsParams = [];
-  statsWhere.push(`status IN (${allowedStatuses.map(() => '?').join(',')})`);
-  statsParams.push(...allowedStatuses);
-  if (userRole === 'registrar') {
-    statsWhere.push('created_by = ?');
-    statsParams.push(req.user.id);
-  }
+  const statsWhere = [...where];
+  const statsParams = [...params];
   const statsWhereSql = `WHERE ${statsWhere.join(' AND ')}`;
-  const statsRaw = query(`SELECT status, COUNT(*) as count FROM care_plans ${statsWhereSql} GROUP BY status`, statsParams);
+  const statsRaw = query(`SELECT status, COUNT(*) as count FROM care_plans cp ${statsWhereSql} GROUP BY status`, statsParams);
   const stats = {
     total,
+    all: total,
     pending_verification: 0,
     verifying: 0,
     verification_failed: 0,

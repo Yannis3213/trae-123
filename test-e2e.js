@@ -74,7 +74,7 @@ async function testAppealsListDynamic() {
     const returnedLabels = data.role_scope?.allowed_status_labels?.length || 0;
     check(returnedLabels === expectedLabels, `${role} 返回 ${returnedLabels} 个 allowed_status_labels`);
     check(data.stats !== undefined, `${role} 返回 stats`);
-    const statKeys = Object.keys(data.stats).filter(k => k !== 'total');
+    const statKeys = Object.keys(data.stats).filter(k => k !== 'total' && k !== 'all');
     for (const s of statKeys) {
       if (data.stats[s] > 0) {
         check(expected.includes(s), `${role} stats 中 ${s} 在 allowed 范围内`);
@@ -191,6 +191,122 @@ async function testCarePlansListFilterUnified() {
   );
 }
 
+async function testFilterStatsConsistency() {
+  console.log('\n=== 测试：筛选统计一致性 - stats/total/list 三者一致 ===');
+
+  // ========== 护理计划列表 ==========
+  console.log('\n  --- 护理计划列表 ---');
+
+  // 无筛选条件
+  const allRes = await request('admin', '/care-plans?pageSize=100');
+  const allTotal = allRes.data.total;
+  const allListLen = allRes.data.list.length;
+  const allStats = allRes.data.stats;
+  check(allStats.all === allTotal, `无筛选: stats.all (${allStats.all}) === total (${allTotal})`);
+  check(allTotal === allListLen, `无筛选: total (${allTotal}) === list.length (${allListLen})`);
+  const allStatusSum = Object.keys(allStats).filter(k => k !== 'all' && k !== 'total').reduce((s, k) => s + (allStats[k] || 0), 0);
+  check(allStatusSum === allTotal, `无筛选: 各状态 stats 之和 (${allStatusSum}) === total (${allTotal})`);
+
+  // 按护理级别筛选
+  const lvlRes = await request('admin', '/care-plans?nursing_level=一级护理&pageSize=100');
+  const lvlTotal = lvlRes.data.total;
+  const lvlListLen = lvlRes.data.list.length;
+  const lvlStats = lvlRes.data.stats;
+  check(lvlStats.all === lvlTotal, `护理级别筛选: stats.all (${lvlStats.all}) === total (${lvlTotal})`);
+  check(lvlTotal === lvlListLen, `护理级别筛选: total (${lvlTotal}) === list.length (${lvlListLen})`);
+  check(lvlRes.data.list.every(p => p.nursing_level === '一级护理'), '护理级别筛选结果准确');
+  const lvlStatusSum = Object.keys(lvlStats).filter(k => k !== 'all' && k !== 'total').reduce((s, k) => s + (lvlStats[k] || 0), 0);
+  check(lvlStatusSum === lvlTotal, `护理级别筛选: 各状态 stats 之和 (${lvlStatusSum}) === total (${lvlTotal})`);
+
+  // 按关键词筛选
+  const kwRes = await request('admin', '/care-plans?keyword=王建国&pageSize=100');
+  const kwTotal = kwRes.data.total;
+  const kwListLen = kwRes.data.list.length;
+  const kwStats = kwRes.data.stats;
+  check(kwStats.all === kwTotal, `关键词筛选: stats.all (${kwStats.all}) === total (${kwTotal})`);
+  check(kwTotal === kwListLen, `关键词筛选: total (${kwTotal}) === list.length (${kwListLen})`);
+  check(kwRes.data.list.every(p => p.resident_name === '王建国'), '关键词筛选结果准确');
+  const kwStatusSum = Object.keys(kwStats).filter(k => k !== 'all' && k !== 'total').reduce((s, k) => s + (kwStats[k] || 0), 0);
+  check(kwStatusSum === kwTotal, `关键词筛选: 各状态 stats 之和 (${kwStatusSum}) === total (${kwTotal})`);
+
+  // 按状态筛选
+  const stRes = await request('admin', '/care-plans?status=verification_failed&pageSize=100');
+  const stTotal = stRes.data.total;
+  const stListLen = stRes.data.list.length;
+  const stStats = stRes.data.stats;
+  check(stStats.all === stTotal, `状态筛选: stats.all (${stStats.all}) === total (${stTotal})`);
+  check(stTotal === stListLen, `状态筛选: total (${stTotal}) === list.length (${stListLen})`);
+  check(stRes.data.list.every(p => p.status === 'verification_failed'), '状态筛选结果准确');
+  check(stStats.verification_failed === stTotal, `状态筛选: stats.verification_failed (${stStats.verification_failed}) === total (${stTotal})`);
+  const otherStatusSum = Object.keys(stStats).filter(k => k !== 'all' && k !== 'total' && k !== 'verification_failed').reduce((s, k) => s + (stStats[k] || 0), 0);
+  check(otherStatusSum === 0, `状态筛选: 其他状态 stats 均为 0 (${otherStatusSum})`);
+
+  // 组合筛选：关键词 + 护理级别
+  const comboRes = await request('admin', '/care-plans?keyword=205&nursing_level=一级护理&pageSize=100');
+  const comboTotal = comboRes.data.total;
+  const comboListLen = comboRes.data.list.length;
+  const comboStats = comboRes.data.stats;
+  check(comboStats.all === comboTotal, `组合筛选: stats.all (${comboStats.all}) === total (${comboTotal})`);
+  check(comboTotal === comboListLen, `组合筛选: total (${comboTotal}) === list.length (${comboListLen})`);
+  check(comboRes.data.list.every(p => p.nursing_level === '一级护理' && p.room_no === '205'), '组合筛选结果准确');
+
+  // 角色范围 + 筛选
+  const regFilterRes = await request('registrar', '/care-plans?keyword=王建国&pageSize=100');
+  const regFilterTotal = regFilterRes.data.total;
+  const regFilterStats = regFilterRes.data.stats;
+  check(regFilterStats.all === regFilterTotal, `registrar 筛选: stats.all (${regFilterStats.all}) === total (${regFilterTotal})`);
+  check(regFilterRes.data.list.every(p => p.created_by === userInfos.registrar.id), 'registrar 仅看到自己创建的');
+
+  // ========== 申诉列表 ==========
+  console.log('\n  --- 申诉列表 ---');
+
+  // 无筛选条件
+  const allAppealRes = await request('admin', '/appeals?pageSize=100');
+  const allAppealTotal = allAppealRes.data.total;
+  const allAppealListLen = allAppealRes.data.list.length;
+  const allAppealStats = allAppealRes.data.stats;
+  check(allAppealStats.all === allAppealTotal, `无筛选: stats.all (${allAppealStats.all}) === total (${allAppealTotal})`);
+  check(allAppealTotal === allAppealListLen, `无筛选: total (${allAppealTotal}) === list.length (${allAppealListLen})`);
+  const allAppealStatusSum = Object.keys(allAppealStats).filter(k => k !== 'all' && k !== 'total').reduce((s, k) => s + (allAppealStats[k] || 0), 0);
+  check(allAppealStatusSum === allAppealTotal, `无筛选: 各状态 stats 之和 (${allAppealStatusSum}) === total (${allAppealTotal})`);
+
+  // 按关键词筛选
+  const kwAppealRes = await request('admin', '/appeals?keyword=吴志明&pageSize=100');
+  const kwAppealTotal = kwAppealRes.data.total;
+  const kwAppealListLen = kwAppealRes.data.list.length;
+  const kwAppealStats = kwAppealRes.data.stats;
+  check(kwAppealStats.all === kwAppealTotal, `关键词筛选: stats.all (${kwAppealStats.all}) === total (${kwAppealTotal})`);
+  check(kwAppealTotal === kwAppealListLen, `关键词筛选: total (${kwAppealTotal}) === list.length (${kwAppealListLen})`);
+  check(kwAppealRes.data.list.every(a => a.resident_name === '吴志明'), '关键词筛选结果准确');
+
+  // 按状态筛选（completed）
+  const completedAppealRes = await request('admin', '/appeals?status=completed&pageSize=100');
+  const completedTotal = completedAppealRes.data.total;
+  const completedListLen = completedAppealRes.data.list.length;
+  const completedStats = completedAppealRes.data.stats;
+  check(completedStats.all === completedTotal, `completed 筛选: stats.all (${completedStats.all}) === total (${completedTotal})`);
+  check(completedTotal === completedListLen, `completed 筛选: total (${completedTotal}) === list.length (${completedListLen})`);
+  check(completedAppealRes.data.list.every(a => a.status === 'completed'), 'completed 筛选结果准确');
+  check(completedStats.completed === completedTotal, `completed 筛选: stats.completed (${completedStats.completed}) === total (${completedTotal})`);
+
+  // 按状态筛选（rejected）
+  const rejectedAppealRes = await request('admin', '/appeals?status=rejected&pageSize=100');
+  const rejectedTotal = rejectedAppealRes.data.total;
+  const rejectedListLen = rejectedAppealRes.data.list.length;
+  const rejectedStats = rejectedAppealRes.data.stats;
+  check(rejectedStats.all === rejectedTotal, `rejected 筛选: stats.all (${rejectedStats.all}) === total (${rejectedTotal})`);
+  check(rejectedTotal === rejectedListLen, `rejected 筛选: total (${rejectedTotal}) === list.length (${rejectedListLen})`);
+  check(rejectedAppealRes.data.list.every(a => a.status === 'rejected'), 'rejected 筛选结果准确');
+  check(rejectedStats.rejected === rejectedTotal, `rejected 筛选: stats.rejected (${rejectedStats.rejected}) === total (${rejectedTotal})`);
+
+  // 角色范围 + 筛选（registrar 看不到 rejected）
+  const regAppealRes = await request('registrar', '/appeals?pageSize=100');
+  const regAppealStats = regAppealRes.data.stats;
+  check(regAppealStats.rejected === 0 || regAppealStats.rejected === undefined, `registrar stats 中 rejected 为 0 或不存在`);
+  const regHasRejected = regAppealRes.data.list.some(a => a.status === 'rejected');
+  check(!regHasRejected, `registrar 列表中无 rejected 申诉`);
+}
+
 async function testCarePlansDetailAppealsFilter() {
   console.log('\n=== 测试：护理计划详情 - appeals 按角色过滤 ===');
   const cp002 = (await request('admin', '/care-plans?pageSize=100')).data.list.find(p => p.plan_no === 'CP-2024-0002');
@@ -270,6 +386,7 @@ async function main() {
     await testAppealDetailPlanLink();
     await testAppealResubmitAndCompletePlanStatusCheck();
     await testCarePlansListFilterUnified();
+    await testFilterStatsConsistency();
     await testCarePlansDetailAppealsFilter();
     await testSeedDataConsistency();
   } catch (e) {

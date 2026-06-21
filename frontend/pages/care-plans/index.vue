@@ -38,7 +38,7 @@
       <div
         v-for="s in statCards"
         :key="s.key"
-        @click="filters.status = s.key === 'all' ? '' : s.key; page = 1; fetchList()"
+        @click="handleStatusCardClick(s.key)"
         :class="['card p-4 cursor-pointer transition-all hover:shadow-md', filters.status === (s.key === 'all' ? '' : s.key) ? 'ring-2 ring-primary-500 ring-offset-2' : '']"
       >
         <div class="text-sm text-gray-500">{{ s.label }}</div>
@@ -55,7 +55,7 @@
             type="text"
             class="form-input"
             placeholder="老人姓名 / 计划单号 / 房间号"
-            @keyup.enter="fetchList"
+            @keyup.enter="page = 1; fetchList()"
           />
         </div>
         <div class="w-40">
@@ -72,7 +72,7 @@
             <option v-for="opt in nursingLevelOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
         </div>
-        <button @click="fetchList" class="btn btn-primary btn-sm">查询</button>
+        <button @click="page = 1; fetchList()" class="btn btn-primary btn-sm">查询</button>
         <button @click="resetFilters" class="btn btn-secondary btn-sm">重置</button>
       </div>
     </div>
@@ -495,6 +495,12 @@ const createForm = ref({
 const correctForm = ref({ remark: '' });
 
 const totalPages = computed(() => Math.ceil(total.value / pageSize.value) || 1);
+
+const handleStatusCardClick = (key: string) => {
+  filters.value.status = key === 'all' ? '' : key;
+  page.value = 1;
+  fetchList();
+};
 
 const isAllSelected = computed(() => {
   const selectable = list.value.filter(

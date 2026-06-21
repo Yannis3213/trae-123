@@ -16,7 +16,7 @@
       <div
         v-for="s in statCards"
         :key="s.key"
-        @click="filters.status = s.key === 'all' ? '' : s.key; fetchList()"
+        @click="handleStatusCardClick(s.key)"
         :class="['card p-4 cursor-pointer transition-all hover:shadow-md', filters.status === (s.key === 'all' ? '' : s.key) ? 'ring-2 ring-primary-500 ring-offset-2' : '']"
       >
         <div class="text-sm text-gray-500">{{ s.label }}</div>
@@ -28,11 +28,11 @@
       <div class="flex flex-wrap gap-4 items-end">
         <div class="w-48">
           <label class="form-label">关键词</label>
-          <input v-model="filters.keyword" class="form-input" placeholder="姓名/编号/房间" />
+          <input v-model="filters.keyword" class="form-input" placeholder="姓名/编号/房间" @keyup.enter="fetchList" />
         </div>
         <div class="w-48">
           <label class="form-label">状态</label>
-          <select v-model="filters.status" class="form-input">
+          <select v-model="filters.status" class="form-input" @change="fetchList">
             <option value="">全部状态</option>
             <option v-for="opt in statusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
@@ -367,6 +367,11 @@ const canResubmit = (appeal: any) => {
 const canComplete = (appeal: any) => {
   return hasRole('supervisor', 'reviewer', 'admin') &&
     ['accepted', 'resubmitted'].includes(appeal.status);
+};
+
+const handleStatusCardClick = (key: string) => {
+  filters.value.status = key === 'all' ? '' : key;
+  fetchList();
 };
 
 const fetchList = async () => {

@@ -13,6 +13,13 @@ const APPEAL_STATUS_MAP = {
   rejected: '已驳回',
 };
 
+const PLAN_STATUS_MAP = {
+  pending_verification: '待核验',
+  verifying: '核验中',
+  verification_failed: '核验失败',
+  verification_completed: '核验完成',
+};
+
 const ROLE_APPEAL_SCOPE = {
   registrar: ['submitted', 'pending_correction', 'resubmitted'],
   supervisor: ['submitted', 'accepted', 'pending_correction', 'resubmitted', 'completed'],
@@ -66,22 +73,11 @@ router.get('/', authMiddleware, (req, res) => {
   const totalRow = queryOne(`SELECT COUNT(*) as total FROM appeals a JOIN care_plans cp ON a.care_plan_id = cp.id ${whereSql}`, params);
   const total = totalRow ? totalRow.total : 0;
 
-  const statsWhere = [];
-  const statsParams = [];
-  statsWhere.push(`a.status IN (${allowedStatuses.map(() => '?').join(',')})`);
-  statsParams.push(...allowedStatuses);
-  if (userRole === 'registrar') {
-    statsWhere.push('a.submitter_id = ?');
-    statsParams.push(req.user.id);
-  }
-  if (keyword) {
-    statsWhere.push('(cp.resident_name LIKE ? OR a.appeal_no LIKE ? OR cp.plan_no LIKE ? OR cp.room_no LIKE ?)');
-    statsParams.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
-  }
-  const statsWhereSql = `FROM appeals a JOIN care_plans cp ON a.care_plan_id = cp.id WHERE ${statsWhere.join(' AND ')}`;
-  const statsRaw = query(`SELECT a.status, COUNT(*) as count ${statsWhereSql} GROUP BY a.status`, statsParams);
+  const statsWhereSql = `FROM appeals a JOIN care_plans cp ON a.care_plan_id = cp.id ${whereSql}`;
+  const statsRaw = query(`SELECT a.status, COUNT(*) as count ${statsWhereSql} GROUP BY a.status`, params);
   const stats = {
     total,
+    all: total,
     submitted: 0,
     accepted: 0,
     pending_correction: 0,
@@ -110,12 +106,7 @@ router.get('/', authMiddleware, (req, res) => {
   ).map(item => ({
     ...item,
     status_label: APPEAL_STATUS_MAP[item.status] || item.status,
-    plan_status_label: {
-      pending_verification: '待核验',
-      verifying: '核验中',
-      verification_failed: '核验失败',
-      verification_completed: '核验完成',
-    }[item.plan_status] || item.plan_status,
+    plan_status_label: PLAN_STATUS_MAP[item.plan_status] || item.plan_status,
   }));
 
   res.json({
@@ -160,12 +151,7 @@ router.get('/:id', authMiddleware, (req, res) => {
     appeal: { ...appeal, status_label: APPEAL_STATUS_MAP[appeal.status] },
     plan: {
       ...plan,
-      status_label: {
-        pending_verification: '待核验',
-        verifying: '核验中',
-        verification_failed: '核验失败',
-        verification_completed: '核验完成',
-      }[plan.status] || plan.status,
+      status_label: PLAN_STATUS_MAP[plan.status] || plan.status,
     },
   });
 });
