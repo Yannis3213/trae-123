@@ -1,0 +1,17 @@
+{
+  "name": "live-commerce-after-sales-backend",
+  "version": "1.0.0",
+  "description": "直播电商团队-月底集中处理售后处理单系统 - 后端",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "init-db": "node src/db/init.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.0",
+    "better-sqlite3": "^11.3.0",
+    "hono": "^4.6.0",
+    "jsonwebtoken": "^9.0.2"
+  }
+}

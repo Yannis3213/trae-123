@@ -1,0 +1,107 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background-color: #f5f7fa;
+  color: #303133;
+}
+
+#app {
+  min-height: 100vh;
+}
+
+.page-container {
+  padding: 20px;
+}
+
+.page-header {
+  margin-bottom: 20px;
+}
+
+.page-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.card-wrapper {
+  background: #fff;
+  border-radius: 8px;
+  padding: 20px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.status-tag {
+  padding: 4px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  display: inline-block;
+}
+
+.status-pending_receipt {
+  background: #ecf5ff;
+  color: #409eff;
+}
+
+.status-processing {
+  background: #fdf6ec;
+  color: #e6a23c;
+}
+
+.status-pending_review {
+  background: #f0f9eb;
+  color: #67c23a;
+}
+
+.status-completed {
+  background: #f0f9eb;
+  color: #67c23a;
+}
+
+.status-exception_return {
+  background: #fef0f0;
+  color: #f56c6c;
+}
+
+.status-archived {
+  background: #f4f4f5;
+  color: #909399;
+}
+
+.warning-overdue {
+  background: #fef0f0;
+  color: #f56c6c;
+}
+
+.warning-urgent {
+  background: #fdf6ec;
+  color: #e6a23c;
+}
+
+.warning-normal {
+  background: #ecf5ff;
+  color: #409eff;
+}
+
+.flex-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mb-20 {
+  margin-bottom: 20px;
+}
+
+.mt-20 {
+  margin-top: 20px;
+}
+
+.text-muted {
+  color: #909399;
+  font-size: 13px;
+}
