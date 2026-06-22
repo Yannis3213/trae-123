@@ -74,8 +74,8 @@ def seed():
             planned_check_in=now-timedelta(days=5,hours=10), planned_check_out=now-timedelta(days=2,hours=12),
             check_in_date=now-timedelta(days=5,hours=9,minutes=45), check_out_date=now-timedelta(days=2,hours=13,minutes=10),
             total_amount=5880, paid_amount=5880,
-            status='异常', current_handler='住客登记员', version=4,
-            audit_remark='缺证据：入住登记凭证、退房结算凭证',
+            status='异常', current_handler='住客登记员', version=7,
+            audit_remark='缺证据：入住登记凭证、退房结算凭证；申诉已被驳回补正',
             booking_confirmed=True, check_in_registered=True, check_out_settled=True,
             booking_evidence=json.dumps([{'type':'协议公司预订','url':'/ev/booking/02','note':'ABC公司协议'}]),
             check_in_evidence=json.dumps([]),
@@ -90,6 +90,8 @@ def seed():
         add_audit(o2, registrar2, '预订确认', None, None, '协议公司预订确认')
         add_audit(o2, registrar2, '入住登记', None, None, '客人已入住但凭证未上传')
         add_audit(o2, registrar2, '退房结算', '待确认', '异常', '退房完成但缺入住和退房凭证')
+        add_audit(o2, registrar2, '提交申诉', '异常', '异常', '申诉编号AP202606221004DDD：客人为协议公司高管，入住时走绿色通道，凭证由行政部统一提供')
+        add_audit(o2, reviewer2, '驳回申诉', '异常', '异常', '驳回申诉AP202606221004DDD：行政部统一提供不是理由，请在24小时内补充客人签字的入住登记单和结算确认书')
 
         o3 = GuestOrder(
             order_no='HO20260610100003IJKL',
@@ -98,8 +100,8 @@ def seed():
             planned_check_in=now-timedelta(days=12,hours=14), planned_check_out=now-timedelta(days=9,hours=12),
             check_in_date=now-timedelta(days=12,hours=15), check_out_date=now-timedelta(days=6,hours=10,minutes=30),
             total_amount=1890, paid_amount=1890,
-            status='异常', current_handler='住客登记员', version=5,
-            audit_remark='逾期3天；退回补正中',
+            status='异常', current_handler='住客登记员', version=6,
+            audit_remark='逾期3天，已退回补正；登记员已提交申诉待受理',
             booking_confirmed=True, check_in_registered=True, check_out_settled=True,
             booking_evidence=json.dumps([{'type':'官网预订','url':'/ev/booking/03'}]),
             check_in_evidence=json.dumps([{'type':'身份证','url':'/ev/id/03'}]),
@@ -115,6 +117,7 @@ def seed():
         add_audit(o3, registrar1, '入住登记')
         add_audit(o3, registrar1, '退房结算', '待确认', '异常', '退房但缺结算凭证，已逾期')
         add_audit(o3, auditor1, '退回补正', '异常', '异常', '客房主管退回补正退房凭证')
+        add_audit(o3, registrar1, '提交申诉', '异常', '异常', '申诉编号AP202606201001AAA：客人退房时使用公司转账，凭证到账延迟3天，今日已收到银行回单待上传')
 
         o4 = GuestOrder(
             order_no='HO20260615100004MNOP',
@@ -170,8 +173,8 @@ def seed():
             planned_check_in=now-timedelta(days=3,hours=14), planned_check_out=now-timedelta(days=1,hours=12),
             check_in_date=now-timedelta(days=3,hours=14,minutes=45), check_out_date=now-timedelta(days=1,hours=13,minutes=20),
             total_amount=980, paid_amount=980,
-            status='异常', current_handler='住客审核主管', version=6,
-            audit_remark='复核退回标记异常，需主管处理',
+            status='异常', current_handler='住客审核主管', version=9,
+            audit_remark='复核标记异常：现金收据无财务章、证件模糊；主管已提交申诉并获受理',
             booking_confirmed=True, check_in_registered=True, check_out_settled=True,
             booking_evidence=json.dumps([{'type':'散客预订','url':'/ev/booking/06'}]),
             check_in_evidence=json.dumps([{'type':'证件','url':'/ev/id/06'}]),
@@ -188,6 +191,8 @@ def seed():
         add_audit(o6, registrar2, '退房结算', '待确认', '待确认')
         add_audit(o6, auditor1, '审核办理', '待确认', '待确认', '主管办理通过')
         add_audit(o6, reviewer2, '标记异常', '待确认', '异常', '值班经理发现现金收据无章、证件模糊')
+        add_audit(o6, auditor1, '提交申诉', '异常', '异常', '申诉编号AP202606211002BBB：现金收据已补盖财务专用章，身份证照片已联系客人重新提供清晰版本')
+        add_audit(o6, reviewer1, '受理申诉', '异常', '异常', '受理申诉AP202606211002BBB')
 
         o7 = GuestOrder(
             order_no='HO20260620100007YZAB',
@@ -252,14 +257,14 @@ def seed():
             planned_check_in=now-timedelta(days=10,hours=14), planned_check_out=now-timedelta(days=7,hours=12),
             check_in_date=now-timedelta(days=10,hours=14,minutes=15), check_out_date=now-timedelta(days=4,hours=14,minutes=30),
             total_amount=7200, paid_amount=7200,
-            status='异常', current_handler='住客审核主管', version=8,
-            audit_remark='申诉通过后主管办理中；原逾期4天',
+            status='待确认', current_handler='住客审核主管', version=12,
+            audit_remark='申诉通过后已恢复待确认，待主管办理确认',
             booking_confirmed=True, check_in_registered=True, check_out_settled=True,
             booking_evidence=json.dumps([{'type':'VIP预订','url':'/ev/booking/10'}]),
             check_in_evidence=json.dumps([{'type':'身份证','url':'/ev/id/10'}]),
             check_out_evidence=json.dumps([{'type':'转账凭证','url':'/ev/trans/10','note':'公司转账后补'}]),
-            abnormal_reason='逾期追溯：原逾期4天，申诉通过后待主管办理确认',
-            overdue_days=4,
+            abnormal_reason=None,
+            overdue_days=0,
             created_by=registrar1.display_name,
             created_at=now-timedelta(days=11), updated_at=now-timedelta(hours=8)
         )
@@ -270,6 +275,11 @@ def seed():
         add_audit(o10, registrar1, '退房结算', '待确认', '异常', '退房凭证后补导致逾期4天')
         add_audit(o10, auditor2, '退回补正', '异常', '异常', '退回补正逾期材料')
         add_audit(o10, registrar1, '部分补正', '异常', '异常', '提交转账凭证，仍逾期')
+        add_audit(o10, registrar1, '提交申诉', '异常', '异常', '申诉编号AP202606181003CCC：客人为长住VIP，退房后公司内部流程审批导致转账延迟，实际已到账')
+        add_audit(o10, reviewer2, '驳回申诉', '异常', '异常', '申诉第1次被驳回：需补充VIP协议和到账流水')
+        add_audit(o10, registrar1, '再次提交申诉', '异常', '异常', '申诉AP202606181003CCC第2次提交：已补充VIP情况说明和转账回单')
+        add_audit(o10, reviewer2, '受理申诉', '异常', '异常', '受理申诉AP202606181003CCC')
+        add_audit(o10, reviewer2, '申诉通过', '异常', '待确认', '申诉AP202606181003CCC审批通过')
 
         db.session.flush()
 
@@ -313,14 +323,14 @@ def seed():
             batch_no='BATCH20260615153001',
             operator=auditor1.display_name, operator_role='住客审核主管',
             action='approve', total_count=5, success_count=4, fail_count=1,
-            details=json.dumps({'success_ids':[1,2,3,4],'fails':[{'id':5,'reason':'状态异常不支持批量办理'}]},ensure_ascii=False),
+            details=json.dumps({'success_ids':[1,2,3,4],'fails':[{'id':5,'reason':'状态异常或处理人不支持批量办理'}]},ensure_ascii=False),
             created_at=now-timedelta(days=6,hours=15,minutes=30)
         )
         br2 = BatchResult(
             batch_no='BATCH20260620101502',
             operator=reviewer1.display_name, operator_role='酒店集团复核负责人',
             action='archive', total_count=8, success_count=6, fail_count=2,
-            details=json.dumps({'success_ids':[11,12,13,14,15,16],'fails':[{'id':17,'reason':'异常订单'},{'id':18,'reason':'尚未退房'}]},ensure_ascii=False),
+            details=json.dumps({'success_ids':[11,12,13,14,15,16],'fails':[{'id':17,'reason':'状态异常或处理人不支持批量归档'},{'id':18,'reason':'状态待确认或处理人不支持批量归档'}]},ensure_ascii=False),
             created_at=now-timedelta(days=1,hours=10,minutes=15)
         )
         db.session.add_all([br1, br2])

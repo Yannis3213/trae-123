@@ -289,6 +289,8 @@ def confirm_booking(order_id):
 
     if order.booking_confirmed:
         return jsonify({'code': 400, 'message': '预订已确认，无需重复操作'}), 400
+    if order.current_handler and order.current_handler != '住客登记员':
+        return jsonify({'code': 403, 'message': f'当前订单由{order.current_handler}处理，住客登记员无权操作'}), 403
 
     order.booking_confirmed = True
     order.booking_evidence = json.dumps(evidence, ensure_ascii=False)
@@ -316,6 +318,8 @@ def register_checkin(order_id):
         return jsonify({'code': 400, 'message': '请先完成预订确认'}), 400
     if order.check_in_registered:
         return jsonify({'code': 400, 'message': '入住已登记，无需重复操作'}), 400
+    if order.current_handler and order.current_handler != '住客登记员':
+        return jsonify({'code': 403, 'message': f'当前订单由{order.current_handler}处理，住客登记员无权操作'}), 403
 
     order.check_in_registered = True
     order.check_in_date = datetime.fromisoformat(check_in_date) if check_in_date else datetime.utcnow()
@@ -346,6 +350,8 @@ def settle_checkout(order_id):
         return jsonify({'code': 400, 'message': '请先完成入住登记'}), 400
     if order.check_out_settled:
         return jsonify({'code': 400, 'message': '退房已结算，无需重复操作'}), 400
+    if order.current_handler and order.current_handler != '住客登记员':
+        return jsonify({'code': 403, 'message': f'当前订单由{order.current_handler}处理，住客登记员无权操作'}), 403
 
     order.check_out_settled = True
     order.check_out_date = datetime.fromisoformat(check_out_date) if check_out_date else datetime.utcnow()
@@ -398,8 +404,8 @@ def handle_order(order_id):
     order = db.session.get(GuestOrder, order_id)
     if not order:
         return jsonify({'code': 404, 'message': '订单不存在'}), 404
-    if order.current_handler and order.current_handler != '住客审核主管' and order.current_handler != '住客登记员':
-        return jsonify({'code': 400, 'message': '当前订单处理人不是您的角色'}), 400
+    if order.current_handler not in ['住客审核主管', '住客登记员']:
+        return jsonify({'code': 403, 'message': f'当前订单由{order.current_handler or "已归档"}处理，审核主管无权操作'}), 403
 
     data = request.get_json() or {}
     action_type = data.get('action', '')
@@ -455,6 +461,14 @@ def review_order(order_id):
     order = db.session.get(GuestOrder, order_id)
     if not order:
         return jsonify({'code': 404, 'message': '订单不存在'}), 404
+    if order.status == '异常':
+        if order.current_handler != '住客审核主管':
+            return jsonify({'code': 403, 'message': f'异常订单当前由{order.current_handler}处理，复核负责人需待主管处理后再操作'}), 403
+    elif order.status == '待确认':
+        if order.current_handler != '酒店集团复核负责人':
+            return jsonify({'code': 403, 'message': f'订单当前由{order.current_handler}处理，复核负责人无权操作'}), 403
+    else:
+        return jsonify({'code': 403, 'message': f'订单已归档或状态不支持复核操作'}), 403
 
     data = request.get_json() or {}
     action_type = data.get('action', '')
@@ -500,6 +514,8 @@ def correct_order(order_id):
     order = db.session.get(GuestOrder, order_id)
     if not order:
         return jsonify({'code': 404, 'message': '订单不存在'}), 404
+    if order.current_handler != '住客登记员':
+        return jsonify({'code': 403, 'message': f'订单当前由{order.current_handler or "已归档"}处理，住客登记员仅可在本人担任处理人时补正'}), 403
 
     data = request.get_json() or {}
     booking_evidence = data.get('booking_evidence')
@@ -591,9 +607,9 @@ def batch_handle():
                     add_audit_trail(order.id, user, '批量办理', old_status, order.status, remark or '批量办理通过')
                     success_ids.append(oid)
                 else:
-                    fail_results.append({'id': oid, 'reason': f'状态{order.status}不支持批量办理'})
+                    fail_results.append({'id': oid, 'reason': f'状态{order.status}或处理人{order.current_handler}不支持批量办理'})
             elif role == 'reviewer' and action == 'archive':
-                if order.status == '待确认':
+                if order.status == '待确认' and order.current_handler == '酒店集团复核负责人':
                     old_status = order.status
                     order.status = '已复查'
                     order.current_handler = ''
@@ -602,7 +618,7 @@ def batch_handle():
                     add_audit_trail(order.id, user, '批量归档', old_status, '已复查', remark or '批量复核归档')
                     success_ids.append(oid)
                 else:
-                    fail_results.append({'id': oid, 'reason': f'状态{order.status}不支持批量归档'})
+                    fail_results.append({'id': oid, 'reason': f'状态{order.status}或处理人{order.current_handler}不支持批量归档'})
             else:
                 fail_results.append({'id': oid, 'reason': '操作不支持或权限不足'})
         except Exception as e:
@@ -699,7 +715,11 @@ def submit_appeal(order_id):
     if not order:
         return jsonify({'code': 404, 'message': '订单不存在'}), 404
     if order.status != '异常':
-        return jsonify({'code': 400, 'message': '只有异常订单可申诉'}), 400
+        return jsonify({'code': 400, 'message': '只有异常订单可申诉'}), 404
+
+    expected_handler = ROLES.get(user.role, '')
+    if order.current_handler != expected_handler:
+        return jsonify({'code': 403, 'message': f'异常订单当前由{order.current_handler}处理，仅当前处理人可提交申诉'}), 403
 
     data = request.get_json() or {}
     reason = data.get('reason', '').strip()
@@ -776,6 +796,18 @@ def resubmit_appeal(appeal_id):
         return jsonify({'code': 404, 'message': '申诉不存在'}), 404
     if appeal.appeal_status != '驳回补正':
         return jsonify({'code': 400, 'message': '只有被驳回的申诉可以再次提交'}), 400
+
+    user_handler_name = ROLES.get(user.role, '')
+    is_submitter_self = appeal.submitter == user.display_name and appeal.submitter_role == user_handler_name
+    is_auditor_helping_registrar = (
+        user.role == 'auditor' and appeal.submitter_role == '住客登记员'
+    )
+    if not (is_submitter_self or is_auditor_helping_registrar):
+        return jsonify({'code': 403, 'message': f'仅申诉提交人（{appeal.submitter_role}）或其上级主管可重新提交该申诉'}), 403
+
+    order = appeal.guest_order
+    if order and order.current_handler != user_handler_name:
+        return jsonify({'code': 403, 'message': f'关联订单当前由{order.current_handler}处理，您无权重新提交申诉'}), 403
 
     data = request.get_json() or {}
     reason = data.get('reason', appeal.appeal_reason)

@@ -2,6 +2,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../lib/auth';
+import { useOrderRefresh } from '../../lib/orderRefresh';
 import api, { GuestOrder } from '../../lib/api';
 
 const STATUS_OPTIONS = [
@@ -38,6 +39,7 @@ function statusBadge(s: string) {
 
 export default function OrderList() {
   const { user } = useAuth();
+  const { refreshTrigger, triggerRefresh } = useOrderRefresh();
   const [orders, setOrders] = useState<GuestOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState('');
@@ -66,7 +68,7 @@ export default function OrderList() {
 
   useEffect(() => {
     if (user) loadOrders();
-  }, [user, status, handler]);
+  }, [user, status, handler, refreshTrigger]);
 
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -83,8 +85,8 @@ export default function OrderList() {
     try {
       const r: any = await api.post('/orders/batch', { order_ids: selectedIds, action });
       setBatchMsg(`批量操作完成：成功 ${r.data.success} / 失败 ${r.data.fail}`);
+      triggerRefresh();
       setTimeout(() => setBatchMsg(''), 4000);
-      loadOrders();
     } catch (e: any) {
       alert(e.message || '批量操作失败');
     }
@@ -197,6 +199,7 @@ export default function OrderList() {
                   <th>流程进度</th>
                   <th>状态</th>
                   <th>处理人</th>
+                  <th>版本</th>
                   <th>异常说明</th>
                   <th>操作</th>
                 </tr>
@@ -204,14 +207,14 @@ export default function OrderList() {
               <tbody>
                 {loading && (
                   <tr>
-                    <td colSpan={12} className="text-center text-slate-400 py-8">
+                    <td colSpan={13} className="text-center text-slate-400 py-8">
                       加载中...
                     </td>
                   </tr>
                 )}
                 {!loading && orders.length === 0 && (
                   <tr>
-                    <td colSpan={12} className="text-center text-slate-400 py-8">
+                    <td colSpan={13} className="text-center text-slate-400 py-8">
                       暂无订单数据
                     </td>
                   </tr>
@@ -260,8 +263,8 @@ export default function OrderList() {
                     <td>{statusBadge(o.status)}</td>
                     <td className="text-xs">
                       {o.current_handler || <span className="text-slate-400">已归档</span>}
-                      <div className="text-slate-400 mt-0.5">v{o.version}</div>
                     </td>
+                    <td className="text-xs font-mono text-slate-600">v{o.version}</td>
                     <td className="text-xs max-w-[180px] truncate" title={o.abnormal_reason || ''}>
                       {o.abnormal_reason ? (
                         <span className="text-red-600">{o.abnormal_reason}</span>

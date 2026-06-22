@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../lib/auth';
+import { useOrderRefresh } from '../../lib/orderRefresh';
 import api, { Appeal } from '../../lib/api';
 
 function statusBadge(s: string) {
@@ -14,6 +15,7 @@ function statusBadge(s: string) {
 
 export default function AppealList() {
   const { user } = useAuth();
+  const { refreshTrigger } = useOrderRefresh();
   const [list, setList] = useState<Appeal[]>([]);
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
@@ -25,7 +27,7 @@ export default function AppealList() {
       .catch(() => setList([])).finally(() => setLoading(false));
   };
 
-  useEffect(() => { if (user) load(); }, [user, status]);
+  useEffect(() => { if (user) load(); }, [user, status, refreshTrigger]);
 
   return (
     <div className="card">

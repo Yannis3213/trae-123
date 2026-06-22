@@ -1,4 +1,4 @@
-import DashboardLayout from '../../components/DashboardLayout';
+import DashboardLayout from '../../../components/DashboardLayout';
 import OrderDetail from './OrderDetail';
 
 export default function OrderDetailPage({ params }: { params: { id: string } }) {

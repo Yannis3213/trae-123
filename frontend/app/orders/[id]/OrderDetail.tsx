@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../../lib/auth';
+import { useOrderRefresh } from '../../../lib/orderRefresh';
 import api, { GuestOrder, Evidence } from '../../../lib/api';
 
 function fmtDate(s: string | null) {
@@ -106,6 +107,7 @@ function EvidenceEditor({ title, evidence, onChange, disabled }: EvidenceEditorP
 export default function OrderDetail({ id }: { id: string }) {
   const router = useRouter();
   const { user } = useAuth();
+  const { refreshTrigger, triggerRefresh } = useOrderRefresh();
   const [order, setOrder] = useState<GuestOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'process' | 'evidence' | 'audit' | 'appeal'>('process');
@@ -145,7 +147,7 @@ export default function OrderDetail({ id }: { id: string }) {
 
   useEffect(() => {
     if (user) loadOrder();
-  }, [id, user]);
+  }, [id, user, refreshTrigger]);
 
   const showMsg = (t: 'ok' | 'err', text: string) => {
     setMsg({ type: t, text });
@@ -156,7 +158,7 @@ export default function OrderDetail({ id }: { id: string }) {
     try {
       await fn();
       showMsg('ok', okMsg);
-      loadOrder();
+      triggerRefresh();
     } catch (e: any) {
       showMsg('err', e.message || '操作失败');
     }

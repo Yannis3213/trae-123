@@ -1,10 +1,12 @@
 'use client';
 import { useState, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { useOrderRefresh } from '../../../lib/orderRefresh';
 import api, { Evidence } from '../../../lib/api';
 
 export default function NewOrderForm() {
   const router = useRouter();
+  const { triggerRefresh } = useOrderRefresh();
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
     guest_name: '', id_card: '', phone: '', room_no: '', room_type: '',
@@ -30,6 +32,7 @@ export default function NewOrderForm() {
       };
       if (evidence.length) body.booking_evidence = evidence;
       const r: any = await api.post('/orders', body);
+      triggerRefresh();
       router.push(`/orders/${r.data.id}`);
     } catch (err: any) {
       setError(err.message || '创建失败');

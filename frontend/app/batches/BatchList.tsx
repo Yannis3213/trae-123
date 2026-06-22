@@ -1,21 +1,23 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../lib/auth';
+import { useOrderRefresh } from '../../lib/orderRefresh';
 import api, { BatchResult } from '../../lib/api';
 
 export default function BatchList() {
   const { user } = useAuth();
+  const { refreshTrigger } = useOrderRefresh();
   const [list, setList] = useState<BatchResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [openDetail, setOpenDetail] = useState<number | null>(null);
 
-  useEffect(() => {
-    if (user) {
-      setLoading(true);
-      api.get<any, any>('/batch-results').then((r: any) => r && setList(r.data || []))
-        .catch(() => setList([])).finally(() => setLoading(false));
-    }
-  }, [user]);
+  const load = () => {
+    setLoading(true);
+    api.get<any, any>('/batch-results').then((r: any) => r && setList(r.data || []))
+      .catch(() => setList([])).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { if (user) load(); }, [user, refreshTrigger]);
 
   const actionName = (a: string) => a === 'approve' ? '批量办理提交复核' : a === 'archive' ? '批量归档' : a;
 
