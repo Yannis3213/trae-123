@@ -66,7 +66,7 @@ npm run dev             # 访问 http://localhost:3001
 | 用户名 | 角色 | 权限边界 |
 |--------|------|----------|
 | `client_exec` | 客户执行 | 新建媒介计划单、补正自己的单据（仅 reject_source=creative_return 且 status=待派发 且 need_correction=1）、查看自己发起的单据列表与详情 |
-| `creative_dir` | 创意主管 | 查看「待派发 / 本人处理中」队列、派发（含批量派发，自动过滤逾期和补正中）、正常处理（仅 status=处理中 且本人受理 且 need_correction=0）、退回补正、重新处理（仅 reject_source=director_reject 且 need_correction=1） |
+| `creative_dir` | 创意主管 | 查看「待派发 / 本人处理中」队列、派发（含批量派发，自动过滤逾期和补正中）、正常处理（仅 status=处理中 且本人受理 且 need_correction=0）、退回补正、重新处理（仅 status=处理中 + 本人受理 + need_correction=1 + reject_source=director_reject） |
 | `account_dir` | 客户总监 | 查看「处理中 / 已关闭」单据、复核通过并归档（仅 status=处理中 且 need_correction=0）、复核驳回（需填写驳回原因，仅 status=处理中 且 need_correction=0） |
 
 ---
@@ -161,7 +161,7 @@ Authorization: Bearer <token>
 | POST | `/api/media-plans` | 新建（客户执行） |
 | GET  | `/api/media-plans/{id}` | 详情（按角色鉴权，含全部关联数据） |
 | POST | `/api/media-plans/{id}/dispatch` | 派发（创意主管）—— 状态门禁：status=待派发 且 need_correction=0 |
-| POST | `/api/media-plans/{id}/process` | 处理 / 退回补正（创意主管）—— 状态门禁：status=处理中 + 本人受理 + need_correction=0 + reject_source 非驳回状态 |
+| POST | `/api/media-plans/{id}/process` | 处理 / 退回补正（创意主管）—— 状态门禁：status=处理中 + 本人受理 + need_correction=0 |
 | POST | `/api/media-plans/{id}/correction` | 补正提交（客户执行）—— 状态门禁：status=待派发 + 本人创建 + need_correction=1 + reject_source=creative_return |
 | POST | `/api/media-plans/{id}/reprocess` | 重新处理（创意主管，总监驳回后）—— 状态门禁：status=处理中 + 本人受理 + need_correction=1 + reject_source=director_reject |
 | POST | `/api/media-plans/{id}/review/approve` | 复核通过归档（客户总监）—— 状态门禁：status=处理中 + need_correction=0 |
@@ -222,3 +222,4 @@ trae-123-1/
 │           ├── home-page.js    # 队列首页 + 真实摘要侧栏 + 批量操作
 │           └── plan-detail.js  # 详情（7 个 Tab + 各角色操作 + 驳回原因输入）
 └── README.md
+```

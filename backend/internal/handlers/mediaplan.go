@@ -322,14 +322,19 @@ func DispatchPlan(w http.ResponseWriter, r *http.Request) {
 
 	id := chi.URLParam(r, "id")
 	var plan models.MediaPlan
-	row := database.DB.QueryRow("SELECT id, status FROM media_plans WHERE id = ?", id)
-	err := row.Scan(&plan.ID, &plan.Status)
+	var needCorrection sql.NullBool
+	row := database.DB.QueryRow("SELECT id, status, need_correction FROM media_plans WHERE id = ?", id)
+	err := row.Scan(&plan.ID, &plan.Status, &needCorrection)
 	if err != nil {
 		http.Error(w, "单据不存在", http.StatusNotFound)
 		return
 	}
 	if plan.Status != models.StatusPendingDispatch {
 		http.Error(w, "当前状态不能派发", http.StatusBadRequest)
+		return
+	}
+	if needCorrection.Valid && needCorrection.Bool {
+		http.Error(w, "该单据正在补正中，需先完成补正后再派发", http.StatusBadRequest)
 		return
 	}
 
@@ -363,8 +368,10 @@ func ProcessPlan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var status, assignee string
-	row := database.DB.QueryRow("SELECT status, assignee FROM media_plans WHERE id = ?", id)
-	err := row.Scan(&status, &assignee)
+	var needCorrection sql.NullBool
+	var rejectSource sql.NullString
+	row := database.DB.QueryRow("SELECT status, assignee, need_correction, reject_source FROM media_plans WHERE id = ?", id)
+	err := row.Scan(&status, &assignee, &needCorrection, &rejectSource)
 	if err != nil {
 		http.Error(w, "单据不存在", http.StatusNotFound)
 		return
@@ -373,10 +380,26 @@ func ProcessPlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无权处理该单据", http.StatusForbidden)
 		return
 	}
+	if needCorrection.Valid && needCorrection.Bool {
+		if rejectSource.Valid && rejectSource.String == models.RejectSourceDirectorReject {
+			http.Error(w, "该单据为客户总监复核驳回，需执行「重新处理」操作", http.StatusBadRequest)
+			return
+		}
+		if rejectSource.Valid && rejectSource.String == models.RejectSourceCreativeReturn {
+			http.Error(w, "该单据正在待客户执行补正，不能处理", http.StatusBadRequest)
+			return
+		}
+		http.Error(w, "该单据处于待补正状态，不能处理", http.StatusBadRequest)
+		return
+	}
 
 	now := time.Now()
 
 	if req.Action == "return_correction" {
+		if req.Remark == "" {
+			http.Error(w, "退回补正原因不能为空", http.StatusBadRequest)
+			return
+		}
 		_, err = database.DB.Exec(`UPDATE media_plans
 			SET status = ?, need_correction = 1, last_correction = ?, reject_source = ?, updated_at = ? WHERE id = ?`,
 			models.StatusPendingDispatch, req.Remark, models.RejectSourceCreativeReturn, now, id)
@@ -391,6 +414,10 @@ func ProcessPlan(w http.ResponseWriter, r *http.Request) {
 			corrID, id, user.UserID, user.Name, "退回补正", req.Remark, models.RejectSourceCreativeReturn, false, now)
 
 	} else if req.Action == "submit_review" {
+		if req.Outcome == "" {
+			http.Error(w, "处理结果不能为空", http.StatusBadRequest)
+			return
+		}
 		_, err = database.DB.Exec(`UPDATE media_plans
 			SET outcome = ?, status = ?, updated_at = ? WHERE id = ?`,
 			req.Outcome, models.StatusProcessing, now, id)
@@ -426,10 +453,11 @@ func SubmitCorrection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var createdBy string
+	var createdBy, status string
 	var rejectSource sql.NullString
-	row := database.DB.QueryRow("SELECT created_by, reject_source FROM media_plans WHERE id = ?", id)
-	err := row.Scan(&createdBy, &rejectSource)
+	var needCorrection sql.NullBool
+	row := database.DB.QueryRow("SELECT created_by, status, reject_source, need_correction FROM media_plans WHERE id = ?", id)
+	err := row.Scan(&createdBy, &status, &rejectSource, &needCorrection)
 	if err != nil {
 		http.Error(w, "单据不存在", http.StatusNotFound)
 		return
@@ -438,8 +466,16 @@ func SubmitCorrection(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "只能补正自己创建的单据", http.StatusForbidden)
 		return
 	}
-	if rejectSource.Valid && rejectSource.String == models.RejectSourceDirectorReject {
-		http.Error(w, "该单据为客户总监复核驳回，需由创意主管重新处理", http.StatusForbidden)
+	if status != models.StatusPendingDispatch {
+		http.Error(w, "当前状态不能补正", http.StatusBadRequest)
+		return
+	}
+	if !needCorrection.Valid || !needCorrection.Bool {
+		http.Error(w, "该单据无需补正", http.StatusBadRequest)
+		return
+	}
+	if !rejectSource.Valid || rejectSource.String != models.RejectSourceCreativeReturn {
+		http.Error(w, "该单据不是创意主管退回补正，不能执行客户补正", http.StatusBadRequest)
 		return
 	}
 
@@ -535,8 +571,10 @@ func ReviewPlan(w http.ResponseWriter, r *http.Request) {
 	action := chi.URLParam(r, "action")
 
 	var status string
-	row := database.DB.QueryRow("SELECT status FROM media_plans WHERE id = ?", id)
-	err := row.Scan(&status)
+	var needCorrection sql.NullBool
+	var rejectSource sql.NullString
+	row := database.DB.QueryRow("SELECT status, need_correction, reject_source FROM media_plans WHERE id = ?", id)
+	err := row.Scan(&status, &needCorrection, &rejectSource)
 	if err != nil {
 		http.Error(w, "单据不存在", http.StatusNotFound)
 		return
@@ -545,15 +583,24 @@ func ReviewPlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "当前状态不能复核", http.StatusBadRequest)
 		return
 	}
+	if needCorrection.Valid && needCorrection.Bool {
+		if rejectSource.Valid && rejectSource.String == models.RejectSourceDirectorReject {
+			http.Error(w, "该单据已被驳回，需由创意主管重新处理后才能再次复核", http.StatusBadRequest)
+			return
+		}
+		if rejectSource.Valid && rejectSource.String == models.RejectSourceCreativeReturn {
+			http.Error(w, "该单据正在待客户执行补正，不能复核", http.StatusBadRequest)
+			return
+		}
+		http.Error(w, "该单据处于待补正状态，不能复核", http.StatusBadRequest)
+		return
+	}
 
 	var reqBody struct {
 		Remark string `json:"remark"`
 	}
 	json.NewDecoder(r.Body).Decode(&reqBody)
 	rejectReason := reqBody.Remark
-	if rejectReason == "" {
-		rejectReason = "复核被驳回，请重新处理"
-	}
 
 	now := time.Now()
 
@@ -566,6 +613,10 @@ func ReviewPlan(w http.ResponseWriter, r *http.Request) {
 		addTrack(id, user.UserID, user.Name, "复核通过并归档", "客户总监复核通过",
 			models.StatusProcessing, models.StatusClosed)
 	} else if action == "reject" {
+		if rejectReason == "" {
+			http.Error(w, "驳回原因不能为空", http.StatusBadRequest)
+			return
+		}
 		_, err = database.DB.Exec(`UPDATE media_plans
 			SET need_correction = 1, last_correction = ?, reject_source = ?, updated_at = ? WHERE id = ?`,
 			rejectReason, models.RejectSourceDirectorReject, now, id)
@@ -608,8 +659,9 @@ func BatchDispatch(w http.ResponseWriter, r *http.Request) {
 	for _, id := range req.IDs {
 		var status string
 		var isOverdue sql.NullBool
-		row := database.DB.QueryRow("SELECT status, is_overdue FROM media_plans WHERE id = ?", id)
-		err := row.Scan(&status, &isOverdue)
+		var needCorrection sql.NullBool
+		row := database.DB.QueryRow("SELECT status, is_overdue, need_correction FROM media_plans WHERE id = ?", id)
+		err := row.Scan(&status, &isOverdue, &needCorrection)
 		if err != nil {
 			failedIDs = append(failedIDs, id)
 			continue
@@ -619,6 +671,10 @@ func BatchDispatch(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if isOverdue.Valid && isOverdue.Bool {
+			failedIDs = append(failedIDs, id)
+			continue
+		}
+		if needCorrection.Valid && needCorrection.Bool {
 			failedIDs = append(failedIDs, id)
 			continue
 		}

@@ -334,7 +334,8 @@ class PlanDetail extends LitElement {
 
   canDispatch() {
     return this.user.role === ROLES.CREATIVE_DIR &&
-      this.data?.plan?.status === '待派发'
+      this.data?.plan?.status === '待派发' &&
+      !this.data?.plan?.need_correction
   }
 
   canProcess() {
@@ -354,6 +355,7 @@ class PlanDetail extends LitElement {
 
   canCorrection() {
     return this.user.role === ROLES.CLIENT_EXEC &&
+      this.data?.plan?.status === '待派发' &&
       this.data?.plan?.need_correction &&
       this.data?.plan?.created_by === this.user.id &&
       this.data?.plan?.reject_source === REJECT_SOURCE.CREATIVE_RETURN

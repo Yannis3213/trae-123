@@ -355,7 +355,7 @@ class HomePage extends LitElement {
                     ?disabled=${!this.canBatchDispatch()}>
                     批量派发处理 (${this.selectedIds.length})
                   </button>
-                  <span style="color:#999;margin-left:8px;font-size:12px;">注：逾期单据无法整批放行</span>`
+                  <span style="color:#999;margin-left:8px;font-size:12px;">注：逾期及补正中单据无法整批放行</span>`
                 : ''}
             </div>
           </div>
@@ -380,7 +380,7 @@ class HomePage extends LitElement {
                         ? html`<th style="width:36px;"><input type="checkbox"
                             @change=${e => {
                               if (e.target.checked) {
-                                this.selectedIds = this.plans.filter(p => p.status === '待派发' && !p.is_overdue).map(p => p.id)
+                                this.selectedIds = this.plans.filter(p => p.status === '待派发' && !p.is_overdue && !p.need_correction).map(p => p.id)
                               } else {
                                 this.selectedIds = []
                               }
@@ -404,9 +404,10 @@ class HomePage extends LitElement {
                               ${p.status === '待派发'
                                 ? html`<input type="checkbox"
                                     ?checked=${this.selectedIds.includes(p.id)}
-                                    ?disabled=${p.is_overdue}
+                                    ?disabled=${p.is_overdue || p.need_correction}
                                     @change=${() => this.toggleSelect(p.id)}>
-                                  ${p.is_overdue ? html`<span title="逾期单据不能批量放行" style="color:#999;font-size:11px;">逾期</span>` : ''}`
+                                  ${p.is_overdue ? html`<span title="逾期单据不能批量放行" style="color:#999;font-size:11px;">逾期</span>` : ''}
+                                  ${p.need_correction ? html`<span title="补正中单据不能批量派发" style="color:#999;font-size:11px;margin-left:4px;">补正中</span>` : ''}`
                                 : ''}
                             </td>`
                           : ''}

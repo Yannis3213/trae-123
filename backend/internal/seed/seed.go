@@ -197,7 +197,7 @@ func SeedData(db *sql.DB) {
 			}{
 				{userIDs["client_exec"], "王执行", "创建媒介计划单", "客户执行发起", "", "待派发", -12},
 				{userIDs["creative_director"], "李创意", "派发并开始处理", "创意主管领取处理", "待派发", "处理中", -10},
-				{userIDs["creative_director"], "李创意", "处理完成提交复核", "素材和投放策略初稿完成，提交复核", "处理中", "处理中", -4},
+				{userIDs["creative_director"], "李创意", "处理完成提交复核", "创意方案已完成，提交复核", "处理中", "处理中", -3},
 				{userIDs["account_director"], "张总监", "复核驳回", "创意素材版权归属不明确，且投放平台与策略文档有冲突，请核实后重新提交", "处理中", "处理中", -1},
 			},
 			corrections: []struct {
@@ -304,8 +304,8 @@ func SeedData(db *sql.DB) {
 
 		reviewID := uuid.New().String()
 		impressions := int64(5000000 + i*1200000)
-		clickRate := 2.5 + float64(i)*0.35
-		convRate := 1.2 + float64(i)*0.18
+		clickRate := 2.5 + float64(i)*0.18
+		convRate := 0.8 + float64(i)*0.05
 		effectSummary := fmt.Sprintf("曝光%d次，CTR %.1f%%，CVR %.1f%%", impressions, clickRate, convRate)
 		_, err = tx.Exec(`INSERT OR IGNORE INTO effect_reviews
 			(id, media_plan_id, impressions, click_rate, conversion_rate, summary)
