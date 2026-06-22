@@ -404,8 +404,8 @@ def handle_order(order_id):
     order = db.session.get(GuestOrder, order_id)
     if not order:
         return jsonify({'code': 404, 'message': '订单不存在'}), 404
-    if order.current_handler not in ['住客审核主管', '住客登记员']:
-        return jsonify({'code': 403, 'message': f'当前订单由{order.current_handler or "已归档"}处理，审核主管无权操作'}), 403
+    if order.current_handler != '住客审核主管':
+        return jsonify({'code': 403, 'message': f'当前订单由{order.current_handler or "已归档"}处理，仅处理人为住客审核主管时方可办理'}), 403
 
     data = request.get_json() or {}
     action_type = data.get('action', '')
@@ -598,7 +598,7 @@ def batch_handle():
                 continue
 
             if role == 'auditor' and action == 'approve':
-                if order.status == '待确认' and order.current_handler in ['住客审核主管', '住客登记员']:
+                if order.status == '待确认' and order.current_handler == '住客审核主管':
                     old_status = order.status
                     order.status = '待确认'
                     order.current_handler = '酒店集团复核负责人'

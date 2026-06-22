@@ -248,6 +248,15 @@ export default function OrderDetail({ id }: { id: string }) {
   const isReviewer = user?.role === 'reviewer';
   const reviewed = order.status === '已复查';
 
+  const currentHandler = order.current_handler || '';
+  const myHandlerName = isRegistrar ? '住客登记员' : isAuditor ? '住客审核主管' : isReviewer ? '酒店集团复核负责人' : '';
+  const isMyTurn = currentHandler === myHandlerName;
+  const auditorCanHandle = isAuditor && currentHandler === '住客审核主管';
+  const reviewerCanHandle = isReviewer && (
+    currentHandler === '酒店集团复核负责人' ||
+    (order.status === '异常' && currentHandler === '住客审核主管')
+  );
+
   return (
     <div className="space-y-4">
       {msg && (
@@ -271,7 +280,14 @@ export default function OrderDetail({ id }: { id: string }) {
           </div>
           <div className="text-right text-xs text-slate-500 space-y-0.5">
             <div>发起: {order.created_by} · {fmtDate(order.created_at)}</div>
-            <div>当前处理人: <span className="text-slate-700 font-medium">{order.current_handler || '无（已归档）'}</span></div>
+            <div>
+              当前处理人:
+              {isMyTurn ? (
+                <span className="text-green-700 font-semibold ml-1">👉 {currentHandler}（我的待办）</span>
+              ) : (
+                <span className="text-slate-700 font-medium ml-1">{currentHandler || '无（已归档）'}</span>
+              )}
+            </div>
           </div>
         </div>
         <div className="card-body">
@@ -327,7 +343,7 @@ export default function OrderDetail({ id }: { id: string }) {
 
           {tab === 'process' && (
             <div className="pt-4 space-y-5">
-              {!reviewed && isRegistrar && (
+              {!reviewed && isRegistrar && isMyTurn && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                   <div className="card">
                     <div className="card-header !py-3">
@@ -425,7 +441,7 @@ export default function OrderDetail({ id }: { id: string }) {
                 </div>
               )}
 
-              {!reviewed && isAuditor && (
+              {!reviewed && auditorCanHandle && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="card border-purple-200 bg-purple-50/40">
                     <div className="card-header !py-3">
@@ -458,7 +474,7 @@ export default function OrderDetail({ id }: { id: string }) {
                 </div>
               )}
 
-              {!reviewed && isReviewer && (
+              {!reviewed && reviewerCanHandle && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="card border-amber-200 bg-amber-50/40">
                     <div className="card-header !py-3">
@@ -508,7 +524,7 @@ export default function OrderDetail({ id }: { id: string }) {
             <div className="pt-4 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-700">异常申诉记录（提交 → 受理 → 驳回补正 → 再次提交）</h3>
-                {(isRegistrar || isAuditor) && order.status === '异常' && !reviewed && (
+                {(isRegistrar || isAuditor) && order.status === '异常' && !reviewed && isMyTurn && (
                   <button onClick={() => setAppealOpen(true)} className="btn-primary !py-1.5 text-xs">
                     + 发起异常申诉
                   </button>
@@ -603,7 +619,7 @@ export default function OrderDetail({ id }: { id: string }) {
                           审批通过（恢复待确认）
                         </button>
                       )}
-                      {(isRegistrar || isAuditor) && a.appeal_status === '驳回补正' && (
+                      {((isRegistrar && a.submitter_role === '住客登记员') || (isAuditor && (a.submitter_role === '住客审核主管' || a.submitter_role === '住客登记员'))) && a.appeal_status === '驳回补正' && isMyTurn && (
                         <>
                           <input
                             className="input !py-1.5 text-xs flex-1 min-w-[200px]"

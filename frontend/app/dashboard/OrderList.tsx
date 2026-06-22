@@ -70,13 +70,30 @@ export default function OrderList() {
     if (user) loadOrders();
   }, [user, status, handler, refreshTrigger]);
 
+  const handlerOptions = useMemo(() => HANDLER_OPTIONS[user?.role || 'registrar'] || [], [user]);
+
+  const canBatchApprove = user?.role === 'auditor';
+  const canBatchArchive = user?.role === 'reviewer';
+
+  const canBatchOrder = (o: GuestOrder) => {
+    if (canBatchApprove) {
+      return o.status === '待确认' && o.current_handler === '住客审核主管';
+    }
+    if (canBatchArchive) {
+      return o.status === '待确认' && o.current_handler === '酒店集团复核负责人';
+    }
+    return false;
+  };
+
+  const batchableOrders = orders.filter(canBatchOrder);
+
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
   const toggleAll = () => {
-    if (selectedIds.length === orders.length) setSelectedIds([]);
-    else setSelectedIds(orders.map((o) => o.id));
+    if (selectedIds.length === batchableOrders.length && batchableOrders.length > 0) setSelectedIds([]);
+    else setSelectedIds(batchableOrders.map((o) => o.id));
   };
 
   const doBatch = async (action: string) => {
@@ -91,11 +108,6 @@ export default function OrderList() {
       alert(e.message || '批量操作失败');
     }
   };
-
-  const handlerOptions = useMemo(() => HANDLER_OPTIONS[user?.role || 'registrar'] || [], [user]);
-
-  const canBatchApprove = user?.role === 'auditor';
-  const canBatchArchive = user?.role === 'reviewer';
 
   return (
     <div className="space-y-4">
@@ -158,10 +170,11 @@ export default function OrderList() {
               <label className="flex items-center gap-2 text-slate-700">
                 <input
                   type="checkbox"
-                  checked={selectedIds.length > 0 && selectedIds.length === orders.length}
+                  checked={selectedIds.length > 0 && selectedIds.length === batchableOrders.length && batchableOrders.length > 0}
                   onChange={toggleAll}
+                  disabled={batchableOrders.length === 0}
                 />
-                已选 {selectedIds.length} / {orders.length}
+                已选 {selectedIds.length} / 可批量 {batchableOrders.length}（共 {orders.length}）
               </label>
               <span className="text-slate-300">|</span>
               {canBatchApprove && (
@@ -227,6 +240,8 @@ export default function OrderList() {
                           type="checkbox"
                           checked={selectedIds.includes(o.id)}
                           onChange={() => toggleSelect(o.id)}
+                          disabled={!canBatchOrder(o)}
+                          className={!canBatchOrder(o) ? 'opacity-40 cursor-not-allowed' : ''}
                         />
                       </td>
                     )}
