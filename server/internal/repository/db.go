@@ -200,6 +200,7 @@ func seedData(db *sql.DB) error {
 		{"purchaser1", "purchaser", "赵采购"},
 		{"store_mgr1", "store_manager", "钱店长"},
 		{"area_sup1", "area_supervisor", "孙督导"},
+		{"system", "system", "系统"},
 	}
 
 	userIDs := make([]int64, len(users))
@@ -268,7 +269,7 @@ func seedData(db *sql.DB) error {
 		{orderIDs[3], "supplementary", "review_manager", userIDs[2], "2026-06-06 10:00:00", "复核通过"},
 		{orderIDs[3], "supplementary", "review_manager", userIDs[2], "2026-06-07 09:00:00", "归档完成，采购流程结束"},
 		{orderIDs[4], "original", "registrar", userIDs[0], "2026-06-08 09:30:00", "提交生鲜采购单，包含有机生菜、冰鲜带鱼、优质鸡肉"},
-		{orderIDs[4], "supplementary", "audit_supervisor", userIDs[1], "2026-06-08 16:00:00", "审核不通过，冷链资质证明缺失"},
+		{orderIDs[4], "supplementary", "audit_supervisor", userIDs[1], "2026-06-08 16:00:00", "审核不通过，冷链运输资质证明缺失"},
 		{orderIDs[5], "original", "registrar", userIDs[0], "2026-06-10 10:20:00", "提交生鲜采购单，包含有机青椒、有机黄瓜、鲜牛奶"},
 		{orderIDs[6], "original", "registrar", userIDs[0], "2026-06-12 11:00:00", "提交生鲜采购单，包含有机茄子、有机芹菜、鲜羊肉"},
 		{orderIDs[6], "supplementary", "audit_supervisor", userIDs[1], "2026-06-12 15:30:00", "鲜羊肉价格异常高于市场均价30%，作退回处理"},
@@ -278,9 +279,9 @@ func seedData(db *sql.DB) error {
 		{orderIDs[9], "original", "store_manager", userIDs[4], "2026-06-18 10:30:00", "提交生鲜采购单，包含有机洋葱、进口车厘子"},
 		{orderIDs[9], "supplementary", "audit_supervisor", userIDs[1], "2026-06-18 16:00:00", "审核通过"},
 		{orderIDs[10], "original", "registrar", userIDs[0], "2026-06-19 09:00:00", "提交生鲜采购单，包含有机娃娃菜、精品五花肉"},
-		{orderIDs[10], "supplementary", "audit_supervisor", userIDs[1], "2026-06-19 15:00:00", "供应商到货逾期超过48小时"},
+		{orderIDs[10], "supplementary", "audit_supervisor", userIDs[1], "2026-06-19 15:00:00", "供应商到货逾期超过48小时，蔬菜部分已不新鲜"},
 		{orderIDs[11], "original", "registrar", userIDs[0], "2026-06-20 10:00:00", "提交生鲜采购单，包含有机西红柿、优质牛腩"},
-		{orderIDs[11], "supplementary", "audit_supervisor", userIDs[1], "2026-06-20 16:00:00", "并发更新冲突，订单已被其他操作员修改"},
+		{orderIDs[11], "supplementary", "system", userIDs[6], "2026-06-20 16:00:00", "并发更新冲突，订单已被其他操作员修改"},
 	}
 
 	recordIDs := make([]int64, len(records))
@@ -382,7 +383,7 @@ func seedData(db *sql.DB) error {
 		{orderIDs[10], "create", userIDs[0], "张登记", "registrar", "2026-06-19 09:00:00", "创建采购单XS202606190001"},
 		{orderIDs[10], "verify_fail", userIDs[1], "李审核", "audit_supervisor", "2026-06-19 15:00:00", "供应商到货逾期超过48小时"},
 		{orderIDs[11], "create", userIDs[0], "张登记", "registrar", "2026-06-20 10:00:00", "创建采购单XS202606200001"},
-		{orderIDs[11], "verify_fail", userIDs[1], "李审核", "audit_supervisor", "2026-06-20 16:00:00", "并发更新冲突，订单已被其他操作员修改"},
+		{orderIDs[11], "verify_fail", userIDs[6], "系统", "system", "2026-06-20 16:00:00", "系统自动记录并发冲突"},
 	}
 
 	traceIDs := make([]int64, len(traces))
@@ -409,9 +410,9 @@ func seedData(db *sql.DB) error {
 		occurredAt  string
 		resolved    bool
 	}{
-		{orderIDs[4], verifyFailTraceIDs[orderIDs[4]], "missing_material", "冷链资质证明缺失", "2026-06-08 16:00:00", false},
+		{orderIDs[4], verifyFailTraceIDs[orderIDs[4]], "missing_material", "冷链运输资质证明缺失", "2026-06-08 16:00:00", false},
 		{orderIDs[6], verifyFailTraceIDs[orderIDs[6]], "returned", "鲜羊肉价格异常高于市场均价30%，作退回处理", "2026-06-12 15:30:00", false},
-		{orderIDs[10], verifyFailTraceIDs[orderIDs[10]], "overdue", "供应商到货逾期超过48小时", "2026-06-19 15:00:00", false},
+		{orderIDs[10], verifyFailTraceIDs[orderIDs[10]], "overdue", "供应商到货逾期超过48小时，蔬菜部分已不新鲜", "2026-06-19 15:00:00", false},
 		{orderIDs[11], verifyFailTraceIDs[orderIDs[11]], "concurrent_conflict", "并发更新冲突，订单已被其他操作员修改", "2026-06-20 16:00:00", false},
 	}
 
@@ -442,11 +443,11 @@ func seedData(db *sql.DB) error {
 		{orderIDs[3], "supplier_quote", "供应商证照齐全", userIDs[1], "2026-06-05 13:00:00"},
 		{orderIDs[3], "arrival_inspection", "复核通过，质量达标", userIDs[2], "2026-06-06 10:00:00"},
 		{orderIDs[3], "purchase_order", "采购流程完整，归档保存", userIDs[2], "2026-06-07 09:00:00"},
-		{orderIDs[4], "supplier_quote", "冷链资质证明缺失", userIDs[1], "2026-06-08 16:00:00"},
+		{orderIDs[4], "supplier_quote", "冷链运输资质证明缺失", userIDs[1], "2026-06-08 16:00:00"},
 		{orderIDs[6], "supplier_quote", "鲜羊肉价格异常高于市场均价30%，作退回处理", userIDs[1], "2026-06-12 15:30:00"},
 		{orderIDs[7], "supplier_quote", "审核通过，资料齐全", userIDs[1], "2026-06-15 14:00:00"},
 		{orderIDs[9], "supplier_quote", "审核通过", userIDs[1], "2026-06-18 16:00:00"},
-		{orderIDs[10], "supplier_quote", "供应商到货逾期超过48小时", userIDs[1], "2026-06-19 15:00:00"},
+		{orderIDs[10], "supplier_quote", "供应商到货逾期超过48小时，蔬菜部分已不新鲜", userIDs[1], "2026-06-19 15:00:00"},
 		{orderIDs[11], "supplier_quote", "并发更新冲突，订单已被其他操作员修改", userIDs[1], "2026-06-20 16:00:00"},
 	}
 
@@ -475,9 +476,9 @@ func seedData(db *sql.DB) error {
 		{orderIDs[1], evidenceIDs[0], "营业执照.jpg", "/uploads/1/business_license.jpg", "supplier_quote", userIDs[1], "2026-06-02 14:00:00"},
 		{orderIDs[2], evidenceIDs[1], "食品检测报告.pdf", "/uploads/2/food_test_report.pdf", "supplier_quote", userIDs[1], "2026-06-03 15:30:00"},
 		{orderIDs[2], evidenceIDs[2], "到货检验单.pdf", "/uploads/2/arrival_inspection.pdf", "arrival_inspection", userIDs[2], "2026-06-04 09:00:00"},
-		{orderIDs[4], evidenceIDs[6], "冷链资质缺失说明.pdf", "/uploads/4/cold_chain_missing.pdf", "supplier_quote", userIDs[1], "2026-06-08 16:00:00"},
-		{orderIDs[6], evidenceIDs[7], "价格对比报告.pdf", "/uploads/6/price_comparison.pdf", "supplier_quote", userIDs[1], "2026-06-12 15:30:00"},
-		{orderIDs[10], evidenceIDs[10], "到货延误说明.pdf", "/uploads/10/delivery_delay.pdf", "supplier_quote", userIDs[1], "2026-06-19 15:00:00"},
+		{orderIDs[4], evidenceIDs[6], "冷链资质证明.pdf", "/uploads/4/cold_chain_missing.pdf", "supplier_quote", userIDs[1], "2026-06-08 16:00:00"},
+		{orderIDs[6], evidenceIDs[7], "价格对比分析报告.pdf", "/uploads/6/price_comparison.pdf", "supplier_quote", userIDs[1], "2026-06-12 15:30:00"},
+		{orderIDs[10], evidenceIDs[10], "到货延误确认单.pdf", "/uploads/10/delivery_delay.pdf", "supplier_quote", userIDs[1], "2026-06-19 15:00:00"},
 		{orderIDs[11], evidenceIDs[11], "并发操作日志.txt", "/uploads/11/concurrent_log.txt", "supplier_quote", userIDs[1], "2026-06-20 16:00:00"},
 	}
 

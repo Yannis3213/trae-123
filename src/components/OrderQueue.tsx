@@ -10,7 +10,7 @@ import EvidenceDrawer from '@/components/EvidenceDrawer'
 import RoleGuard from '@/components/RoleGuard'
 import AbnormalSamples from '@/components/AbnormalSamples'
 import { api } from '@/api/client'
-import type { EvidenceSummary } from '@/types'
+import type { EvidenceSummary, FailureType } from '@/types'
 
 const STATUS_OPTIONS = [
   { value: '', label: '全部' },
@@ -35,6 +35,13 @@ const ABNORMAL_TAGS = [
   { value: 'returned', label: '退回', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30' },
   { value: 'concurrent_conflict', label: '并发冲突', color: 'bg-purple-500/20 text-purple-400 border-purple-500/30' },
 ]
+
+const FAILURE_TYPE_LABELS: Record<FailureType, { label: string; className: string }> = {
+  missing_material: { label: '缺材料', className: 'bg-amber-500/20 text-amber-400 border-amber-500/30' },
+  overdue: { label: '逾期', className: 'bg-red-500/20 text-red-400 border-red-500/30' },
+  returned: { label: '退回', className: 'bg-orange-500/20 text-orange-400 border-orange-500/30' },
+  concurrent_conflict: { label: '并发冲突', className: 'bg-purple-500/20 text-purple-400 border-purple-500/30' },
+}
 
 export default function OrderQueue() {
   const {
@@ -69,7 +76,22 @@ export default function OrderQueue() {
   }
 
   const totalPages = Math.ceil(total / pageSize)
-  const allSelected = orders.length > 0 && orders.every(o => selectedIds.has(o.id))
+  const selectableOrders = orders.filter(o => !o.is_demo)
+  const allSelected = selectableOrders.length > 0 && selectableOrders.every(o => selectedIds.has(o.id))
+
+  const handleToggleSelectAll = () => {
+    const selectableIds = selectableOrders.map(o => o.id)
+    if (allSelected) {
+      clearSelection()
+    } else {
+      useOrderStore.setState({ selectedIds: new Set(selectableIds) })
+    }
+  }
+
+  const handleToggleSelect = (id: number, isDemo: boolean | undefined) => {
+    if (isDemo) return
+    toggleSelect(id)
+  }
 
   return (
     <div className="pb-16">
@@ -176,7 +198,7 @@ export default function OrderQueue() {
                     <input
                       type="checkbox"
                       checked={allSelected}
-                      onChange={toggleSelectAll}
+                      onChange={handleToggleSelectAll}
                       className="rounded bg-gray-700 border-gray-600 text-emerald-500 focus:ring-emerald-500"
                     />
                   </th>
@@ -194,16 +216,27 @@ export default function OrderQueue() {
               {orders.map((order) => (
                 <tr
                   key={order.id}
-                  className={`border-l-4 ${STATUS_BORDER_COLORS[order.status]} border-b border-gray-700/50 hover:bg-gray-700/30 cursor-pointer transition-colors`}
+                  className={`border-l-4 ${STATUS_BORDER_COLORS[order.status]} border-b border-gray-700/50 hover:bg-gray-700/30 cursor-pointer transition-colors relative ${order.is_demo ? 'opacity-75' : ''}`}
                   onClick={() => navigate(`/orders/${order.id}`)}
                 >
+                  {order.is_demo && (
+                    <td
+                      colSpan={canAction('batch_verify') || canAction('batch_archive') ? 8 : 7}
+                      className="absolute top-0 right-0 p-1 pointer-events-none"
+                    >
+                      <span className="absolute top-1 right-2 text-xs bg-gray-600/80 text-gray-300 px-1.5 py-0.5 rounded">
+                        只读样例
+                      </span>
+                    </td>
+                  )}
                   {(canAction('batch_verify') || canAction('batch_archive')) && (
                     <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
                         checked={selectedIds.has(order.id)}
-                        onChange={() => toggleSelect(order.id)}
-                        className="rounded bg-gray-700 border-gray-600 text-emerald-500 focus:ring-emerald-500"
+                        onChange={() => handleToggleSelect(order.id, order.is_demo)}
+                        disabled={order.is_demo}
+                        className="rounded bg-gray-700 border-gray-600 text-emerald-500 focus:ring-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed"
                       />
                     </td>
                   )}
@@ -211,7 +244,14 @@ export default function OrderQueue() {
                   <td className="px-4 py-3 text-sm text-gray-300">{order.supplier_name}</td>
                   <td className="px-4 py-3 text-sm text-emerald-400 font-medium">¥{order.amount.toFixed(2)}</td>
                   <td className="px-4 py-3">
-                    <StatusBadge status={order.status} size="sm" />
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <StatusBadge status={order.status} size="sm" />
+                      {order.failure_type && (
+                        <span className={`inline-flex items-center rounded-full font-medium text-xs px-2 py-0.5 border ${FAILURE_TYPE_LABELS[order.failure_type].className}`}>
+                          {FAILURE_TYPE_LABELS[order.failure_type].label}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-sm text-gray-400">{order.created_by_name}</td>
                   <td className="px-4 py-3 text-sm text-gray-400">{new Date(order.created_at).toLocaleString('zh-CN')}</td>

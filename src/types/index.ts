@@ -29,6 +29,19 @@ export interface PurchaseOrder {
   created_at: string
   updated_at: string
   is_demo?: boolean
+  failure_type?: FailureType
+  failure_summary?: string
+}
+
+export interface DemoExample {
+  id: number
+  order_no: string
+  failure_type: FailureType
+  description: string
+  status: Status
+  supplier_name: string
+  amount: number
+  is_demo: boolean
 }
 
 export interface OrderItem {

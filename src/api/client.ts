@@ -11,6 +11,7 @@ import type {
   BackendBatchActionRequest,
   EvidenceSummary,
   StatisticsData,
+  DemoExample,
 } from '@/types'
 
 const BASE_URL = '/api'
@@ -108,5 +109,9 @@ export const api = {
 
   getStatistics(): Promise<StatisticsData> {
     return request('/statistics')
+  },
+
+  getDemoExamples(): Promise<DemoExample[]> {
+    return request('/demo/examples')
   },
 }

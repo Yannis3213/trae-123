@@ -148,6 +148,8 @@ export const useOrderStore = create<OrderState>((set, get) => ({
 
   toggleSelect: (id) => {
     set((state) => {
+      const order = state.orders.find(o => o.id === id)
+      if (order?.is_demo) return state
       const next = new Set(state.selectedIds)
       if (next.has(id)) {
         next.delete(id)
@@ -160,12 +162,16 @@ export const useOrderStore = create<OrderState>((set, get) => ({
 
   toggleSelectAll: () => {
     const { orders, selectedIds } = get()
-    const allIds = orders.map(o => o.id)
-    const allSelected = allIds.every(id => selectedIds.has(id))
+    const selectableIds = orders.filter(o => !o.is_demo).map(o => o.id)
+    const allSelected = selectableIds.length > 0 && selectableIds.every(id => selectedIds.has(id))
     if (allSelected) {
-      set({ selectedIds: new Set() })
+      const next = new Set(selectedIds)
+      selectableIds.forEach(id => next.delete(id))
+      set({ selectedIds: next })
     } else {
-      set({ selectedIds: new Set(allIds) })
+      const next = new Set(selectedIds)
+      selectableIds.forEach(id => next.add(id))
+      set({ selectedIds: next })
     }
   },
 

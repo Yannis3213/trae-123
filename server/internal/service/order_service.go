@@ -210,7 +210,7 @@ func (s *OrderService) ActionOnOrder(orderID int64, req model.ActionRequest, use
 	}
 
 	if order.IsDemo {
-		return fmt.Errorf("演示数据不允许修改")
+		return fmt.Errorf("演示数据只读，不允许操作")
 	}
 
 	user, err := s.userRepo.GetUserByID(userID)
@@ -501,7 +501,7 @@ func (s *OrderService) BatchAction(orderIDs []int64, action string, reason strin
 			return fmt.Errorf("订单%d不存在", orderID)
 		}
 		if order.IsDemo {
-			return fmt.Errorf("演示数据不允许批量操作")
+			return fmt.Errorf("演示数据只读，不允许操作")
 		}
 		if !allowedStatuses[order.Status] {
 			return fmt.Errorf("订单%d状态不符合要求，当前状态: %s", orderID, order.Status)

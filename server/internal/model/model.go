@@ -12,17 +12,19 @@ type User struct {
 }
 
 type PurchaseOrder struct {
-	ID            int64     `json:"id"`
-	OrderNo       string    `json:"order_no"`
-	SupplierName  string    `json:"supplier_name"`
-	Amount        float64   `json:"amount"`
-	Status        string    `json:"status"`
-	CreatedBy     int64     `json:"created_by"`
-	CreatedByName string    `json:"created_by_name"`
-	StatusLabel   string    `json:"status_label"`
-	IsDemo        bool      `json:"is_demo"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID              int64     `json:"id"`
+	OrderNo         string    `json:"order_no"`
+	SupplierName    string    `json:"supplier_name"`
+	Amount          float64   `json:"amount"`
+	Status          string    `json:"status"`
+	CreatedBy       int64     `json:"created_by"`
+	CreatedByName   string    `json:"created_by_name"`
+	StatusLabel     string    `json:"status_label"`
+	IsDemo          bool      `json:"is_demo"`
+	FailureType     string    `json:"failure_type,omitempty"`
+	FailureSummary  string    `json:"failure_summary,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 type OrderItem struct {
@@ -176,6 +178,7 @@ type DemoExampleResponse struct {
 	Status       string  `json:"status"`
 	SupplierName string  `json:"supplier_name"`
 	Amount       float64 `json:"amount"`
+	IsDemo       bool    `json:"is_demo"`
 }
 
 type ApiResponse struct {
