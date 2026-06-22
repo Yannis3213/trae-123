@@ -666,6 +666,21 @@ func SeedDemoData() error {
 			_ = InsertOrderRecord(excRec)
 		}
 
+		if i == 1 {
+			excFailRec := &models.OrderRecord{
+				ID:          fmt.Sprintf("rec-excfail-%03d", i+1),
+				OrderID:     orderID,
+				RecordType:  models.RecordSupplementary,
+				Stage:       models.StageEnrollment,
+				Content:     "操作失败：异常说明不能为空或空白",
+				Source:      "运营负责人异常处理",
+				SubmittedBy: uuid3,
+				SubmittedAt: rq.CreatedAt.AddDate(0, 0, 3),
+				FailReason:  "异常说明不能为空或空白",
+			}
+			_ = InsertOrderRecord(excFailRec)
+		}
+
 		if i >= 1 {
 			ecID := fmt.Sprintf("ec-%03d", i+1)
 			ec := &models.EnrollmentConfirm{

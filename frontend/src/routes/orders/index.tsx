@@ -234,8 +234,9 @@ export default component$(() => {
   });
 
   const doException = $(async () => {
-    if (!ui.showException || !ui.exceptionReason) {
-      showToast("请填写异常说明");
+    const trimmed = ui.exceptionReason.trim();
+    if (!ui.showException || !trimmed) {
+      showToast("请填写异常说明（不能是空白）");
       return;
     }
     try {
@@ -243,16 +244,18 @@ export default component$(() => {
       await apiCall(`/api/orders/${ui.showException}/exception`, {
         method: "POST",
         body: JSON.stringify({
-          exception_reason: ui.exceptionReason,
+          exception_reason: trimmed,
           operator: u?.id,
         }),
       });
       ui.showException = null;
       ui.exceptionReason = "";
       showToast("✅ 已记录异常");
-      loadOrders();
+      await loadOrders();
     } catch (e: any) {
       showToast("❌ 操作失败: " + e.message);
+      ui.exceptionReason = "";
+      await loadOrders();
     }
   });
 
@@ -934,21 +937,30 @@ export default component$(() => {
             </div>
             <div class="modal-body">
               <div class="form-row">
-                <label>异常原因说明 *</label>
+                <label>异常原因说明 *（不能是空白）</label>
                 <textarea
                   value={ui.exceptionReason}
                   onInput$={(ev: any) =>
                     (ui.exceptionReason = (ev.target as HTMLTextAreaElement).value)
                   }
-                  placeholder="请描述异常情况，如：客户临时取消、资料缺失等"
+                  onBlur$={() => (ui.exceptionReason = ui.exceptionReason.trim())}
+                  placeholder="请描述异常情况，如：客户临时取消、证件信息不符、天气延误等"
+                  rows={4}
                 />
+                {!ui.exceptionReason.trim() && (
+                  <div style={{ color: "#dc2626", fontSize: 12, marginTop: 4 }}>⚠️ 请填写有效的异常说明（不能是空白）</div>
+                )}
               </div>
             </div>
             <div class="modal-footer">
               <button class="btn" onClick$={() => (ui.showException = null)}>
                 取消
               </button>
-              <button class="btn btn-warning" onClick$={() => doException()}>
+              <button
+                class="btn btn-warning"
+                disabled={!ui.exceptionReason.trim()}
+                onClick$={() => doException()}
+              >
                 确认提交
               </button>
             </div>

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -358,8 +359,10 @@ func MarkException(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	req.ExceptionReason = strings.TrimSpace(req.ExceptionReason)
 	if req.ExceptionReason == "" {
-		writeErr(w, 400, "请填写异常原因")
+		writeFailRecord(id, models.StageQuotation, "运营负责人异常处理", req.Operator, "异常说明不能为空或空白")
+		writeErr(w, 400, "异常说明不能为空或空白")
 		return
 	}
 	if req.Operator == "" {
@@ -378,8 +381,8 @@ func MarkException(w http.ResponseWriter, r *http.Request) {
 	}
 	o.ExceptionReason = req.ExceptionReason
 	if err := db.UpdateTravelOrder(o); err != nil {
-		writeFailRecord(id, o.CurrentStage, "运营负责人异常处理", req.Operator, err.Error())
-		writeErr(w, 500, err.Error())
+		writeFailRecord(id, o.CurrentStage, "运营负责人异常处理", req.Operator, "订单更新失败："+err.Error())
+		writeErr(w, 500, "订单更新失败："+err.Error())
 		return
 	}
 

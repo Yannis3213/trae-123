@@ -969,21 +969,40 @@ export default component$(() => {
             <div class="modal-header"><h3>⚠️ 标记异常（运营负责人）</h3><button class="modal-close" onClick$={() => (ui.showException = false)}>×</button></div>
             <div class="modal-body">
               <div class="form-row">
-                <label>异常说明 *</label>
+                <label>异常说明 *（不能是空白）</label>
                 <textarea value={ui.exceptionReason}
                   placeholder="请详细描述异常原因，例如：客户临时取消、证件信息不符、天气原因延误等"
-                  onInput$={(ev: any) => (ui.exceptionReason = (ev.target as HTMLTextAreaElement).value)} />
+                  rows={4}
+                  onInput$={(ev: any) => (ui.exceptionReason = (ev.target as HTMLTextAreaElement).value)}
+                  onBlur$={() => (ui.exceptionReason = ui.exceptionReason.trim())} />
+                {!ui.exceptionReason.trim() && (
+                  <div style={{ color: "#dc2626", fontSize: 12, marginTop: 4 }}>⚠️ 请填写有效的异常说明（不能是空白）</div>
+                )}
               </div>
             </div>
             <div class="modal-footer">
               <button class="btn" onClick$={() => (ui.showException = false)}>取消</button>
-              <button class="btn btn-danger" onClick$={() => {
-                if (!ui.exceptionReason || !ui.exceptionReason.trim()) { showToast("请填写异常说明"); return; }
-                const eu = getEffectiveUser();
-                submitAction(`/api/orders/${o.id}/exception`, {
-                  exception_reason: ui.exceptionReason.trim(),
-                  operator: eu?.id,
-                }, "异常已标记", () => (ui.showException = false));
+              <button class="btn btn-danger" disabled={!ui.exceptionReason.trim()} onClick$={async () => {
+                const trimmed = ui.exceptionReason.trim();
+                if (!trimmed) { await showToast("请填写异常说明（不能是空白）"); return; }
+                try {
+                  const eu = getEffectiveUser();
+                  await apiCall(`/api/orders/${o.id}/exception`, {
+                    method: "POST",
+                    body: JSON.stringify({
+                      exception_reason: trimmed,
+                      operator: eu?.id,
+                    }),
+                  });
+                  ui.showException = false;
+                  ui.exceptionReason = "";
+                  await showToast("✅ 异常已标记");
+                  await loadAll();
+                } catch (e: any) {
+                  await showToast("❌ " + e.message);
+                  ui.exceptionReason = "";
+                  await loadAll();
+                }
               }}>确认标记</button>
             </div>
           </div>
