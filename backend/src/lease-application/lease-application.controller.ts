@@ -85,6 +85,7 @@ export class LeaseApplicationController {
       id,
       req.user.userId,
       body?.remark,
+      body?.version,
     );
     return {
       code: 0,
@@ -106,6 +107,7 @@ export class LeaseApplicationController {
       body?.rejectionReason || '退回补正',
       body?.missingDocList,
       body?.remark,
+      body?.version,
     );
     return {
       code: 0,
@@ -125,6 +127,7 @@ export class LeaseApplicationController {
       id,
       req.user.userId,
       body?.remark,
+      body?.version,
     );
     return {
       code: 0,

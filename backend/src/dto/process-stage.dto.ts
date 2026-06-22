@@ -5,6 +5,7 @@ import {
   IsObject,
   IsOptional,
   IsEnum,
+  IsNumber,
 } from 'class-validator';
 import { ProcessStage } from '../constants/enums';
 
@@ -24,4 +25,8 @@ export class ProcessStageDto {
   @IsString()
   @IsOptional()
   remark?: string;
+
+  @IsNumber()
+  @IsOptional()
+  version?: number;
 }

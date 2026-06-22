@@ -270,6 +270,29 @@ export class LeaseApplicationService {
       );
     }
 
+    if (stageDto.version !== undefined && lease.version !== stageDto.version) {
+      await this.processTraceService.create({
+        leaseApplicationId: lease.id,
+        operatorId: userId,
+        operatorName: user.realName || user.username,
+        operatorRole: user.role,
+        action: '覆盖写入拦截',
+        fromStatus: lease.status,
+        toStatus: lease.status,
+        stage: lease.currentStage,
+        failureReason: `版本冲突: 当前版本v${lease.version}，提交版本v${stageDto.version}`,
+        exceptionType: ExceptionType.STATUS,
+      });
+      throw new HttpException(
+        {
+          code: 1,
+          message: `覆盖写入拦截: 记录已被其他用户修改（当前版本v${lease.version}，提交版本v${stageDto.version}）`,
+          exceptionType: ExceptionType.STATUS,
+        },
+        HttpStatus.CONFLICT,
+      );
+    }
+
     lease.currentStage = stage;
     lease.assignedTo = user;
 
@@ -302,7 +325,7 @@ export class LeaseApplicationService {
     }
   }
 
-  async approve(id: string, userId: string, remark?: string) {
+  async approve(id: string, userId: string, remark?: string, version?: number) {
     const user = await this.userService.findById(userId);
     if (!user) {
       throw new HttpException(
@@ -360,6 +383,29 @@ export class LeaseApplicationService {
       );
     }
 
+    if (version !== undefined && lease.version !== version) {
+      await this.processTraceService.create({
+        leaseApplicationId: lease.id,
+        operatorId: userId,
+        operatorName: user.realName || user.username,
+        operatorRole: user.role,
+        action: '覆盖写入拦截',
+        fromStatus: lease.status,
+        toStatus: lease.status,
+        stage: lease.currentStage,
+        failureReason: `版本冲突: 当前版本v${lease.version}，提交版本v${version}`,
+        exceptionType: ExceptionType.STATUS,
+      });
+      throw new HttpException(
+        {
+          code: 1,
+          message: `覆盖写入拦截: 记录已被其他用户修改（当前版本v${lease.version}，提交版本v${version}）`,
+          exceptionType: ExceptionType.STATUS,
+        },
+        HttpStatus.CONFLICT,
+      );
+    }
+
     lease.status = LeaseStatus.APPROVED;
     lease.reviewedBy = user;
 
@@ -396,8 +442,9 @@ export class LeaseApplicationService {
     id: string,
     userId: string,
     reason: string,
-    missingDocs?: string[],
+    missingDocList?: string[],
     remark?: string,
+    version?: number,
   ) {
     const user = await this.userService.findById(userId);
     if (!user) {
@@ -433,10 +480,33 @@ export class LeaseApplicationService {
       );
     }
 
+    if (version !== undefined && lease.version !== version) {
+      await this.processTraceService.create({
+        leaseApplicationId: lease.id,
+        operatorId: userId,
+        operatorName: user.realName || user.username,
+        operatorRole: user.role,
+        action: '覆盖写入拦截',
+        fromStatus: lease.status,
+        toStatus: lease.status,
+        stage: lease.currentStage,
+        failureReason: `版本冲突: 当前版本v${lease.version}，提交版本v${version}`,
+        exceptionType: ExceptionType.STATUS,
+      });
+      throw new HttpException(
+        {
+          code: 1,
+          message: `覆盖写入拦截: 记录已被其他用户修改（当前版本v${lease.version}，提交版本v${version}）`,
+          exceptionType: ExceptionType.STATUS,
+        },
+        HttpStatus.CONFLICT,
+      );
+    }
+
     lease.rejectionReason = reason;
-    if (missingDocs && missingDocs.length > 0) {
+    if (missingDocList && missingDocList.length > 0) {
       lease.hasMissingDocs = true;
-      lease.missingDocList = missingDocs.join(',');
+      lease.missingDocList = missingDocList.join(',');
     }
 
     try {
@@ -451,7 +521,7 @@ export class LeaseApplicationService {
         toStatus: LeaseStatus.PENDING,
         stage: lease.currentStage,
         remark: remark || '',
-        failureReason: reason,
+        failureReason: reason + (missingDocList && missingDocList.length > 0 ? `；缺失材料:${missingDocList.join(',')}` : ''),
         exceptionType: ExceptionType.MATERIAL,
       });
       return saved;
@@ -470,7 +540,7 @@ export class LeaseApplicationService {
     }
   }
 
-  async sync(id: string, userId: string, remark?: string) {
+  async sync(id: string, userId: string, remark?: string, version?: number) {
     const user = await this.userService.findById(userId);
     if (!user) {
       throw new HttpException(
@@ -502,6 +572,29 @@ export class LeaseApplicationService {
           exceptionType: ExceptionType.STATUS,
         },
         HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (version !== undefined && lease.version !== version) {
+      await this.processTraceService.create({
+        leaseApplicationId: lease.id,
+        operatorId: userId,
+        operatorName: user.realName || user.username,
+        operatorRole: user.role,
+        action: '覆盖写入拦截',
+        fromStatus: lease.status,
+        toStatus: lease.status,
+        stage: lease.currentStage,
+        failureReason: `版本冲突: 当前版本v${lease.version}，提交版本v${version}`,
+        exceptionType: ExceptionType.STATUS,
+      });
+      throw new HttpException(
+        {
+          code: 1,
+          message: `覆盖写入拦截: 记录已被其他用户修改（当前版本v${lease.version}，提交版本v${version}）`,
+          exceptionType: ExceptionType.STATUS,
+        },
+        HttpStatus.CONFLICT,
       );
     }
 
@@ -562,6 +655,8 @@ export class LeaseApplicationService {
           });
           continue;
         }
+
+        const originalStatus = lease.status;
 
         if (lease.hasMissingDocs || (lease.missingDocList && lease.missingDocList.length > 0)) {
           await this.processTraceService.create({
@@ -745,7 +840,7 @@ export class LeaseApplicationService {
           operatorName: user.realName || user.username,
           operatorRole: user.role,
           action: `批量处理至${targetStatus}`,
-          fromStatus: lease.status,
+          fromStatus: originalStatus,
           toStatus: targetStatus,
           stage: lease.currentStage,
           remark: remark || '',

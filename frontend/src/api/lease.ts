@@ -26,20 +26,24 @@ export interface AdvanceStageParams {
   stage: ProcessStage;
   data?: Record<string, any>;
   remark?: string;
+  version?: number;
 }
 
 export interface ApproveParams {
   remark?: string;
+  version?: number;
 }
 
 export interface RejectParams {
-  reason: string;
-  missingDocs?: string[];
+  rejectionReason: string;
+  missingDocList?: string[];
   remark?: string;
+  version?: number;
 }
 
 export interface SyncParams {
   remark?: string;
+  version?: number;
 }
 
 export interface BatchProcessParams {

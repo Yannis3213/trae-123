@@ -213,9 +213,12 @@ const LeaseDetail = () => {
         leaseId: id,
         stage: nextStage,
         data: stageData,
-        remark: stageData[`${detail.currentStage}Remark`] || ''
+        remark: stageData[`${detail.currentStage}Remark`] || '',
+        version: detail.version,
       });
       message.success(`已推进至【${nextStage}】阶段`);
+      fetchDetail();
+    } catch {
       fetchDetail();
     } finally {
       setActionLoading(null);
@@ -223,11 +226,13 @@ const LeaseDetail = () => {
   };
 
   const handleApprove = async () => {
-    if (!id) return;
+    if (!id || !detail) return;
     try {
       setActionLoading('approve');
-      await approveLease(id, { remark: '门店经理审核通过' });
+      await approveLease(id, { remark: '门店经理审核通过', version: detail.version });
       message.success('审核通过成功，状态变更为【审核通过】');
+      fetchDetail();
+    } catch {
       fetchDetail();
     } finally {
       setActionLoading(null);
@@ -235,19 +240,22 @@ const LeaseDetail = () => {
   };
 
   const handleReject = async () => {
-    if (!id) return;
+    if (!id || !detail) return;
     try {
       const values = await rejectForm.validateFields();
       setRejectLoading(true);
-      const missingDocs = values.missingDocs?.length > 0 ? values.missingDocs : undefined;
+      const missingDocList = values.missingDocList?.length > 0 ? values.missingDocList : undefined;
       await rejectLease(id, {
-        reason: values.reason,
-        missingDocs,
-        remark: values.remark || ''
+        rejectionReason: values.rejectionReason,
+        missingDocList,
+        remark: values.remark || '',
+        version: detail.version,
       });
       message.success('退回补正成功，请等待租务专员补充材料');
       setRejectModalVisible(false);
       rejectForm.resetFields();
+      fetchDetail();
+    } catch {
       fetchDetail();
     } finally {
       setRejectLoading(false);
@@ -255,11 +263,13 @@ const LeaseDetail = () => {
   };
 
   const handleSync = async () => {
-    if (!id) return;
+    if (!id || !detail) return;
     try {
       setActionLoading('sync');
-      await syncLease(id, { remark: '已同步归档' });
+      await syncLease(id, { remark: '已同步归档', version: detail.version });
       message.success('已同步归档');
+      fetchDetail();
+    } catch {
       fetchDetail();
     } finally {
       setActionLoading(null);
@@ -949,12 +959,12 @@ const LeaseDetail = () => {
         <Form form={rejectForm} layout="vertical">
           <Form.Item
             label="退回原因"
-            name="reason"
+            name="rejectionReason"
             rules={[{ required: true, message: '请填写退回原因' }]}
           >
             <TextArea rows={3} placeholder="请详细描述退回原因" />
           </Form.Item>
-          <Form.Item label="缺失材料（可多选）" name="missingDocs">
+          <Form.Item label="缺失材料（可多选）" name="missingDocList">
             <Checkbox.Group
               style={{ width: '100%' }}
               options={[
