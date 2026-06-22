@@ -75,6 +75,20 @@ export default function OrderList() {
   const canBatchApprove = user?.role === 'auditor';
   const canBatchArchive = user?.role === 'reviewer';
 
+  const myHandlerName = user?.role === 'registrar' ? '住客登记员' :
+    user?.role === 'auditor' ? '住客审核主管' :
+    user?.role === 'reviewer' ? '酒店集团复核负责人' : '';
+
+  const getTodoType = (o: GuestOrder): { label: string; className: string } => {
+    if (o.status === '已复查') return { label: '已归档', className: 'bg-slate-100 text-slate-600' };
+    if (o.current_handler === '住客登记员') return { label: '登记员待办', className: 'bg-blue-100 text-blue-700' };
+    if (o.current_handler === '住客审核主管') return { label: '主管待办', className: 'bg-purple-100 text-purple-700' };
+    if (o.current_handler === '酒店集团复核负责人') return { label: '复核待办', className: 'bg-amber-100 text-amber-700' };
+    return { label: '无处理人', className: 'bg-slate-100 text-slate-500' };
+  };
+
+  const isMyTodo = (o: GuestOrder) => o.current_handler === myHandlerName && o.status !== '已复查';
+
   const canBatchOrder = (o: GuestOrder) => {
     if (canBatchApprove) {
       return o.status === '待确认' && o.current_handler === '住客审核主管';
@@ -211,6 +225,7 @@ export default function OrderList() {
                   <th>金额</th>
                   <th>流程进度</th>
                   <th>状态</th>
+                  <th>待办类型</th>
                   <th>处理人</th>
                   <th>版本</th>
                   <th>异常说明</th>
@@ -232,8 +247,11 @@ export default function OrderList() {
                     </td>
                   </tr>
                 )}
-                {!loading && orders.map((o) => (
-                  <tr key={o.id}>
+                {!loading && orders.map((o) => {
+                  const todo = getTodoType(o);
+                  const myTodo = isMyTodo(o);
+                  return (
+                  <tr key={o.id} className={myTodo ? 'bg-green-50/60' : ''}>
                     {(canBatchApprove || canBatchArchive) && (
                       <td>
                         <input
@@ -276,6 +294,11 @@ export default function OrderList() {
                       </div>
                     </td>
                     <td>{statusBadge(o.status)}</td>
+                    <td>
+                      <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium ${todo.className} ${myTodo ? 'ring-2 ring-green-400 ring-offset-1' : ''}`}>
+                        {myTodo ? '👉 ' : ''}{todo.label}
+                      </span>
+                    </td>
                     <td className="text-xs">
                       {o.current_handler || <span className="text-slate-400">已归档</span>}
                     </td>
@@ -289,11 +312,12 @@ export default function OrderList() {
                     </td>
                     <td>
                       <Link href={`/orders/${o.id}`} className="text-primary hover:underline text-xs">
-                        查看/办理
+                        {myTodo ? '👉 去办理' : '查看/办理'}
                       </Link>
                     </td>
                   </tr>
-                ))}
+                );
+                })}
               </tbody>
             </table>
           </div>

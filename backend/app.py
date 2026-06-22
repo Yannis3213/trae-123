@@ -589,12 +589,16 @@ def batch_handle():
 
     success_ids = []
     fail_results = []
+    success_by_handler = {}
+    fail_by_reason = {}
 
     for oid in order_ids:
         try:
             order = db.session.get(GuestOrder, oid)
             if not order:
-                fail_results.append({'id': oid, 'reason': '订单不存在'})
+                reason = '订单不存在'
+                fail_results.append({'id': oid, 'reason': reason})
+                fail_by_reason[reason] = fail_by_reason.get(reason, 0) + 1
                 continue
 
             if role == 'auditor' and action == 'approve':
@@ -606,8 +610,12 @@ def batch_handle():
                     order.audit_remark = '批量办理提交复核'
                     add_audit_trail(order.id, user, '批量办理', old_status, order.status, remark or '批量办理通过')
                     success_ids.append(oid)
+                    h = order.current_handler or '已归档'
+                    success_by_handler['住客审核主管'] = success_by_handler.get('住客审核主管', 0) + 1
                 else:
-                    fail_results.append({'id': oid, 'reason': f'状态{order.status}或处理人{order.current_handler}不支持批量办理'})
+                    reason = f'状态{order.status}或处理人{order.current_handler}不支持批量办理'
+                    fail_results.append({'id': oid, 'reason': reason})
+                    fail_by_reason[reason] = fail_by_reason.get(reason, 0) + 1
             elif role == 'reviewer' and action == 'archive':
                 if order.status == '待确认' and order.current_handler == '酒店集团复核负责人':
                     old_status = order.status
@@ -617,14 +625,22 @@ def batch_handle():
                     order.audit_remark = '批量归档'
                     add_audit_trail(order.id, user, '批量归档', old_status, '已复查', remark or '批量复核归档')
                     success_ids.append(oid)
+                    success_by_handler['酒店集团复核负责人'] = success_by_handler.get('酒店集团复核负责人', 0) + 1
                 else:
-                    fail_results.append({'id': oid, 'reason': f'状态{order.status}或处理人{order.current_handler}不支持批量归档'})
+                    reason = f'状态{order.status}或处理人{order.current_handler}不支持批量归档'
+                    fail_results.append({'id': oid, 'reason': reason})
+                    fail_by_reason[reason] = fail_by_reason.get(reason, 0) + 1
             else:
-                fail_results.append({'id': oid, 'reason': '操作不支持或权限不足'})
+                reason = '操作不支持或权限不足'
+                fail_results.append({'id': oid, 'reason': reason})
+                fail_by_reason[reason] = fail_by_reason.get(reason, 0) + 1
         except Exception as e:
-            fail_results.append({'id': oid, 'reason': str(e)})
+            reason = str(e)
+            fail_results.append({'id': oid, 'reason': reason})
+            fail_by_reason[reason] = fail_by_reason.get(reason, 0) + 1
 
     batch_no = 'BATCH' + datetime.utcnow().strftime('%Y%m%d%H%M%S')
+
     batch = BatchResult(
         batch_no=batch_no,
         operator=user.display_name,
@@ -633,7 +649,12 @@ def batch_handle():
         total_count=len(order_ids),
         success_count=len(success_ids),
         fail_count=len(fail_results),
-        details=json.dumps({'success_ids': success_ids, 'fails': fail_results}, ensure_ascii=False)
+        details=json.dumps({
+            'success_ids': success_ids,
+            'success_by_handler': success_by_handler,
+            'fails': fail_results,
+            'fail_by_reason': fail_by_reason
+        }, ensure_ascii=False)
     )
     db.session.add(batch)
     db.session.commit()
@@ -646,6 +667,9 @@ def batch_handle():
             'total': len(order_ids),
             'success': len(success_ids),
             'fail': len(fail_results),
+            'success_by_handler': success_by_handler,
+            'fail_by_reason': fail_by_reason,
+            'success_ids': success_ids,
             'fail_details': fail_results
         }
     })

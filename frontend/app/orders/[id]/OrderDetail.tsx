@@ -343,6 +343,21 @@ export default function OrderDetail({ id }: { id: string }) {
 
           {tab === 'process' && (
             <div className="pt-4 space-y-5">
+              {!reviewed && !isMyTurn && !auditorCanHandle && !reviewerCanHandle && (
+                <div className="card border-slate-200 bg-slate-50">
+                  <div className="card-header !py-3">
+                    <span className="text-sm font-semibold text-slate-500">⏳ 等待处理</span>
+                    <span className="text-xs text-slate-400">
+                      当前处理人: {currentHandler || '无'}
+                    </span>
+                  </div>
+                  <div className="card-body text-sm text-slate-500">
+                    该订单当前不由您处理，请等待 <span className="font-medium text-slate-700">{currentHandler}</span> 完成相关操作后再继续。
+                    您可以在下方查看凭证、审计轨迹和申诉记录。
+                  </div>
+                </div>
+              )}
+
               {!reviewed && isRegistrar && isMyTurn && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                   <div className="card">
@@ -443,10 +458,10 @@ export default function OrderDetail({ id }: { id: string }) {
 
               {!reviewed && auditorCanHandle && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="card border-purple-200 bg-purple-50/40">
+                  <div className="card border-purple-300 bg-purple-50/50 ring-2 ring-purple-400/30">
                     <div className="card-header !py-3">
                       <span className="text-sm font-semibold text-purple-800">🛎️ 住客审核主管办理</span>
-                      <span className="badge bg-purple-100 text-purple-700">客房主管处理</span>
+                      <span className="badge bg-purple-100 text-purple-700">👉 主管待办</span>
                     </div>
                     <div className="card-body space-y-3">
                       <div className="text-xs text-slate-600">办理操作：办理通过提交复核；或退回登记员补正；异常状态下可解除异常。</div>
@@ -476,10 +491,10 @@ export default function OrderDetail({ id }: { id: string }) {
 
               {!reviewed && reviewerCanHandle && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="card border-amber-200 bg-amber-50/40">
+                  <div className="card border-amber-300 bg-amber-50/50 ring-2 ring-amber-400/30">
                     <div className="card-header !py-3">
                       <span className="text-sm font-semibold text-amber-800">✅ 酒店集团复核负责人</span>
-                      <span className="badge bg-amber-100 text-amber-700">值班经理确认</span>
+                      <span className="badge bg-amber-100 text-amber-700">👉 复核待办</span>
                     </div>
                     <div className="card-body space-y-3">
                       <div className="text-xs text-slate-600">复核操作：归档完成；退回主管重审；或标记异常（退回主管处理）。</div>
