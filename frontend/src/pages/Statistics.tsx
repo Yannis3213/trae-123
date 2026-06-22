@@ -28,6 +28,7 @@ const Statistics = () => {
   const synced = list.filter((l) => l.status === LeaseStatus.SYNCED).length;
   const overdue = list.filter((l) => l.isOverdue).length;
   const missingDocs = list.filter((l) => l.hasMissingDocs).length;
+  const totalAttachments = list.reduce((sum, l) => sum + (l.attachments?.length || 0), 0);
 
   const stageStats = [
     { name: ProcessStage.TENANT_SIGNING, count: list.filter((l) => l.currentStage === ProcessStage.TENANT_SIGNING).length },
@@ -76,6 +77,11 @@ const Statistics = () => {
         <Col span={4}>
           <Card>
             <Statistic title="缺材料" value={missingDocs} valueStyle={{ color: '#fa8c16' }} />
+          </Card>
+        </Col>
+        <Col span={4}>
+          <Card>
+            <Statistic title="附件总数" value={totalAttachments} suffix="个" valueStyle={{ color: '#722ed1' }} />
           </Card>
         </Col>
       </Row>

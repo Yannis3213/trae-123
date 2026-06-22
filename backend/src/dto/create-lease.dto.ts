@@ -6,7 +6,41 @@ import {
   IsDateString,
   IsOptional,
   IsArray,
+  ValidateNested,
+  IsIn,
+  Min,
+  Max,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+
+const ALLOWED_FILE_TYPES = [
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/jpg',
+  'image/webp',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/plain',
+];
+
+export class AttachmentMetaDto {
+  @IsString()
+  @IsNotEmpty()
+  fileName: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @IsIn(ALLOWED_FILE_TYPES)
+  fileType: string;
+
+  @IsNumber()
+  @Min(1)
+  @Max(20 * 1024 * 1024)
+  fileSize: number;
+}
 
 export class CreateLeaseDto {
   @IsString()
@@ -50,6 +84,8 @@ export class CreateLeaseDto {
   remark?: string;
 
   @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AttachmentMetaDto)
   @IsOptional()
-  attachmentIds?: string[];
+  attachments?: AttachmentMetaDto[];
 }

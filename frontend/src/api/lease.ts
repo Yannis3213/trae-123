@@ -19,6 +19,11 @@ export interface CreateLeaseParams {
   startDate: string;
   endDate: string;
   remark?: string;
+  attachments?: Array<{
+    fileName: string;
+    fileType: string;
+    fileSize: number;
+  }>;
 }
 
 export interface AdvanceStageParams {
@@ -49,6 +54,14 @@ export interface SyncParams {
 export interface BatchProcessParams {
   leaseIds: string[];
   targetStatus: string;
+  remark?: string;
+}
+
+export interface UploadAttachmentParams {
+  leaseApplicationId: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
   remark?: string;
 }
 
@@ -86,4 +99,16 @@ export const batchProcessLease = (params: BatchProcessParams) => {
 
 export const getLeaseTraces = (id: string) => {
   return request.get<ProcessTrace[]>(`/lease-applications/${id}/traces`);
+};
+
+export const uploadAttachment = (params: UploadAttachmentParams) => {
+  return request.post<import('@/types').Attachment>('/attachments', params);
+};
+
+export const getAttachments = (leaseId: string) => {
+  return request.get<import('@/types').Attachment[]>(`/attachments/lease/${leaseId}`);
+};
+
+export const deleteAttachment = (id: string) => {
+  return request.delete(`/attachments/${id}`);
 };

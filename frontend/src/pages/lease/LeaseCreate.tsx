@@ -14,9 +14,10 @@ import {
   message,
   Upload,
   Divider,
-  Alert
+  Alert,
+  Tag,
 } from 'antd';
-import { ArrowLeftOutlined, UploadOutlined, SaveOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, UploadOutlined, SaveOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { createLease } from '@/api/lease';
@@ -26,7 +27,21 @@ import { Room, UserRole } from '@/types';
 
 const { Step } = Steps;
 const { Option } = Select;
-const { RangePicker } = DatePicker;
+
+const ALLOWED_TYPES = [
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/jpg',
+  'image/webp',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/plain',
+];
+
+const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
 const LeaseCreate = () => {
   const navigate = useNavigate();
@@ -35,6 +50,7 @@ const LeaseCreate = () => {
   const [loading, setLoading] = useState(false);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [availableRooms, setAvailableRooms] = useState<Room[]>([]);
+  const [fileList, setFileList] = useState<any[]>([]);
 
   const role = userInfo?.role;
   useEffect(() => {
@@ -75,10 +91,31 @@ const LeaseCreate = () => {
     }
   }, [startDate, leaseMonths, form]);
 
+  const handleBeforeUpload = (file: File) => {
+    if (!ALLOWED_TYPES.includes(file.type)) {
+      message.error(`不支持的文件类型: ${file.type}`);
+      return Upload.LIST_IGNORE;
+    }
+    if (file.size > MAX_FILE_SIZE) {
+      message.error(`文件大小不能超过20MB: ${file.name}`);
+      return Upload.LIST_IGNORE;
+    }
+    return false;
+  };
+
   const handleSubmit = async () => {
     try {
       const values = await form.validateFields();
       setLoading(true);
+
+      const attachments = fileList
+        .filter((f) => f.originFileObj)
+        .map((f) => ({
+          fileName: f.name,
+          fileType: f.type || f.originFileObj?.type || 'application/octet-stream',
+          fileSize: f.size || f.originFileObj?.size || 0,
+        }));
+
       const payload = {
         tenantName: values.tenantName,
         idCardNo: values.idCardNo,
@@ -89,7 +126,8 @@ const LeaseCreate = () => {
         leaseMonths: values.leaseMonths,
         startDate: values.startDate.format('YYYY-MM-DD'),
         endDate: values.endDate,
-        remark: values.remark
+        remark: values.remark,
+        attachments: attachments.length > 0 ? attachments : undefined,
       };
       const res = await createLease(payload);
       message.success('租约申请创建成功，已进入【待审核】状态');
@@ -197,22 +235,41 @@ const LeaseCreate = () => {
               </Form.Item>
             </Col>
           </Row>
-          <Divider orientation="left">附件与备注（可选）</Divider>
+          <Divider orientation="left">
+            <Space>
+              <PaperClipOutlined />
+              附件与备注
+            </Space>
+          </Divider>
           <Row gutter={24}>
             <Col span={12}>
-              <Form.Item label="附件上传">
+              <Form.Item
+                label={
+                  <Space>
+                    附件上传
+                    <Tag color="blue">{fileList.length} 个文件</Tag>
+                  </Space>
+                }
+              >
                 <Upload
                   listType="text"
-                  beforeUpload={() => false}
+                  beforeUpload={handleBeforeUpload}
                   multiple
                   maxCount={10}
-                  defaultFileList={[
-                    { uid: '-1', name: '租赁合同模板.pdf', status: 'done', size: 102400 },
-                    { uid: '-2', name: '身份证正反面示例.jpg', status: 'done', size: 512000 }
-                  ]}
+                  fileList={fileList}
+                  onChange={({ fileList: newFileList }) => setFileList(newFileList)}
+                  onRemove={(file) => {
+                    const index = fileList.indexOf(file);
+                    const newFileList = fileList.slice();
+                    newFileList.splice(index, 1);
+                    setFileList(newFileList);
+                  }}
                 >
-                  <Button icon={<UploadOutlined />}>上传附件（模拟）</Button>
+                  <Button icon={<UploadOutlined />}>选择附件（最多10个，单个不超过20MB）</Button>
                 </Upload>
+                <div style={{ marginTop: 8, color: '#888', fontSize: 12 }}>
+                  支持 PDF、Word、Excel、图片、文本文件
+                </div>
               </Form.Item>
             </Col>
             <Col span={12}>

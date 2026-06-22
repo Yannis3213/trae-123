@@ -24,7 +24,9 @@ import {
   Empty,
   Result,
   Statistic,
-  Badge
+  Badge,
+  Upload,
+  Popconfirm
 } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -38,7 +40,10 @@ import {
   AlertOutlined,
   SaveOutlined,
   RollbackOutlined,
-  CheckSquareOutlined
+  CheckSquareOutlined,
+  UploadOutlined,
+  DeleteOutlined,
+  PaperClipOutlined
 } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
@@ -49,7 +54,9 @@ import {
   advanceStage,
   approveLease,
   rejectLease,
-  syncLease
+  syncLease,
+  uploadAttachment,
+  deleteAttachment
 } from '@/api/lease';
 import { useAuthStore } from '@/store/authStore';
 import {
@@ -385,8 +392,65 @@ const LeaseDetail = () => {
     }
   ];
 
+  const [uploading, setUploading] = useState(false);
+
+  const handleUploadAttachment = async (file: File) => {
+    if (!id) return false;
+    const ALLOWED_TYPES = [
+      'application/pdf', 'image/jpeg', 'image/png', 'image/jpg', 'image/webp',
+      'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/plain',
+    ];
+    if (!ALLOWED_TYPES.includes(file.type)) {
+      message.error(`不支持的文件类型: ${file.type}`);
+      return Upload.LIST_IGNORE;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      message.error(`文件大小不能超过20MB: ${file.name}`);
+      return Upload.LIST_IGNORE;
+    }
+    try {
+      setUploading(true);
+      await uploadAttachment({
+        leaseApplicationId: id,
+        fileName: file.name,
+        fileType: file.type,
+        fileSize: file.size,
+      });
+      message.success('附件上传成功');
+      fetchDetail();
+    } catch {
+      fetchDetail();
+    } finally {
+      setUploading(false);
+    }
+    return false;
+  };
+
+  const handleDeleteAttachment = async (attachmentId: string) => {
+    try {
+      await deleteAttachment(attachmentId);
+      message.success('附件已删除');
+      fetchDetail();
+    } catch {
+      fetchDetail();
+    }
+  };
+
   const attachmentColumns: ColumnsType<Attachment> = [
-    { title: '文件名', dataIndex: 'fileName', key: 'fileName', ellipsis: true },
+    {
+      title: '文件名',
+      dataIndex: 'fileName',
+      key: 'fileName',
+      ellipsis: true,
+      render: (v) => (
+        <Space>
+          <PaperClipOutlined />
+          {v}
+        </Space>
+      ),
+    },
     { title: '类型', dataIndex: 'fileType', key: 'fileType', width: 140 },
     {
       title: '大小',
@@ -402,7 +466,24 @@ const LeaseDetail = () => {
       key: 'uploadedAt',
       width: 170,
       render: (v) => formatDate(v)
-    }
+    },
+    {
+      title: '操作',
+      key: 'action',
+      width: 80,
+      render: (_, record) =>
+        (isManager || isAdmin) && detail?.status !== LeaseStatus.SYNCED ? (
+          <Popconfirm
+            title="确定删除此附件？"
+            description="删除后将写入处理轨迹"
+            onConfirm={() => handleDeleteAttachment(record.id)}
+          >
+            <Button type="link" danger size="small" icon={<DeleteOutlined />}>
+              删除
+            </Button>
+          </Popconfirm>
+        ) : null,
+    },
   ];
 
   const failedTraces = traces.filter((t) => t.exceptionType || t.failureReason);
@@ -780,6 +861,22 @@ const LeaseDetail = () => {
                   }}
                 />
               </Col>
+              <Col span={12}>
+                <Statistic
+                  title="附件数量"
+                  value={detail?.attachments?.length || 0}
+                  suffix="个"
+                  valueStyle={{ fontSize: 14 }}
+                />
+              </Col>
+              <Col span={12}>
+                <Statistic
+                  title="处理轨迹"
+                  value={traces.length}
+                  suffix="条"
+                  valueStyle={{ fontSize: 14 }}
+                />
+              </Col>
             </Row>
           </Card>
         </Space>
@@ -811,18 +908,45 @@ const LeaseDetail = () => {
               key: 'attachments',
               label: (
                 <Space>
-                  <FileTextOutlined /> 附件列表（{detail?.attachments?.length || 0}个）
+                  <PaperClipOutlined /> 附件列表（{detail?.attachments?.length || 0}个）
                 </Space>
               ),
               children: (
-                <Table
-                  rowKey="id"
-                  columns={attachmentColumns}
-                  dataSource={detail?.attachments || []}
-                  bordered
-                  size="small"
-                  pagination={false}
-                />
+                <div>
+                  {detail?.status !== LeaseStatus.SYNCED && (
+                    <div style={{ marginBottom: 16 }}>
+                      <Upload
+                        beforeUpload={handleUploadAttachment}
+                        showUploadList={false}
+                        multiple
+                        maxCount={5}
+                      >
+                        <Button icon={<UploadOutlined />} loading={uploading} type="primary" ghost>
+                          上传附件（最多5个，单个不超过20MB）
+                        </Button>
+                      </Upload>
+                      <span style={{ marginLeft: 12, color: '#888', fontSize: 12 }}>
+                        支持 PDF、Word、Excel、图片、文本文件
+                      </span>
+                    </div>
+                  )}
+                  <Table
+                    rowKey="id"
+                    columns={attachmentColumns}
+                    dataSource={detail?.attachments || []}
+                    bordered
+                    size="small"
+                    pagination={false}
+                  />
+                  {detail?.status === LeaseStatus.SYNCED && (
+                    <Alert
+                      showIcon
+                      type="info"
+                      message="已同步归档的租约不能再上传或删除附件"
+                      style={{ marginTop: 12 }}
+                    />
+                  )}
+                </div>
               )
             },
             {

@@ -16,6 +16,7 @@ import { BatchProcessDto } from '../dto/batch-process.dto';
 import { ProcessTraceService } from '../process-trace/process-trace.service';
 import { RoomService } from '../room/room.service';
 import { UserService } from '../user/user.service';
+import { AttachmentService } from '../attachment/attachment.service';
 
 @Injectable()
 export class LeaseApplicationService {
@@ -27,6 +28,7 @@ export class LeaseApplicationService {
     private processTraceService: ProcessTraceService,
     private roomService: RoomService,
     private userService: UserService,
+    private attachmentService: AttachmentService,
   ) {}
 
   private generateLeaseNo(): string {
@@ -142,6 +144,16 @@ export class LeaseApplicationService {
       remark: createLeaseDto.remark || '',
     });
 
+    if (createLeaseDto.attachments && createLeaseDto.attachments.length > 0) {
+      await this.attachmentService.batchCreateForLease(
+        saved.id,
+        createLeaseDto.attachments,
+        userId,
+        user.realName || user.username,
+        user.role,
+      );
+    }
+
     return saved;
   }
 
@@ -182,6 +194,7 @@ export class LeaseApplicationService {
       order: { createdAt: 'DESC' },
       skip,
       take: pageSize,
+      relations: ['attachments'],
     });
 
     return {
