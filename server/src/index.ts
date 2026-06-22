@@ -163,7 +163,8 @@ app.post('/api/checkin-records', async (c) => {
   const body = await c.req.json();
   const { 
     passengerName, idCardNo, flightNo, departure, destination, departureDate,
-    seatNo, gate, boardingTime, handler, handlerRole, baggageItems
+    seatNo, gate, boardingTime, handler, handlerRole, baggageItems,
+    evidence, auditNote
   } = body;
   
   const existing = queryOne(
@@ -180,10 +181,45 @@ app.post('/api/checkin-records', async (c) => {
   }
   
   const recordNo = `CI${Date.now().toString().slice(-10)}`;
-  const hasSeatAndGate = seatNo && gate;
+  const hasCheckinComplete = seatNo && gate && boardingTime;
   const hasBaggage = baggageItems && baggageItems.length > 0;
   
-  const overallStatus: OverallStatus = hasSeatAndGate ? 'pending_baggage_verify' : 'pending_correction';
+  let overallStatus: OverallStatus;
+  let currentHandlerRole: HandlerRole;
+  let checkinStatus: string;
+  let baggageStatus: string;
+  let lastOpinion: string;
+  let exceptionReason: string;
+  
+  if (hasCheckinComplete && hasBaggage) {
+    overallStatus = 'pending_baggage_verify';
+    currentHandlerRole = 'baggage_supervisor';
+    checkinStatus = 'completed';
+    baggageStatus = 'pending';
+    lastOpinion = '值机信息完整，行李已登记，待行李主管核对';
+    exceptionReason = '';
+  } else if (hasCheckinComplete && !hasBaggage) {
+    overallStatus = 'pending_correction';
+    currentHandlerRole = 'baggage_supervisor';
+    checkinStatus = 'completed';
+    baggageStatus = 'missing';
+    lastOpinion = '值机信息完整，行李缺项，待行李主管补正';
+    exceptionReason = '行李托运信息缺项';
+  } else if (!hasCheckinComplete && hasBaggage) {
+    overallStatus = 'pending_correction';
+    currentHandlerRole = 'checkin_staff';
+    checkinStatus = 'missing';
+    baggageStatus = 'pending';
+    lastOpinion = '值机信息缺项，行李已登记，待值机员补正';
+    exceptionReason = '座位号、登机口或登机时间缺失';
+  } else {
+    overallStatus = 'pending_correction';
+    currentHandlerRole = 'checkin_staff';
+    checkinStatus = 'missing';
+    baggageStatus = 'missing';
+    lastOpinion = '值机信息和行李信息均缺项，待值机员先补正值机信息';
+    exceptionReason = '值机信息和行李托运信息均缺项';
+  }
   
   const insertSql = `
     INSERT INTO checkin_records 
@@ -196,12 +232,12 @@ app.post('/api/checkin-records', async (c) => {
   const result = runSql(insertSql, [
     recordNo, passengerName, idCardNo, flightNo, departure, destination, departureDate,
     seatNo || '', gate || '', boardingTime || '',
-    hasSeatAndGate ? 'completed' : 'missing',
-    hasBaggage ? 'pending' : 'missing',
+    checkinStatus,
+    baggageStatus,
     overallStatus,
-    'checkin_staff',
+    currentHandlerRole,
     handler,
-    hasSeatAndGate ? '值机办理完成，待行李核对' : '值机信息缺项，待补正'
+    lastOpinion
   ]);
   
   const recordId = result.lastInsertRowid;
@@ -220,13 +256,29 @@ app.post('/api/checkin-records', async (c) => {
     [
       recordId, 'create', null, overallStatus,
       handler, handlerRole, 
-      hasSeatAndGate ? '值机办理完成' : '值机信息缺项',
-      '',
-      hasSeatAndGate ? '' : '座位号或登机口缺失'
+      lastOpinion,
+      evidence || '',
+      exceptionReason
     ]
   );
   
-  return c.json({ id: recordId, recordNo }, 201);
+  if (auditNote) {
+    runSql(
+      'INSERT INTO audit_notes (checkin_record_id, note, operator, operator_role) VALUES (?, ?, ?, ?)',
+      [recordId, auditNote, handler, handlerRole]
+    );
+  }
+  
+  if (body.attachments && body.attachments.length > 0) {
+    body.attachments.forEach((att: any) => {
+      runSql(
+        'INSERT INTO attachments (checkin_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
+        [recordId, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
+      );
+    });
+  }
+  
+  return c.json({ id: recordId, recordNo, overallStatus, currentHandlerRole }, 201);
 });
 
 app.put('/api/checkin-records/:id/correction', async (c) => {
@@ -234,7 +286,7 @@ app.put('/api/checkin-records/:id/correction', async (c) => {
   const body = await c.req.json();
   const { 
     passengerName, idCardNo, flightNo, departure, destination, departureDate,
-    seatNo, gate, boardingTime, baggageItems, handler, handlerRole, opinion, evidence, exceptionReason
+    seatNo, gate, boardingTime, baggageItems, handler, handlerRole, opinion, evidence, exceptionReason, auditNote
   } = body;
   
   const existing = queryOne('SELECT * FROM checkin_records WHERE id = ? AND is_deleted = 0', [id]);
@@ -243,7 +295,7 @@ app.put('/api/checkin-records/:id/correction', async (c) => {
     return c.json({ error: '记录不存在' }, 404);
   }
   
-  if (body.version && body.version !== existing.version) {
+  if (!body.version || body.version !== existing.version) {
     return c.json({
       error: '状态冲突拦截',
       reason: '该记录已被其他用户修改，当前版本与预期版本不一致，请刷新后重试',
@@ -255,9 +307,47 @@ app.put('/api/checkin-records/:id/correction', async (c) => {
     return c.json({ error: '当前状态不允许补正操作' }, 400);
   }
   
-  const hasSeatAndGate = seatNo && gate;
-  const nextStatus: OverallStatus = 'pending_baggage_verify';
-  const nextRole: HandlerRole = 'baggage_supervisor';
+  if (handlerRole !== existing.current_handler_role) {
+    const roleLabel = existing.current_handler_role === 'checkin_staff' ? '值机员' : '行李主管';
+    return c.json({ 
+      error: '角色权限拦截',
+      reason: `当前记录应由${roleLabel}处理，当前角色无权限操作`
+    }, 403);
+  }
+  
+  const hasCheckinComplete = seatNo && gate && boardingTime;
+  const hasBaggageNow = baggageItems && baggageItems.length > 0;
+  
+  let nextStatus: OverallStatus;
+  let nextRole: HandlerRole;
+  let nextCheckinStatus: string;
+  let nextBaggageStatus: string;
+  let autoExceptionReason = '';
+  
+  if (hasCheckinComplete && hasBaggageNow) {
+    nextStatus = 'pending_baggage_verify';
+    nextRole = 'baggage_supervisor';
+    nextCheckinStatus = 'completed';
+    nextBaggageStatus = 'pending';
+  } else if (hasCheckinComplete && !hasBaggageNow) {
+    nextStatus = 'pending_correction';
+    nextRole = 'baggage_supervisor';
+    nextCheckinStatus = 'completed';
+    nextBaggageStatus = 'missing';
+    autoExceptionReason = '行李托运信息仍缺项';
+  } else if (!hasCheckinComplete && hasBaggageNow) {
+    nextStatus = 'pending_correction';
+    nextRole = 'checkin_staff';
+    nextCheckinStatus = 'missing';
+    nextBaggageStatus = 'pending';
+    autoExceptionReason = '值机信息仍缺项';
+  } else {
+    nextStatus = 'pending_correction';
+    nextRole = 'checkin_staff';
+    nextCheckinStatus = 'missing';
+    nextBaggageStatus = 'missing';
+    autoExceptionReason = '值机信息和行李信息仍缺项';
+  }
   
   const updateSql = `
     UPDATE checkin_records SET
@@ -272,12 +362,12 @@ app.put('/api/checkin-records/:id/correction', async (c) => {
   runSql(updateSql, [
     passengerName, idCardNo, flightNo, departure, destination, departureDate,
     seatNo || '', gate || '', boardingTime || '',
-    hasSeatAndGate ? 'completed' : 'missing',
-    existing.baggage_status,
+    nextCheckinStatus,
+    nextBaggageStatus,
     nextStatus,
     nextRole,
     handler,
-    opinion || '补正完成，待行李核对',
+    opinion || (nextStatus === 'pending_baggage_verify' ? '补正完成，待行李核对' : '补正部分信息，仍有缺项待继续处理'),
     id
   ]);
   
@@ -295,17 +385,33 @@ app.put('/api/checkin-records/:id/correction', async (c) => {
     'INSERT INTO processing_records (checkin_record_id, action, from_status, to_status, handler, handler_role, opinion, evidence, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       id, 'correction', existing.overall_status, nextStatus,
-      handler, handlerRole, opinion || '', evidence || '', exceptionReason || ''
+      handler, handlerRole, opinion || '', evidence || '', exceptionReason || autoExceptionReason
     ]
   );
   
-  return c.json({ success: true, message: '补正成功', nextStatus });
+  if (auditNote) {
+    runSql(
+      'INSERT INTO audit_notes (checkin_record_id, note, operator, operator_role) VALUES (?, ?, ?, ?)',
+      [id, auditNote, handler, handlerRole]
+    );
+  }
+  
+  if (body.attachments && body.attachments.length > 0) {
+    body.attachments.forEach((att: any) => {
+      runSql(
+        'INSERT INTO attachments (checkin_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
+      );
+    });
+  }
+  
+  return c.json({ success: true, message: '补正成功', nextStatus, nextRole });
 });
 
 app.put('/api/checkin-records/:id/process', async (c) => {
   const id = Number(c.req.param('id'));
   const body = await c.req.json();
-  const { handler, handlerRole, opinion, evidence, baggageVerify = true } = body;
+  const { handler, handlerRole, opinion, evidence, baggageVerify = true, exceptionReason, auditNote } = body;
   
   const existing = queryOne('SELECT * FROM checkin_records WHERE id = ? AND is_deleted = 0', [id]);
   
@@ -313,7 +419,7 @@ app.put('/api/checkin-records/:id/process', async (c) => {
     return c.json({ error: '记录不存在' }, 404);
   }
   
-  if (body.version && body.version !== existing.version) {
+  if (!body.version || body.version !== existing.version) {
     return c.json({
       error: '状态冲突拦截',
       reason: '该记录已被其他用户修改，当前版本与预期版本不一致，请刷新后重试',
@@ -325,12 +431,16 @@ app.put('/api/checkin-records/:id/process', async (c) => {
     return c.json({ error: '当前状态不允许办理操作' }, 400);
   }
   
-  if (handlerRole !== 'baggage_supervisor') {
-    return c.json({ error: '只有行李主管可以执行办理操作' }, 403);
+  if (handlerRole !== 'baggage_supervisor' || handlerRole !== existing.current_handler_role) {
+    return c.json({ 
+      error: '角色权限拦截',
+      reason: '当前记录应由行李主管处理，当前角色无权限操作'
+    }, 403);
   }
   
   const nextStatus: OverallStatus = 'pending_review';
   const nextRole: HandlerRole = 'station_manager';
+  const nextBaggageStatus = baggageVerify ? 'verified' : 'missing';
   
   const updateSql = `
     UPDATE checkin_records SET
@@ -341,11 +451,11 @@ app.put('/api/checkin-records/:id/process', async (c) => {
   `;
   
   runSql(updateSql, [
-    baggageVerify ? 'verified' : 'missing',
+    nextBaggageStatus,
     nextStatus,
     nextRole,
     handler,
-    opinion || '行李核对完成，待复核',
+    opinion || (baggageVerify ? '行李核对完成，待复核' : '行李信息有问题，待复核确认'),
     id
   ]);
   
@@ -360,17 +470,33 @@ app.put('/api/checkin-records/:id/process', async (c) => {
     'INSERT INTO processing_records (checkin_record_id, action, from_status, to_status, handler, handler_role, opinion, evidence, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       id, 'process', existing.overall_status, nextStatus,
-      handler, handlerRole, opinion || '', evidence || '', ''
+      handler, handlerRole, opinion || '', evidence || '', exceptionReason || (baggageVerify ? '' : '行李核对发现问题')
     ]
   );
   
-  return c.json({ success: true, message: '办理成功', nextStatus });
+  if (auditNote) {
+    runSql(
+      'INSERT INTO audit_notes (checkin_record_id, note, operator, operator_role) VALUES (?, ?, ?, ?)',
+      [id, auditNote, handler, handlerRole]
+    );
+  }
+  
+  if (body.attachments && body.attachments.length > 0) {
+    body.attachments.forEach((att: any) => {
+      runSql(
+        'INSERT INTO attachments (checkin_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
+      );
+    });
+  }
+  
+  return c.json({ success: true, message: '办理成功', nextStatus, nextRole });
 });
 
 app.put('/api/checkin-records/:id/review', async (c) => {
   const id = Number(c.req.param('id'));
   const body = await c.req.json();
-  const { handler, handlerRole, opinion, evidence, action, exceptionReason } = body;
+  const { handler, handlerRole, opinion, evidence, action, exceptionReason, auditNote } = body;
   
   const existing = queryOne('SELECT * FROM checkin_records WHERE id = ? AND is_deleted = 0', [id]);
   
@@ -378,7 +504,7 @@ app.put('/api/checkin-records/:id/review', async (c) => {
     return c.json({ error: '记录不存在' }, 404);
   }
   
-  if (body.version && body.version !== existing.version) {
+  if (!body.version || body.version !== existing.version) {
     return c.json({
       error: '状态冲突拦截',
       reason: '该记录已被其他用户修改，当前版本与预期版本不一致，请刷新后重试',
@@ -390,8 +516,11 @@ app.put('/api/checkin-records/:id/review', async (c) => {
     return c.json({ error: '当前状态不允许复核操作' }, 400);
   }
   
-  if (handlerRole !== 'station_manager') {
-    return c.json({ error: '只有站点经理可以执行复核操作' }, 403);
+  if (handlerRole !== 'station_manager' || handlerRole !== existing.current_handler_role) {
+    return c.json({ 
+      error: '角色权限拦截',
+      reason: '当前记录应由站点经理处理，当前角色无权限操作'
+    }, 403);
   }
   
   let nextStatus: OverallStatus;
@@ -426,7 +555,7 @@ app.put('/api/checkin-records/:id/review', async (c) => {
     nextStatus,
     nextRole,
     handler,
-    opinion || '',
+    opinion || (action === 'approve' ? '复核通过，办结归档' : action === 'return' ? '复核退回补正' : '开始复核'),
     id
   ]);
   
@@ -438,7 +567,23 @@ app.put('/api/checkin-records/:id/review', async (c) => {
     ]
   );
   
-  return c.json({ success: true, message: '复核操作成功', nextStatus });
+  if (auditNote) {
+    runSql(
+      'INSERT INTO audit_notes (checkin_record_id, note, operator, operator_role) VALUES (?, ?, ?, ?)',
+      [id, auditNote, handler, handlerRole]
+    );
+  }
+  
+  if (body.attachments && body.attachments.length > 0) {
+    body.attachments.forEach((att: any) => {
+      runSql(
+        'INSERT INTO attachments (checkin_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
+      );
+    });
+  }
+  
+  return c.json({ success: true, message: '复核操作成功', nextStatus, nextRole });
 });
 
 app.get('/api/checkin-records/:id/history', (c) => {

@@ -364,6 +364,16 @@ export class ListComponent implements OnInit {
     this.loadStats();
   }
 
+  getTabLabel(tab: string): string {
+    const map: Record<string, string> = {
+      all: '全部队列',
+      checkin_staff: '值机员队列',
+      baggage_supervisor: '行李主管队列',
+      station_manager: '站点经理队列',
+    };
+    return map[tab] || tab;
+  }
+
   filterByStatus(status: string) {
     this.activeStatus = this.activeStatus === status ? '' : status;
     this.loadRecords();

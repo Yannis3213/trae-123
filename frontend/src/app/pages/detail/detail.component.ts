@@ -1038,26 +1038,30 @@ export class DetailComponent implements OnInit {
     const role = this.currentUser?.role;
     const status = this.record.overallStatus;
     const handlerRole = this.record.currentHandlerRole;
+    const isMyTurn = role === handlerRole;
+    const isFinished = status === 'completed' || status === 'timeout';
 
-    this.canTakeAction = role === handlerRole && status !== 'completed' && status !== 'timeout';
+    this.canTakeAction = isMyTurn && !isFinished;
 
-    if (status === 'pending_correction' || status === 'returned_correction') {
+    if (isMyTurn && (status === 'pending_correction' || status === 'returned_correction')) {
       this.currentAction = 'correction';
-    } else if (status === 'pending_baggage_verify') {
+    } else if (isMyTurn && status === 'pending_baggage_verify') {
       this.currentAction = 'process';
-    } else if (status === 'pending_review' || status === 'reviewing') {
+    } else if (isMyTurn && (status === 'pending_review' || status === 'reviewing')) {
       this.currentAction = 'review';
     } else {
       this.currentAction = '';
     }
 
     this.canCorrectCheckin = 
+      isMyTurn &&
       (status === 'pending_correction' || status === 'returned_correction') &&
       role === 'checkin_staff';
 
     this.canCorrectBaggage = 
+      isMyTurn &&
       (status === 'pending_correction' || status === 'returned_correction') &&
-      (role === 'baggage_supervisor' || role === 'checkin_staff');
+      role === 'baggage_supervisor';
   }
 
   getStatusLabel(status: string) {
@@ -1156,6 +1160,8 @@ export class DetailComponent implements OnInit {
       handler: this.currentUser?.realName,
       handlerRole: this.currentUser?.role,
       opinion: this.correctionForm.opinion,
+      evidence: this.actionForm.evidence,
+      exceptionReason: this.actionForm.exceptionReason,
       version: this.record.version,
     };
 
@@ -1169,7 +1175,7 @@ export class DetailComponent implements OnInit {
       payload.seatNo = this.correctionForm.seatNo;
       payload.gate = this.correctionForm.gate;
       payload.boardingTime = this.correctionForm.boardingTime;
-      payload.baggageItems = this.baggage;
+      payload.baggageItems = this.baggage.length > 0 ? this.baggage : this.correctionForm.baggageItems;
     } else {
       payload.passengerName = this.record.passengerName;
       payload.idCardNo = this.record.idCardNo;
