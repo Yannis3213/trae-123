@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json.schemastore.org/web-manifest-combined.json",
+  "name": "旅行社-历史记录追溯旅游订单系统",
+  "short_name": "旅游订单工作台",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#fff",
+  "theme_color": "#1e40af",
+  "description": "线路报价驱动的旅行社历史记录追溯旅游订单系统工作台"
+}
