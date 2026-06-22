@@ -564,6 +564,19 @@ export class LeaseApplicationService {
         }
 
         if (lease.hasMissingDocs || (lease.missingDocList && lease.missingDocList.length > 0)) {
+          await this.processTraceService.create({
+            leaseApplicationId: lease.id,
+            operatorId: userId,
+            operatorName: user.realName || user.username,
+            operatorRole: user.role,
+            action: `批量处理失败→${targetStatus}`,
+            fromStatus: lease.status,
+            toStatus: lease.status,
+            stage: lease.currentStage,
+            failureReason: `缺失材料:${lease.missingDocList || '未填写'}`,
+            exceptionType: ExceptionType.MATERIAL,
+            remark: remark || '',
+          });
           failed.push({
             leaseId,
             leaseNo: lease.leaseNo,
@@ -575,6 +588,19 @@ export class LeaseApplicationService {
 
         if (targetStatus === LeaseStatus.APPROVED) {
           if (lease.status !== LeaseStatus.PENDING) {
+            await this.processTraceService.create({
+              leaseApplicationId: lease.id,
+              operatorId: userId,
+              operatorName: user.realName || user.username,
+              operatorRole: user.role,
+              action: `批量处理失败→${targetStatus}`,
+              fromStatus: lease.status,
+              toStatus: lease.status,
+              stage: lease.currentStage,
+              failureReason: '状态冲突: 需从待审核转为审核通过',
+              exceptionType: ExceptionType.STATUS,
+              remark: remark || '',
+            });
             failed.push({
               leaseId,
               leaseNo: lease.leaseNo,
@@ -584,6 +610,19 @@ export class LeaseApplicationService {
             continue;
           }
           if (lease.currentStage !== ProcessStage.CHECKIN_HANDOVER) {
+            await this.processTraceService.create({
+              leaseApplicationId: lease.id,
+              operatorId: userId,
+              operatorName: user.realName || user.username,
+              operatorRole: user.role,
+              action: `批量处理失败→${targetStatus}`,
+              fromStatus: lease.status,
+              toStatus: lease.status,
+              stage: lease.currentStage,
+              failureReason: `阶段${lease.currentStage}资料不完整`,
+              exceptionType: ExceptionType.MATERIAL,
+              remark: remark || '',
+            });
             failed.push({
               leaseId,
               leaseNo: lease.leaseNo,
@@ -593,6 +632,19 @@ export class LeaseApplicationService {
             continue;
           }
           if (user.role !== UserRole.STORE_MANAGER && user.role !== UserRole.ADMIN) {
+            await this.processTraceService.create({
+              leaseApplicationId: lease.id,
+              operatorId: userId,
+              operatorName: user.realName || user.username,
+              operatorRole: user.role,
+              action: `批量处理失败→${targetStatus}`,
+              fromStatus: lease.status,
+              toStatus: lease.status,
+              stage: lease.currentStage,
+              failureReason: '当前角色无权推进此操作',
+              exceptionType: ExceptionType.PERMISSION,
+              remark: remark || '',
+            });
             failed.push({
               leaseId,
               leaseNo: lease.leaseNo,
@@ -603,6 +655,19 @@ export class LeaseApplicationService {
           }
         } else if (targetStatus === LeaseStatus.SYNCED) {
           if (lease.status !== LeaseStatus.APPROVED) {
+            await this.processTraceService.create({
+              leaseApplicationId: lease.id,
+              operatorId: userId,
+              operatorName: user.realName || user.username,
+              operatorRole: user.role,
+              action: `批量处理失败→${targetStatus}`,
+              fromStatus: lease.status,
+              toStatus: lease.status,
+              stage: lease.currentStage,
+              failureReason: '状态冲突: 需从审核通过转为已同步',
+              exceptionType: ExceptionType.STATUS,
+              remark: remark || '',
+            });
             failed.push({
               leaseId,
               leaseNo: lease.leaseNo,
@@ -612,6 +677,19 @@ export class LeaseApplicationService {
             continue;
           }
           if (user.role !== UserRole.STORE_MANAGER && user.role !== UserRole.ADMIN) {
+            await this.processTraceService.create({
+              leaseApplicationId: lease.id,
+              operatorId: userId,
+              operatorName: user.realName || user.username,
+              operatorRole: user.role,
+              action: `批量处理失败→${targetStatus}`,
+              fromStatus: lease.status,
+              toStatus: lease.status,
+              stage: lease.currentStage,
+              failureReason: '当前角色无权推进此操作',
+              exceptionType: ExceptionType.PERMISSION,
+              remark: remark || '',
+            });
             failed.push({
               leaseId,
               leaseNo: lease.leaseNo,
@@ -630,6 +708,20 @@ export class LeaseApplicationService {
         if (lease.status !== LeaseStatus.SYNCED && diffHours > 72) {
           lease.isOverdue = true;
           lease.overdueHours = diffHours;
+          await this.leaseRepository.save(lease);
+          await this.processTraceService.create({
+            leaseApplicationId: lease.id,
+            operatorId: userId,
+            operatorName: user.realName || user.username,
+            operatorRole: user.role,
+            action: `批量处理失败→${targetStatus}`,
+            fromStatus: lease.status,
+            toStatus: lease.status,
+            stage: lease.currentStage,
+            failureReason: `申请已超期未处理${diffHours}小时`,
+            exceptionType: ExceptionType.TIMELIMIT,
+            remark: remark || '',
+          });
           failed.push({
             leaseId,
             leaseNo: lease.leaseNo,

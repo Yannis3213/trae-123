@@ -109,13 +109,13 @@ const Statistics = () => {
               title: '状态',
               dataIndex: 'status',
               key: 'status',
-              render: (v) => (v ? <Tag color={statusColorMap[v]}>{v}</Tag> : null)
+              render: (v) => (v ? <Tag color={statusColorMap[v as LeaseStatus]}>{v}</Tag> : null)
             },
             {
               title: '阶段',
               dataIndex: 'currentStage',
               key: 'currentStage',
-              render: (v) => (v ? <Tag color={stageColorMap[v]}>{v}</Tag> : null)
+              render: (v) => (v ? <Tag color={stageColorMap[v as ProcessStage]}>{v}</Tag> : null)
             },
             {
               title: '超期时长',

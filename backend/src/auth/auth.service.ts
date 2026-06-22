@@ -49,7 +49,7 @@ export class AuthService {
 
     return {
       token,
-      user: {
+      userInfo: {
         id: user.id,
         username: user.username,
         realName: user.realName,

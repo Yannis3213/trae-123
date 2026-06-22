@@ -387,6 +387,22 @@ export class SeedService implements OnModuleInit {
         });
       }
 
+      if (lease.leaseNo === 'LA2024000004') {
+        await this.processTraceService.create({
+          leaseApplicationId: lease.id,
+          operatorId: jingli?.id,
+          operatorName: jingli?.realName || '王经理',
+          operatorRole: jingli?.role || UserRole.STORE_MANAGER,
+          action: '退回补正',
+          fromStatus: LeaseStatus.PENDING,
+          toStatus: LeaseStatus.PENDING,
+          stage: lease.currentStage,
+          remark: '请补充收入证明后重新提交',
+          failureReason: '收入证明金额不足，需补充近6个月银行流水',
+          exceptionType: ExceptionType.MATERIAL,
+        });
+      }
+
       if (lease.leaseNo === 'LA2024000003') {
         await this.processTraceService.create({
           leaseApplicationId: lease.id,
@@ -403,12 +419,31 @@ export class SeedService implements OnModuleInit {
         });
       }
 
+      if (lease.leaseNo === 'LA2024000008') {
+        await this.processTraceService.create({
+          leaseApplicationId: lease.id,
+          operatorId: weixiu?.id,
+          operatorName: weixiu?.realName || '李协调',
+          operatorRole: weixiu?.role || UserRole.MAINTENANCE_COORDINATOR,
+          action: '状态冲突拦截',
+          fromStatus: lease.status,
+          toStatus: lease.status,
+          stage: lease.currentStage,
+          remark: '用于演示乐观锁覆盖写入拦截',
+          failureReason: '当前阶段不允许直接推进至下一环节',
+          exceptionType: ExceptionType.STATUS,
+        });
+      }
+
       await this.attachmentService.create({
         leaseApplicationId: lease.id,
         fileName: `租赁合同_${lease.leaseNo}.pdf`,
         fileType: 'application/pdf',
         fileSize: 102400 + Math.floor(Math.random() * 100000),
         uploadedBy: zhuwuyuan?.realName || '张专员',
+        operatorId: zhuwuyuan?.id,
+        operatorName: zhuwuyuan?.realName || '张专员',
+        operatorRole: zhuwuyuan?.role || UserRole.RENTAL_CLERK,
       });
 
       await this.attachmentService.create({
@@ -417,6 +452,9 @@ export class SeedService implements OnModuleInit {
         fileType: 'image/jpeg',
         fileSize: 512000 + Math.floor(Math.random() * 500000),
         uploadedBy: zhuwuyuan?.realName || '张专员',
+        operatorId: zhuwuyuan?.id,
+        operatorName: zhuwuyuan?.realName || '张专员',
+        operatorRole: zhuwuyuan?.role || UserRole.RENTAL_CLERK,
       });
     }
 

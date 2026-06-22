@@ -202,14 +202,14 @@ const LeaseList = () => {
       dataIndex: 'status',
       key: 'status',
       width: 110,
-      render: (v) => (v ? <Tag color={statusColorMap[v]}>{v}</Tag> : '-')
+      render: (v) => (v ? <Tag color={statusColorMap[v as LeaseStatus]}>{v}</Tag> : '-')
     },
     {
       title: '当前阶段',
       dataIndex: 'currentStage',
       key: 'currentStage',
       width: 110,
-      render: (v) => (v ? <Tag color={stageColorMap[v]}>{v}</Tag> : '-')
+      render: (v) => (v ? <Tag color={stageColorMap[v as ProcessStage]}>{v}</Tag> : '-')
     },
     {
       title: '超期',
@@ -229,7 +229,7 @@ const LeaseList = () => {
     },
     {
       title: '创建人',
-      dataIndex: ['createdBy', 'realName'],
+      dataIndex: 'createdBy',
       key: 'createdBy',
       width: 100,
       render: (_, r) => r.createdBy?.realName || r.createdBy?.username || '-'

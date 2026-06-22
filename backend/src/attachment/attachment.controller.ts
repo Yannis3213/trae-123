@@ -23,6 +23,9 @@ export class AttachmentController {
       fileType: body.fileType,
       fileSize: body.fileSize,
       uploadedBy: req.user.realName || req.user.username,
+      operatorId: req.user.userId,
+      operatorName: req.user.realName || req.user.username,
+      operatorRole: req.user.role,
     });
     return {
       code: 0,

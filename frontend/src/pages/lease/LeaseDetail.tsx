@@ -23,7 +23,8 @@ import {
   List,
   Empty,
   Result,
-  Statistic
+  Statistic,
+  Badge
 } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -328,7 +329,7 @@ const LeaseDetail = () => {
       dataIndex: 'operatorRole',
       key: 'operatorRole',
       width: 110,
-      render: (v) => (v ? <Tag color={roleColorMap[v] || 'default'}>{v}</Tag> : '-')
+      render: (v: UserRole) => (v ? <Tag color={roleColorMap[v] || 'default'}>{v}</Tag> : '-')
     },
     { title: '动作', dataIndex: 'action', key: 'action', width: 160 },
     {
@@ -348,7 +349,7 @@ const LeaseDetail = () => {
       dataIndex: 'stage',
       key: 'stage',
       width: 110,
-      render: (v) => (v ? <Tag color={stageColorMap[v] || 'default'}>{v}</Tag> : '-')
+      render: (v: ProcessStage) => (v ? <Tag color={stageColorMap[v] || 'default'}>{v}</Tag> : '-')
     },
     { title: '备注', dataIndex: 'remark', key: 'remark', ellipsis: true },
     {
@@ -727,7 +728,6 @@ const LeaseDetail = () => {
               <Alert
                 showIcon
                 type="info"
-                size="small"
                 message="操作记录全程入库可追溯"
                 description="任何操作（推进/审核/退回/同步）都会写入处理轨迹，包含：操作人、角色、时间、前后状态、异常类型与失败原因。"
               />
@@ -738,7 +738,6 @@ const LeaseDetail = () => {
             <Row gutter={[8, 8]}>
               <Col span={12}>
                 <Statistic
-                  size="small"
                   title="创建时间"
                   value={formatDate(detail?.createdAt, 'MM-DD HH:mm')}
                   valueStyle={{ fontSize: 14 }}
@@ -746,7 +745,6 @@ const LeaseDetail = () => {
               </Col>
               <Col span={12}>
                 <Statistic
-                  size="small"
                   title="版本号"
                   value={`v${detail?.version || 1}`}
                   valueStyle={{ fontSize: 14 }}
@@ -754,7 +752,6 @@ const LeaseDetail = () => {
               </Col>
               <Col span={12}>
                 <Statistic
-                  size="small"
                   title="超期时长"
                   value={detail?.isOverdue ? `${detail.overdueHours}h` : '正常'}
                   valueStyle={{
@@ -765,7 +762,6 @@ const LeaseDetail = () => {
               </Col>
               <Col span={12}>
                 <Statistic
-                  size="small"
                   title="缺失材料"
                   value={detail?.hasMissingDocs ? '有' : '无'}
                   valueStyle={{
@@ -980,5 +976,4 @@ const LeaseDetail = () => {
   );
 };
 
-import { Badge } from 'antd';
 export default LeaseDetail;
