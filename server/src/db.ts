@@ -71,13 +71,15 @@ export function initDb() {
     CREATE TABLE IF NOT EXISTS attachments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       checkin_record_id INTEGER NOT NULL,
+      processing_record_id INTEGER,
       file_name TEXT NOT NULL,
       file_path TEXT NOT NULL,
       file_size INTEGER,
       file_type TEXT,
       uploaded_by TEXT,
       uploaded_at TEXT DEFAULT (datetime('now')),
-      FOREIGN KEY (checkin_record_id) REFERENCES checkin_records(id) ON DELETE CASCADE
+      FOREIGN KEY (checkin_record_id) REFERENCES checkin_records(id) ON DELETE CASCADE,
+      FOREIGN KEY (processing_record_id) REFERENCES processing_records(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS audit_notes (

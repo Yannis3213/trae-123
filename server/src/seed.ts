@@ -180,6 +180,25 @@ const seedRecords = [
     lastOpinion: '复核退回：值机信息存在异常，请值机员重新补正座位号后再次提交',
     version: 8,
   },
+  {
+    recordNo: 'CI20260622010',
+    passengerName: '何小伟',
+    idCardNo: '500101199206123456',
+    flightNo: 'G58521',
+    departure: '重庆江北',
+    destination: '杭州萧山',
+    departureDate: '2026-06-22',
+    seatNo: '09D',
+    gate: 'K07',
+    boardingTime: '2026-06-22 19:45:00',
+    checkinStatus: 'completed',
+    baggageStatus: 'verified',
+    overallStatus: 'returned_correction',
+    currentHandlerRole: 'baggage_supervisor',
+    lastHandler: '王五',
+    lastOpinion: '复核退回：行李信息异常，行李标签号与系统不符，请行李主管重新补正后再次提交',
+    version: 6,
+  },
 ];
 
 const seedBaggage = [
@@ -192,6 +211,7 @@ const seedBaggage = [
   { recordIdx: 6, tag: 'MF8866001', weight: 23, type: 'checked', verified: 0, verifiedAt: null, verifiedBy: null, remark: '新增记录，待行李主管核对' },
   { recordIdx: 6, tag: 'MF8866002', weight: 7, type: 'carry_on', verified: 0, verifiedAt: null, verifiedBy: null, remark: '随身行李待核对' },
   { recordIdx: 8, tag: 'ZH9321001', weight: 16, type: 'checked', verified: 1, verifiedAt: '2026-06-22 16:30:00', verifiedBy: '李四', remark: '行李已核对，值机缺座位号退回补正' },
+  { recordIdx: 9, tag: 'G58521001', weight: 22, type: 'checked', verified: 1, verifiedAt: '2026-06-22 18:10:00', verifiedBy: '李四', remark: '行李已核对，后复核退回行李信息异常' },
 ];
 
 const seedProcessing = [
@@ -220,21 +240,35 @@ const seedProcessing = [
   { recordIdx: 8, action: 'process', fromStatus: 'pending_baggage_verify', toStatus: 'pending_review', handler: '李四', handlerRole: 'baggage_supervisor', opinion: '行李核对完成，值机信息和行李信息均完整，流转复核', evidence: '行李称重单、扫描单', exceptionReason: '' },
   { recordIdx: 8, action: 'review', fromStatus: 'pending_review', toStatus: 'reviewing', handler: '王五', handlerRole: 'station_manager', opinion: '开始复核', evidence: '', exceptionReason: '' },
   { recordIdx: 8, action: 'return', fromStatus: 'reviewing', toStatus: 'returned_correction', handler: '王五', handlerRole: 'station_manager', opinion: '复核退回：值机信息存在异常，请值机员重新补正座位号后再次提交', evidence: '座位号复核比对清单', exceptionReason: '值机信息座位号与离港系统记录不一致' },
+  { recordIdx: 9, action: 'create', fromStatus: null, toStatus: 'pending_baggage_verify', handler: '张三', handlerRole: 'checkin_staff', opinion: '初始录入，信息完整', evidence: '值机凭证、身份证', exceptionReason: '' },
+  { recordIdx: 9, action: 'correction', fromStatus: 'pending_baggage_verify', toStatus: 'pending_baggage_verify', handler: '张三', handlerRole: 'checkin_staff', opinion: '补充了登机时间信息', evidence: '值机系统截图', exceptionReason: '' },
+  { recordIdx: 9, action: 'process', fromStatus: 'pending_baggage_verify', toStatus: 'pending_review', handler: '李四', handlerRole: 'baggage_supervisor', opinion: '行李核对完成，1件22kg，标签扫描通过', evidence: '行李称重单、条码扫描记录', exceptionReason: '' },
+  { recordIdx: 9, action: 'review', fromStatus: 'pending_review', toStatus: 'reviewing', handler: '王五', handlerRole: 'station_manager', opinion: '开始复核', evidence: '', exceptionReason: '' },
+  { recordIdx: 9, action: 'return', fromStatus: 'reviewing', toStatus: 'returned_correction', handler: '王五', handlerRole: 'station_manager', opinion: '复核退回：行李信息异常，行李标签号与系统不符，请行李主管重新补正后再次提交', evidence: '行李系统比对记录', exceptionReason: '行李标签号 G58521001 在离港系统未找到匹配记录' },
 ];
 
 const seedAttachments = [
-  { recordIdx: 0, fileName: '值机凭证.pdf', filePath: '/attachments/ci001_1.pdf', size: 102400, type: 'application/pdf', uploadedBy: '张三' },
-  { recordIdx: 0, fileName: '行李称重单.jpg', filePath: '/attachments/ci001_2.jpg', size: 204800, type: 'image/jpeg', uploadedBy: '李四' },
-  { recordIdx: 1, fileName: '身份证扫描件.jpg', filePath: '/attachments/ci002_1.jpg', size: 153600, type: 'image/jpeg', uploadedBy: '张三' },
-  { recordIdx: 2, fileName: '补正说明.docx', filePath: '/attachments/ci003_1.docx', size: 51200, type: 'application/docx', uploadedBy: '张三' },
-  { recordIdx: 3, fileName: '值机凭证.jpg', filePath: '/attachments/ci004_1.jpg', size: 128000, type: 'image/jpeg', uploadedBy: '张三' },
-  { recordIdx: 4, fileName: '超时说明.pdf', filePath: '/attachments/ci005_1.pdf', size: 81920, type: 'application/pdf', uploadedBy: '王五' },
-  { recordIdx: 5, fileName: '座位号比对截图.png', filePath: '/attachments/ci006_1.png', size: 307200, type: 'image/png', uploadedBy: '王五' },
-  { recordIdx: 6, fileName: '值机凭证.pdf', filePath: '/attachments/ci007_1.pdf', size: 92160, type: 'application/pdf', uploadedBy: '张三' },
-  { recordIdx: 6, fileName: '身份证扫描件.jpg', filePath: '/attachments/ci007_2.jpg', size: 143360, type: 'image/jpeg', uploadedBy: '张三' },
-  { recordIdx: 7, fileName: '值机系统截图.png', filePath: '/attachments/ci008_1.png', size: 256000, type: 'image/png', uploadedBy: '张三' },
-  { recordIdx: 8, fileName: '行李称重单.jpg', filePath: '/attachments/ci009_1.jpg', size: 184320, type: 'image/jpeg', uploadedBy: '李四' },
-  { recordIdx: 8, fileName: '复核退回说明.pdf', filePath: '/attachments/ci009_2.pdf', size: 71680, type: 'application/pdf', uploadedBy: '王五' },
+  { recordIdx: 0, processingRecordIdx: 0, fileName: '值机凭证.pdf', filePath: '/attachments/ci001_1.pdf', size: 102400, type: 'application/pdf', uploadedBy: '张三' },
+  { recordIdx: 0, processingRecordIdx: 1, fileName: '行李称重单.jpg', filePath: '/attachments/ci001_2.jpg', size: 204800, type: 'image/jpeg', uploadedBy: '李四' },
+  { recordIdx: 1, processingRecordIdx: 0, fileName: '身份证扫描件.jpg', filePath: '/attachments/ci002_1.jpg', size: 153600, type: 'image/jpeg', uploadedBy: '张三' },
+  { recordIdx: 2, processingRecordIdx: 1, fileName: '补正说明.docx', filePath: '/attachments/ci003_1.docx', size: 51200, type: 'application/docx', uploadedBy: '张三' },
+  { recordIdx: 3, processingRecordIdx: 0, fileName: '值机凭证.jpg', filePath: '/attachments/ci004_1.jpg', size: 128000, type: 'image/jpeg', uploadedBy: '张三' },
+  { recordIdx: 4, processingRecordIdx: 2, fileName: '超时说明.pdf', filePath: '/attachments/ci005_1.pdf', size: 81920, type: 'application/pdf', uploadedBy: '王五' },
+  { recordIdx: 5, processingRecordIdx: 2, fileName: '座位号比对截图.png', filePath: '/attachments/ci006_1.png', size: 307200, type: 'image/png', uploadedBy: '王五' },
+  { recordIdx: 6, processingRecordIdx: 0, fileName: '值机凭证.pdf', filePath: '/attachments/ci007_1.pdf', size: 92160, type: 'application/pdf', uploadedBy: '张三' },
+  { recordIdx: 6, processingRecordIdx: 0, fileName: '身份证扫描件.jpg', filePath: '/attachments/ci007_2.jpg', size: 143360, type: 'image/jpeg', uploadedBy: '张三' },
+  { recordIdx: 7, processingRecordIdx: 0, fileName: '值机系统截图.png', filePath: '/attachments/ci008_1.png', size: 256000, type: 'image/png', uploadedBy: '张三' },
+  { recordIdx: 8, processingRecordIdx: 4, fileName: '行李称重单.jpg', filePath: '/attachments/ci009_1.jpg', size: 184320, type: 'image/jpeg', uploadedBy: '李四' },
+  { recordIdx: 8, processingRecordIdx: 6, fileName: '复核退回说明.pdf', filePath: '/attachments/ci009_2.pdf', size: 71680, type: 'application/pdf', uploadedBy: '王五' },
+  { recordIdx: 8, processingRecordIdx: 6, fileName: '座位号比对截图.png', filePath: '/attachments/ci009_3.png', size: 204800, type: 'image/png', uploadedBy: '王五' },
+  { recordIdx: 9, processingRecordIdx: 0, fileName: '值机凭证.pdf', filePath: '/attachments/ci010_1.pdf', size: 97280, type: 'application/pdf', uploadedBy: '张三' },
+  { recordIdx: 9, processingRecordIdx: 1, fileName: '登机时间补正截图.png', filePath: '/attachments/ci010_2.png', size: 215040, type: 'image/png', uploadedBy: '张三' },
+  { recordIdx: 9, processingRecordIdx: 2, fileName: '行李称重单.jpg', filePath: '/attachments/ci010_3.jpg', size: 174592, type: 'image/jpeg', uploadedBy: '李四' },
+  { recordIdx: 9, processingRecordIdx: 2, fileName: '行李条码扫描记录.jpg', filePath: '/attachments/ci010_4.jpg', size: 168960, type: 'image/jpeg', uploadedBy: '李四' },
+  { recordIdx: 9, processingRecordIdx: 2, fileName: '行李核对确认单.pdf', filePath: '/attachments/ci010_5.pdf', size: 112640, type: 'application/pdf', uploadedBy: '李四' },
+  { recordIdx: 9, processingRecordIdx: 4, fileName: '行李系统比对报告.pdf', filePath: '/attachments/ci010_6.pdf', size: 235520, type: 'application/pdf', uploadedBy: '王五' },
+  { recordIdx: 9, processingRecordIdx: 4, fileName: '行李标签异常说明.docx', filePath: '/attachments/ci010_7.docx', size: 61440, type: 'application/docx', uploadedBy: '王五' },
+  { recordIdx: 9, processingRecordIdx: 4, fileName: '行李标签截图.png', filePath: '/attachments/ci010_8.png', size: 194560, type: 'image/png', uploadedBy: '王五' },
 ];
 
 const seedAuditNotes = [
@@ -261,6 +295,7 @@ function seed() {
   }
 
   const recordIds: number[] = [];
+  const processingRecordIdsByRecord: number[][] = seedRecords.map(() => []);
 
   seedRecords.forEach((r) => {
     const sql = `
@@ -293,16 +328,18 @@ function seed() {
   });
 
   seedProcessing.forEach(p => {
-    runSql(
+    const result = runSql(
       'INSERT INTO processing_records (checkin_record_id, action, from_status, to_status, handler, handler_role, opinion, evidence, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [recordIds[p.recordIdx], p.action, p.fromStatus, p.toStatus, p.handler, p.handlerRole, p.opinion, p.evidence, p.exceptionReason]
     );
+    processingRecordIdsByRecord[p.recordIdx].push(result.lastInsertRowid);
   });
 
   seedAttachments.forEach(a => {
+    const procId = processingRecordIdsByRecord[a.recordIdx]?.[a.processingRecordIdx] ?? null;
     runSql(
-      'INSERT INTO attachments (checkin_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
-      [recordIds[a.recordIdx], a.fileName, a.filePath, a.size, a.type, a.uploadedBy]
+      'INSERT INTO attachments (checkin_record_id, processing_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [recordIds[a.recordIdx], procId, a.fileName, a.filePath, a.size, a.type, a.uploadedBy]
     );
   });
 

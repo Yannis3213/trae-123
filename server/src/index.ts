@@ -251,7 +251,7 @@ app.post('/api/checkin-records', async (c) => {
     });
   }
   
-  runSql(
+  const processingResult = runSql(
     'INSERT INTO processing_records (checkin_record_id, action, from_status, to_status, handler, handler_role, opinion, evidence, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       recordId, 'create', null, overallStatus,
@@ -261,6 +261,7 @@ app.post('/api/checkin-records', async (c) => {
       exceptionReason
     ]
   );
+  const processingRecordId = processingResult.lastInsertRowid;
   
   if (auditNote) {
     runSql(
@@ -272,8 +273,8 @@ app.post('/api/checkin-records', async (c) => {
   if (body.attachments && body.attachments.length > 0) {
     body.attachments.forEach((att: any) => {
       runSql(
-        'INSERT INTO attachments (checkin_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [recordId, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
+        'INSERT INTO attachments (checkin_record_id, processing_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [recordId, processingRecordId, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
       );
     });
   }
@@ -381,13 +382,14 @@ app.put('/api/checkin-records/:id/correction', async (c) => {
     });
   }
   
-  runSql(
+  const processingResult = runSql(
     'INSERT INTO processing_records (checkin_record_id, action, from_status, to_status, handler, handler_role, opinion, evidence, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       id, 'correction', existing.overall_status, nextStatus,
       handler, handlerRole, opinion || '', evidence || '', exceptionReason || autoExceptionReason
     ]
   );
+  const processingRecordId = processingResult.lastInsertRowid;
   
   if (auditNote) {
     runSql(
@@ -399,8 +401,8 @@ app.put('/api/checkin-records/:id/correction', async (c) => {
   if (body.attachments && body.attachments.length > 0) {
     body.attachments.forEach((att: any) => {
       runSql(
-        'INSERT INTO attachments (checkin_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [id, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
+        'INSERT INTO attachments (checkin_record_id, processing_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, processingRecordId, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
       );
     });
   }
@@ -505,13 +507,14 @@ app.put('/api/checkin-records/:id/process', async (c) => {
     );
   }
   
-  runSql(
+  const processingResult = runSql(
     'INSERT INTO processing_records (checkin_record_id, action, from_status, to_status, handler, handler_role, opinion, evidence, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       id, 'process', existing.overall_status, nextStatus,
       handler, handlerRole, opinion || '', evidence || '', exceptionReason || autoException
     ]
   );
+  const processingRecordId = processingResult.lastInsertRowid;
   
   if (auditNote) {
     runSql(
@@ -523,8 +526,8 @@ app.put('/api/checkin-records/:id/process', async (c) => {
   if (body.attachments && body.attachments.length > 0) {
     body.attachments.forEach((att: any) => {
       runSql(
-        'INSERT INTO attachments (checkin_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [id, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
+        'INSERT INTO attachments (checkin_record_id, processing_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, processingRecordId, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
       );
     });
   }
@@ -606,13 +609,14 @@ app.put('/api/checkin-records/:id/review', async (c) => {
     id
   ]);
   
-  runSql(
+  const processingResult = runSql(
     'INSERT INTO processing_records (checkin_record_id, action, from_status, to_status, handler, handler_role, opinion, evidence, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       id, actionType, existing.overall_status, nextStatus,
       handler, handlerRole, opinion || '', evidence || '', exceptionReason || ''
     ]
   );
+  const processingRecordId = processingResult.lastInsertRowid;
   
   if (auditNote) {
     runSql(
@@ -624,8 +628,8 @@ app.put('/api/checkin-records/:id/review', async (c) => {
   if (body.attachments && body.attachments.length > 0) {
     body.attachments.forEach((att: any) => {
       runSql(
-        'INSERT INTO attachments (checkin_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [id, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
+        'INSERT INTO attachments (checkin_record_id, processing_record_id, file_name, file_path, file_size, file_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, processingRecordId, att.fileName, att.fileUrl || att.filePath || '', att.size || 0, att.fileType || '', handler]
       );
     });
   }

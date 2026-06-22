@@ -66,6 +66,7 @@ export interface ProcessingRecord {
 export interface Attachment {
   id: number;
   checkinRecordId: number;
+  processingRecordId?: number;
   fileName: string;
   filePath: string;
   fileSize?: number;

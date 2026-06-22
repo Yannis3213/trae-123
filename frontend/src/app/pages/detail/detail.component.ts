@@ -215,6 +215,19 @@ import { getStatusLabel, getRoleLabel } from '../../models/checkin.model';
             </div>
           </div>
 
+          <div class="form-row" *ngIf="currentAction">
+            <div class="form-group">
+              <label>附件（JSON 数组格式，可选）</label>
+              <textarea 
+                class="form-control" 
+                rows="2" 
+                [(ngModel)]="actionForm.attachmentsText"
+                placeholder='如：[{"fileName":"扫描件.jpg","fileUrl":"/uploads/xxx.jpg","fileType":"image","size":204800}]'
+              ></textarea>
+              <small class="form-hint">输入 JSON 数组格式的附件列表，提交后自动写入 attachments 表并关联当前处理记录</small>
+            </div>
+          </div>
+
           <div class="form-row" *ngIf="currentAction === 'process'">
             <div class="form-group">
               <label>行李核对结果</label>
@@ -313,47 +326,48 @@ import { getStatusLabel, getRoleLabel } from '../../models/checkin.model';
       </div>
 
       <div class="tab-content" *ngIf="activeDetailTab === 'history'">
-        <div class="timeline" *ngIf="unifiedHistory.length > 0">
-          <div class="timeline-item" *ngFor="let item of unifiedHistory">
-            <div class="timeline-dot" [class]="item.type"></div>
-            <div class="timeline-content" [class.att-content]="item.type === 'attachment'" [class.audit-content]="item.type === 'audit'">
+        <div class="timeline" *ngIf="timelineGroups.length > 0">
+          <div class="timeline-item" *ngFor="let group of timelineGroups">
+            <div class="timeline-dot" [class]="group.action"></div>
+            <div class="timeline-content">
               <div class="timeline-header">
-                <span class="action-label">{{ getUnifiedActionLabel(item) }}</span>
-                <span class="timeline-time">{{ item.createdAt }}</span>
+                <span class="action-label">{{ getActionLabel(group.action) }}</span>
+                <span class="timeline-time" *ngIf="group.createdAt">{{ group.createdAt }}</span>
               </div>
-              <div class="timeline-meta" *ngIf="item.type === 'processing'">
-                <span class="handler">{{ item.handler }}</span>
-                <span class="role">({{ getRoleLabel(item.handlerRole) }})</span>
+              <div class="timeline-meta" *ngIf="group.handler">
+                <span class="handler">{{ group.handler }}</span>
+                <span class="role">({{ getRoleLabel(group.handlerRole) }})</span>
               </div>
-              <div class="timeline-meta" *ngIf="item.type === 'attachment'">
-                <span class="handler">{{ item.uploadedBy }}</span>
-                <span class="role">(附件)</span>
+              <div class="status-change" *ngIf="(group.fromStatus || group.toStatus) && group.type !== 'orphan_attachments'">
+                {{ group.fromStatus ? getStatusLabel(group.fromStatus) : '初始' }}
+                →
+                {{ group.toStatus ? getStatusLabel(group.toStatus) : '' }}
               </div>
-              <div class="timeline-meta" *ngIf="item.type === 'audit'">
-                <span class="handler">{{ item.operator }}</span>
-                <span class="role">({{ getRoleLabel(item.operatorRole) }} · 审计备注)</span>
+              <div class="opinion" *ngIf="group.opinion">
+                <span class="opinion-label">意见：</span>{{ group.opinion }}
               </div>
-              <div class="status-change" *ngIf="item.type === 'processing' && (item.fromStatus || item.toStatus)">
-                {{ item.fromStatus ? getStatusLabel(item.fromStatus) : '初始' }} 
-                → 
-                {{ item.toStatus ? getStatusLabel(item.toStatus) : '' }}
+              <div class="evidence" *ngIf="group.evidence">
+                <span class="evidence-label">证据：</span>{{ group.evidence }}
               </div>
-              <div class="opinion" *ngIf="item.type === 'processing' && item.opinion">
-                <span class="opinion-label">意见：</span>{{ item.opinion }}
+              <div class="exception" *ngIf="group.exceptionReason">
+                <span class="exception-label">异常：</span>{{ group.exceptionReason }}
               </div>
-              <div class="evidence" *ngIf="item.type === 'processing' && item.evidence">
-                <span class="evidence-label">证据：</span>{{ item.evidence }}
+
+              <div class="group-section" *ngIf="group.attachments && group.attachments.length > 0">
+                <div class="group-title">📎 关联附件 ({{ group.attachments.length }})</div>
+                <div class="attachment-row" *ngFor="let att of group.attachments">
+                  <span class="att-icon-inline">📄</span>
+                  <span class="att-name-inline">{{ att.fileName }}</span>
+                  <span class="att-info-inline">{{ att.fileType }}</span>
+                  <span class="att-size-inline">{{ formatFileSize(att.fileSize) }}</span>
+                </div>
               </div>
-              <div class="exception" *ngIf="item.type === 'processing' && item.exceptionReason">
-                <span class="exception-label">异常：</span>{{ item.exceptionReason }}
-              </div>
-              <div class="attachment-row" *ngIf="item.type === 'attachment'">
-                <span class="att-icon-inline">📄</span>
-                <span class="att-name-inline">{{ item.fileName }}</span>
-                <span class="att-size-inline">{{ formatFileSize(item.fileSize) }}</span>
-              </div>
-              <div class="opinion" *ngIf="item.type === 'audit'">
-                <span class="audit-label">📝 {{ item.note }}</span>
+
+              <div class="group-section" *ngIf="group.audits && group.audits.length > 0">
+                <div class="group-title">📝 关联审计备注 ({{ group.audits.length }})</div>
+                <div class="audit-inline" *ngFor="let n of group.audits">
+                  <span class="audit-label">📝 {{ n.note }}</span>
+                </div>
               </div>
             </div>
           </div>
@@ -876,6 +890,28 @@ import { getStatusLabel, getRoleLabel } from '../../models/checkin.model';
     .timeline-dot.processing { background: #8b5cf6; }
     .timeline-dot.attachment { background: #0ea5e9; }
     .timeline-dot.audit { background: #64748b; }
+    .timeline-dot.attachment_group { background: #0ea5e9; }
+    .group-section {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed #e2e8f0;
+    }
+    .group-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #64748b;
+      margin-bottom: 6px;
+    }
+    .att-info-inline {
+      font-size: 11px;
+      color: #94a3b8;
+      padding: 1px 6px;
+      background: #f1f5f9;
+      border-radius: 4px;
+    }
+    .audit-inline {
+      margin-top: 4px;
+    }
     .timeline-content {
       background: #f8fafc;
       padding: 14px 16px;
@@ -1111,7 +1147,7 @@ export class DetailComponent implements OnInit {
   processingHistory: ProcessingRecord[] = [];
   attachments: Attachment[] = [];
   auditNotes: AuditNote[] = [];
-  unifiedHistory: any[] = [];
+  timelineGroups: any[] = [];
   lastExceptionReason = '';
   activeDetailTab = 'history';
   currentAction: string = '';
@@ -1127,6 +1163,7 @@ export class DetailComponent implements OnInit {
     auditNote: '',
     baggageVerify: true,
     returnType: 'checkin_issue',
+    attachmentsText: '',
   };
   reviewAction = '';
 
@@ -1172,27 +1209,63 @@ export class DetailComponent implements OnInit {
       this.processingHistory = data.processingHistory;
       this.attachments = data.attachments;
       this.auditNotes = data.auditNotes;
-      this.buildUnifiedHistory();
+      this.buildTimelineGroups();
       this.calcLastExceptionReason();
       this.calculatePermissions();
     });
   }
 
   calcLastExceptionReason() {
-    const latestWithException = this.processingHistory.find(p => p.exceptionReason);
+    const latestWithException = [...this.processingHistory].reverse().find(p => p.exceptionReason);
     this.lastExceptionReason = latestWithException?.exceptionReason || '';
   }
 
-  buildUnifiedHistory() {
-    const items: any[] = [];
-    this.processingHistory.forEach(p => items.push({ ...p, type: 'processing', _createdAt: p.createdAt }));
-    this.attachments.forEach(a => items.push({ ...a, type: 'attachment', _createdAt: a.uploadedAt || a.createdAt }));
-    this.auditNotes.forEach(n => items.push({ ...n, type: 'audit', _createdAt: n.createdAt }));
-    items.sort((a, b) => new Date(a._createdAt || '').getTime() - new Date(b._createdAt || '').getTime());
-    items.forEach(i => {
-      if (!i.createdAt) i.createdAt = i._createdAt || '';
+  buildTimelineGroups() {
+    const usedAttachmentIds = new Set<number>();
+    const groups: any[] = [];
+
+    this.processingHistory.forEach((proc) => {
+      const procAtts = this.attachments.filter(a => {
+        if (a.processingRecordId && proc.id && a.processingRecordId === proc.id) return true;
+        if (!a.processingRecordId && a.uploadedBy === proc.handler && !usedAttachmentIds.has(a.id)) {
+          usedAttachmentIds.add(a.id);
+          return true;
+        }
+        return false;
+      });
+      procAtts.forEach(a => usedAttachmentIds.add(a.id));
+
+      const procAudits = this.auditNotes.filter(n => n.operator === proc.handler && !groups.some((g: any) => g.auditIds.includes(n.id))
+      );
+      const auditIds = procAudits.map(n => n.id);
+
+      groups.push({
+        ...proc,
+        type: 'processing',
+        attachments: procAtts,
+        audits: procAudits,
+        auditIds,
+      });
     });
-    this.unifiedHistory = items;
+
+    // dangling attachments (无 processingRecordId)
+    const remainingAtts = this.attachments.filter(a => !usedAttachmentIds.has(a.id));
+    if (remainingAtts.length > 0) {
+      groups.push({
+        id: -1,
+        type: 'orphan_attachments',
+        action: 'attachment_group',
+        attachments: remainingAtts,
+        audits: [],
+        auditIds: [],
+        handler: '系统',
+        handlerRole: 'station_manager' as any,
+        opinion: '历史遗留附件（未关联处理记录）',
+        createdAt: '',
+      });
+    }
+
+    this.timelineGroups = groups;
   }
 
   calculatePermissions() {
@@ -1245,19 +1318,9 @@ export class DetailComponent implements OnInit {
       review: '开始复核',
       complete: '办结通过',
       return: '退回补正',
+      attachment_group: '历史遗留附件',
     };
     return map[action] || action;
-  }
-
-  getUnifiedActionLabel(item: any): string {
-    if (item.type === 'processing') {
-      return this.getActionLabel(item.action);
-    } else if (item.type === 'attachment') {
-      return '上传附件';
-    } else if (item.type === 'audit') {
-      return '添加审计备注';
-    }
-    return '';
   }
 
   formatFileSize(size?: number): string {
@@ -1389,7 +1452,7 @@ export class DetailComponent implements OnInit {
       next: () => {
         this.submitting = false;
         this.showCorrectionModal = false;
-        this.actionForm = { opinion: '', evidence: '', exceptionReason: '', auditNote: '', baggageVerify: true, returnType: 'checkin_issue' };
+        this.actionForm = { opinion: '', evidence: '', exceptionReason: '', auditNote: '', baggageVerify: true, returnType: 'checkin_issue', attachmentsText: '' };
         this.loadDetail();
       },
       error: (err: any) => {
@@ -1405,6 +1468,19 @@ export class DetailComponent implements OnInit {
 
   doProcess() {
     this.submitting = true;
+
+    let attachments: any[] = [];
+    if (this.actionForm.attachmentsText) {
+      try {
+        attachments = JSON.parse(this.actionForm.attachmentsText);
+        if (!Array.isArray(attachments)) attachments = [];
+      } catch (e) {
+        this.submitting = false;
+        alert('附件 JSON 格式错误，请检查输入');
+        return;
+      }
+    }
+
     const payload = {
       handler: this.currentUser?.realName,
       handlerRole: this.currentUser?.role,
@@ -1413,13 +1489,14 @@ export class DetailComponent implements OnInit {
       baggageVerify: this.actionForm.baggageVerify,
       exceptionReason: this.actionForm.exceptionReason,
       auditNote: this.actionForm.auditNote,
+      attachments: attachments,
       version: this.record.version,
     };
 
     this.service.process(this.recordId, payload).subscribe({
       next: () => {
         this.submitting = false;
-        this.actionForm = { opinion: '', evidence: '', exceptionReason: '', auditNote: '', baggageVerify: true, returnType: 'checkin_issue' };
+        this.actionForm = { opinion: '', evidence: '', exceptionReason: '', auditNote: '', baggageVerify: true, returnType: 'checkin_issue', attachmentsText: '' };
         this.loadDetail();
       },
       error: (err: any) => {
@@ -1432,6 +1509,20 @@ export class DetailComponent implements OnInit {
   doReview(action: string) {
     this.submitting = true;
     this.reviewAction = action;
+
+    let attachments: any[] = [];
+    if (this.actionForm.attachmentsText) {
+      try {
+        attachments = JSON.parse(this.actionForm.attachmentsText);
+        if (!Array.isArray(attachments)) attachments = [];
+      } catch (e) {
+        this.submitting = false;
+        this.reviewAction = '';
+        alert('附件 JSON 格式错误，请检查输入');
+        return;
+      }
+    }
+
     const payload: any = {
       handler: this.currentUser?.realName,
       handlerRole: this.currentUser?.role,
@@ -1439,6 +1530,7 @@ export class DetailComponent implements OnInit {
       evidence: this.actionForm.evidence,
       exceptionReason: this.actionForm.exceptionReason,
       auditNote: this.actionForm.auditNote,
+      attachments: attachments,
       action: action === 'approve' ? 'approve' : 'return',
       version: this.record.version,
     };
@@ -1450,7 +1542,7 @@ export class DetailComponent implements OnInit {
       next: () => {
         this.submitting = false;
         this.reviewAction = '';
-        this.actionForm = { opinion: '', evidence: '', exceptionReason: '', auditNote: '', baggageVerify: true, returnType: 'checkin_issue' };
+        this.actionForm = { opinion: '', evidence: '', exceptionReason: '', auditNote: '', baggageVerify: true, returnType: 'checkin_issue', attachmentsText: '' };
         this.loadDetail();
       },
       error: (err: any) => {
