@@ -666,19 +666,17 @@ export default component$(() => {
                               关闭
                             </button>
                           )}
-                          {(effRole === "operator" ||
-                            effRole === "guide_chief") &&
-                            o.status !== "已关闭" && (
-                              <button
-                                class="warn"
-                                onClick$={() => {
-                                  ui.showException = o.id;
-                                  ui.exceptionReason = "";
-                                }}
-                              >
-                                异常
-                              </button>
-                            )}
+                          {effRole === "operator" && o.status !== "已关闭" && (
+                            <button
+                              class="warn"
+                              onClick$={() => {
+                                ui.showException = o.id;
+                                ui.exceptionReason = "";
+                              }}
+                            >
+                              异常
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -703,7 +701,7 @@ export default component$(() => {
           💡 <strong>使用提示：</strong>
           顶部角色切换条可模拟不同角色体验；
           <strong>计调专员</strong>可创建订单、补正线路报价；
-          <strong>导游主管</strong>可提交/补正报名确认和出团审核、标记异常；
+          <strong>导游主管</strong>可提交/补正报名确认和出团审核；
           <strong>运营负责人</strong>可派发、复核、批量推进、标记异常、关闭订单。
         </div>
       </div>

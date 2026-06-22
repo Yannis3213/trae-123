@@ -646,7 +646,25 @@ func SeedDemoData() error {
 			o.CloseReason = "客户已顺利出团，行程圆满结束"
 			o.ReviewedBy = uuid3
 		}
+		if i == 2 {
+			o.ExceptionReason = "出发前客户证件信息不符，需紧急补正后重新提交"
+		}
 		_ = InsertTravelOrder(o)
+
+		if i == 2 {
+			excRec := &models.OrderRecord{
+				ID:          fmt.Sprintf("rec-exc-%03d", i+1),
+				OrderID:     orderID,
+				RecordType:  models.RecordSupplementary,
+				Stage:       models.StageDeparture,
+				Content:     "标记异常：出发前客户证件信息不符，需紧急补正后重新提交",
+				Source:      "运营负责人异常处理",
+				SubmittedBy: uuid3,
+				SubmittedAt: rq.CreatedAt.AddDate(0, 0, 5),
+				FailReason:  "出发前客户证件信息不符，需紧急补正后重新提交",
+			}
+			_ = InsertOrderRecord(excRec)
+		}
 
 		if i >= 1 {
 			ecID := fmt.Sprintf("ec-%03d", i+1)

@@ -27,7 +27,7 @@ func RegisterRoutes(r chi.Router) {
 
 		r.With(mw.RequireRole(string(models.RoleOperator))).Post("/assign", AssignOrders)
 		r.With(mw.RequireRole(string(models.RoleOperator))).Post("/batch-advance", BatchAdvance)
-		r.With(mw.RequireRole(string(models.RoleOperator), string(models.RoleGuideChief))).Post("/{id}/exception", MarkException)
+		r.With(mw.RequireRole(string(models.RoleOperator))).Post("/{id}/exception", MarkException)
 		r.With(mw.RequireRole(string(models.RoleOperator))).Post("/{id}/close", CloseOrder)
 
 		r.With(mw.RequireRole(string(models.RolePlanner))).Post("/quotation/update", UpdateQuotation)
@@ -372,11 +372,13 @@ func MarkException(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
+		writeFailRecord(id, o.CurrentStage, "运营负责人异常处理", req.Operator, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	o.ExceptionReason = req.ExceptionReason
 	if err := db.UpdateTravelOrder(o); err != nil {
+		writeFailRecord(id, o.CurrentStage, "运营负责人异常处理", req.Operator, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -387,9 +389,10 @@ func MarkException(w http.ResponseWriter, r *http.Request) {
 		RecordType:  models.RecordSupplementary,
 		Stage:       o.CurrentStage,
 		Content:     "标记异常：" + req.ExceptionReason,
-		Source:      "异常处理流程",
+		Source:      "运营负责人异常处理",
 		SubmittedBy: req.Operator,
 		SubmittedAt: time.Now(),
+		FailReason:  req.ExceptionReason,
 	})
 	mw.JSONResponse(w, map[string]string{"status": "ok"})
 }

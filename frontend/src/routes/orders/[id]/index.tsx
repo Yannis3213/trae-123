@@ -123,6 +123,8 @@ export default component$(() => {
     showQuotationVerify: false,
     showEnrollmentVerify: false,
     showDepartureVerify: false,
+    showException: false,
+    exceptionReason: "",
   });
 
   const showToast = $((msg: string) => {
@@ -338,8 +340,32 @@ export default component$(() => {
           <div class="card-header">
             <h2>📋 订单概览</h2>
             <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-              <span class={`badge ${sb.cls}`} style={{ fontSize: 14 }}>{sb.txt}</span>
               {o.exception_reason && <span class="badge badge-red">⚠️ 有异常</span>}
+              <span class={`badge ${sb.cls}`} style={{ fontSize: 14 }}>{sb.txt}</span>
+              {canOperator() && o.status !== "已关闭" && (
+                <button class="btn btn-sm btn-warn" onClick$={() => { ui.showException = true; ui.exceptionReason = o.exception_reason || ""; }}>
+                  ⚠️ 标记异常
+                </button>
+              )}
+              {canOperator() && o.status !== "已关闭" && (
+                <button class="btn btn-sm btn-danger" onClick$={() => {
+                  if (confirm("确认关闭订单？三段需全部通过核验")) {
+                    (async () => {
+                      try {
+                        const eu = getEffectiveUser();
+                        await apiCall(`/api/orders/${o.id}/close`, {
+                          method: "POST",
+                          body: JSON.stringify({ close_reason: "详情页关闭", operator: eu?.id }),
+                        });
+                        await showToast("✅ 订单已关闭");
+                        await loadAll();
+                      } catch (e: any) { await showToast("❌ " + e.message); }
+                    })();
+                  }
+                }}>
+                  🏁 关闭订单
+                </button>
+              )}
             </div>
           </div>
           <div class="card-body">
@@ -935,6 +961,34 @@ export default component$(() => {
           </div>
         );
       })()}
+
+      {/* 标记异常 */}
+      {ui.showException && (
+        <div class="modal-backdrop" onClick$={() => (ui.showException = false)}>
+          <div class="modal" onClick$={(e) => e.stopPropagation()}>
+            <div class="modal-header"><h3>⚠️ 标记异常（运营负责人）</h3><button class="modal-close" onClick$={() => (ui.showException = false)}>×</button></div>
+            <div class="modal-body">
+              <div class="form-row">
+                <label>异常说明 *</label>
+                <textarea value={ui.exceptionReason}
+                  placeholder="请详细描述异常原因，例如：客户临时取消、证件信息不符、天气原因延误等"
+                  onInput$={(ev: any) => (ui.exceptionReason = (ev.target as HTMLTextAreaElement).value)} />
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn" onClick$={() => (ui.showException = false)}>取消</button>
+              <button class="btn btn-danger" onClick$={() => {
+                if (!ui.exceptionReason || !ui.exceptionReason.trim()) { showToast("请填写异常说明"); return; }
+                const eu = getEffectiveUser();
+                submitAction(`/api/orders/${o.id}/exception`, {
+                  exception_reason: ui.exceptionReason.trim(),
+                  operator: eu?.id,
+                }, "异常已标记", () => (ui.showException = false));
+              }}>确认标记</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast */}
       {ui.toast && (
