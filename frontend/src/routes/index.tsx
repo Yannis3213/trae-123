@@ -1,4 +1,4 @@
-import { component$, useStore, useTask$, $ } from "@builder.io/qwik";
+import { component$, useStore, $, useVisibleTask$ } from "@builder.io/qwik";
 import { useNavigate } from "@builder.io/qwik-city";
 import { apiCall, setCurrentUser, UserInfo, getRoleName } from "~/api";
 
@@ -6,6 +6,7 @@ export default component$(() => {
   const nav = useNavigate();
   const form = useStore({ username: "", password: "" });
   const state = useStore({ loading: false, error: "" });
+
   const demoAccounts: { user: string; pwd: string; role: string; name: string }[] = [
     { user: "jizhang", pwd: "123456", role: "planner", name: "张计调" },
     { user: "daoli", pwd: "123456", role: "guide_chief", name: "李导游主管" },
@@ -25,7 +26,7 @@ export default component$(() => {
         }),
       });
       setCurrentUser(res.user);
-      nav("/orders");
+      nav("/orders/");
     } catch (e: any) {
       state.error = e.message || "登录失败";
     } finally {
@@ -45,8 +46,12 @@ export default component$(() => {
             type="text"
             placeholder="请输入账号"
             value={form.username}
-            onInput$={(e: any) => (form.username = e.target.value)}
-            onKeyDown$={(e: any) => e.key === "Enter" && onLogin()}
+            onInput$={(ev: any) => (form.username = (ev.target as HTMLInputElement).value)}
+            onKeyDown$={(ev: any) => {
+              if ((ev as KeyboardEvent).key === "Enter") {
+                onLogin();
+              }
+            }}
           />
         </div>
 
@@ -56,13 +61,26 @@ export default component$(() => {
             type="password"
             placeholder="请输入密码"
             value={form.password}
-            onInput$={(e: any) => (form.password = e.target.value)}
-            onKeyDown$={(e: any) => e.key === "Enter" && onLogin()}
+            onInput$={(ev: any) => (form.password = (ev.target as HTMLInputElement).value)}
+            onKeyDown$={(ev: any) => {
+              if ((ev as KeyboardEvent).key === "Enter") {
+                onLogin();
+              }
+            }}
           />
         </div>
 
         {state.error && (
-          <div style={{ color: "#dc2626", fontSize: 13, marginBottom: 14, padding: "8px 12px", background: "#fef2f2", borderRadius: 6 }}>
+          <div
+            style={{
+              color: "#dc2626",
+              fontSize: 13,
+              marginBottom: 14,
+              padding: "8px 12px",
+              background: "#fef2f2",
+              borderRadius: 6,
+            }}
+          >
             ⚠️ {state.error}
           </div>
         )}
@@ -91,9 +109,17 @@ export default component$(() => {
                 cursor: "pointer",
                 transition: "background 0.15s",
               }}
-              onMouseEnter$={(e: any) => (e.currentTarget.style.background = "#eff6ff")}
-              onMouseLeave$={(e: any) => (e.currentTarget.style.background = "#f9fafb")}
-              onClick$={() => onLogin(a.user, a.pwd)}
+              onMouseEnter$={(ev: any) =>
+                ((ev.currentTarget as HTMLDivElement).style.background = "#eff6ff")
+              }
+              onMouseLeave$={(ev: any) =>
+                ((ev.currentTarget as HTMLDivElement).style.background = "#f9fafb")
+              }
+              onClick$={() => {
+                form.username = a.user;
+                form.password = a.pwd;
+                onLogin(a.user, a.pwd);
+              }}
             >
               <span>
                 <strong>{a.name}</strong>

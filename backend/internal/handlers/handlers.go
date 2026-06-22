@@ -102,7 +102,19 @@ func dbGetRouteQuotation(id string) (*models.RouteQuotation, error) {
 	if err != nil {
 		return nil, nil
 	}
-	rq.CreatedAt, _ = time.Parse("2006-01-02 15:04:05-07:00", createdAt)
+	formats := []string{
+		"2006-01-02T15:04:05Z",
+		"2006-01-02T15:04:05.000Z",
+		"2006-01-02 15:04:05",
+		time.RFC3339,
+		time.RFC3339Nano,
+	}
+	for _, f := range formats {
+		if t, err := time.Parse(f, createdAt); err == nil {
+			rq.CreatedAt = t
+			break
+		}
+	}
 	return &rq, nil
 }
 
@@ -116,7 +128,7 @@ func CreateOrder(w http.ResponseWriter, r *http.Request) {
 
 	orderID := "o-" + newUUID()
 	rqID := "rq-" + newUUID()
-	orderNo := fmt.Sprintf("TO%s%04d", time.Now().Format("20060102"), time.Now().Unix()%10000)
+	orderNo := fmt.Sprintf("TO%s%s", time.Now().Format("20060102"), newUUID()[:6])
 
 	total := float64(req.AdultCount)*req.AdultPrice + float64(req.ChildCount)*req.ChildPrice
 	if req.CreatedBy == "" {
@@ -207,13 +219,24 @@ func AssignOrders(w http.ResponseWriter, r *http.Request) {
 	if req.Operator == "" {
 		req.Operator = ctx.UserID
 	}
+	if req.AssignedTo == "" {
+		writeErr(w, 400, "请指定处理人")
+		return
+	}
 
 	success := 0
 	failed := 0
+	results := make([]map[string]interface{}, 0)
 	for _, oid := range req.OrderIDs {
 		o, err := db.GetOrder(oid)
 		if err != nil {
 			failed++
+			results = append(results, map[string]interface{}{"id": oid, "status": "failed", "reason": "订单不存在"})
+			continue
+		}
+		if err := checkOrderClosed(o); err != nil {
+			failed++
+			results = append(results, map[string]interface{}{"id": oid, "status": "failed", "reason": err.Error()})
 			continue
 		}
 		o.AssignedTo = req.AssignedTo
@@ -229,14 +252,15 @@ func AssignOrders(w http.ResponseWriter, r *http.Request) {
 			OrderID:     oid,
 			RecordType:  models.RecordSupplementary,
 			Stage:       o.CurrentStage,
-			Content:     fmt.Sprintf("订单派发，指定处理人ID：%s", req.AssignedTo),
+			Content:     fmt.Sprintf("订单派发，指定处理人：%s", req.AssignedTo),
 			Source:      "运营负责人派发",
 			SubmittedBy: req.Operator,
 			SubmittedAt: time.Now(),
 		})
 		success++
+		results = append(results, map[string]interface{}{"id": oid, "status": "success"})
 	}
-	mw.JSONResponse(w, map[string]interface{}{"success": success, "failed": failed})
+	mw.JSONResponse(w, map[string]interface{}{"success": success, "failed": failed, "details": results})
 }
 
 func BatchAdvance(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +279,10 @@ func BatchAdvance(w http.ResponseWriter, r *http.Request) {
 		o, err := db.GetOrder(oid)
 		if err != nil {
 			results = append(results, map[string]interface{}{"id": oid, "status": "failed", "reason": "订单不存在"})
+			continue
+		}
+		if err := checkOrderClosed(o); err != nil {
+			results = append(results, map[string]interface{}{"id": oid, "status": "failed", "reason": err.Error()})
 			continue
 		}
 
@@ -330,6 +358,10 @@ func MarkException(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	if req.ExceptionReason == "" {
+		writeErr(w, 400, "请填写异常原因")
+		return
+	}
 	if req.Operator == "" {
 		req.Operator = ctx.UserID
 	}
@@ -337,6 +369,10 @@ func MarkException(w http.ResponseWriter, r *http.Request) {
 	o, err := db.GetOrder(id)
 	if err != nil {
 		writeErr(w, 404, "订单不存在")
+		return
+	}
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	o.ExceptionReason = req.ExceptionReason
@@ -366,6 +402,10 @@ func CloseOrder(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	if req.CloseReason == "" {
+		writeErr(w, 400, "请填写关闭原因")
+		return
+	}
 	if req.Operator == "" {
 		req.Operator = ctx.UserID
 	}
@@ -373,6 +413,10 @@ func CloseOrder(w http.ResponseWriter, r *http.Request) {
 	o, err := db.GetOrder(id)
 	if err != nil {
 		writeErr(w, 404, "订单不存在")
+		return
+	}
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, "订单已关闭")
 		return
 	}
 	o.Status = models.StatusClosed
@@ -406,11 +450,25 @@ func UpdateQuotation(w http.ResponseWriter, r *http.Request) {
 	if req.SubmittedBy == "" {
 		req.SubmittedBy = ctx.UserID
 	}
+	if req.RouteName == "" {
+		writeErr(w, 400, "线路名称不能为空")
+		return
+	}
 
 	var orderID string
 	err := db.DB.QueryRow("SELECT order_id FROM route_quotations WHERE id = ?", req.ID).Scan(&orderID)
 	if err != nil {
 		writeErr(w, 404, "报价不存在")
+		return
+	}
+
+	o, err := db.GetOrder(orderID)
+	if err != nil {
+		writeErr(w, 404, "订单不存在")
+		return
+	}
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 
@@ -460,6 +518,10 @@ func VerifyQuotation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	if req.Remark == "" {
+		writeErr(w, 400, "请填写复核说明")
+		return
+	}
 	if req.ReviewedBy == "" {
 		req.ReviewedBy = ctx.UserID
 	}
@@ -469,8 +531,16 @@ func VerifyQuotation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "订单不存在")
 		return
 	}
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	if o.RouteQuotation == nil {
 		writeErr(w, 400, "还未提交线路报价")
+		return
+	}
+	if o.RouteQuotation.VerificationStatus == models.VerificationPassed {
+		writeErr(w, 400, "线路报价已通过核验，不可重复复核")
 		return
 	}
 	if req.Pass {
@@ -514,6 +584,10 @@ func SubmitEnrollment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	if req.CustomerName == "" || req.CustomerPhone == "" {
+		writeErr(w, 400, "客户姓名和电话不能为空")
+		return
+	}
 	if req.SubmittedBy == "" {
 		req.SubmittedBy = ctx.UserID
 	}
@@ -523,8 +597,16 @@ func SubmitEnrollment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "订单不存在")
 		return
 	}
-	if o.Status == models.StatusPending {
-		writeErr(w, 400, "订单尚未派发")
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := checkOrderAssigned(o); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := checkStageQuotationPassed(o); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	if o.EnrollmentConfirm != nil {
@@ -554,8 +636,20 @@ func SubmitEnrollment(w http.ResponseWriter, r *http.Request) {
 
 	if o.CurrentStage == models.StageQuotation && o.RouteQuotation != nil && o.RouteQuotation.VerificationStatus == models.VerificationPassed {
 		o.CurrentStage = models.StageEnrollment
+		_ = db.UpdateTravelOrder(o)
+		_ = db.InsertOrderRecord(&models.OrderRecord{
+			ID:          "rec-" + newUUID(),
+			OrderID:     req.OrderID,
+			RecordType:  models.RecordSupplementary,
+			Stage:       models.StageEnrollment,
+			Content:     "阶段自动推进：从线路报价进入报名确认",
+			Source:      "系统自动推进",
+			SubmittedBy: req.SubmittedBy,
+			SubmittedAt: time.Now(),
+		})
+	} else {
+		_ = db.UpdateTravelOrder(o)
 	}
-	_ = db.UpdateTravelOrder(o)
 
 	_ = db.InsertOrderRecord(&models.OrderRecord{
 		ID:          "rec-" + newUUID(),
@@ -580,6 +674,16 @@ func UpdateEnrollment(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.SubmittedBy == "" {
 		req.SubmittedBy = ctx.UserID
+	}
+
+	o, err := db.GetOrder(req.OrderID)
+	if err != nil {
+		writeErr(w, 404, "订单不存在")
+		return
+	}
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, err.Error())
+		return
 	}
 
 	ec := &models.EnrollmentConfirm{
@@ -621,6 +725,10 @@ func VerifyEnrollment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	if req.Remark == "" {
+		writeErr(w, 400, "请填写复核说明")
+		return
+	}
 	if req.ReviewedBy == "" {
 		req.ReviewedBy = ctx.UserID
 	}
@@ -630,8 +738,16 @@ func VerifyEnrollment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "订单不存在")
 		return
 	}
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	if o.EnrollmentConfirm == nil {
 		writeErr(w, 400, "还未提交报名确认")
+		return
+	}
+	if o.EnrollmentConfirm.VerificationStatus == models.VerificationPassed {
+		writeErr(w, 400, "报名确认已通过核验，不可重复复核")
 		return
 	}
 
@@ -676,6 +792,10 @@ func SubmitDeparture(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	if req.GuideName == "" || req.GuidePhone == "" || req.VehiclePlate == "" {
+		writeErr(w, 400, "导游姓名、电话和车牌号不能为空")
+		return
+	}
 	if req.SubmittedBy == "" {
 		req.SubmittedBy = ctx.UserID
 	}
@@ -685,8 +805,16 @@ func SubmitDeparture(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "订单不存在")
 		return
 	}
-	if o.Status == models.StatusPending {
-		writeErr(w, 400, "订单尚未派发")
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := checkOrderAssigned(o); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := checkStageEnrollmentPassed(o); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	if o.DepartureReview != nil {
@@ -717,8 +845,20 @@ func SubmitDeparture(w http.ResponseWriter, r *http.Request) {
 
 	if o.CurrentStage == models.StageEnrollment && o.EnrollmentConfirm != nil && o.EnrollmentConfirm.VerificationStatus == models.VerificationPassed {
 		o.CurrentStage = models.StageDeparture
+		_ = db.UpdateTravelOrder(o)
+		_ = db.InsertOrderRecord(&models.OrderRecord{
+			ID:          "rec-" + newUUID(),
+			OrderID:     req.OrderID,
+			RecordType:  models.RecordSupplementary,
+			Stage:       models.StageDeparture,
+			Content:     "阶段自动推进：从报名确认进入出团审核",
+			Source:      "系统自动推进",
+			SubmittedBy: req.SubmittedBy,
+			SubmittedAt: time.Now(),
+		})
+	} else {
+		_ = db.UpdateTravelOrder(o)
 	}
-	_ = db.UpdateTravelOrder(o)
 
 	_ = db.InsertOrderRecord(&models.OrderRecord{
 		ID:          "rec-" + newUUID(),
@@ -743,6 +883,16 @@ func UpdateDeparture(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.SubmittedBy == "" {
 		req.SubmittedBy = ctx.UserID
+	}
+
+	o, err := db.GetOrder(req.OrderID)
+	if err != nil {
+		writeErr(w, 404, "订单不存在")
+		return
+	}
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, err.Error())
+		return
 	}
 
 	dr := &models.DepartureReview{
@@ -785,6 +935,10 @@ func VerifyDeparture(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	if req.Remark == "" {
+		writeErr(w, 400, "请填写复核说明")
+		return
+	}
 	if req.ReviewedBy == "" {
 		req.ReviewedBy = ctx.UserID
 	}
@@ -794,8 +948,16 @@ func VerifyDeparture(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "订单不存在")
 		return
 	}
+	if err := checkOrderClosed(o); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	if o.DepartureReview == nil {
 		writeErr(w, 400, "还未提交出团审核")
+		return
+	}
+	if o.DepartureReview.VerificationStatus == models.VerificationPassed {
+		writeErr(w, 400, "出团审核已通过核验，不可重复复核")
 		return
 	}
 
@@ -841,4 +1003,41 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(map[string]interface{}{"error": msg, "code": code})
+}
+
+func checkOrderClosed(o *models.TravelOrder) error {
+	if o.Status == models.StatusClosed {
+		return fmt.Errorf("订单已关闭，不可操作")
+	}
+	return nil
+}
+
+func checkOrderAssigned(o *models.TravelOrder) error {
+	if o.Status == models.StatusPending {
+		return fmt.Errorf("订单尚未派发，请先派发")
+	}
+	return nil
+}
+
+func checkStageQuotationPassed(o *models.TravelOrder) error {
+	if o.RouteQuotation == nil {
+		return fmt.Errorf("还未提交线路报价")
+	}
+	if o.RouteQuotation.VerificationStatus != models.VerificationPassed {
+		return fmt.Errorf("线路报价未通过核验")
+	}
+	return nil
+}
+
+func checkStageEnrollmentPassed(o *models.TravelOrder) error {
+	if o.RouteQuotation == nil || o.RouteQuotation.VerificationStatus != models.VerificationPassed {
+		return fmt.Errorf("线路报价未通过核验")
+	}
+	if o.EnrollmentConfirm == nil {
+		return fmt.Errorf("还未提交报名确认")
+	}
+	if o.EnrollmentConfirm.VerificationStatus != models.VerificationPassed {
+		return fmt.Errorf("报名确认未通过核验")
+	}
+	return nil
 }

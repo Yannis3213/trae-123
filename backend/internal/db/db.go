@@ -240,11 +240,14 @@ func ListOrders(status, currentStage, routeName, createdBy, assignedTo string) (
 	var orders []models.TravelOrder
 	for rows.Next() {
 		var o models.TravelOrder
+		var createdAt, updatedAt string
 		if err := rows.Scan(&o.ID, &o.OrderNo, &o.RouteQuotationID, &o.Status, &o.CurrentStage,
-			&o.ExceptionReason, &o.CloseReason, &o.CreatedAt, &o.UpdatedAt,
+			&o.ExceptionReason, &o.CloseReason, &createdAt, &updatedAt,
 			&o.CreatedBy, &o.AssignedTo, &o.ReviewedBy); err != nil {
 			return nil, err
 		}
+		o.CreatedAt = parseTime(createdAt)
+		o.UpdatedAt = parseTime(updatedAt)
 		orders = append(orders, o)
 	}
 	return orders, nil
@@ -252,15 +255,18 @@ func ListOrders(status, currentStage, routeName, createdBy, assignedTo string) (
 
 func GetOrder(id string) (*models.TravelOrder, error) {
 	var o models.TravelOrder
+	var createdAt, updatedAt string
 	err := DB.QueryRow(`SELECT id, order_no, route_quotation_id, status, current_stage,
 		exception_reason, close_reason, created_at, updated_at, created_by, assigned_to, reviewed_by
 		FROM travel_orders WHERE id = ?`, id).Scan(
 		&o.ID, &o.OrderNo, &o.RouteQuotationID, &o.Status, &o.CurrentStage,
-		&o.ExceptionReason, &o.CloseReason, &o.CreatedAt, &o.UpdatedAt,
+		&o.ExceptionReason, &o.CloseReason, &createdAt, &updatedAt,
 		&o.CreatedBy, &o.AssignedTo, &o.ReviewedBy)
 	if err != nil {
 		return nil, err
 	}
+	o.CreatedAt = parseTime(createdAt)
+	o.UpdatedAt = parseTime(updatedAt)
 
 	rq, err := getRouteQuotationByID(o.RouteQuotationID)
 	if err != nil {
@@ -305,7 +311,7 @@ func getRouteQuotationByID(id string) (*models.RouteQuotation, error) {
 		return nil, err
 	}
 	_ = fromJSON(evidenceURLs, &rq.EvidenceURLs)
-	rq.CreatedAt, _ = time.Parse("2006-01-02 15:04:05-07:00", createdAt)
+	rq.CreatedAt = parseTime(createdAt)
 	return &rq, nil
 }
 
@@ -327,7 +333,7 @@ func getEnrollmentConfirm(orderID string) (*models.EnrollmentConfirm, error) {
 	}
 	_ = fromJSON(idCardList, &ec.IDCardList)
 	_ = fromJSON(signEvidenceURLs, &ec.SignEvidenceURLs)
-	ec.CreatedAt, _ = time.Parse("2006-01-02 15:04:05-07:00", createdAt)
+	ec.CreatedAt = parseTime(createdAt)
 	return &ec, nil
 }
 
@@ -349,7 +355,7 @@ func getDepartureReview(orderID string) (*models.DepartureReview, error) {
 	}
 	_ = fromJSON(checklistItems, &dr.ChecklistItems)
 	_ = fromJSON(evidenceURLs, &dr.EvidenceURLs)
-	dr.CreatedAt, _ = time.Parse("2006-01-02 15:04:05-07:00", createdAt)
+	dr.CreatedAt = parseTime(createdAt)
 	return &dr, nil
 }
 
@@ -371,7 +377,7 @@ func ListOrderRecords(orderID string) ([]models.OrderRecord, error) {
 			return nil, err
 		}
 		_ = fromJSON(evidenceURLs, &r.EvidenceURLs)
-		r.SubmittedAt, _ = time.Parse("2006-01-02 15:04:05-07:00", submittedAt)
+		r.SubmittedAt = parseTime(submittedAt)
 		records = append(records, r)
 	}
 	return records, nil
@@ -383,14 +389,41 @@ func InsertUser(id, username, password string, role models.Role, realName string
 	return err
 }
 
+func formatTime(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05Z")
+}
+
+func parseTime(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	formats := []string{
+		"2006-01-02T15:04:05Z",
+		"2006-01-02T15:04:05.000Z",
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02T15:04:05-07:00",
+		time.RFC3339,
+		time.RFC3339Nano,
+	}
+	for _, f := range formats {
+		t, err := time.Parse(f, s)
+		if err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
 func InsertRouteQuotation(rq *models.RouteQuotation) error {
+	createdAt := formatTime(rq.CreatedAt)
 	_, err := DB.Exec(`INSERT INTO route_quotations (id, order_id, route_name, departure_date, return_date,
 		adult_price, child_price, adult_count, child_count, total_amount,
-		quotation_desc, evidence_urls, remark, created_by, verification_status, verification_remark)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		quotation_desc, evidence_urls, remark, created_at, created_by, verification_status, verification_remark)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rq.ID, rq.OrderID, rq.RouteName, rq.DepartureDate, rq.ReturnDate,
 		rq.AdultPrice, rq.ChildPrice, rq.AdultCount, rq.ChildCount, rq.TotalAmount,
-		rq.QuotationDesc, toJSON(rq.EvidenceURLs), rq.Remark, rq.CreatedBy,
+		rq.QuotationDesc, toJSON(rq.EvidenceURLs), rq.Remark, createdAt, rq.CreatedBy,
 		rq.VerificationStatus, rq.VerificationRemark)
 	return err
 }
@@ -408,11 +441,12 @@ func UpdateRouteQuotation(rq *models.RouteQuotation) error {
 }
 
 func InsertEnrollmentConfirm(ec *models.EnrollmentConfirm) error {
+	createdAt := formatTime(ec.CreatedAt)
 	_, err := DB.Exec(`INSERT INTO enrollment_confirms (id, order_id, customer_name, customer_phone, id_card_list,
-		payment_status, payment_amount, sign_evidence_urls, remark, created_by, verification_status, verification_remark)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		payment_status, payment_amount, sign_evidence_urls, remark, created_at, created_by, verification_status, verification_remark)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ec.ID, ec.OrderID, ec.CustomerName, ec.CustomerPhone, toJSON(ec.IDCardList),
-		ec.PaymentStatus, ec.PaymentAmount, toJSON(ec.SignEvidenceURLs), ec.Remark, ec.CreatedBy,
+		ec.PaymentStatus, ec.PaymentAmount, toJSON(ec.SignEvidenceURLs), ec.Remark, createdAt, ec.CreatedBy,
 		ec.VerificationStatus, ec.VerificationRemark)
 	return err
 }
@@ -428,11 +462,12 @@ func UpdateEnrollmentConfirm(ec *models.EnrollmentConfirm) error {
 }
 
 func InsertDepartureReview(dr *models.DepartureReview) error {
+	createdAt := formatTime(dr.CreatedAt)
 	_, err := DB.Exec(`INSERT INTO departure_reviews (id, order_id, guide_name, guide_phone, vehicle_plate,
-		driver_name, departure_time, checklist_items, evidence_urls, remark, created_by, verification_status, verification_remark)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		driver_name, departure_time, checklist_items, evidence_urls, remark, created_at, created_by, verification_status, verification_remark)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dr.ID, dr.OrderID, dr.GuideName, dr.GuidePhone, dr.VehiclePlate,
-		dr.DriverName, dr.DepartureTime, toJSON(dr.ChecklistItems), toJSON(dr.EvidenceURLs), dr.Remark, dr.CreatedBy,
+		dr.DriverName, dr.DepartureTime, toJSON(dr.ChecklistItems), toJSON(dr.EvidenceURLs), dr.Remark, createdAt, dr.CreatedBy,
 		dr.VerificationStatus, dr.VerificationRemark)
 	return err
 }
@@ -448,20 +483,23 @@ func UpdateDepartureReview(dr *models.DepartureReview) error {
 }
 
 func InsertTravelOrder(o *models.TravelOrder) error {
+	createdAt := formatTime(o.CreatedAt)
+	updatedAt := formatTime(o.UpdatedAt)
 	_, err := DB.Exec(`INSERT INTO travel_orders (id, order_no, route_quotation_id, status, current_stage,
 		exception_reason, close_reason, created_at, updated_at, created_by, assigned_to, reviewed_by)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		o.ID, o.OrderNo, o.RouteQuotationID, o.Status, o.CurrentStage,
-		o.ExceptionReason, o.CloseReason, o.CreatedAt, o.UpdatedAt, o.CreatedBy, o.AssignedTo, o.ReviewedBy)
+		o.ExceptionReason, o.CloseReason, createdAt, updatedAt, o.CreatedBy, o.AssignedTo, o.ReviewedBy)
 	return err
 }
 
 func UpdateTravelOrder(o *models.TravelOrder) error {
 	o.UpdatedAt = time.Now()
+	updatedAt := formatTime(o.UpdatedAt)
 	_, err := DB.Exec(`UPDATE travel_orders SET status=?, current_stage=?, exception_reason=?, close_reason=?,
 		updated_at=?, assigned_to=?, reviewed_by=? WHERE id=?`,
 		o.Status, o.CurrentStage, o.ExceptionReason, o.CloseReason,
-		o.UpdatedAt, o.AssignedTo, o.ReviewedBy, o.ID)
+		updatedAt, o.AssignedTo, o.ReviewedBy, o.ID)
 	return err
 }
 
@@ -469,11 +507,12 @@ func InsertOrderRecord(r *models.OrderRecord) error {
 	if r.SubmittedAt.IsZero() {
 		r.SubmittedAt = time.Now()
 	}
+	submittedAt := formatTime(r.SubmittedAt)
 	_, err := DB.Exec(`INSERT INTO order_records (id, order_id, record_type, stage, content, source,
 		submitted_by, submitted_at, evidence_urls, fail_reason)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.OrderID, r.RecordType, r.Stage, r.Content, r.Source,
-		r.SubmittedBy, r.SubmittedAt, toJSON(r.EvidenceURLs), r.FailReason)
+		r.SubmittedBy, submittedAt, toJSON(r.EvidenceURLs), r.FailReason)
 	return err
 }
 
