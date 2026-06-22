@@ -26,6 +26,9 @@ interface RouteQ {
   total_amount: number;
   verification_status: string;
 }
+interface StageVerify {
+  verification_status?: string;
+}
 interface TravelOrder {
   id: string;
   order_no: string;
@@ -36,6 +39,8 @@ interface TravelOrder {
   assigned_to: string;
   exception_reason: string;
   route_quotation: RouteQ | null;
+  enrollment_confirm?: StageVerify | null;
+  departure_review?: StageVerify | null;
 }
 
 interface AllUser {
@@ -324,10 +329,14 @@ export default component$(() => {
     if (stageName === "线路报价")
       return order.route_quotation?.verification_status || "待核验";
     if (stageName === "报名确认") {
+      const verifyStatus = order.enrollment_confirm?.verification_status;
+      if (verifyStatus) return verifyStatus;
       if (STAGES.indexOf(order.current_stage) < 1) return "-";
       return "待核验";
     }
     if (stageName === "出团审核") {
+      const verifyStatus = order.departure_review?.verification_status;
+      if (verifyStatus) return verifyStatus;
       if (STAGES.indexOf(order.current_stage) < 2) return "-";
       return "待核验";
     }
@@ -615,23 +624,25 @@ export default component$(() => {
                       </td>
                       <td>
                         {(() => {
-                          const ss =
-                            STAGES.indexOf(o.current_stage) < 1 ? "-" : "已提交";
-                          return ss === "-" ? (
+                          const vs = vStatus("报名确认", o);
+                          return vs === "-" ? (
                             "-"
                           ) : (
-                            <span class="badge badge-cyan">{ss}</span>
+                            <span class={`badge ${verifyBadge(vs).cls}`}>
+                              {verifyBadge(vs).txt}
+                            </span>
                           );
                         })()}
                       </td>
                       <td>
                         {(() => {
-                          const ss =
-                            STAGES.indexOf(o.current_stage) < 2 ? "-" : "已提交";
-                          return ss === "-" ? (
+                          const vs = vStatus("出团审核", o);
+                          return vs === "-" ? (
                             "-"
                           ) : (
-                            <span class="badge badge-cyan">{ss}</span>
+                            <span class={`badge ${verifyBadge(vs).cls}`}>
+                              {verifyBadge(vs).txt}
+                            </span>
                           );
                         })()}
                       </td>
@@ -691,9 +702,9 @@ export default component$(() => {
         >
           💡 <strong>使用提示：</strong>
           顶部角色切换条可模拟不同角色体验；
-          <strong>计调专员</strong>可创建订单和补正各阶段；
-          <strong>导游主管</strong>可办理报名确认和出团审核；
-          <strong>运营负责人</strong>可派发、复核、批量推进和关闭订单。
+          <strong>计调专员</strong>可创建订单、补正线路报价；
+          <strong>导游主管</strong>可提交/补正报名确认和出团审核、标记异常；
+          <strong>运营负责人</strong>可派发、复核、批量推进、标记异常、关闭订单。
         </div>
       </div>
 

@@ -460,7 +460,7 @@ export default component$(() => {
 
                 {/* 操作按钮 */}
                 <div style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {st.key === "线路报价" && canEdit() && o.route_quotation && o.status !== "已关闭" && (
+                  {st.key === "线路报价" && canPlanner() && o.route_quotation && o.status !== "已关闭" && (
                     <button class="btn btn-sm" onClick$={openQUpdate}>✏️ 补正报价</button>
                   )}
                   {st.key === "线路报价" && canOperator() && o.route_quotation && st.status !== "已通过" && o.status !== "已关闭" && (
@@ -470,7 +470,7 @@ export default component$(() => {
                   {st.key === "报名确认" && canGuide() && !o.enrollment_confirm && st.status === "-" && stageIdx >= 0 && o.status === "处理中" && (
                     <button class="btn btn-sm btn-success" onClick$={openEcSubmit}>➕ 提交报名</button>
                   )}
-                  {st.key === "报名确认" && canEdit() && o.enrollment_confirm && o.status !== "已关闭" && (
+                  {st.key === "报名确认" && canGuide() && o.enrollment_confirm && o.status !== "已关闭" && (
                     <button class="btn btn-sm" onClick$={openEcUpdate}>✏️ 补正确认</button>
                   )}
                   {st.key === "报名确认" && canOperator() && o.enrollment_confirm && st.status !== "已通过" && o.status !== "已关闭" && (
@@ -480,7 +480,7 @@ export default component$(() => {
                   {st.key === "出团审核" && canGuide() && !o.departure_review && st.status === "-" && stageIdx >= 1 && o.status === "处理中" && (
                     <button class="btn btn-sm btn-success" onClick$={openDrSubmit}>➕ 提交审核</button>
                   )}
-                  {st.key === "出团审核" && canEdit() && o.departure_review && o.status !== "已关闭" && (
+                  {st.key === "出团审核" && canGuide() && o.departure_review && o.status !== "已关闭" && (
                     <button class="btn btn-sm" onClick$={openDrUpdate}>✏️ 补正审核</button>
                   )}
                   {st.key === "出团审核" && canOperator() && o.departure_review && st.status !== "已通过" && o.status !== "已关闭" && (

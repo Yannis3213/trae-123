@@ -30,15 +30,15 @@ func RegisterRoutes(r chi.Router) {
 		r.With(mw.RequireRole(string(models.RoleOperator), string(models.RoleGuideChief))).Post("/{id}/exception", MarkException)
 		r.With(mw.RequireRole(string(models.RoleOperator))).Post("/{id}/close", CloseOrder)
 
-		r.With(mw.RequireRole(string(models.RolePlanner), string(models.RoleGuideChief))).Post("/quotation/update", UpdateQuotation)
+		r.With(mw.RequireRole(string(models.RolePlanner))).Post("/quotation/update", UpdateQuotation)
 		r.With(mw.RequireRole(string(models.RoleOperator))).Post("/quotation/verify", VerifyQuotation)
 
 		r.With(mw.RequireRole(string(models.RoleGuideChief))).Post("/enrollment/submit", SubmitEnrollment)
-		r.With(mw.RequireRole(string(models.RolePlanner), string(models.RoleGuideChief))).Post("/enrollment/update", UpdateEnrollment)
+		r.With(mw.RequireRole(string(models.RoleGuideChief))).Post("/enrollment/update", UpdateEnrollment)
 		r.With(mw.RequireRole(string(models.RoleOperator))).Post("/enrollment/verify", VerifyEnrollment)
 
 		r.With(mw.RequireRole(string(models.RoleGuideChief))).Post("/departure/submit", SubmitDeparture)
-		r.With(mw.RequireRole(string(models.RolePlanner), string(models.RoleGuideChief))).Post("/departure/update", UpdateDeparture)
+		r.With(mw.RequireRole(string(models.RoleGuideChief))).Post("/departure/update", UpdateDeparture)
 		r.With(mw.RequireRole(string(models.RoleOperator))).Post("/departure/verify", VerifyDeparture)
 	})
 }
@@ -416,13 +416,20 @@ func CloseOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
-		writeErr(w, 400, "订单已关闭")
+		writeFailRecord(id, o.CurrentStage, "运营负责人关闭", req.Operator, err.Error())
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := checkAllStagesPassed(o); err != nil {
+		writeFailRecord(id, o.CurrentStage, "运营负责人关闭", req.Operator, err.Error())
+		writeErr(w, 400, err.Error())
 		return
 	}
 	o.Status = models.StatusClosed
 	o.CloseReason = req.CloseReason
 	o.ReviewedBy = req.Operator
 	if err := db.UpdateTravelOrder(o); err != nil {
+		writeFailRecord(id, o.CurrentStage, "运营负责人关闭", req.Operator, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -468,6 +475,7 @@ func UpdateQuotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
+		writeFailRecord(orderID, models.StageQuotation, "计调专员补正", req.SubmittedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
@@ -492,6 +500,7 @@ func UpdateQuotation(w http.ResponseWriter, r *http.Request) {
 		rq.TotalAmount = float64(req.AdultCount)*req.AdultPrice + float64(req.ChildCount)*req.ChildPrice
 	}
 	if err := db.UpdateRouteQuotation(rq); err != nil {
+		writeFailRecord(orderID, models.StageQuotation, "计调专员补正", req.SubmittedBy, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -532,14 +541,17 @@ func VerifyQuotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageQuotation, "运营负责人复核", req.ReviewedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if o.RouteQuotation == nil {
+		writeFailRecord(req.OrderID, models.StageQuotation, "运营负责人复核", req.ReviewedBy, "还未提交线路报价")
 		writeErr(w, 400, "还未提交线路报价")
 		return
 	}
 	if o.RouteQuotation.VerificationStatus == models.VerificationPassed {
+		writeFailRecord(req.OrderID, models.StageQuotation, "运营负责人复核", req.ReviewedBy, "线路报价已通过核验，不可重复复核")
 		writeErr(w, 400, "线路报价已通过核验，不可重复复核")
 		return
 	}
@@ -550,6 +562,7 @@ func VerifyQuotation(w http.ResponseWriter, r *http.Request) {
 	}
 	o.RouteQuotation.VerificationRemark = req.Remark
 	if err := db.UpdateRouteQuotation(o.RouteQuotation); err != nil {
+		writeFailRecord(req.OrderID, models.StageQuotation, "运营负责人复核", req.ReviewedBy, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -598,18 +611,22 @@ func SubmitEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "导游主管办理", req.SubmittedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if err := checkOrderAssigned(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "导游主管办理", req.SubmittedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if err := checkStageQuotationPassed(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "导游主管办理", req.SubmittedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if o.EnrollmentConfirm != nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "导游主管办理", req.SubmittedBy, "已存在报名确认，请使用更新接口补正")
 		writeErr(w, 400, "已存在报名确认，请使用更新接口补正")
 		return
 	}
@@ -630,6 +647,7 @@ func SubmitEnrollment(w http.ResponseWriter, r *http.Request) {
 		VerificationStatus: models.VerificationPending,
 	}
 	if err := db.InsertEnrollmentConfirm(ec); err != nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "导游主管办理", req.SubmittedBy, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -682,6 +700,7 @@ func UpdateEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "导游主管补正", req.SubmittedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
@@ -699,6 +718,7 @@ func UpdateEnrollment(w http.ResponseWriter, r *http.Request) {
 		VerificationStatus: models.VerificationPending,
 	}
 	if err := db.UpdateEnrollmentConfirm(ec); err != nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "导游主管补正", req.SubmittedBy, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -739,14 +759,17 @@ func VerifyEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "运营负责人复核", req.ReviewedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if o.EnrollmentConfirm == nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "运营负责人复核", req.ReviewedBy, "还未提交报名确认")
 		writeErr(w, 400, "还未提交报名确认")
 		return
 	}
 	if o.EnrollmentConfirm.VerificationStatus == models.VerificationPassed {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "运营负责人复核", req.ReviewedBy, "报名确认已通过核验，不可重复复核")
 		writeErr(w, 400, "报名确认已通过核验，不可重复复核")
 		return
 	}
@@ -758,6 +781,7 @@ func VerifyEnrollment(w http.ResponseWriter, r *http.Request) {
 	}
 	o.EnrollmentConfirm.VerificationRemark = req.Remark
 	if err := db.UpdateEnrollmentConfirm(o.EnrollmentConfirm); err != nil {
+		writeFailRecord(req.OrderID, models.StageEnrollment, "运营负责人复核", req.ReviewedBy, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -806,18 +830,22 @@ func SubmitDeparture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "导游主管办理", req.SubmittedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if err := checkOrderAssigned(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "导游主管办理", req.SubmittedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if err := checkStageEnrollmentPassed(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "导游主管办理", req.SubmittedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if o.DepartureReview != nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "导游主管办理", req.SubmittedBy, "已存在出团审核，请使用更新接口补正")
 		writeErr(w, 400, "已存在出团审核，请使用更新接口补正")
 		return
 	}
@@ -839,6 +867,7 @@ func SubmitDeparture(w http.ResponseWriter, r *http.Request) {
 		VerificationStatus: models.VerificationPending,
 	}
 	if err := db.InsertDepartureReview(dr); err != nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "导游主管办理", req.SubmittedBy, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -891,6 +920,7 @@ func UpdateDeparture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "导游主管补正", req.SubmittedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
@@ -909,6 +939,7 @@ func UpdateDeparture(w http.ResponseWriter, r *http.Request) {
 		VerificationStatus: models.VerificationPending,
 	}
 	if err := db.UpdateDepartureReview(dr); err != nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "导游主管补正", req.SubmittedBy, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -949,14 +980,17 @@ func VerifyDeparture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkOrderClosed(o); err != nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "运营负责人复核", req.ReviewedBy, err.Error())
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if o.DepartureReview == nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "运营负责人复核", req.ReviewedBy, "还未提交出团审核")
 		writeErr(w, 400, "还未提交出团审核")
 		return
 	}
 	if o.DepartureReview.VerificationStatus == models.VerificationPassed {
+		writeFailRecord(req.OrderID, models.StageDeparture, "运营负责人复核", req.ReviewedBy, "出团审核已通过核验，不可重复复核")
 		writeErr(w, 400, "出团审核已通过核验，不可重复复核")
 		return
 	}
@@ -968,6 +1002,7 @@ func VerifyDeparture(w http.ResponseWriter, r *http.Request) {
 	}
 	o.DepartureReview.VerificationRemark = req.Remark
 	if err := db.UpdateDepartureReview(o.DepartureReview); err != nil {
+		writeFailRecord(req.OrderID, models.StageDeparture, "运营负责人复核", req.ReviewedBy, err.Error())
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -1040,4 +1075,31 @@ func checkStageEnrollmentPassed(o *models.TravelOrder) error {
 		return fmt.Errorf("报名确认未通过核验")
 	}
 	return nil
+}
+
+func checkAllStagesPassed(o *models.TravelOrder) error {
+	if o.RouteQuotation == nil || o.RouteQuotation.VerificationStatus != models.VerificationPassed {
+		return fmt.Errorf("线路报价未通过核验，不可关闭")
+	}
+	if o.EnrollmentConfirm == nil || o.EnrollmentConfirm.VerificationStatus != models.VerificationPassed {
+		return fmt.Errorf("报名确认未通过核验，不可关闭")
+	}
+	if o.DepartureReview == nil || o.DepartureReview.VerificationStatus != models.VerificationPassed {
+		return fmt.Errorf("出团审核未通过核验，不可关闭")
+	}
+	return nil
+}
+
+func writeFailRecord(orderID string, stage models.Stage, source string, submittedBy string, failReason string) {
+	_ = db.InsertOrderRecord(&models.OrderRecord{
+		ID:          "rec-" + newUUID(),
+		OrderID:     orderID,
+		RecordType:  models.RecordSupplementary,
+		Stage:       stage,
+		Content:     "操作失败：" + failReason,
+		Source:      source,
+		SubmittedBy: submittedBy,
+		SubmittedAt: time.Now(),
+		FailReason:  failReason,
+	})
 }

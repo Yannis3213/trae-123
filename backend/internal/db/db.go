@@ -197,9 +197,15 @@ func GetUserByID(id string) (*models.User, error) {
 func ListOrders(status, currentStage, routeName, createdBy, assignedTo string) ([]models.TravelOrder, error) {
 	query := `SELECT o.id, o.order_no, o.route_quotation_id, o.status, o.current_stage, 
 			  o.exception_reason, o.close_reason, o.created_at, o.updated_at, 
-			  o.created_by, o.assigned_to, o.reviewed_by
+			  o.created_by, o.assigned_to, o.reviewed_by,
+			  rq.id, rq.route_name, rq.departure_date, rq.return_date, rq.total_amount,
+			  rq.verification_status,
+			  ec.verification_status,
+			  dr.verification_status
 			  FROM travel_orders o
 			  LEFT JOIN route_quotations rq ON o.route_quotation_id = rq.id
+			  LEFT JOIN enrollment_confirms ec ON o.id = ec.order_id
+			  LEFT JOIN departure_reviews dr ON o.id = dr.order_id
 			  WHERE 1=1`
 	args := []interface{}{}
 	argIdx := 1
@@ -241,13 +247,41 @@ func ListOrders(status, currentStage, routeName, createdBy, assignedTo string) (
 	for rows.Next() {
 		var o models.TravelOrder
 		var createdAt, updatedAt string
+		var rqID, rqName, rqDep, rqRet string
+		var rqTotal float64
+		var rqVerify, ecVerify, drVerify sql.NullString
 		if err := rows.Scan(&o.ID, &o.OrderNo, &o.RouteQuotationID, &o.Status, &o.CurrentStage,
 			&o.ExceptionReason, &o.CloseReason, &createdAt, &updatedAt,
-			&o.CreatedBy, &o.AssignedTo, &o.ReviewedBy); err != nil {
+			&o.CreatedBy, &o.AssignedTo, &o.ReviewedBy,
+			&rqID, &rqName, &rqDep, &rqRet, &rqTotal,
+			&rqVerify, &ecVerify, &drVerify); err != nil {
 			return nil, err
 		}
 		o.CreatedAt = parseTime(createdAt)
 		o.UpdatedAt = parseTime(updatedAt)
+		if rqID != "" {
+			o.RouteQuotation = &models.RouteQuotation{
+				ID:                 rqID,
+				RouteName:          rqName,
+				DepartureDate:      rqDep,
+				ReturnDate:         rqRet,
+				TotalAmount:        rqTotal,
+				VerificationStatus: models.VerificationStatus(rqVerify.String),
+			}
+			_ = o.RouteQuotation
+		}
+		if ecVerify.Valid && ecVerify.String != "" {
+			if o.EnrollmentConfirm == nil {
+				o.EnrollmentConfirm = &models.EnrollmentConfirm{}
+			}
+			o.EnrollmentConfirm.VerificationStatus = models.VerificationStatus(ecVerify.String)
+		}
+		if drVerify.Valid && drVerify.String != "" {
+			if o.DepartureReview == nil {
+				o.DepartureReview = &models.DepartureReview{}
+			}
+			o.DepartureReview.VerificationStatus = models.VerificationStatus(drVerify.String)
+		}
 		orders = append(orders, o)
 	}
 	return orders, nil
