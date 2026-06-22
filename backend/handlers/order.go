@@ -528,7 +528,6 @@ func (h *OrderHandler) ChangeStatus(c *gin.Context) {
 	}
 
 	role := c.GetString("role")
-	username := c.GetString("username")
 	realName := c.GetString("realName")
 	prevStatus := order.CurrentStatus
 	prevHandler := order.CurrentHandler
@@ -610,7 +609,7 @@ func (h *OrderHandler) ChangeStatus(c *gin.Context) {
 	}
 
 	order.CurrentStatus = newStatus
-	order.CurrentHandler = username
+	order.CurrentHandler = utils.GetNextHandlerUsername(req.Action, role)
 	order.AuditRemark = req.AuditRemark
 	order.Version += 1
 
@@ -629,7 +628,7 @@ func (h *OrderHandler) ChangeStatus(c *gin.Context) {
 		PrevStatus:   prevStatus,
 		CurrStatus:   newStatus,
 		PrevHandler:  prevHandler,
-		CurrHandler:  username,
+		CurrHandler:  order.CurrentHandler,
 		PrevVersion:  prevVersion,
 		CurrVersion:  order.Version,
 		AuditRemark:  req.AuditRemark,
@@ -649,7 +648,6 @@ func (h *OrderHandler) BatchOperation(c *gin.Context) {
 
 	role := c.GetString("role")
 	userId := c.GetUint("userId")
-	username := c.GetString("username")
 	realName := c.GetString("realName")
 
 	batch := models.BatchResult{
@@ -674,6 +672,24 @@ func (h *OrderHandler) BatchOperation(c *gin.Context) {
 		if err := database.DB.First(&order, orderID).Error; err != nil {
 			failCount++
 			detail.FailureReason = "运输订单不存在"
+			auditFail := models.AuditLog{
+				OrderID:      orderID,
+				OrderNo:      "",
+				OperatorID:   userId,
+				OperatorName: realName,
+				OperatorRole: models.Role(role),
+				Action:       req.Action + "（批量失败）",
+				PrevStatus:   "",
+				CurrStatus:   "",
+				PrevHandler:  "",
+				CurrHandler:  "",
+				PrevVersion:  0,
+				CurrVersion:  0,
+				FailureReason: "运输订单不存在",
+				AuditRemark:  req.AuditRemark + "（批次号：" + batch.BatchNo + "）",
+				Timestamp:    time.Now(),
+			}
+			database.DB.Create(&auditFail)
 			database.DB.Create(&detail)
 			continue
 		}
@@ -682,6 +698,24 @@ func (h *OrderHandler) BatchOperation(c *gin.Context) {
 			failCount++
 			detail.OrderNo = order.OrderNo
 			detail.FailureReason = "补录记录不可批量操作"
+			auditFail := models.AuditLog{
+				OrderID:       order.ID,
+				OrderNo:       order.OrderNo,
+				OperatorID:    userId,
+				OperatorName:  realName,
+				OperatorRole:  models.Role(role),
+				Action:        req.Action + "（批量失败）",
+				PrevStatus:    order.CurrentStatus,
+				CurrStatus:    order.CurrentStatus,
+				PrevHandler:   order.CurrentHandler,
+				CurrHandler:   order.CurrentHandler,
+				PrevVersion:   order.Version,
+				CurrVersion:   order.Version,
+				FailureReason: "补录记录不可批量操作",
+				AuditRemark:   req.AuditRemark + "（批次号：" + batch.BatchNo + "）",
+				Timestamp:     time.Now(),
+			}
+			database.DB.Create(&auditFail)
 			database.DB.Create(&detail)
 			continue
 		}
@@ -719,8 +753,9 @@ func (h *OrderHandler) BatchOperation(c *gin.Context) {
 		}
 
 		if ok {
+			nextHandler := utils.GetNextHandlerUsername(req.Action, role)
 			order.CurrentStatus = newStatus
-			order.CurrentHandler = username
+			order.CurrentHandler = nextHandler
 			order.AuditRemark = req.AuditRemark
 			order.Version += 1
 			if err := database.DB.Save(&order).Error; err == nil {
@@ -734,7 +769,7 @@ func (h *OrderHandler) BatchOperation(c *gin.Context) {
 					PrevStatus:   prevStatus,
 					CurrStatus:   newStatus,
 					PrevHandler:  prevHandler,
-					CurrHandler:  username,
+					CurrHandler:  nextHandler,
 					PrevVersion:  prevVersion,
 					CurrVersion:  order.Version,
 					AuditRemark:  req.AuditRemark + "（批次号：" + batch.BatchNo + "）",
@@ -745,10 +780,46 @@ func (h *OrderHandler) BatchOperation(c *gin.Context) {
 				successCount++
 			} else {
 				detail.FailureReason = "保存失败：" + err.Error()
+				auditFail := models.AuditLog{
+					OrderID:       order.ID,
+					OrderNo:       order.OrderNo,
+					OperatorID:    userId,
+					OperatorName:  realName,
+					OperatorRole:  models.Role(role),
+					Action:        actionName + "（批量失败）",
+					PrevStatus:    prevStatus,
+					CurrStatus:    prevStatus,
+					PrevHandler:   prevHandler,
+					CurrHandler:   prevHandler,
+					PrevVersion:   prevVersion,
+					CurrVersion:   prevVersion,
+					FailureReason: "保存失败：" + err.Error(),
+					AuditRemark:   req.AuditRemark + "（批次号：" + batch.BatchNo + "）",
+					Timestamp:     time.Now(),
+				}
+				database.DB.Create(&auditFail)
 				failCount++
 			}
 		} else {
 			detail.FailureReason = failReason
+			auditFail := models.AuditLog{
+				OrderID:       order.ID,
+				OrderNo:       order.OrderNo,
+				OperatorID:    userId,
+				OperatorName:  realName,
+				OperatorRole:  models.Role(role),
+				Action:        req.Action + "（批量失败）",
+				PrevStatus:    prevStatus,
+				CurrStatus:    prevStatus,
+				PrevHandler:   prevHandler,
+				CurrHandler:   prevHandler,
+				PrevVersion:   prevVersion,
+				CurrVersion:   prevVersion,
+				FailureReason: failReason,
+				AuditRemark:   req.AuditRemark + "（批次号：" + batch.BatchNo + "）",
+				Timestamp:     time.Now(),
+			}
+			database.DB.Create(&auditFail)
 			failCount++
 		}
 

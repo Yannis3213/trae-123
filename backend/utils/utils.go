@@ -117,3 +117,24 @@ func DiffFieldsJSON(prev, curr interface{}) string {
 func GetConfig() *config.Config {
 	return config.Load()
 }
+
+func GetNextHandlerUsername(action, currentRole string) string {
+	switch action {
+	case "submit_review":
+		return "diaodu01"
+	case "submit_archive":
+		return "yunying01"
+	case "confirm_archive":
+		return "kefu01"
+	case "reject":
+		return "kefu01"
+	case "reopen":
+		return "diaodu01"
+	case "batch_submit_review":
+		return "diaodu01"
+	case "batch_confirm_archive":
+		return "kefu01"
+	default:
+		return "kefu01"
+	}
+}
