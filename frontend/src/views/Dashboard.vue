@@ -248,6 +248,7 @@ import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUserStore } from '../stores/user';
 import request from '../utils/request';
+import { EVIDENCE_TYPES, EVIDENCE_TYPE_META } from '../constants';
 import {
   Clock, Loading, Warning, AlarmClock, Money, House, Service, ArrowRight
 } from '@element-plus/icons-vue';
@@ -345,8 +346,8 @@ const filterMissingMaterials = () => {
 
 const goToEvidenceDetail = (type) => {
   const evidenceTypeMap = {
-    refund: 'refund_screenshot',
-    warehouse: 'warehouse_photo',
+    refund: 'refund_evidence',
+    warehouse: 'warehouse_verify',
     customer: 'customer_visit'
   };
   router.push({

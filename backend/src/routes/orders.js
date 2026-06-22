@@ -123,7 +123,7 @@ function buildOrderResponse(order) {
 
 orders.get('/', async (c) => {
   const user = c.get('user');
-  const { status, keyword, page = 1, pageSize = 10, warningLevel } = c.req.query();
+  const { status, keyword, page = 1, pageSize = 10, warningLevel, evidenceType, missing } = c.req.query();
 
   const userHandler = getHandlerByRole(user.role);
 
@@ -184,7 +184,7 @@ orders.get('/', async (c) => {
 
 orders.get('/month-end-queue', async (c) => {
   const user = c.get('user');
-  const { status, keyword, page = 1, pageSize = 10, warningLevel } = c.req.query();
+  const { status, keyword, page = 1, pageSize = 10, warningLevel, evidenceType, missing } = c.req.query();
 
   const userHandler = getHandlerByRole(user.role);
 
@@ -212,6 +212,15 @@ orders.get('/month-end-queue', async (c) => {
   if (keyword) {
     whereConditions.push('(order_no LIKE ? OR customer_name LIKE ? OR product_name LIKE ?)');
     params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
+  }
+
+  if (missing && missing != '0') {
+    whereConditions.push(`EXISTS (SELECT 1 FROM after_sales_materials m WHERE m.order_id = after_sales_orders.id AND m.material_type = 'required' AND m.is_provided = 0)`);
+  }
+
+  if (evidenceType) {
+    whereConditions.push(`NOT EXISTS (SELECT 1 FROM after_sales_evidences e WHERE e.order_id = after_sales_orders.id AND e.evidence_type = ? AND COALESCE(e.evidence_content, '') != '')`);
+    params.push(evidenceType);
   }
 
   const whereSql = 'WHERE ' + whereConditions.join(' AND ');

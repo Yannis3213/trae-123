@@ -656,9 +656,7 @@ export function seedData() {
           '【v3→v4】' + order.audit_remark,
           'pending_review', 'completed', 4
         );
-      }
-
-      if (order.returned) {
+        } else if (order.returned) {
         insertAuditLog.run(
           orderId, '签收完成', '赵运营', 'live_ops',
           '【v1→v2】初始签收提交审核，材料已提交',
@@ -687,7 +685,7 @@ export function seedData() {
         );
       }
 
-      if (order.pendingReview) {
+      if (order.pendingReview && !order.highVersion) {
         insertAuditLog.run(
           orderId, '签收完成', '赵运营', 'live_ops',
           '【v1→v2】登记员已签收，材料已核验齐全',
