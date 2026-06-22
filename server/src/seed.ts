@@ -169,16 +169,16 @@ const seedRecords = [
     departure: '郑州新郑',
     destination: '深圳宝安',
     departureDate: '2026-06-22',
-    seatNo: '',
+    seatNo: '14F',
     gate: 'H12',
     boardingTime: '2026-06-22 18:00:00',
-    checkinStatus: 'missing',
+    checkinStatus: 'completed',
     baggageStatus: 'verified',
     overallStatus: 'returned_correction',
     currentHandlerRole: 'checkin_staff',
     lastHandler: '王五',
-    lastOpinion: '复核退回：座位号缺失，请值机员重新补正后再次提交',
-    version: 7,
+    lastOpinion: '复核退回：值机信息存在异常，请值机员重新补正座位号后再次提交',
+    version: 8,
   },
 ];
 
@@ -214,11 +214,12 @@ const seedProcessing = [
   { recordIdx: 6, action: 'create', fromStatus: null, toStatus: 'pending_baggage_verify', handler: '张三', handlerRole: 'checkin_staff', opinion: '新增值机记录，信息完整，直接流转到行李主管队列', evidence: '值机凭证、身份证扫描件', exceptionReason: '' },
   { recordIdx: 7, action: 'create', fromStatus: null, toStatus: 'pending_correction', handler: '张三', handlerRole: 'checkin_staff', opinion: '值机信息完整但行李缺项，分配行李主管补正', evidence: '值机凭证', exceptionReason: '行李托运信息未登记' },
   { recordIdx: 8, action: 'create', fromStatus: null, toStatus: 'pending_correction', handler: '张三', handlerRole: 'checkin_staff', opinion: '初始录入，座位号缺失，分配值机员补正', evidence: '', exceptionReason: '座位号未填写' },
-  { recordIdx: 8, action: 'correction', fromStatus: 'pending_correction', toStatus: 'pending_baggage_verify', handler: '张三', handlerRole: 'checkin_staff', opinion: '补正了登机口和登机时间，座位号暂缺', evidence: '值机系统截图', exceptionReason: '座位号仍缺失' },
-  { recordIdx: 8, action: 'process', fromStatus: 'pending_baggage_verify', toStatus: 'pending_correction', handler: '李四', handlerRole: 'baggage_supervisor', opinion: '行李核对通过但值机信息仍有缺项，退回值机员补正', evidence: '行李称重单', exceptionReason: '值机信息不完整，座位号缺失' },
-  { recordIdx: 8, action: 'correction', fromStatus: 'pending_correction', toStatus: 'pending_baggage_verify', handler: '张三', handlerRole: 'checkin_staff', opinion: '第二次补正，仍未填写座位号', evidence: '', exceptionReason: '座位号仍缺失' },
-  { recordIdx: 8, action: 'process', fromStatus: 'pending_baggage_verify', toStatus: 'pending_review', handler: '李四', handlerRole: 'baggage_supervisor', opinion: '行李核对完成，值机仍有缺项但先流转复核确认', evidence: '行李核对单', exceptionReason: '' },
-  { recordIdx: 8, action: 'return', fromStatus: 'pending_review', toStatus: 'returned_correction', handler: '王五', handlerRole: 'station_manager', opinion: '复核退回：座位号缺失，请值机员重新补正后再次提交', evidence: '复核检查清单', exceptionReason: '值机信息不完整，座位号缺失' },
+  { recordIdx: 8, action: 'correction', fromStatus: 'pending_correction', toStatus: 'pending_correction', handler: '张三', handlerRole: 'checkin_staff', opinion: '第一次补正，座位号仍缺，继续值机员处理', evidence: '', exceptionReason: '值机信息仍缺项，座位号未填写' },
+  { recordIdx: 8, action: 'correction', fromStatus: 'pending_correction', toStatus: 'pending_correction', handler: '张三', handlerRole: 'checkin_staff', opinion: '补正了登机口和登机时间，座位号仍缺，继续值机员处理', evidence: '值机系统截图', exceptionReason: '值机信息仍缺项，座位号未填写' },
+  { recordIdx: 8, action: 'correction', fromStatus: 'pending_correction', toStatus: 'pending_baggage_verify', handler: '张三', handlerRole: 'checkin_staff', opinion: '第三次补正，补全了座位号，值机信息完整，流转行李主管核对', evidence: '登机牌补打记录', exceptionReason: '' },
+  { recordIdx: 8, action: 'process', fromStatus: 'pending_baggage_verify', toStatus: 'pending_review', handler: '李四', handlerRole: 'baggage_supervisor', opinion: '行李核对完成，值机信息和行李信息均完整，流转复核', evidence: '行李称重单、扫描单', exceptionReason: '' },
+  { recordIdx: 8, action: 'review', fromStatus: 'pending_review', toStatus: 'reviewing', handler: '王五', handlerRole: 'station_manager', opinion: '开始复核', evidence: '', exceptionReason: '' },
+  { recordIdx: 8, action: 'return', fromStatus: 'reviewing', toStatus: 'returned_correction', handler: '王五', handlerRole: 'station_manager', opinion: '复核退回：值机信息存在异常，请值机员重新补正座位号后再次提交', evidence: '座位号复核比对清单', exceptionReason: '值机信息座位号与离港系统记录不一致' },
 ];
 
 const seedAttachments = [
@@ -245,9 +246,11 @@ const seedAuditNotes = [
   { recordIdx: 5, note: '复核发现座位号与系统不一致，退回值机员补正', operator: '王五', operatorRole: 'station_manager' },
   { recordIdx: 6, note: '新增记录，信息完整，直接流转行李主管队列', operator: '张三', operatorRole: 'checkin_staff' },
   { recordIdx: 7, note: '值机完整但行李缺项，分配行李主管补正', operator: '张三', operatorRole: 'checkin_staff' },
-  { recordIdx: 8, note: '行李主管办理时发现值机缺项，退回值机员', operator: '李四', operatorRole: 'baggage_supervisor' },
-  { recordIdx: 8, note: '值机员第二次补正仍未填座位号', operator: '张三', operatorRole: 'checkin_staff' },
-  { recordIdx: 8, note: '复核退回，请值机员补充座位号后重新提交', operator: '王五', operatorRole: 'station_manager' },
+  { recordIdx: 8, note: '值机信息缺项，值机员第一次补正仍不完整', operator: '张三', operatorRole: 'checkin_staff' },
+  { recordIdx: 8, note: '值机员第二次补正，座位号仍缺，继续值机员队列', operator: '张三', operatorRole: 'checkin_staff' },
+  { recordIdx: 8, note: '值机员第三次补正完成，座位号补全后流转行李主管', operator: '张三', operatorRole: 'checkin_staff' },
+  { recordIdx: 8, note: '行李主管核对行李通过，流转站点经理复核', operator: '李四', operatorRole: 'baggage_supervisor' },
+  { recordIdx: 8, note: '复核退回：座位号与离港系统记录不符，请值机员重新核实', operator: '王五', operatorRole: 'station_manager' },
 ];
 
 function seed() {
