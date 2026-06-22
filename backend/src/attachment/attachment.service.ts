@@ -5,7 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { Attachment } from '../entities/attachment.entity';
 import { ProcessTraceService } from '../process-trace/process-trace.service';
 import { LeaseApplication } from '../entities/lease-application.entity';
-import { ExceptionType, UserRole } from '../constants/enums';
+import { ExceptionType, UserRole, LeaseStatus } from '../constants/enums';
 
 @Injectable()
 export class AttachmentService {
@@ -63,6 +63,54 @@ export class AttachmentService {
     return saved;
   }
 
+  async uploadWithCheck(attachmentData: {
+    leaseApplicationId: string;
+    fileName: string;
+    fileType: string;
+    fileSize: number;
+    uploadedBy: string;
+    operatorId: string;
+    operatorName: string;
+    operatorRole: UserRole;
+    remark?: string;
+  }): Promise<Attachment> {
+    const lease = await this.findLeaseById(attachmentData.leaseApplicationId);
+
+    if (!lease) {
+      await this.writeRejectTrace(
+        attachmentData.leaseApplicationId,
+        attachmentData.operatorId,
+        attachmentData.operatorName,
+        attachmentData.operatorRole,
+        '拒绝上传附件',
+        `租约申请不存在，无法上传附件: ${attachmentData.fileName}`,
+        ExceptionType.STATUS,
+      );
+      throw new HttpException(
+        { code: 1, message: '租约申请不存在，无法上传附件', exceptionType: ExceptionType.STATUS },
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    if (lease.status === LeaseStatus.SYNCED) {
+      await this.writeRejectTrace(
+        lease.id,
+        attachmentData.operatorId,
+        attachmentData.operatorName,
+        attachmentData.operatorRole,
+        '拒绝上传附件',
+        `已同步归档的租约不能再上传附件: ${attachmentData.fileName}`,
+        ExceptionType.STATUS,
+      );
+      throw new HttpException(
+        { code: 1, message: '已同步归档的租约不能再上传附件', exceptionType: ExceptionType.STATUS },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    return this.create(attachmentData);
+  }
+
   async findByLeaseId(leaseId: string): Promise<Attachment[]> {
     return this.attachmentRepository.find({
       where: { leaseApplicationId: leaseId },
@@ -101,6 +149,102 @@ export class AttachmentService {
         toStatus: lease.status,
         stage: lease.currentStage,
         remark: `删除附件: ${attachment.fileName}`,
+      });
+    }
+  }
+
+  async removeWithCheck(
+    id: string,
+    operatorId: string,
+    operatorName: string,
+    operatorRole: UserRole,
+  ): Promise<void> {
+    const attachment = await this.attachmentRepository.findOne({ where: { id } });
+
+    if (!attachment) {
+      throw new HttpException(
+        { code: 1, message: '附件不存在', exceptionType: ExceptionType.STATUS },
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const lease = await this.leaseRepository.findOne({
+      where: { id: attachment.leaseApplicationId },
+    });
+
+    if (!lease) {
+      await this.writeRejectTrace(
+        attachment.leaseApplicationId,
+        operatorId,
+        operatorName,
+        operatorRole,
+        '拒绝删除附件',
+        `租约申请不存在，无法删除附件: ${attachment.fileName}`,
+        ExceptionType.STATUS,
+      );
+      throw new HttpException(
+        { code: 1, message: '租约申请不存在，无法删除附件', exceptionType: ExceptionType.STATUS },
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    if (operatorRole !== UserRole.STORE_MANAGER && operatorRole !== UserRole.ADMIN) {
+      await this.writeRejectTrace(
+        lease.id,
+        operatorId,
+        operatorName,
+        operatorRole,
+        '拒绝删除附件',
+        `权限不足: 当前角色[${operatorRole}]无权删除附件: ${attachment.fileName}`,
+        ExceptionType.PERMISSION,
+      );
+      throw new HttpException(
+        { code: 1, message: '当前角色无权删除附件，仅门店经理和系统管理员可删除', exceptionType: ExceptionType.PERMISSION },
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    if (lease.status === LeaseStatus.SYNCED) {
+      await this.writeRejectTrace(
+        lease.id,
+        operatorId,
+        operatorName,
+        operatorRole,
+        '拒绝删除附件',
+        `已同步归档的租约不能删除附件: ${attachment.fileName}`,
+        ExceptionType.STATUS,
+      );
+      throw new HttpException(
+        { code: 1, message: '已同步归档的租约不能删除附件', exceptionType: ExceptionType.STATUS },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    await this.remove(id, operatorId, operatorName, operatorRole);
+  }
+
+  private async writeRejectTrace(
+    leaseApplicationId: string,
+    operatorId: string,
+    operatorName: string,
+    operatorRole: UserRole,
+    action: string,
+    failureReason: string,
+    exceptionType: ExceptionType,
+  ): Promise<void> {
+    const lease = await this.leaseRepository.findOne({ where: { id: leaseApplicationId } });
+    if (lease) {
+      await this.processTraceService.create({
+        leaseApplicationId,
+        operatorId,
+        operatorName,
+        operatorRole,
+        action,
+        fromStatus: lease.status,
+        toStatus: lease.status,
+        stage: lease.currentStage,
+        failureReason,
+        exceptionType,
       });
     }
   }

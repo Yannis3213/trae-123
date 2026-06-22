@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ROLES_KEY } from './roles.decorator';
-import { UserRole } from '../constants/enums';
+import { UserRole, ExceptionType } from '../constants/enums';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -27,7 +27,7 @@ export class RolesGuard implements CanActivate {
         {
           code: 401,
           message: '未登录',
-          exceptionType: 'PERMISSION',
+          exceptionType: ExceptionType.PERMISSION,
         },
         HttpStatus.UNAUTHORIZED,
       );
@@ -38,7 +38,7 @@ export class RolesGuard implements CanActivate {
         {
           code: 403,
           message: '当前角色无权执行此操作',
-          exceptionType: 'PERMISSION',
+          exceptionType: ExceptionType.PERMISSION,
         },
         HttpStatus.FORBIDDEN,
       );

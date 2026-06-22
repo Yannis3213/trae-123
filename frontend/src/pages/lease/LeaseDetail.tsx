@@ -198,6 +198,32 @@ const LeaseDetail = () => {
     return (isManager || isAdmin) && detail.status === LeaseStatus.APPROVED;
   }, [detail, isManager, isAdmin]);
 
+  const canUploadAttachment = useMemo(() => {
+    if (!detail) return false;
+    if (detail.status === LeaseStatus.SYNCED) return false;
+    return isRentalClerk || isMaintenance || isManager || isAdmin;
+  }, [detail, isRentalClerk, isMaintenance, isManager, isAdmin]);
+
+  const canDeleteAttachment = useMemo(() => {
+    if (!detail) return false;
+    if (detail.status === LeaseStatus.SYNCED) return false;
+    return isManager || isAdmin;
+  }, [detail, isManager, isAdmin]);
+
+  const uploadDisabledTip = useMemo(() => {
+    if (!detail) return '';
+    if (detail.status === LeaseStatus.SYNCED) return '已同步归档的租约不能上传附件';
+    if (!canUploadAttachment) return '当前角色无权上传附件';
+    return '';
+  }, [detail, canUploadAttachment]);
+
+  const deleteDisabledTip = useMemo(() => {
+    if (!detail) return '';
+    if (detail.status === LeaseStatus.SYNCED) return '已同步归档的租约不能删除附件';
+    if (!canDeleteAttachment) return '当前角色无权删除附件，仅门店经理和系统管理员可删除';
+    return '';
+  }, [detail, canDeleteAttachment]);
+
   const handleAdvanceStage = async () => {
     if (!detail || !id) return;
     const nextStage = nextStageMap[detail.currentStage];
@@ -410,6 +436,10 @@ const LeaseDetail = () => {
       message.error(`文件大小不能超过20MB: ${file.name}`);
       return Upload.LIST_IGNORE;
     }
+    if (uploadDisabledTip) {
+      message.warning(uploadDisabledTip);
+      return Upload.LIST_IGNORE;
+    }
     try {
       setUploading(true);
       await uploadAttachment({
@@ -420,7 +450,16 @@ const LeaseDetail = () => {
       });
       message.success('附件上传成功');
       fetchDetail();
-    } catch {
+    } catch (err: any) {
+      const errMsg = err?.response?.data?.message || '附件上传失败';
+      const errType = err?.response?.data?.exceptionType;
+      if (errType === ExceptionType.PERMISSION) {
+        message.error(`权限不足: ${errMsg}`);
+      } else if (errType === ExceptionType.STATUS) {
+        message.error(`状态异常: ${errMsg}`);
+      } else {
+        message.error(errMsg);
+      }
       fetchDetail();
     } finally {
       setUploading(false);
@@ -428,12 +467,25 @@ const LeaseDetail = () => {
     return false;
   };
 
-  const handleDeleteAttachment = async (attachmentId: string) => {
+  const handleDeleteAttachment = async (attachmentId: string, fileName: string) => {
+    if (deleteDisabledTip) {
+      message.warning(deleteDisabledTip);
+      return;
+    }
     try {
       await deleteAttachment(attachmentId);
-      message.success('附件已删除');
+      message.success(`附件【${fileName}】已删除`);
       fetchDetail();
-    } catch {
+    } catch (err: any) {
+      const errMsg = err?.response?.data?.message || '附件删除失败';
+      const errType = err?.response?.data?.exceptionType;
+      if (errType === ExceptionType.PERMISSION) {
+        message.error(`权限不足: ${errMsg}`);
+      } else if (errType === ExceptionType.STATUS) {
+        message.error(`状态异常: ${errMsg}`);
+      } else {
+        message.error(errMsg);
+      }
       fetchDetail();
     }
   };
@@ -472,16 +524,22 @@ const LeaseDetail = () => {
       key: 'action',
       width: 80,
       render: (_, record) =>
-        (isManager || isAdmin) && detail?.status !== LeaseStatus.SYNCED ? (
+        canDeleteAttachment ? (
           <Popconfirm
             title="确定删除此附件？"
-            description="删除后将写入处理轨迹"
-            onConfirm={() => handleDeleteAttachment(record.id)}
+            description="删除后将写入处理轨迹，操作可追溯"
+            onConfirm={() => handleDeleteAttachment(record.id, record.fileName)}
           >
             <Button type="link" danger size="small" icon={<DeleteOutlined />}>
               删除
             </Button>
           </Popconfirm>
+        ) : deleteDisabledTip ? (
+          <Tooltip title={deleteDisabledTip}>
+            <Button type="link" size="small" disabled icon={<DeleteOutlined />}>
+              删除
+            </Button>
+          </Tooltip>
         ) : null,
     },
   ];
@@ -913,7 +971,7 @@ const LeaseDetail = () => {
               ),
               children: (
                 <div>
-                  {detail?.status !== LeaseStatus.SYNCED && (
+                  {canUploadAttachment ? (
                     <div style={{ marginBottom: 16 }}>
                       <Upload
                         beforeUpload={handleUploadAttachment}
@@ -929,7 +987,18 @@ const LeaseDetail = () => {
                         支持 PDF、Word、Excel、图片、文本文件
                       </span>
                     </div>
-                  )}
+                  ) : uploadDisabledTip ? (
+                    <div style={{ marginBottom: 16 }}>
+                      <Tooltip title={uploadDisabledTip}>
+                        <Button icon={<UploadOutlined />} disabled type="primary" ghost>
+                          上传附件
+                        </Button>
+                      </Tooltip>
+                      <span style={{ marginLeft: 12, color: '#888', fontSize: 12 }}>
+                        {uploadDisabledTip}
+                      </span>
+                    </div>
+                  ) : null}
                   <Table
                     rowKey="id"
                     columns={attachmentColumns}
