@@ -117,7 +117,7 @@ export function runSql(sql: string, params: any[] = []): { lastInsertRowid: numb
   const result = stmt.run(...params);
   return {
     lastInsertRowid: Number(result.lastInsertRowid),
-    changes: result.changes,
+    changes: Number(result.changes),
   };
 }
 

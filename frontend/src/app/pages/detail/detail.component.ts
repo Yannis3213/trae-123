@@ -154,16 +154,16 @@ import { getStatusLabel, getRoleLabel } from '../../models/checkin.model';
         <h3>操作区</h3>
         <div class="action-actions">
           <ng-container *ngIf="currentAction === 'correction'">
-            <p class="action-desc">补正值机记录信息，完成后流转至行李主管核对</p>
+            <p class="action-desc">补正值机记录信息，完成后按信息完整度流转至对应角色</p>
           </ng-container>
           <ng-container *ngIf="currentAction === 'process'">
-            <p class="action-desc">行李主管办理：核对行李托运信息，完成后流转至站点经理复核</p>
+            <p class="action-desc">行李主管办理：核对行李托运信息。如核对不通过或值机/行李有缺项，将按缺项类型退回对应角色补正</p>
           </ng-container>
           <ng-container *ngIf="currentAction === 'review'">
-            <p class="action-desc">站点经理复核：可选择通过办结或退回补正</p>
+            <p class="action-desc">站点经理复核：可选择通过办结或退回补正。退回时请选择异常类型，系统将按类型分派给值机员或行李主管</p>
           </ng-container>
 
-          <div class="form-row" *ngIf="currentAction === 'process' || currentAction === 'correction' || currentAction === 'review'">
+          <div class="form-row" *ngIf="currentAction">
             <div class="form-group">
               <label>处理意见</label>
               <textarea 
@@ -175,7 +175,7 @@ import { getStatusLabel, getRoleLabel } from '../../models/checkin.model';
             </div>
           </div>
 
-          <div class="form-row" *ngIf="currentAction === 'process' || currentAction === 'correction' || currentAction === 'review'">
+          <div class="form-row" *ngIf="currentAction">
             <div class="form-group">
               <label>证据材料</label>
               <input 
@@ -187,15 +187,47 @@ import { getStatusLabel, getRoleLabel } from '../../models/checkin.model';
             </div>
           </div>
 
-          <div class="form-row" *ngIf="currentAction === 'correction' || (currentAction === 'review' && reviewAction === 'return')">
+          <div class="form-row" *ngIf="currentAction">
             <div class="form-group">
               <label>异常原因</label>
               <input 
                 type="text" 
                 class="form-control" 
                 [(ngModel)]="actionForm.exceptionReason"
-                placeholder="请输入异常原因..."
+                placeholder="如有异常请说明原因..."
               >
+            </div>
+          </div>
+
+          <div class="form-row" *ngIf="currentAction">
+            <div class="form-group">
+              <label>审计备注</label>
+              <input 
+                type="text" 
+                class="form-control" 
+                [(ngModel)]="actionForm.auditNote"
+                placeholder="审计备注（可选）..."
+              >
+            </div>
+          </div>
+
+          <div class="form-row" *ngIf="currentAction === 'process'">
+            <div class="form-group">
+              <label>行李核对结果</label>
+              <select class="form-control" [(ngModel)]="actionForm.baggageVerify">
+                <option [ngValue]="true">核对通过</option>
+                <option [ngValue]="false">核对不通过</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row" *ngIf="currentAction === 'review' && reviewAction === 'return'">
+            <div class="form-group">
+              <label>退回异常类型</label>
+              <select class="form-control" [(ngModel)]="actionForm.returnType">
+                <option value="checkin_issue">值机信息异常 → 退回值机员</option>
+                <option value="baggage_issue">行李信息异常 → 退回行李主管</option>
+              </select>
             </div>
           </div>
 
@@ -226,11 +258,27 @@ import { getStatusLabel, getRoleLabel } from '../../models/checkin.model';
               </button>
               <button 
                 class="btn btn-danger" 
-                (click)="doReview('return')"
+                (click)="reviewAction = 'return'"
+                *ngIf="reviewAction !== 'return'"
                 [disabled]="submitting"
               >
                 退回补正
               </button>
+              <ng-container *ngIf="reviewAction === 'return'">
+                <button 
+                  class="btn btn-danger" 
+                  (click)="doReview('return')"
+                  [disabled]="submitting"
+                >
+                  确认退回
+                </button>
+                <button 
+                  class="btn btn-secondary" 
+                  (click)="reviewAction = ''"
+                >
+                  取消退回
+                </button>
+              </ng-container>
             </ng-container>
           </div>
         </div>
@@ -989,6 +1037,9 @@ export class DetailComponent implements OnInit {
     opinion: '',
     evidence: '',
     exceptionReason: '',
+    auditNote: '',
+    baggageVerify: true,
+    returnType: 'checkin_issue',
   };
   reviewAction = '';
 
@@ -1162,6 +1213,7 @@ export class DetailComponent implements OnInit {
       opinion: this.correctionForm.opinion,
       evidence: this.actionForm.evidence,
       exceptionReason: this.actionForm.exceptionReason,
+      auditNote: this.actionForm.auditNote,
       version: this.record.version,
     };
 
@@ -1213,14 +1265,16 @@ export class DetailComponent implements OnInit {
       handlerRole: this.currentUser?.role,
       opinion: this.actionForm.opinion,
       evidence: this.actionForm.evidence,
-      baggageVerify: true,
+      baggageVerify: this.actionForm.baggageVerify,
+      exceptionReason: this.actionForm.exceptionReason,
+      auditNote: this.actionForm.auditNote,
       version: this.record.version,
     };
 
     this.service.process(this.recordId, payload).subscribe({
       next: () => {
         this.submitting = false;
-        this.actionForm = { opinion: '', evidence: '', exceptionReason: '' };
+        this.actionForm = { opinion: '', evidence: '', exceptionReason: '', auditNote: '', baggageVerify: true, returnType: 'checkin_issue' };
         this.loadDetail();
       },
       error: (err: any) => {
@@ -1233,24 +1287,30 @@ export class DetailComponent implements OnInit {
   doReview(action: string) {
     this.submitting = true;
     this.reviewAction = action;
-    const payload = {
+    const payload: any = {
       handler: this.currentUser?.realName,
       handlerRole: this.currentUser?.role,
       opinion: this.actionForm.opinion,
       evidence: this.actionForm.evidence,
       exceptionReason: this.actionForm.exceptionReason,
+      auditNote: this.actionForm.auditNote,
       action: action === 'approve' ? 'approve' : 'return',
       version: this.record.version,
     };
+    if (action === 'return') {
+      payload.returnType = this.actionForm.returnType;
+    }
 
     this.service.review(this.recordId, payload).subscribe({
       next: () => {
         this.submitting = false;
-        this.actionForm = { opinion: '', evidence: '', exceptionReason: '' };
+        this.reviewAction = '';
+        this.actionForm = { opinion: '', evidence: '', exceptionReason: '', auditNote: '', baggageVerify: true, returnType: 'checkin_issue' };
         this.loadDetail();
       },
       error: (err: any) => {
         this.submitting = false;
+        this.reviewAction = '';
         alert(err.error?.reason || err.error?.error || '操作失败');
       }
     });

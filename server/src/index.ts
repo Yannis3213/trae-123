@@ -438,24 +438,63 @@ app.put('/api/checkin-records/:id/process', async (c) => {
     }, 403);
   }
   
-  const nextStatus: OverallStatus = 'pending_review';
-  const nextRole: HandlerRole = 'station_manager';
-  const nextBaggageStatus = baggageVerify ? 'verified' : 'missing';
+  const checkinComplete = existing.seat_no && existing.gate && existing.boarding_time;
+  const baggageItems = queryAll('SELECT id FROM baggage_items WHERE checkin_record_id = ?', [id]);
+  const hasBaggage = baggageItems.length > 0;
+  
+  let nextStatus: OverallStatus;
+  let nextRole: HandlerRole;
+  let nextBaggageStatus: string;
+  let autoOpinion = '';
+  let autoException = '';
+  
+  if (!baggageVerify) {
+    nextBaggageStatus = 'missing';
+    if (!checkinComplete) {
+      nextStatus = 'pending_correction';
+      nextRole = 'checkin_staff';
+      autoOpinion = '行李核对发现问题且值机信息有缺项，退回值机员补正';
+      autoException = exceptionReason || '行李核对未通过，值机信息也有缺项';
+    } else {
+      nextStatus = 'pending_correction';
+      nextRole = 'baggage_supervisor';
+      autoOpinion = '行李核对发现问题，退回行李主管补正';
+      autoException = exceptionReason || '行李核对未通过，需重新补正行李信息';
+    }
+  } else if (!checkinComplete) {
+    nextStatus = 'pending_correction';
+    nextRole = 'checkin_staff';
+    nextBaggageStatus = 'verified';
+    autoOpinion = '行李核对通过但值机信息仍有缺项，退回值机员补正';
+    autoException = exceptionReason || '值机信息不完整，座位号/登机口/登机时间缺失';
+  } else if (!hasBaggage) {
+    nextStatus = 'pending_correction';
+    nextRole = 'baggage_supervisor';
+    nextBaggageStatus = 'missing';
+    autoOpinion = '无行李记录，需行李主管补正行李信息';
+    autoException = exceptionReason || '行李托运信息缺项';
+  } else {
+    nextStatus = 'pending_review';
+    nextRole = 'station_manager';
+    nextBaggageStatus = 'verified';
+    autoOpinion = '行李核对完成，待复核';
+  }
   
   const updateSql = `
     UPDATE checkin_records SET
-      baggage_status = ?, overall_status = ?,
+      checkin_status = ?, baggage_status = ?, overall_status = ?,
       current_handler_role = ?, last_handler = ?, last_opinion = ?,
       updated_at = datetime('now'), version = version + 1
     WHERE id = ?
   `;
   
   runSql(updateSql, [
+    checkinComplete ? 'completed' : 'missing',
     nextBaggageStatus,
     nextStatus,
     nextRole,
     handler,
-    opinion || (baggageVerify ? '行李核对完成，待复核' : '行李信息有问题，待复核确认'),
+    opinion || autoOpinion,
     id
   ]);
   
@@ -470,7 +509,7 @@ app.put('/api/checkin-records/:id/process', async (c) => {
     'INSERT INTO processing_records (checkin_record_id, action, from_status, to_status, handler, handler_role, opinion, evidence, exception_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       id, 'process', existing.overall_status, nextStatus,
-      handler, handlerRole, opinion || '', evidence || '', exceptionReason || (baggageVerify ? '' : '行李核对发现问题')
+      handler, handlerRole, opinion || '', evidence || '', exceptionReason || autoException
     ]
   );
   
@@ -496,7 +535,7 @@ app.put('/api/checkin-records/:id/process', async (c) => {
 app.put('/api/checkin-records/:id/review', async (c) => {
   const id = Number(c.req.param('id'));
   const body = await c.req.json();
-  const { handler, handlerRole, opinion, evidence, action, exceptionReason, auditNote } = body;
+  const { handler, handlerRole, opinion, evidence, action, exceptionReason, auditNote, returnType } = body;
   
   const existing = queryOne('SELECT * FROM checkin_records WHERE id = ? AND is_deleted = 0', [id]);
   
@@ -533,7 +572,11 @@ app.put('/api/checkin-records/:id/review', async (c) => {
     actionType = 'complete';
   } else if (action === 'return') {
     nextStatus = 'returned_correction';
-    nextRole = 'checkin_staff';
+    if (returnType === 'baggage_issue') {
+      nextRole = 'baggage_supervisor';
+    } else {
+      nextRole = 'checkin_staff';
+    }
     actionType = 'return';
   } else if (action === 'start') {
     nextStatus = 'reviewing';
@@ -551,11 +594,15 @@ app.put('/api/checkin-records/:id/review', async (c) => {
     WHERE id = ?
   `;
   
+  const returnOpinion = opinion || (returnType === 'baggage_issue' 
+    ? '复核退回：行李信息异常，请行李主管补正' 
+    : '复核退回：值机信息异常，请值机员补正');
+  
   runSql(updateSql, [
     nextStatus,
     nextRole,
     handler,
-    opinion || (action === 'approve' ? '复核通过，办结归档' : action === 'return' ? '复核退回补正' : '开始复核'),
+    action === 'approve' ? (opinion || '复核通过，办结归档') : returnOpinion,
     id
   ]);
   
