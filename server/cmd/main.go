@@ -36,6 +36,7 @@ func main() {
 	api := r.Group("/api")
 	{
 		api.POST("/auth/login", authController.Login)
+		api.GET("/demo/examples", orderController.GetDemoExamples)
 
 		authGroup := api.Group("")
 		authGroup.Use(middleware.AuthMiddleware(authService))

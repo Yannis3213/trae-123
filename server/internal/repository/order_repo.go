@@ -52,6 +52,10 @@ func (r *OrderRepo) ListOrders(query model.OrderListQuery) ([]model.PurchaseOrde
 		conditions = append(conditions, "po.created_by = ?")
 		args = append(args, query.CreatedBy)
 	}
+	if query.FailureType != "" {
+		conditions = append(conditions, "EXISTS (SELECT 1 FROM failure_records fr WHERE fr.order_id = po.id AND fr.failure_type = ?)")
+		args = append(args, query.FailureType)
+	}
 
 	whereClause := ""
 	if len(conditions) > 0 {
@@ -74,7 +78,7 @@ func (r *OrderRepo) ListOrders(query model.OrderListQuery) ([]model.PurchaseOrde
 	offset := (query.Page - 1) * query.PageSize
 
 	listSQL := fmt.Sprintf(
-		"SELECT po.id, po.order_no, po.supplier_name, po.amount, po.status, po.created_by, po.created_at, po.updated_at, u.display_name FROM purchase_orders po LEFT JOIN users u ON po.created_by = u.id %s ORDER BY po.created_at DESC LIMIT ? OFFSET ?",
+		"SELECT po.id, po.order_no, po.supplier_name, po.amount, po.status, po.created_by, po.is_demo, po.created_at, po.updated_at, u.display_name FROM purchase_orders po LEFT JOIN users u ON po.created_by = u.id %s ORDER BY po.created_at DESC LIMIT ? OFFSET ?",
 		whereClause,
 	)
 	listArgs := append(args, query.PageSize, offset)
@@ -98,12 +102,14 @@ func (r *OrderRepo) ListOrders(query model.OrderListQuery) ([]model.PurchaseOrde
 	for rows.Next() {
 		var o model.PurchaseOrder
 		var createdByName sql.NullString
-		if err := rows.Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt, &createdByName); err != nil {
+		var isDemoInt int
+		if err := rows.Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &isDemoInt, &o.CreatedAt, &o.UpdatedAt, &createdByName); err != nil {
 			return nil, 0, err
 		}
 		if createdByName.Valid {
 			o.CreatedByName = createdByName.String
 		}
+		o.IsDemo = isDemoInt == 1
 		o.StatusLabel = statusMap[o.Status]
 		orders = append(orders, o)
 	}
@@ -112,16 +118,18 @@ func (r *OrderRepo) ListOrders(query model.OrderListQuery) ([]model.PurchaseOrde
 
 func (r *OrderRepo) GetOrderByID(id int64) (*model.PurchaseOrder, error) {
 	var o model.PurchaseOrder
+	var isDemoInt int
 	err := r.db.QueryRow(
-		"SELECT id, order_no, supplier_name, amount, status, created_by, created_at, updated_at FROM purchase_orders WHERE id = ?",
+		"SELECT id, order_no, supplier_name, amount, status, created_by, is_demo, created_at, updated_at FROM purchase_orders WHERE id = ?",
 		id,
-	).Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt)
+	).Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &isDemoInt, &o.CreatedAt, &o.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	o.IsDemo = isDemoInt == 1
 	return &o, nil
 }
 
@@ -394,7 +402,7 @@ func (r *OrderRepo) GetTotalAmount() (float64, error) {
 
 func (r *OrderRepo) GetRecentOrders(limit int) ([]model.PurchaseOrder, error) {
 	rows, err := r.db.Query(
-		"SELECT id, order_no, supplier_name, amount, status, created_by, created_at, updated_at FROM purchase_orders ORDER BY created_at DESC LIMIT ?",
+		"SELECT id, order_no, supplier_name, amount, status, created_by, is_demo, created_at, updated_at FROM purchase_orders ORDER BY created_at DESC LIMIT ?",
 		limit,
 	)
 	if err != nil {
@@ -405,9 +413,11 @@ func (r *OrderRepo) GetRecentOrders(limit int) ([]model.PurchaseOrder, error) {
 	var orders []model.PurchaseOrder
 	for rows.Next() {
 		var o model.PurchaseOrder
-		if err := rows.Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt); err != nil {
+		var isDemoInt int
+		if err := rows.Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &isDemoInt, &o.CreatedAt, &o.UpdatedAt); err != nil {
 			return nil, err
 		}
+		o.IsDemo = isDemoInt == 1
 		orders = append(orders, o)
 	}
 	return orders, nil
@@ -457,6 +467,10 @@ func (r *OrderRepo) ListOrdersByCreator(createdBy int64, query model.OrderListQu
 		conditions = append(conditions, "po.created_at <= ?")
 		args = append(args, dateTo+" 23:59:59")
 	}
+	if query.FailureType != "" {
+		conditions = append(conditions, "EXISTS (SELECT 1 FROM failure_records fr WHERE fr.order_id = po.id AND fr.failure_type = ?)")
+		args = append(args, query.FailureType)
+	}
 
 	whereClause := "WHERE " + strings.Join(conditions, " AND ")
 
@@ -476,7 +490,7 @@ func (r *OrderRepo) ListOrdersByCreator(createdBy int64, query model.OrderListQu
 	offset := (query.Page - 1) * query.PageSize
 
 	listSQL := fmt.Sprintf(
-		"SELECT po.id, po.order_no, po.supplier_name, po.amount, po.status, po.created_by, po.created_at, po.updated_at, u.display_name FROM purchase_orders po LEFT JOIN users u ON po.created_by = u.id %s ORDER BY po.created_at DESC LIMIT ? OFFSET ?",
+		"SELECT po.id, po.order_no, po.supplier_name, po.amount, po.status, po.created_by, po.is_demo, po.created_at, po.updated_at, u.display_name FROM purchase_orders po LEFT JOIN users u ON po.created_by = u.id %s ORDER BY po.created_at DESC LIMIT ? OFFSET ?",
 		whereClause,
 	)
 	listArgs := append(args, query.PageSize, offset)
@@ -500,12 +514,14 @@ func (r *OrderRepo) ListOrdersByCreator(createdBy int64, query model.OrderListQu
 	for rows.Next() {
 		var o model.PurchaseOrder
 		var createdByName sql.NullString
-		if err := rows.Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt, &createdByName); err != nil {
+		var isDemoInt int
+		if err := rows.Scan(&o.ID, &o.OrderNo, &o.SupplierName, &o.Amount, &o.Status, &o.CreatedBy, &isDemoInt, &o.CreatedAt, &o.UpdatedAt, &createdByName); err != nil {
 			return nil, 0, err
 		}
 		if createdByName.Valid {
 			o.CreatedByName = createdByName.String
 		}
+		o.IsDemo = isDemoInt == 1
 		o.StatusLabel = statusMap[o.Status]
 		orders = append(orders, o)
 	}
@@ -636,6 +652,30 @@ func (r *OrderRepo) GetOrderRecordsWithItems(orderID int64) ([]model.OrderRecord
 	}
 
 	return records, nil
+}
+
+func (r *OrderRepo) ListDemoOrders() ([]model.DemoExampleResponse, error) {
+	rows, err := r.db.Query(`
+		SELECT po.id, po.order_no, po.supplier_name, po.amount, po.status, fr.failure_type, fr.description
+		FROM purchase_orders po
+		INNER JOIN failure_records fr ON fr.order_id = po.id
+		WHERE po.is_demo = 1
+		ORDER BY po.id ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var examples []model.DemoExampleResponse
+	for rows.Next() {
+		var e model.DemoExampleResponse
+		if err := rows.Scan(&e.ID, &e.OrderNo, &e.SupplierName, &e.Amount, &e.Status, &e.FailureType, &e.Description); err != nil {
+			return nil, err
+		}
+		examples = append(examples, e)
+	}
+	return examples, nil
 }
 
 func (r *OrderRepo) GetEvidenceSummariesWithAttachments(orderID int64) ([]model.EvidenceSummary, error) {

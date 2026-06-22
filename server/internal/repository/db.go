@@ -57,6 +57,7 @@ func createTables(db *sql.DB) error {
 			amount REAL NOT NULL DEFAULT 0,
 			status TEXT NOT NULL DEFAULT 'pending_verify',
 			created_by INTEGER NOT NULL,
+			is_demo INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (created_by) REFERENCES users(id)
@@ -219,27 +220,28 @@ func seedData(db *sql.DB) error {
 		amount       float64
 		status       string
 		createdBy    int64
+		isDemo       int
 		createdAt    string
 	}{
-		{"XS202606010001", "北京绿源蔬菜配送有限公司", 12580.50, "pending_verify", userIDs[0], "2026-06-01 08:30:00"},
-		{"XS202606020001", "上海鲜达食品供应链", 8960.00, "verify_passed", userIDs[0], "2026-06-02 09:15:00"},
-		{"XS202606030001", "广州天河农产品批发市场", 15230.75, "reviewed", userIDs[0], "2026-06-03 10:00:00"},
-		{"XS202606050001", "深圳佳鲜商贸有限公司", 6740.30, "archived", userIDs[0], "2026-06-05 08:45:00"},
-		{"XS202606080001", "杭州钱塘生鲜配送中心", 21350.00, "verify_failed", userIDs[0], "2026-06-08 09:30:00"},
-		{"XS202606100001", "成都蜀香食品有限责任公司", 9870.60, "pending_verify", userIDs[0], "2026-06-10 10:20:00"},
-		{"XS202606120001", "武汉长江农产品有限公司", 17640.00, "verify_failed", userIDs[0], "2026-06-12 11:00:00"},
-		{"XS202606150001", "南京金陵蔬菜配送中心", 11200.80, "verify_passed", userIDs[0], "2026-06-15 08:50:00"},
-		{"XS202606170001", "重庆山城鲜货供应链", 14560.50, "pending_verify", userIDs[3], "2026-06-17 09:10:00"},
-		{"XS202606180001", "天津海河农产品批发", 7890.00, "verify_passed", userIDs[4], "2026-06-18 10:30:00"},
-		{"XS202606190001", "上海浦东农产品批发", 5600.00, "verify_failed", userIDs[0], "2026-06-19 09:00:00"},
-		{"XS202606200001", "北京新发地农产品中心", 9200.00, "verify_failed", userIDs[0], "2026-06-20 10:00:00"},
+		{"XS202606010001", "北京绿源蔬菜配送有限公司", 12580.50, "pending_verify", userIDs[0], 0, "2026-06-01 08:30:00"},
+		{"XS202606020001", "上海鲜达食品供应链", 8960.00, "verify_passed", userIDs[0], 0, "2026-06-02 09:15:00"},
+		{"XS202606030001", "广州天河农产品批发市场", 15230.75, "reviewed", userIDs[0], 0, "2026-06-03 10:00:00"},
+		{"XS202606050001", "深圳佳鲜商贸有限公司", 6740.30, "archived", userIDs[0], 0, "2026-06-05 08:45:00"},
+		{"XS202606080001", "杭州钱塘生鲜配送中心", 21350.00, "verify_failed", userIDs[0], 1, "2026-06-08 09:30:00"},
+		{"XS202606100001", "成都蜀香食品有限责任公司", 9870.60, "pending_verify", userIDs[0], 0, "2026-06-10 10:20:00"},
+		{"XS202606120001", "武汉长江农产品有限公司", 17640.00, "verify_failed", userIDs[0], 1, "2026-06-12 11:00:00"},
+		{"XS202606150001", "南京金陵蔬菜配送中心", 11200.80, "verify_passed", userIDs[0], 0, "2026-06-15 08:50:00"},
+		{"XS202606170001", "重庆山城鲜货供应链", 14560.50, "pending_verify", userIDs[3], 0, "2026-06-17 09:10:00"},
+		{"XS202606180001", "天津海河农产品批发", 7890.00, "verify_passed", userIDs[4], 0, "2026-06-18 10:30:00"},
+		{"XS202606190001", "上海浦东农产品批发", 5600.00, "verify_failed", userIDs[0], 1, "2026-06-19 09:00:00"},
+		{"XS202606200001", "北京新发地农产品中心", 9200.00, "verify_failed", userIDs[0], 1, "2026-06-20 10:00:00"},
 	}
 
 	orderIDs := make([]int64, len(orders))
 	for i, o := range orders {
 		res, err := tx.Exec(
-			"INSERT INTO purchase_orders (order_no, supplier_name, amount, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			o.orderNo, o.supplier, o.amount, o.status, o.createdBy, o.createdAt, o.createdAt,
+			"INSERT INTO purchase_orders (order_no, supplier_name, amount, status, created_by, is_demo, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			o.orderNo, o.supplier, o.amount, o.status, o.createdBy, o.isDemo, o.createdAt, o.createdAt,
 		)
 		if err != nil {
 			return fmt.Errorf("insert order %s: %w", o.orderNo, err)

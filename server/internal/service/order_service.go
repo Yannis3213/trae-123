@@ -209,6 +209,10 @@ func (s *OrderService) ActionOnOrder(orderID int64, req model.ActionRequest, use
 		return fmt.Errorf("订单不存在")
 	}
 
+	if order.IsDemo {
+		return fmt.Errorf("演示数据不允许修改")
+	}
+
 	user, err := s.userRepo.GetUserByID(userID)
 	if err != nil {
 		return err
@@ -496,6 +500,9 @@ func (s *OrderService) BatchAction(orderIDs []int64, action string, reason strin
 		if order == nil {
 			return fmt.Errorf("订单%d不存在", orderID)
 		}
+		if order.IsDemo {
+			return fmt.Errorf("演示数据不允许批量操作")
+		}
 		if !allowedStatuses[order.Status] {
 			return fmt.Errorf("订单%d状态不符合要求，当前状态: %s", orderID, order.Status)
 		}
@@ -578,6 +585,17 @@ func (s *OrderService) GetAttachments(orderID int64, userID int64, role string) 
 		attachments = []model.Attachment{}
 	}
 	return attachments, nil
+}
+
+func (s *OrderService) GetDemoExamples() ([]model.DemoExampleResponse, error) {
+	examples, err := s.orderRepo.ListDemoOrders()
+	if err != nil {
+		return nil, err
+	}
+	if examples == nil {
+		examples = []model.DemoExampleResponse{}
+	}
+	return examples, nil
 }
 
 func (s *OrderService) GetStatistics() (*model.StatisticsResponse, error) {

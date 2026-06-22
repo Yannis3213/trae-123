@@ -218,3 +218,13 @@ func (ctrl *OrderController) GetStatistics(c *gin.Context) {
 
 	c.JSON(200, model.ApiResponse{Code: 200, Message: "success", Data: stats})
 }
+
+func (ctrl *OrderController) GetDemoExamples(c *gin.Context) {
+	examples, err := ctrl.orderService.GetDemoExamples()
+	if err != nil {
+		c.JSON(500, model.ApiResponse{Code: 500, Message: err.Error()})
+		return
+	}
+
+	c.JSON(200, model.ApiResponse{Code: 200, Message: "success", Data: examples})
+}

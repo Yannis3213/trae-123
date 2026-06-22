@@ -8,6 +8,7 @@ interface OrderFilters {
   date_from: string
   date_to: string
   created_by: number | undefined
+  failure_type: string
 }
 
 interface OrderState {
@@ -41,6 +42,7 @@ const defaultFilters: OrderFilters = {
   date_from: '',
   date_to: '',
   created_by: undefined,
+  failure_type: '',
 }
 
 export const useOrderStore = create<OrderState>((set, get) => ({
@@ -68,6 +70,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
       if (filters.date_from) params.date_from = filters.date_from
       if (filters.date_to) params.date_to = filters.date_to
       if (filters.created_by) params.created_by = filters.created_by
+      if (filters.failure_type) params.failure_type = filters.failure_type as FailureType
       const res = await api.getOrders(params)
       set({ orders: res.items, total: res.total, page: res.page, size: res.size, loading: false })
     } catch {

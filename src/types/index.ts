@@ -28,6 +28,7 @@ export interface PurchaseOrder {
   status_label: string
   created_at: string
   updated_at: string
+  is_demo?: boolean
 }
 
 export interface OrderItem {
@@ -119,6 +120,7 @@ export interface OrderListRequest {
   date_from?: string
   date_to?: string
   created_by?: number
+  failure_type?: FailureType
 }
 
 export interface OrderListResponse {

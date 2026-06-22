@@ -20,6 +20,7 @@ type PurchaseOrder struct {
 	CreatedBy     int64     `json:"created_by"`
 	CreatedByName string    `json:"created_by_name"`
 	StatusLabel   string    `json:"status_label"`
+	IsDemo        bool      `json:"is_demo"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -134,6 +135,7 @@ type OrderListQuery struct {
 	SupplierName string `form:"supplier_name"`
 	StartDate    string `form:"start_date"`
 	EndDate      string `form:"end_date"`
+	FailureType  string `form:"failure_type"`
 	Page         int    `form:"page,default=1"`
 	PageSize     int    `form:"page_size,default=10"`
 }
@@ -164,6 +166,16 @@ type StatisticsResponse struct {
 	FailureRate   float64          `json:"failure_rate"`
 	StatusCounts  map[string]int64 `json:"status_counts"`
 	TotalAmount   float64          `json:"total_amount"`
+}
+
+type DemoExampleResponse struct {
+	ID           int64   `json:"id"`
+	OrderNo      string  `json:"order_no"`
+	FailureType  string  `json:"failure_type"`
+	Description  string  `json:"description"`
+	Status       string  `json:"status"`
+	SupplierName string  `json:"supplier_name"`
+	Amount       float64 `json:"amount"`
 }
 
 type ApiResponse struct {

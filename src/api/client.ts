@@ -56,6 +56,7 @@ export const api = {
     if (params.date_from) query.set('date_from', params.date_from)
     if (params.date_to) query.set('date_to', params.date_to)
     if (params.created_by) query.set('created_by', String(params.created_by))
+    if (params.failure_type) query.set('failure_type', params.failure_type)
     return request(`/orders?${query.toString()}`)
   },
 

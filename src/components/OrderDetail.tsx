@@ -51,6 +51,15 @@ export default function OrderDetail() {
     if (orderId) fetchOrderDetail(orderId)
   }, [orderId])
 
+  useEffect(() => {
+    if (!detailLoading && currentOrder && window.location.hash === '#failure-records') {
+      const el = document.getElementById('failure-records')
+      if (el) {
+        setTimeout(() => el.scrollIntoView({ behavior: 'smooth' }), 100)
+      }
+    }
+  }, [detailLoading, currentOrder])
+
   if (detailLoading || !currentOrder) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -100,9 +109,33 @@ export default function OrderDetail() {
           <ArrowLeft size={20} />
         </button>
         <div className="flex-1">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-xl font-bold text-white">{order.order_no}</h1>
             <StatusBadge status={order.status} />
+            {failures.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-gray-400">失败类型：</span>
+                <div className="flex items-center gap-1">
+                  {failures.map((f) => {
+                    const Icon = FAILURE_ICONS[f.failure_type] || AlertTriangle
+                    return (
+                      <button
+                        key={f.id}
+                        onClick={() => {
+                          const el = document.getElementById('failure-records')
+                          el?.scrollIntoView({ behavior: 'smooth' })
+                        }}
+                        className="flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 transition-colors"
+                        title="点击跳转到失败记录"
+                      >
+                        <Icon size={12} />
+                        {FAILURE_LABELS[f.failure_type] || f.failure_type}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </div>
           <p className="text-sm text-gray-400 mt-0.5">{order.supplier_name}</p>
         </div>
@@ -279,7 +312,7 @@ export default function OrderDetail() {
       </div>
 
       {failures.length > 0 && (
-        <div className="bg-gray-800 rounded-xl border border-gray-700 mb-6 overflow-hidden">
+        <div id="failure-records" className="bg-gray-800 rounded-xl border border-gray-700 mb-6 overflow-hidden scroll-mt-20">
           <div className="border-b border-gray-700 px-5 py-3">
             <h2 className="text-white font-semibold">失败记录</h2>
           </div>

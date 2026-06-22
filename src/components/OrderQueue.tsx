@@ -8,6 +8,7 @@ import BatchActionBar from '@/components/BatchActionBar'
 import OrderCreateModal from '@/components/OrderCreateModal'
 import EvidenceDrawer from '@/components/EvidenceDrawer'
 import RoleGuard from '@/components/RoleGuard'
+import AbnormalSamples from '@/components/AbnormalSamples'
 import { api } from '@/api/client'
 import type { EvidenceSummary } from '@/types'
 
@@ -18,6 +19,21 @@ const STATUS_OPTIONS = [
   { value: 'verify_passed', label: '核验完成' },
   { value: 'reviewed', label: '已复核' },
   { value: 'archived', label: '已归档' },
+]
+
+const FAILURE_TYPE_OPTIONS = [
+  { value: '', label: '全部失败类型' },
+  { value: 'missing_material', label: '缺材料' },
+  { value: 'overdue', label: '逾期' },
+  { value: 'returned', label: '退回' },
+  { value: 'concurrent_conflict', label: '并发冲突' },
+]
+
+const ABNORMAL_TAGS = [
+  { value: 'missing_material', label: '缺材料', color: 'bg-amber-500/20 text-amber-400 border-amber-500/30' },
+  { value: 'overdue', label: '逾期', color: 'bg-red-500/20 text-red-400 border-red-500/30' },
+  { value: 'returned', label: '退回', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30' },
+  { value: 'concurrent_conflict', label: '并发冲突', color: 'bg-purple-500/20 text-purple-400 border-purple-500/30' },
 ]
 
 export default function OrderQueue() {
@@ -70,8 +86,10 @@ export default function OrderQueue() {
         </RoleGuard>
       </div>
 
+      <AbnormalSamples />
+
       <div className="bg-gray-800 rounded-xl p-4 mb-4 border border-gray-700">
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-center gap-3 flex-wrap mb-3">
           <div className="flex items-center gap-2">
             <Filter size={16} className="text-gray-400" />
             <select
@@ -80,6 +98,17 @@ export default function OrderQueue() {
               className="bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
               {STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={filters.failure_type}
+              onChange={(e) => setFilter('failure_type', e.target.value)}
+              className="bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              {FAILURE_TYPE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
             </select>
@@ -107,6 +136,24 @@ export default function OrderQueue() {
             onChange={(e) => setFilter('date_to', e.target.value)}
             className="bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
+        </div>
+        <div className="flex items-center gap-2 pt-2 border-t border-gray-700">
+          <span className="text-xs text-gray-400 shrink-0">异常样例：</span>
+          <div className="flex items-center gap-2 flex-wrap">
+            {ABNORMAL_TAGS.map((tag) => (
+              <button
+                key={tag.value}
+                onClick={() => setFilter('failure_type', filters.failure_type === tag.value ? '' : tag.value)}
+                className={`text-xs px-3 py-1 rounded-full border transition-colors ${
+                  filters.failure_type === tag.value
+                    ? tag.color + ' ring-1 ring-offset-0'
+                    : 'bg-gray-700/50 text-gray-400 border-gray-600 hover:bg-gray-700 hover:text-gray-300'
+                }`}
+              >
+                {tag.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
