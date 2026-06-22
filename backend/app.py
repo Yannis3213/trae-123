@@ -20,6 +20,44 @@ ROLE_HANDLERS = {
 }
 
 ORDER_STATUSES = ['待确认', '异常', '已复查']
+APPEAL_STATUSES = ['待受理', '已受理', '驳回补正', '申诉通过']
+
+HANDLER_BY_ROLE = {
+    'registrar': ['住客登记员'],
+    'auditor': ['住客审核主管', '住客登记员'],
+    'reviewer': ['住客审核主管', '酒店集团复核负责人', '住客登记员']
+}
+
+
+def can_view_order(role, order):
+    if role == 'reviewer':
+        return True
+    handlers = HANDLER_BY_ROLE.get(role, [])
+    if order.current_handler in handlers:
+        return True
+    if order.status == '已复查' and role in ['auditor', 'reviewer']:
+        return True
+    return False
+
+
+def apply_role_order_filter(role, query):
+    if role == 'reviewer':
+        return query
+    handlers = HANDLER_BY_ROLE.get(role, [])
+    return query.filter(GuestOrder.current_handler.in_(handlers))
+
+
+def apply_role_appeal_filter(role, query):
+    if role == 'reviewer':
+        return query
+    if role == 'auditor':
+        return query.filter(
+            (AbnormalAppeal.submitter_role == '住客登记员') |
+            (AbnormalAppeal.submitter_role == '住客审核主管')
+        )
+    if role == 'registrar':
+        return query.filter(AbnormalAppeal.submitter_role == '住客登记员')
+    return query
 
 
 def login_required(f):
@@ -173,13 +211,7 @@ def list_orders():
     handler = request.args.get('handler', '')
 
     query = GuestOrder.query
-
-    if role == 'registrar':
-        query = query.filter(GuestOrder.current_handler.in_(['住客登记员', '']))
-    elif role == 'auditor':
-        query = query.filter(GuestOrder.current_handler.in_(['住客审核主管', '住客登记员']))
-    elif role == 'reviewer':
-        pass
+    query = apply_role_order_filter(role, query)
 
     if status and status in ORDER_STATUSES:
         query = query.filter_by(status=status)
@@ -192,7 +224,9 @@ def list_orders():
         )
 
     if handler:
-        query = query.filter_by(current_handler=handler)
+        allowed_handlers = HANDLER_BY_ROLE.get(role, [])
+        if handler in allowed_handlers:
+            query = query.filter_by(current_handler=handler)
 
     orders = query.order_by(GuestOrder.created_at.desc()).all()
     return jsonify({'code': 200, 'data': [serialize_order(o) for o in orders]})
@@ -204,6 +238,8 @@ def get_order(order_id):
     order = db.session.get(GuestOrder, order_id)
     if not order:
         return jsonify({'code': 404, 'message': '订单不存在'}), 404
+    if not can_view_order(request.current_user.role, order):
+        return jsonify({'code': 403, 'message': '无权限查看此订单'}), 403
     return jsonify({'code': 200, 'data': serialize_order(order, with_details=True)})
 
 
@@ -602,7 +638,12 @@ def batch_handle():
 @app.route('/api/batch-results', methods=['GET'])
 @login_required
 def list_batch_results():
-    results = BatchResult.query.order_by(BatchResult.created_at.desc()).limit(50).all()
+    user = request.current_user
+    role = user.role
+    query = BatchResult.query
+    if role != 'reviewer':
+        query = query.filter_by(operator_role=ROLES.get(role, role))
+    results = query.order_by(BatchResult.created_at.desc()).limit(50).all()
     return jsonify({'code': 200, 'data': [{
         'id': r.id,
         'batch_no': r.batch_no,
@@ -620,10 +661,13 @@ def list_batch_results():
 @app.route('/api/appeals', methods=['GET'])
 @login_required
 def list_appeals():
+    user = request.current_user
+    role = user.role
     status = request.args.get('status', '')
     order_id = request.args.get('order_id', type=int)
     query = AbnormalAppeal.query
-    if status:
+    query = apply_role_appeal_filter(role, query)
+    if status and status in APPEAL_STATUSES:
         query = query.filter_by(appeal_status=status)
     if order_id:
         query = query.filter_by(order_id=order_id)
@@ -780,10 +824,7 @@ def get_stats():
     user = request.current_user
     role = user.role
     base_query = GuestOrder.query
-    if role == 'registrar':
-        base_query = base_query.filter(GuestOrder.current_handler.in_(['住客登记员', '']))
-    elif role == 'auditor':
-        base_query = base_query.filter(GuestOrder.current_handler.in_(['住客审核主管', '住客登记员']))
+    base_query = apply_role_order_filter(role, base_query)
 
     total = base_query.count()
     pending = base_query.filter_by(status='待确认').count()
